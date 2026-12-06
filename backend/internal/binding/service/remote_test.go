@@ -22,15 +22,20 @@ import (
 
 func TestCreateBinding(t *testing.T) {
 	tests := []struct {
-		name        string
-		fetched     source.Fetched
-		wantDanmaku []danmaku.Danmaku // 按原始 ID 排序
-		wantVersion int32
-		wantMaxTime int32
+		name         string
+		emptyURL     bool
+		fetched      source.Fetched
+		wantURL      *string
+		wantDuration *int32
+		wantDanmaku  []danmaku.Danmaku // 按 (platform, source_id) 排序
+		wantVersion  int32
+		wantMaxTime  int32
 	}{
 		{
-			name:    "有弹幕：源内重复的只留一条，content_version 为 1",
-			fetched: video,
+			name:         "有弹幕：源内重复的只留一条，content_version 为 1",
+			fetched:      video,
+			wantURL:      new("https://fake.test/s1"),
+			wantDuration: new(int32(1418)),
 			wantDanmaku: []danmaku.Danmaku{
 				video.Danmaku[2], video.Danmaku[3], video.Danmaku[0],
 			},
@@ -38,16 +43,38 @@ func TestCreateBinding(t *testing.T) {
 			wantMaxTime: 61000,
 		},
 		{
-			name:        "弹幕已关闭：0 条，content_version 为 0",
-			fetched:     source.Fetched{Title: "关闭了弹幕的视频", Duration: 600},
-			wantVersion: 0,
+			name:         "弹幕已关闭：0 条，content_version 为 0",
+			fetched:      source.Fetched{Title: "关闭了弹幕的视频", Duration: new(600)},
+			wantURL:      new("https://fake.test/s1"),
+			wantDuration: new(int32(600)),
+			wantVersion:  0,
+		},
+		{
+			name:     "无时长、无网页链接、多平台字符串 SourceID",
+			emptyURL: true,
+			fetched: source.Fetched{
+				Title:    "外部源视频",
+				Duration: nil,
+				Danmaku: []danmaku.Danmaku{
+					{Platform: danmaku.Platform("other"), SourceID: "fp:abc", TimeMs: 5000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "外部1"},
+					{Platform: danmaku.Platform("other"), SourceID: "fp:def", TimeMs: 8000, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "外部2"},
+				},
+			},
+			wantURL:      nil,
+			wantDuration: nil,
+			wantDanmaku: []danmaku.Danmaku{
+				{Platform: danmaku.Platform("other"), SourceID: "fp:abc", TimeMs: 5000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "外部1"},
+				{Platform: danmaku.Platform("other"), SourceID: "fp:def", TimeMs: 8000, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "外部2"},
+			},
+			wantVersion: 1,
+			wantMaxTime: 8000,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var logs testenv.LockedBuffer
-			adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": tt.fetched}}
+			adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": tt.fetched}, emptyURL: tt.emptyURL}
 			svc, pool := newBindingService(t, adapter, testenv.SlogTo(&logs))
 
 			got, err := svc.Create(t.Context(), 1, "fake/s1")
@@ -61,12 +88,12 @@ func TestCreateBinding(t *testing.T) {
 			got.LastFetchedAt = nil
 			want := service.View{
 				ID:             1,
-				Kind:           "link",
+				Kind:           service.KindRemote,
 				Adapter:        new("fake"),
-				SourceURL:      new("https://fake.test/s1"),
+				SourceURL:      tt.wantURL,
 				SourceLabel:    "假弹幕源 s1",
 				Title:          tt.fetched.Title,
-				Duration:       new(int32(tt.fetched.Duration)),
+				Duration:       tt.wantDuration,
 				Status:         "active",
 				DanmakuCount:   int32(len(tt.wantDanmaku)),
 				ContentVersion: tt.wantVersion,
@@ -212,7 +239,7 @@ func TestCreateBindingEpisodeDeleted(t *testing.T) {
 }
 
 // TestCreateBindingConcurrently 同时两次给同一集贴同一个弹幕源：两次都过了拉取前的查重，
-// 后写入的撞上唯一约束，一个成功、一个 409。
+// 后写入的撞上唯一约束，一个成功、一个 409，且不留孤儿主表行。
 func TestCreateBindingConcurrently(t *testing.T) {
 	t.Parallel()
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
@@ -241,6 +268,9 @@ func TestCreateBindingConcurrently(t *testing.T) {
 	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings`); n != 1 {
 		t.Errorf("库里有 %d 个绑定，want 1", n)
 	}
+	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM binding_remotes`); n != 1 {
+		t.Errorf("库里有 %d 个远端绑定子表行，want 1", n)
+	}
 }
 
 // TestRefetch 同一个绑定依次重新拉取、清空后重新拉取：新增条数、落库的弹幕与 content_version；
@@ -254,23 +284,23 @@ func TestRefetch(t *testing.T) {
 	if _, err := svc.UpdateOffset(t.Context(), id, 1.5); err != nil {
 		t.Fatalf("UpdateOffset: %v", err)
 	}
-	closed := source.Fetched{Title: "关闭了弹幕的视频", Duration: 1418}
+	closed := source.Fetched{Title: "关闭了弹幕的视频", Duration: new(1418)}
 
 	steps := []struct {
 		name        string
 		fetched     source.Fetched
 		replace     bool
 		wantAdded   int64
-		wantIDs     []int64
+		wantIDs     []string
 		wantVersion int32
 		wantMaxTime int32 // 最晚一条弹幕的时间
 	}{
-		{"重新拉取：只插入新弹幕，B 站上删掉的继续保留", videoV2, false, 2, []int64{10, 20, 30, 40, 50}, 2, 1_200_000},
-		{"重新拉取没有新弹幕：content_version 不变", videoV2, false, 0, []int64{10, 20, 30, 40, 50}, 2, 1_200_000},
-		{"清空后重新拉取：恰好是这次的结果，新增条数为总条数", videoV2, true, 4, []int64{20, 30, 40, 50}, 3, 1_200_000},
-		{"清空后重新拉取结果没变：content_version 照样加 1", videoV2, true, 4, []int64{20, 30, 40, 50}, 4, 1_200_000},
+		{"重新拉取：只插入新弹幕，B 站上删掉的继续保留", videoV2, false, 2, []string{"10", "20", "30", "40", "50"}, 2, 1_200_000},
+		{"重新拉取没有新弹幕：content_version 不变", videoV2, false, 0, []string{"10", "20", "30", "40", "50"}, 2, 1_200_000},
+		{"清空后重新拉取：恰好是这次的结果，新增条数为总条数", videoV2, true, 4, []string{"20", "30", "40", "50"}, 3, 1_200_000},
+		{"清空后重新拉取结果没变：content_version 照样加 1", videoV2, true, 4, []string{"20", "30", "40", "50"}, 4, 1_200_000},
 		{"清空后重新拉取，弹幕已关闭：0 条", closed, true, 0, nil, 5, 0},
-		{"重新拉取又有了弹幕", video, false, 3, []int64{10, 20, 30}, 6, 61000},
+		{"重新拉取又有了弹幕", video, false, 3, []string{"10", "20", "30"}, 6, 61000},
 	}
 	prev := getBinding(t, pool, id)
 	for _, step := range steps {
@@ -289,14 +319,18 @@ func TestRefetch(t *testing.T) {
 				t.Errorf("lastFetchedAt = %v, want 晚于上次拉取的 %v", got.LastFetchedAt, prev.LastFetchedAt)
 			}
 			got.LastFetchedAt = nil
+			var wantDuration *int32
+			if step.fetched.Duration != nil {
+				wantDuration = new(int32(*step.fetched.Duration))
+			}
 			want := service.View{
 				ID:             id,
-				Kind:           "link",
+				Kind:           service.KindRemote,
 				Adapter:        new("fake"),
 				SourceURL:      new("https://fake.test/s1"),
 				SourceLabel:    "假弹幕源 s1",
 				Title:          step.fetched.Title,
-				Duration:       new(int32(step.fetched.Duration)),
+				Duration:       wantDuration,
 				Offset:         1.5,
 				Status:         "active",
 				DanmakuCount:   int32(len(step.wantIDs)),
@@ -378,12 +412,12 @@ func TestRefetchFailed(t *testing.T) {
 				if !after.LastFetchedAt.Equal(*after.FetchAttemptedAt) {
 					t.Errorf("last_fetched_at = %v, want 同尝试拉取的时间 %v", after.LastFetchedAt, after.FetchAttemptedAt)
 				}
-				want.Status, want.LastFetchedAt = "dead", after.LastFetchedAt
+				want.Status, want.LastFetchedAt = new("dead"), after.LastFetchedAt
 			}
 			if diff := cmp.Diff(want, after); diff != "" {
 				t.Errorf("绑定 (-want +got):\n%s", diff)
 			}
-			if ids := sourceIDs(t, pool, id); !slices.Equal(ids, []int64{10, 20, 30}) {
+			if ids := sourceIDs(t, pool, id); !slices.Equal(ids, []string{"10", "20", "30"}) {
 				t.Errorf("落库的弹幕 = %v, want 不变", ids)
 			}
 		})
@@ -403,8 +437,8 @@ func TestRefetchDeadAndRecover(t *testing.T) {
 	adapter.err = &source.Error{Kind: source.NotFound, Message: "视频不存在、已删除或不可见", Err: errors.New("code -404")}
 	_, _, err := svc.Refetch(t.Context(), id, false)
 	testutil.AssertAppError(t, err, http.StatusUnprocessableEntity, "视频不存在、已删除或不可见")
-	if b := getBinding(t, pool, id); b.Status != "dead" || b.DanmakuCount != 3 {
-		t.Errorf("状态 %s、%d 条弹幕，want 失效、保留 3 条", b.Status, b.DanmakuCount)
+	if b := getBinding(t, pool, id); b.Status == nil || *b.Status != "dead" || b.Binding.DanmakuCount != 3 {
+		t.Errorf("状态 %v、%d 条弹幕，want dead、保留 3 条", b.Status, b.Binding.DanmakuCount)
 	}
 	if !strings.Contains(logs.String(), wantLog) {
 		t.Errorf("日志 = %s\nwant 含 %s", logs.String(), wantLog)
@@ -413,8 +447,8 @@ func TestRefetchDeadAndRecover(t *testing.T) {
 	adapter.err = &source.Error{Kind: source.Upstream, Message: "B 站接口异常"}
 	_, _, err = svc.Refetch(t.Context(), id, true)
 	testutil.AssertAppError(t, err, http.StatusBadGateway, "B 站接口异常")
-	if b := getBinding(t, pool, id); b.Status != "dead" || b.DanmakuCount != 3 {
-		t.Errorf("状态 %s、%d 条弹幕，want 仍然失效、保留 3 条", b.Status, b.DanmakuCount)
+	if b := getBinding(t, pool, id); b.Status == nil || *b.Status != "dead" || b.Binding.DanmakuCount != 3 {
+		t.Errorf("状态 %v、%d 条弹幕，want 仍然失效、保留 3 条", b.Status, b.Binding.DanmakuCount)
 	}
 	if n := strings.Count(logs.String(), "binding marked dead"); n != 1 {
 		t.Errorf("标为失效的日志有 %d 条，want 1：临时错误不改状态，也不记", n)
@@ -514,13 +548,13 @@ func TestRefetchConcurrently(t *testing.T) {
 		name        string
 		replaces    [2]bool
 		fetched     source.Fetched
-		wantIDs     []int64
+		wantIDs     []string
 		wantVersion int32
 	}{
 		// 先写回的插入 40、50，后写回的没有新弹幕
-		{"两次重新拉取", [2]bool{false, false}, videoV2, []int64{10, 20, 30, 40, 50}, 2},
-		{"重新拉取与清空后重新拉取", [2]bool{false, true}, trimmed, []int64{20, 30}, 2},
-		{"两次清空后重新拉取", [2]bool{true, true}, videoV2, []int64{20, 30, 40, 50}, 3},
+		{"两次重新拉取", [2]bool{false, false}, videoV2, []string{"10", "20", "30", "40", "50"}, 2},
+		{"重新拉取与清空后重新拉取", [2]bool{false, true}, trimmed, []string{"20", "30"}, 2},
+		{"两次清空后重新拉取", [2]bool{true, true}, videoV2, []string{"20", "30", "40", "50"}, 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -547,7 +581,7 @@ func TestRefetchConcurrently(t *testing.T) {
 				}
 			}
 
-			if v := getBinding(t, pool, id).ContentVersion; v != tt.wantVersion {
+			if v := getBinding(t, pool, id).Binding.ContentVersion; v != tt.wantVersion {
 				t.Errorf("content_version = %d, want %d", v, tt.wantVersion)
 			}
 			if ids := sourceIDs(t, pool, id); !slices.Equal(ids, tt.wantIDs) {
@@ -584,8 +618,8 @@ func TestRefetchKeepsOffset(t *testing.T) {
 	if got.Offset != 3.5 {
 		t.Errorf("Refetch() 的偏移 = %v, want 3.5", got.Offset)
 	}
-	if b := getBinding(t, pool, id); b.Offset != 3.5 {
-		t.Errorf("库里的偏移 = %v, want 3.5", b.Offset)
+	if b := getBinding(t, pool, id); b.Binding.Offset != 3.5 {
+		t.Errorf("库里的偏移 = %v, want 3.5", b.Binding.Offset)
 	}
 }
 
@@ -614,12 +648,12 @@ func assertSourceCause(t *testing.T, err, adapterErr error) {
 // videoV2 同一个弹幕源之后再拉取的结果：标题、时长变了；原始 ID 10 的弹幕已在 B 站删除，新增了 40、50。
 var videoV2 = source.Fetched{
 	Title:    "星海旅人 / 第 1 话（修正版）",
-	Duration: 1420,
+	Duration: new(1420),
 	Danmaku: []danmaku.Danmaku{
 		video.Danmaku[3],
 		video.Danmaku[0],
-		{SourceID: 40, TimeMs: 300000, Mode: danmaku.ModeBottom, Color: 0x00FF00, Text: "新来的"},
-		{SourceID: 50, TimeMs: 1200000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "完结撒花"},
+		{SourceID: "40", TimeMs: 300000, Mode: danmaku.ModeBottom, Color: 0x00FF00, Text: "新来的"},
+		{SourceID: "50", TimeMs: 1200000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "完结撒花"},
 	},
 	LogAttrs: []slog.Attr{slog.Int("protobuf", 4)},
 }
@@ -633,11 +667,11 @@ func fetchedLog(f source.Fetched, added, total int) string {
 	return log + fmt.Sprintf(" added=%d total=%d", added, total)
 }
 
-// sourceIDs 一个绑定落库的弹幕的原始 ID，升序。
-func sourceIDs(t *testing.T, pool *pgxpool.Pool, bindingID int64) []int64 {
+// sourceIDs 一个绑定落库的弹幕的原始 ID，按 (platform, source_id) 排序。
+func sourceIDs(t *testing.T, pool *pgxpool.Pool, bindingID int64) []string {
 	t.Helper()
 	items := readDanmaku(t, pool, bindingID)
-	ids := make([]int64, len(items))
+	ids := make([]string, len(items))
 	for i, d := range items {
 		ids[i] = d.SourceID
 	}

@@ -30,7 +30,7 @@ func TestRoutesRegistration(t *testing.T) {
 
 	h := Handlers{
 		Health:    healthhandler.NewHandler(nil),
-		Settings:  settingshandler.NewHandler(&config.Config{}),
+		Settings:  settingshandler.NewHandler(&config.Config{}, nil),
 		Catalog:   cataloghandler.NewHandler(nil),
 		BlockWord: blockwordhandler.NewHandler(nil),
 	}

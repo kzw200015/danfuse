@@ -23,7 +23,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
-	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
 	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
@@ -31,7 +30,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
-	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
@@ -87,21 +85,14 @@ func pluginCatalog() []catalog.Item {
 	return items
 }
 
-// biliAdapter 平台为 B 站的假适配器：读取弹幕只用到适配器的 ID 和平台，调用其他方法会 panic。
-type biliAdapter struct{ source.Adapter }
-
-func (biliAdapter) ID() string                 { return "bilibili" }
-func (biliAdapter) Platform() danmaku.Platform { return danmaku.PlatformBilibili }
-
 // dandanServer 起完整的 HTTP 服务，弹弹 API 连到 pool；日志写进 logs（为 nil 时丢弃）。
-// 源适配器注册了 biliAdapter（B 站平台）与 fakeAdapter（没有平台）。
 func dandanServer(t *testing.T, pool *pgxpool.Pool, token string, logs io.Writer) *server.Server {
 	t.Helper()
 	var log *slog.Logger
 	if logs != nil {
 		log = newJSONLogger(logs)
 	}
-	env := testenv.NewWithPool(t, pool, biliAdapter{}, fakeAdapter{})
+	env := testenv.NewWithPool(t, pool, fakeAdapter{})
 	return newServer(app.Handlers{
 		Health: healthhandler.NewHandler(healthsvc.NewService(pool)),
 		Dandan: dandanhandler.NewHandler(env.Dandan, config.Dandanplay{Token: token}),
@@ -515,19 +506,27 @@ func newCommentServer(t *testing.T) *server.Server {
 	syncCatalog(t, cfg, pluginCatalog()...)
 	pool := dbtest.Open(t, cfg)
 	_, err := pool.Exec(t.Context(), `
-		INSERT INTO bindings (episode_id, adapter, ref, title, duration, "offset", status, danmaku_count) VALUES
-			(1, 'bilibili', '{"kind": "video", "aid": 1, "page": 1}', '星海旅人 / 第 1 话', 1420, 0, 'active', 4), -- 绑定 1
-			(1, 'bilibili', '{"kind": "episode", "epId": 2}', '星海旅人 启程', 1422, 10, 'dead', 3),          -- 绑定 2：失效，弹幕延后 10 秒
-			(1, 'fake', '{"name": "local"}', '没有平台的弹幕源', 1420, 0, 'active', 1);                        -- 绑定 3
-		INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text) VALUES
-			(1, 1983745621937266688, 0, 1, 16777215, '前排'),
-			(1, 102, 61000, 6, 15138834, '逆向'),
-			(1, 103, 120500, 4, 0, '底部'),
-			(1, 104, 130000, 5, 255, '顶部 &<>"'),
-			(2, 1983745621937266688, 0, 1, 16777215, '前排'), -- 原始 ID 与绑定 1 的那条相同；校正后相差 10 秒，只靠按 ID 去掉
-			(2, 201, 51500, 1, 0, '逆向'),                    -- 校正后 61.5 秒，与绑定 1 的那条相差 0.5 秒，按文本去掉
-			(2, 202, 300000, 1, 16777215, '失效绑定的弹幕'),
-			(3, 1, 5000, 1, 0, '没有平台');`)
+		INSERT INTO bindings (episode_id, kind, title, "offset", danmaku_count) VALUES
+			(1, 'remote', '星海旅人 / 第 1 话', 0, 4),  -- 绑定 1
+			(1, 'remote', '星海旅人 启程', 10, 3),     -- 绑定 2：失效，弹幕延后 10 秒
+			(1, 'remote', '没有平台的弹幕源', 0, 1);    -- 绑定 3
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, created_at)
+		SELECT b.id, b.episode_id, 'remote', v.adapter, v.ref, v.duration, v.status, b.created_at
+		FROM bindings b
+		JOIN (VALUES
+			(1::bigint, 'bilibili', '{"kind": "video", "aid": 1, "page": 1}'::jsonb, 1420, 'active'),
+			(2::bigint, 'bilibili', '{"kind": "episode", "epId": 2}'::jsonb, 1422, 'dead'),
+			(3::bigint, 'fake', '{"name": "local"}'::jsonb, 1420, 'active')
+		) AS v(id, adapter, ref, duration, status) ON v.id = b.id;
+		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES
+			(1, 'bilibili', '1983745621937266688', 0, 1, 16777215, '前排'),
+			(1, 'bilibili', '102', 61000, 6, 15138834, '逆向'),
+			(1, 'bilibili', '103', 120500, 4, 0, '底部'),
+			(1, 'bilibili', '104', 130000, 5, 255, '顶部 &<>"'),
+			(2, 'bilibili', '1983745621937266688', 0, 1, 16777215, '前排'), -- (platform, source_id) 与绑定 1 的那条相同；校正后相差 10 秒，只靠按 ID 去掉
+			(2, 'bilibili', '201', 51500, 1, 0, '逆向'),                    -- 校正后 61.5 秒，与绑定 1 的那条相差 0.5 秒，按文本去掉
+			(2, 'bilibili', '202', 300000, 1, 16777215, '失效绑定的弹幕'),
+			(3, '', '1', 5000, 1, 0, '没有平台');`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -623,14 +622,14 @@ func TestCommentResponse(t *testing.T) {
 	t.Parallel()
 	srv := newCommentServer(t)
 
-	// cid 由平台与原始 ID 算出，与 dandan/handler 的 cid 单元测试固定的值一致
+	// cid 由平台与 UTF-8 source_id 算出，与 dandan/handler 的 cid 单元测试固定的值一致
 	full := `{"count": 6, "comments": [
-		{"cid": 1881586332506557, "p": "0.00,1,16777215,[BiliBili]", "m": "前排"},
-		{"cid": 494350949496718, "p": "5.00,1,0,", "m": "没有平台"},
-		{"cid": 3479445432466440, "p": "61.00,1,15138834,[BiliBili]", "m": "逆向"},
-		{"cid": 8283615148896597, "p": "120.50,4,0,[BiliBili]", "m": "底部"},
-		{"cid": 1657130281072079, "p": "130.00,5,255,[BiliBili]", "m": "顶部 &<>\""},
-		{"cid": 6135997043884386, "p": "310.00,1,16777215,[BiliBili]", "m": "失效绑定的弹幕"}
+		{"cid": 5958626551780941, "p": "0.00,1,16777215,[BiliBili]", "m": "前排"},
+		{"cid": 6166801254418204, "p": "5.00,1,0,", "m": "没有平台"},
+		{"cid": 5824025486864859, "p": "61.00,1,15138834,[BiliBili]", "m": "逆向"},
+		{"cid": 3024367248895955, "p": "120.50,4,0,[BiliBili]", "m": "底部"},
+		{"cid": 8349189841501178, "p": "130.00,5,255,[BiliBili]", "m": "顶部 &<>\""},
+		{"cid": 5456662389338178, "p": "310.00,1,16777215,[BiliBili]", "m": "失效绑定的弹幕"}
 	]}`
 	empty := `{"count": 0, "comments": []}`
 	tests := []struct {
@@ -654,6 +653,39 @@ func TestCommentResponse(t *testing.T) {
 			testutil.AssertJSON(t, body, tt.want)
 		})
 	}
+}
+
+// TestCommentSingleBindingMultiPlatform 验证单个绑定内混有多个平台与非整数 UTF-8 source_id 时，
+// comment 接口按每条弹幕自带平台输出前缀并采用统一 UTF-8 cid 算法。
+func TestCommentSingleBindingMultiPlatform(t *testing.T) {
+	t.Parallel()
+	cfg := dbtest.Config(t)
+	syncCatalog(t, cfg, pluginCatalog()...)
+	pool := dbtest.Open(t, cfg)
+	_, err := pool.Exec(t.Context(), `
+		INSERT INTO bindings (episode_id, kind, title, danmaku_count) VALUES
+			(2, 'remote', '单绑定多平台', 3); -- 绑定 1
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, created_at)
+		SELECT id, episode_id, 'remote', 'multi', '{"id":1}'::jsonb, created_at FROM bindings WHERE id = 1;
+		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES
+			(1, 'bilibili', '1', 1000, 1, 16777215, 'B站'),
+			(1, '', 'fp:deadbeef', 2000, 4, 0, '无平台指纹'),
+			(1, 'other', '弹幕_1', 3000, 5, 255, '其他平台');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := dandanServer(t, pool, "", nil)
+
+	rec, body := pluginGet(t, srv, "/dandanplay/api/v2/comment/2?withRelated=true", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, body)
+	}
+	want := `{"count": 3, "comments": [
+		{"cid": 1015479446402330, "p": "1.00,1,16777215,[BiliBili]", "m": "B站"},
+		{"cid": 1918217834184718, "p": "2.00,4,0,", "m": "无平台指纹"},
+		{"cid": 762500012278671, "p": "3.00,5,255,", "m": "其他平台"}
+	]}`
+	testutil.AssertJSON(t, body, want)
 }
 
 // TestSearchAnimeBangumiComment 先搜作品、再取作品详情、再取弹幕：前一步给出的 ID 能用于下一步；

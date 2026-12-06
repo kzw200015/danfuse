@@ -186,13 +186,13 @@ func TestBackfillReplace(t *testing.T) {
 		}
 		env := newSeasonEnv(t, pool, src, 1, 2, 3)
 		id := env.create().ID
-		env.exec(`UPDATE bindings SET "offset" = 1500 WHERE ref->>'name' = 'b'`)
+		env.exec(`UPDATE bindings b SET "offset" = 1500 FROM binding_remotes br WHERE br.binding_id = b.id AND br.ref->>'name' = 'b'`)
 
 		src.Collections["s"] = source.Collection{Items: []source.CollectionItem{entry("a", 1), entry("x", 2), entry("y", 3)}}
 		env.backfill(id)
 
 		assertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 x 1", "3 c 1"})
-		if n := testenv.QueryInt(t, pool, `SELECT "offset" FROM bindings WHERE ref->>'name' = 'x'`); n != 0 {
+		if n := testenv.QueryInt(t, pool, `SELECT b."offset" FROM bindings b JOIN binding_remotes br ON br.binding_id = b.id WHERE br.ref->>'name' = 'x'`); n != 0 {
 			t.Errorf("新绑定的偏移 = %d, want 0", n)
 		}
 		d := env.get(id)

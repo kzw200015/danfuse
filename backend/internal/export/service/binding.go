@@ -49,7 +49,14 @@ func bindingDanmaku(ctx context.Context, q *dao.Queries, bindingID int64, offset
 	}
 	items := make([]danmaku.Danmaku, 0, len(rows))
 	for _, r := range rows {
-		d := danmaku.Danmaku{TimeMs: r.TimeMs, Mode: danmaku.Mode(r.Mode), Color: uint32(r.Color), Text: r.Text, SourceID: r.SourceID}
+		d := danmaku.Danmaku{
+			Platform: danmaku.Platform(r.Platform),
+			SourceID: r.SourceID,
+			TimeMs:   r.TimeMs,
+			Mode:     danmaku.Mode(r.Mode),
+			Color:    uint32(r.Color),
+			Text:     r.Text,
+		}
 		if d, ok := danmaku.Correct(d, offset); ok {
 			items = append(items, d)
 		}

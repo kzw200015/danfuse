@@ -14,7 +14,7 @@ import (
 func TestDecodeSegment(t *testing.T) {
 	text := func(s string) elem { return elem{id: 1, progress: 1500, mode: 1, color: 0x123456, content: s} }
 	want := func(s string) []danmaku.Danmaku {
-		return []danmaku.Danmaku{{SourceID: 1, TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0x123456, Text: s}}
+		return []danmaku.Danmaku{{Platform: danmaku.PlatformBilibili, SourceID: "1", TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0x123456, Text: s}}
 	}
 	// unknown 实测出现过的 proto 未定义字段（15/20/26 等）和各种类型的未知字段
 	var unknown []byte
@@ -70,12 +70,12 @@ func TestDecodeSegment(t *testing.T) {
 				{id: 6, mode: 6, content: "f"},
 			},
 			want: []danmaku.Danmaku{
-				{SourceID: 1, Mode: 1, Text: "a"},
-				{SourceID: 2, Mode: 1, Text: "b"},
-				{SourceID: 3, Mode: 1, Text: "c"},
-				{SourceID: 4, Mode: 4, Text: "d"},
-				{SourceID: 5, Mode: 5, Text: "e"},
-				{SourceID: 6, Mode: 6, Text: "f"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "1", Mode: 1, Text: "a"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "2", Mode: 1, Text: "b"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "3", Mode: 1, Text: "c"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "4", Mode: 4, Text: "d"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "5", Mode: 5, Text: "e"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "6", Mode: 6, Text: "f"},
 			},
 		},
 		{
@@ -92,12 +92,12 @@ func TestDecodeSegment(t *testing.T) {
 		{
 			name:  "颜色只取低 24 位，缺省为 0",
 			elems: []elem{{id: 1, mode: 1, color: 0xFFFFFFFF, content: "a"}, {id: 2, mode: 1, color: 0x12345678, content: "b"}, {id: 3, mode: 1, content: "c"}},
-			want:  []danmaku.Danmaku{{SourceID: 1, Mode: 1, Color: 0xFFFFFF, Text: "a"}, {SourceID: 2, Mode: 1, Color: 0x345678, Text: "b"}, {SourceID: 3, Mode: 1, Text: "c"}},
+			want:  []danmaku.Danmaku{{Platform: danmaku.PlatformBilibili, SourceID: "1", Mode: 1, Color: 0xFFFFFF, Text: "a"}, {Platform: danmaku.PlatformBilibili, SourceID: "2", Mode: 1, Color: 0x345678, Text: "b"}, {Platform: danmaku.PlatformBilibili, SourceID: "3", Mode: 1, Text: "c"}},
 		},
 		{
 			name:  "时间缺省为 0，原始 ID 超过 2^53 时原样保留",
 			elems: []elem{{id: 2213969828606745088, mode: 1, content: "a"}},
-			want:  []danmaku.Danmaku{{SourceID: 2213969828606745088, Mode: 1, Text: "a"}},
+			want:  []danmaku.Danmaku{{Platform: danmaku.PlatformBilibili, SourceID: "2213969828606745088", Mode: 1, Text: "a"}},
 		},
 		{
 			name:  "没有 ID 的丢弃",

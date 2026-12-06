@@ -2,13 +2,19 @@ package apitest
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/kzw200015/danfuse/backend/internal/app"
+	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
@@ -21,14 +27,14 @@ import (
 // Fetch 对名字 gone 返回 NotFound、对 down 返回 Upstream，其余返回两条弹幕。
 type fakeAdapter struct{}
 
-var _ source.Adapter = fakeAdapter{}
+var _ source.LinkResolver = fakeAdapter{}
 
 type fakeRef struct {
 	Name string `json:"name"`
 }
 
-func (fakeAdapter) ID() string                 { return "fake" }
-func (fakeAdapter) Platform() danmaku.Platform { return danmaku.PlatformNone }
+func (fakeAdapter) ID() string   { return "fake" }
+func (fakeAdapter) Name() string { return "假源" }
 
 func (fakeAdapter) Describe(ref source.Ref) (source.Display, error) {
 	var r fakeRef
@@ -55,9 +61,9 @@ func (fakeAdapter) Fetch(_ context.Context, ref source.Ref) (source.Fetched, err
 	case "down":
 		return source.Fetched{}, &source.Error{Kind: source.Upstream, Message: "B 站接口异常", Err: errors.New("HTTP 503")}
 	}
-	return source.Fetched{Title: "弹幕源 " + r.Name, Duration: 1418, Danmaku: []danmaku.Danmaku{
-		{SourceID: 1, TimeMs: 0, Mode: danmaku.ModeScroll, Text: "前排"},
-		{SourceID: 2, TimeMs: 1500, Mode: danmaku.ModeTop, Color: 0xFFFFFF, Text: "来了"},
+	return source.Fetched{Title: "弹幕源 " + r.Name, Duration: new(1418), Danmaku: []danmaku.Danmaku{
+		{SourceID: "1", TimeMs: 0, Mode: danmaku.ModeScroll, Text: "前排"},
+		{SourceID: "2", TimeMs: 1500, Mode: danmaku.ModeTop, Color: 0xFFFFFF, Text: "来了"},
 	}}, nil
 }
 
@@ -72,7 +78,7 @@ func TestCreateBinding(t *testing.T) {
 	binding := decodeObject(t, data)
 	popTime(t, binding, "lastFetchedAt") // 这次拉取的时间
 	testutil.AssertJSON(t, binding, `{
-		"id": 5, "kind": "link", "adapter": "fake", "sourceUrl": "https://fake.test/x", "sourceLabel": "假弹幕源 x",
+		"id": 5, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/x", "sourceLabel": "假弹幕源 x",
 		"title": "弹幕源 x", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null
 	}`)
 
@@ -88,14 +94,52 @@ func TestCreateBinding(t *testing.T) {
 	})
 }
 
+// TestCreateBindingNullableDurationAndSourceURL 验证远端绑定允许 duration=null 与 sourceUrl=null。
+func TestCreateBindingNullableDurationAndSourceURL(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t)
+	seedCatalog(t, pool)
+	adapter := &testenv.FakeLinkAdapter{
+		AdapterID: "nodur",
+		Prefix:    "nodur/",
+		EmptyURL:  true,
+		Videos: map[string]source.Fetched{
+			"x": {
+				Title:    "无时长无网页源",
+				Duration: nil,
+				Danmaku: []danmaku.Danmaku{
+					{Platform: "nodur", SourceID: "fp:abc", TimeMs: 500, Mode: danmaku.ModeScroll, Text: "测试"},
+				},
+			},
+		},
+	}
+	env := testenv.NewWithPool(t, pool, adapter)
+	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits)}, nil)
+
+	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": "nodur/x"}`, http.StatusCreated)
+	binding := decodeObject(t, data)
+	popTime(t, binding, "lastFetchedAt")
+	testutil.AssertJSON(t, binding, `{
+		"id": 5, "kind": "remote", "adapter": "nodur", "sourceUrl": null, "sourceLabel": "假弹幕源 x",
+		"title": "无时长无网页源", "duration": null, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 1, "maxTimeMs": 500, "seasonBindingId": null
+	}`)
+}
+
 func TestRefetchBinding(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	seedCatalog(t, pool)
 	_, err := pool.Exec(t.Context(), `
-		INSERT INTO bindings (episode_id, adapter, ref, title, duration) VALUES
-			(2, 'fake', '{"name": "gone"}', '弹幕源 gone', 1420), -- 绑定 5：弹幕源已不存在
-			(2, 'fake', '{"name": "down"}', '弹幕源 down', 1420); -- 绑定 6：拉取时接口异常`)
+		INSERT INTO bindings (episode_id, kind, title) VALUES
+			(2, 'remote', '弹幕源 gone'), -- 绑定 5：弹幕源已不存在
+			(2, 'remote', '弹幕源 down'); -- 绑定 6：拉取时接口异常
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
+		SELECT b.id, b.episode_id, 'remote', 'fake', v.ref, 1420, b.created_at
+		FROM bindings b
+		JOIN (VALUES
+			(5::bigint, '{"name": "gone"}'::jsonb),
+			(6::bigint, '{"name": "down"}'::jsonb)
+		) AS v(id, ref) ON v.id = b.id;`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +152,11 @@ func TestRefetchBinding(t *testing.T) {
 	}{
 		// 没传 clear 时为重新拉取：绑定 1 已有原始 ID 为 1、2 的两条弹幕，没有新弹幕；偏移不变
 		{"/api/bindings/1/refetch", `{}`, `{"added": 0, "binding": {
-			"id": 1, "kind": "link", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
+			"id": 1, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
 			"title": "弹幕源 a", "duration": 1418, "offset": 1.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null}}`},
 		// 失效的绑定 2 清空后重新拉取：新增条数为总条数，恢复正常
 		{"/api/bindings/2/refetch", `{"clear": true}`, `{"added": 2, "binding": {
-			"id": 2, "kind": "link", "adapter": "fake", "sourceUrl": "https://fake.test/b", "sourceLabel": "假弹幕源 b",
+			"id": 2, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/b", "sourceLabel": "假弹幕源 b",
 			"title": "弹幕源 b", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null}}`},
 	} {
 		_, _, data := call(t, srv, http.MethodPost, tt.target, tt.body, http.StatusOK)
@@ -141,7 +185,7 @@ func TestUpdateBinding(t *testing.T) {
 
 	_, _, data := call(t, srv, http.MethodPatch, "/api/bindings/1", `{"offset": -12.5}`, http.StatusOK)
 	testutil.AssertJSON(t, data, `{
-		"id": 1, "kind": "link", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
+		"id": 1, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
 		"title": "弹幕源 a", "duration": 1440, "offset": -12.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null, "lastFetchedAt": null
 	}`)
 	// 上下限本身是合法的
@@ -183,6 +227,103 @@ func TestDeleteBinding(t *testing.T) {
 	})
 }
 
+// TestListDanmakuPaginationAndCursorValidation 验证 GET /api/bindings/{id}/danmaku 的分页游标：
+// 覆盖 platform/source_id 含下划线、Unicode 等特殊字符时的多页翻页不重不漏，以及非法游标严格返回 400。
+func TestListDanmakuPaginationAndCursorValidation(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t)
+	seedCatalog(t, pool)
+	_, err := pool.Exec(t.Context(), `
+		INSERT INTO bindings (episode_id, kind, title, danmaku_count, max_time_ms)
+		VALUES (2, 'remote', '多平台分页', 205, 5000); -- 绑定 5
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, created_at)
+		SELECT 5, 2, 'remote', 'fake', '{"name":"page"}'::jsonb, created_at FROM bindings WHERE id = 5;
+		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
+		SELECT 5,
+			CASE WHEN g % 2 = 0 THEN 'plat_特殊:1' ELSE 'bilibili' END,
+			CASE WHEN g % 2 = 0 THEN '弹幕_' || g || '_a/b+c=?' ELSE 'fp:' || lpad(g::text, 3, '0') END,
+			CASE WHEN g <= 200 THEN 1000 ELSE 5000 END,
+			1, 16777215, '内容_' || g
+		FROM generate_series(1, 205) g;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := catalogServer(t, pool)
+
+	type danmakuItem struct {
+		TimeMs int32  `json:"timeMs"`
+		Text   string `json:"text"`
+	}
+	type danmakuPage struct {
+		Items []danmakuItem `json:"items"`
+		Next  *string       `json:"next"`
+	}
+
+	var all []danmakuItem
+	after := ""
+	var pages int
+	for {
+		target := "/api/bindings/5/danmaku"
+		if after != "" {
+			target += "?after=" + url.QueryEscape(after)
+		}
+		_, _, data := call(t, srv, http.MethodGet, target, "", http.StatusOK)
+		var page danmakuPage
+		if err := json.Unmarshal(data, &page); err != nil {
+			t.Fatal(err)
+		}
+		pages++
+		all = append(all, page.Items...)
+		if page.Next == nil {
+			break
+		}
+		after = *page.Next
+	}
+	if pages != 2 || len(all) != 205 {
+		t.Fatalf("pages=%d total=%d, want 2 pages and 205 items", pages, len(all))
+	}
+	if diff := cmp.Diff(danmakuItem{TimeMs: 5000, Text: "内容_201"}, all[200]); diff != "" {
+		t.Errorf("page 2 first item (-want +got):\n%s", diff)
+	}
+
+	// fromMs 跳转结合分页
+	_, _, data := call(t, srv, http.MethodGet, "/api/bindings/5/danmaku?fromMs=5000", "", http.StatusOK)
+	var jumped danmakuPage
+	if err := json.Unmarshal(data, &jumped); err != nil {
+		t.Fatal(err)
+	}
+	if len(jumped.Items) != 5 || jumped.Next != nil {
+		t.Errorf("fromMs=5000: len=%d next=%v, want 5 items and nil next", len(jumped.Items), jumped.Next)
+	}
+
+	b64 := base64.RawURLEncoding.EncodeToString
+	invalidCursors := []string{
+		"1_1",
+		"not-valid-base64!!!",
+		base64.URLEncoding.EncodeToString([]byte(`{"t":0,"p":"","s":"1"}`)),
+		b64([]byte(`{`)),
+		b64([]byte(`{"t":0,"p":"","s":"1"}{}`)),
+		b64([]byte(`{"t":0,"p":"","s":"1","extra":1}`)),
+		b64([]byte(`{"t":0,"p":""}`)),
+		b64([]byte(`{"t":0,"p":"","s":""}`)),
+		b64([]byte(`{"t":0,"p":null,"s":"1"}`)),
+	}
+	var errCases []apiError
+	for _, cur := range invalidCursors {
+		errCases = append(errCases, apiError{
+			method:      http.MethodGet,
+			target:      "/api/bindings/5/danmaku?after=" + url.QueryEscape(cur),
+			wantStatus:  http.StatusBadRequest,
+			wantMessage: "游标不合法",
+		})
+	}
+	errCases = append(errCases,
+		apiError{http.MethodGet, "/api/bindings/5/danmaku?fromMs=abc", "", http.StatusBadRequest, "请求参数错误"},
+		apiError{http.MethodGet, "/api/bindings/99/danmaku", "", http.StatusNotFound, "绑定不存在"},
+	)
+	assertAPIErrors(t, srv, errCases)
+}
+
 // TestBuiltBinding 季绑定建出的绑定：不能单独删除、追加文件（409，提示写明季绑定）；偏移照常能改；
 // 建出的文件绑定的文件列表是条目的文件，没有加入时间。
 func TestBuiltBinding(t *testing.T) {
@@ -191,12 +332,22 @@ func TestBuiltBinding(t *testing.T) {
 	seedCatalog(t, pool)
 	testenv.InsertCollectionSeasonBinding(t, pool, 1, "s", 1, 1) // 季绑定 1
 	file := testenv.Snapshot1("01.xml")
-	testenv.InsertFolderSeasonBinding(t, pool, 1, "星海旅人", 1, 1, testenv.FolderEntry{Label: "01", Files: []danmakufile.File{file}}) // 季绑定 2，条目 1
+	_, fileSetIDs := testenv.InsertFolderSeasonBinding(t, pool, 1, "星海旅人", 1, 1, testenv.FolderEntry{Label: "01", Files: []danmakufile.File{file}}) // 季绑定 2，条目 1
 	_, err := pool.Exec(t.Context(), `
-		INSERT INTO bindings (episode_id, adapter, ref, title, duration, season_binding_id) VALUES
-			(2, 'fake', '{"name": "s1"}', '弹幕源 s1', 1420, 1);  -- 绑定 5
-		INSERT INTO bindings (episode_id, kind, title, season_binding_id, entry_id) VALUES
-			(2, 'file', '01', 2, 1);                               -- 绑定 6`)
+		WITH ins AS (
+			INSERT INTO bindings (episode_id, kind, title, season_binding_id) VALUES
+				(2, 'remote', '弹幕源 s1', 1), -- 绑定 5
+				(2, 'file', '01', 2)           -- 绑定 6
+			RETURNING id, episode_id, kind, created_at
+		),
+		ins_remote AS (
+			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
+			SELECT id, episode_id, 'remote', 'fake', '{"name": "s1"}'::jsonb, 1420, created_at
+			FROM ins WHERE kind = 'remote'
+		)
+		INSERT INTO binding_file_sources (binding_id, kind, file_set_id)
+		SELECT id, 'file', $1
+		FROM ins WHERE kind = 'file';`, fileSetIDs[0])
 	if err != nil {
 		t.Fatal(err)
 	}

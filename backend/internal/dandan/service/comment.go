@@ -10,7 +10,7 @@ import (
 
 // Comments 一集合并后的全部弹幕（danmaku.Merge），去掉了正文命中屏蔽词的。集不存在或没有绑定时返回空。
 // 弹幕（binding.Service.EpisodeTracks）与屏蔽词同时读，屏蔽词不多占一次数据库往返的时间。
-func (d *Service) Comments(ctx context.Context, episodeID int64) ([]danmaku.Item, error) {
+func (d *Service) Comments(ctx context.Context, episodeID int64) ([]danmaku.Danmaku, error) {
 	var (
 		tracks    []danmaku.Track
 		blocklist danmaku.Blocklist

@@ -60,14 +60,23 @@ func seedCatalog(t *testing.T, pool *pgxpool.Pool) {
 			(2, 1, NULL, NULL),   -- 集 3
 			(4, 1, NULL, 5400);   -- 集 4
 		-- 集 1 有两个绑定（一个失效），集 3 的绑定失效，集 2 没有绑定
-		INSERT INTO bindings (episode_id, adapter, ref, title, duration, "offset", status, danmaku_count, max_time_ms) VALUES
-			(1, 'fake', '{"name": "a"}', '弹幕源 a', 1440, 1.5, 'active', 2, 1500), -- 绑定 1
-			(1, 'fake', '{"name": "b"}', '弹幕源 b', 1380, 0, 'dead', 0, 0),        -- 绑定 2
-			(3, 'fake', '{"name": "c"}', '弹幕源 c', 600, 0, 'dead', 0, 0),         -- 绑定 3
-			(4, 'fake', '{"name": "d"}', '弹幕源 d', 5400, -2, 'active', 0, 0);     -- 绑定 4
-		INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text) VALUES
-			(1, 1, 0, 1, 0, '前排'),
-			(1, 2, 1500, 1, 16777215, '来了');
+		INSERT INTO bindings (episode_id, kind, title, "offset", danmaku_count, max_time_ms) VALUES
+			(1, 'remote', '弹幕源 a', 1.5, 2, 1500), -- 绑定 1
+			(1, 'remote', '弹幕源 b', 0, 0, 0),      -- 绑定 2
+			(3, 'remote', '弹幕源 c', 0, 0, 0),      -- 绑定 3
+			(4, 'remote', '弹幕源 d', -2, 0, 0);     -- 绑定 4
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, created_at)
+		SELECT b.id, b.episode_id, 'remote', 'fake', v.ref, v.duration, v.status, b.created_at
+		FROM bindings b
+		JOIN (VALUES
+			(1::bigint, '{"name": "a"}'::jsonb, 1440, 'active'),
+			(2::bigint, '{"name": "b"}'::jsonb, 1380, 'dead'),
+			(3::bigint, '{"name": "c"}'::jsonb, 600, 'dead'),
+			(4::bigint, '{"name": "d"}'::jsonb, 5400, 'active')
+		) AS v(id, ref, duration, status) ON v.id = b.id;
+		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES
+			(1, '', '1', 0, 1, 0, '前排'),
+			(1, '', '2', 1500, 1, 16777215, '来了');
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -116,16 +125,16 @@ func TestGetSeries(t *testing.T) {
 			"seasons": [
 				{"id": 2, "number": 0, "title": null, "seasonBindings": [], "episodes": [
 					{"id": 3, "number": 1, "title": null, "duration": null, "bindings": [
-						{"id": 3, "kind": "link", "adapter": "fake", "sourceUrl": "https://fake.test/c", "sourceLabel": "假弹幕源 c",
+						{"id": 3, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/c", "sourceLabel": "假弹幕源 c",
 						 "title": "弹幕源 c", "duration": 600, "offset": 0, "status": "dead", "contentVersion": 0, "danmakuCount": 0, "maxTimeMs": 0, "seasonBindingId": null, "lastFetchedAt": null}
 					]}
 				]},
 				{"id": 1, "number": 1, "title": "第 1 季", "seasonBindings": [], "episodes": [
 					{"id": 2, "number": 1, "title": "启程", "duration": 1420, "bindings": []},
 					{"id": 1, "number": 2, "title": "归航", "duration": 1440, "bindings": [
-						{"id": 1, "kind": "link", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
+						{"id": 1, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
 						 "title": "弹幕源 a", "duration": 1440, "offset": 1.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null, "lastFetchedAt": null},
-						{"id": 2, "kind": "link", "adapter": "fake", "sourceUrl": "https://fake.test/b", "sourceLabel": "假弹幕源 b",
+						{"id": 2, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/b", "sourceLabel": "假弹幕源 b",
 						 "title": "弹幕源 b", "duration": 1380, "offset": 0, "status": "dead", "contentVersion": 0, "danmakuCount": 0, "maxTimeMs": 0, "seasonBindingId": null, "lastFetchedAt": null}
 					]}
 				]},
@@ -138,7 +147,7 @@ func TestGetSeries(t *testing.T) {
 			"seasons": [
 				{"id": 4, "number": 1, "title": null, "seasonBindings": [], "episodes": [
 					{"id": 4, "number": 1, "title": null, "duration": 5400, "bindings": [
-						{"id": 4, "kind": "link", "adapter": "fake", "sourceUrl": "https://fake.test/d", "sourceLabel": "假弹幕源 d",
+						{"id": 4, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/d", "sourceLabel": "假弹幕源 d",
 						 "title": "弹幕源 d", "duration": 5400, "offset": -2, "status": "active", "contentVersion": 0, "danmakuCount": 0, "maxTimeMs": 0, "seasonBindingId": null, "lastFetchedAt": null}
 					]}
 				]}

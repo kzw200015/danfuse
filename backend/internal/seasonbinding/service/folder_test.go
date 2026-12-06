@@ -160,6 +160,10 @@ func TestChangeFolder(t *testing.T) {
 			t.Errorf("预览的一组 = %+v", c)
 		}
 
+		old01FS := testenv.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '01'`, id)
+		old02FS := testenv.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '02'`, id)
+		old03FS := testenv.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '03'`, id)
+
 		d := env.saveFolder(id, folderForm(), files...)
 		if d.Title != "星海旅人 BD" || d.EntryCount != 3 {
 			t.Errorf("换文件夹后的季绑定 = %+v, want 标题为新的文件夹名、3 个条目", d.View)
@@ -170,6 +174,17 @@ func TestChangeFolder(t *testing.T) {
 		assertStrings(t, "绑定", env.slots(), []string{"1 01 #1 2.5", "2 02 #4 0"})
 		if got := testenv.FileNames(t, env.bindingSvc, 4); len(got) != 1 {
 			t.Errorf("重建的绑定的文件 = %q", got)
+		}
+
+		// 沿用条目 01 保持原 file_set_id，替换/删除条目 02、03 的旧 file_set 已被回收
+		if got := testenv.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '01'`, id); got != old01FS {
+			t.Errorf("沿用条目 01 的 file_set_id = %d, want %d", got, old01FS)
+		}
+		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets WHERE id = ANY($1::bigint[])`, []int64{old02FS, old03FS}); n != 0 {
+			t.Errorf("旧条目 02/03 的 file_sets 仍有 %d 个未回收", n)
+		}
+		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 3 {
+			t.Errorf("换文件夹后 file_sets = %d, want 3（01 沿用 + 新 02 + 新 04）", n)
 		}
 	})
 }
@@ -209,12 +224,21 @@ func TestCreateFolderRejected(t *testing.T) {
 			{Name: "星海旅人/02/坏.xml", Data: []byte("<i><d")},
 		}, folderForm())
 		testutil.AssertAppError(t, err, http.StatusUnprocessableEntity,
-			"无法识别「星海旅人/02/坏.xml」：目前只支持 B 站的 XML 弹幕文件，且文件要完整")
+			"无法识别「星海旅人/02/坏.xml」：不支持的弹幕文件格式或文件不完整（支持：.xml）")
 
 		_, err = env.svc.CreateFolder(t.Context(), 1, []danmakufile.File{
 			testenv.Snapshot1("星海旅人/01.xml"), testenv.Snapshot1("星海旅人/01/a.xml"),
 		}, folderForm())
 		testutil.AssertAppError(t, err, http.StatusBadRequest, "条目名称重复：01")
+
+		// 严格按 danmakufile.Extensions() 过滤：不接受非支持扩展名或无扩展名（即使内容合法），也不保存任何内容
+		for _, badName := range []string{"星海旅人/01.ass", "星海旅人/02/b.txt", "星海旅人/03"} {
+			_, err = env.svc.CreateFolder(t.Context(), 1, []danmakufile.File{
+				testenv.Snapshot1("星海旅人/01.xml"),
+				testenv.Snapshot1(badName),
+			}, folderForm())
+			testutil.AssertAppError(t, err, http.StatusBadRequest, "不支持的弹幕文件格式（仅支持 .xml）："+badName)
+		}
 
 		if n := testenv.QueryInt(t, pool, `SELECT (SELECT count(*) FROM season_bindings) + (SELECT count(*) FROM bindings)`); n != 0 {
 			t.Errorf("保存了 %d 个季绑定和绑定", n)

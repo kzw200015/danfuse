@@ -30,7 +30,7 @@ var (
 
 // 季绑定的种类（season_bindings.kind）。
 const (
-	KindCollection = "collection" // 合集的季绑定：按表单在后台补建出链接绑定，可以追更
+	KindCollection = "collection" // 合集的季绑定：按表单在后台补建出远端绑定，可以追更
 	KindFolder     = "folder"     // 文件夹的季绑定：按表单当场建出文件绑定，文件存在条目上
 )
 
@@ -68,28 +68,28 @@ func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindings
 	}
 }
 
-// getSeasonBinding 读季绑定，不存在时返回 gone（管理 API 为 404，补建时为 errSeasonBindingGone）。
-func (s *Service) getSeasonBinding(ctx context.Context, id int64, gone error) (dao.SeasonBinding, error) {
+// getSeasonBinding 读季绑定连同合集子表信息，不存在时返回 gone（管理 API 为 404，补建时为 errSeasonBindingGone）。
+func (s *Service) getSeasonBinding(ctx context.Context, id int64, gone error) (dao.GetSeasonBindingRow, error) {
 	sb, err := s.q.GetSeasonBinding(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return dao.SeasonBinding{}, gone
+		return dao.GetSeasonBindingRow{}, gone
 	}
 	if err != nil {
-		return dao.SeasonBinding{}, fmt.Errorf("get season binding %d: %w", id, err)
+		return dao.GetSeasonBindingRow{}, fmt.Errorf("get season binding %d: %w", id, err)
 	}
 	return sb, nil
 }
 
 // getCollection 读合集的季绑定：不存在时 404，文件夹的季绑定 400（种类不符）。种类建出后不变，在事务之外判断即可。
-func (s *Service) getCollection(ctx context.Context, id int64) (dao.SeasonBinding, error) {
+func (s *Service) getCollection(ctx context.Context, id int64) (dao.GetSeasonBindingRow, error) {
 	return s.getKind(ctx, id, KindCollection, errNotCollection)
 }
 
 // getKind 读种类为 kind 的季绑定：不存在时 404，种类不符时返回 mismatch（400）。
-func (s *Service) getKind(ctx context.Context, id int64, kind string, mismatch error) (dao.SeasonBinding, error) {
+func (s *Service) getKind(ctx context.Context, id int64, kind string, mismatch error) (dao.GetSeasonBindingRow, error) {
 	sb, err := s.getSeasonBinding(ctx, id, errSeasonBindingNotFound)
-	if err == nil && sb.Kind != kind {
-		return dao.SeasonBinding{}, mismatch
+	if err == nil && sb.SeasonBinding.Kind != kind {
+		return dao.GetSeasonBindingRow{}, mismatch
 	}
 	return sb, err
 }
@@ -138,4 +138,12 @@ func emptyIfNull(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// nullIfEmpty 空串存为 null。
+func nullIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

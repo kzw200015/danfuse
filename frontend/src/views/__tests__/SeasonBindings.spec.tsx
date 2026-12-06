@@ -13,6 +13,7 @@ import {
   picked,
   renderRoutes,
   seasonBinding,
+  settings,
 } from '@/__tests__/utils'
 import { ApiError } from '@/api/request'
 import {
@@ -35,6 +36,7 @@ import {
   type SlotView,
 } from '@/api/season-bindings'
 import { getSeries, type SeriesDetail } from '@/api/series'
+import { getSettings } from '@/api/settings'
 
 vi.mock('@/api/bindings')
 vi.mock('@/api/season-bindings')
@@ -246,6 +248,35 @@ describe('季面板', () => {
     await act(() => router.navigate('/catalog/1/13'))
     expect(await screen.findByRole('heading', { name: '第 3 季' })).toBeInTheDocument()
     expect(screen.getByTitle(seasonExportTitle)).toBeDisabled()
+  })
+
+  it('无源支持 collectionLink 能力时隐藏"绑定合集"入口，保留"上传弹幕文件夹"', async () => {
+    vi.mocked(getSettings).mockResolvedValue(
+      settings({
+        sources: [
+          {
+            id: 'only-link',
+            name: '仅单集',
+            capabilities: { link: true, collectionLink: false },
+            auth: null,
+          },
+        ],
+      }),
+    )
+    renderRoutes('/catalog/1/11')
+
+    expect(await screen.findByRole('button', { name: '上传弹幕文件夹' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: '绑定合集' })).not.toBeInTheDocument(),
+    )
+    expect(screen.getByText(/手上有整季的弹幕存档时上传弹幕文件夹/)).toBeInTheDocument()
+  })
+
+  it('设置加载中默认显示"绑定合集"入口', async () => {
+    vi.mocked(getSettings).mockReturnValue(new Promise(() => {}))
+    renderRoutes('/catalog/1/11')
+
+    expect(await screen.findByRole('button', { name: '绑定合集' })).toBeInTheDocument()
   })
 
   it('电影没有季面板，也就没有季的"导出 XML"，只有集面板的', async () => {
@@ -603,9 +634,30 @@ describe('编辑合集的季绑定', () => {
     )
     expect(sb.getByRole('button', { name: '编辑' })).toBeEnabled()
   })
+
+  it('合集 link 为 null 时编辑表单安全预填为空串，不自动预览也不崩溃', async () => {
+    Object.assign(serverBinding(1), { link: null, sourceUrl: null })
+    renderRoutes('/catalog/1/11')
+    const sb = await card('星海旅人 第一季')
+
+    fireEvent.click(sb.getByRole('button', { name: '编辑' }))
+
+    const form = within(sb.getByRole('region', { name: '编辑季绑定' }))
+    expect(form.getByRole('textbox', { name: '合集的链接' })).toHaveValue('')
+    expect(previewCollectionEdit).not.toHaveBeenCalled()
+    expect(form.getByRole('button', { name: '预览' })).toBeDisabled()
+  })
 })
 
 describe('季绑定卡片', () => {
+  it('合集 sourceUrl 为 null 时降级为纯文本不渲染坏外链', async () => {
+    Object.assign(serverBinding(1), { sourceUrl: null })
+    renderRoutes('/catalog/1/11')
+
+    const sb = await card('星海旅人 第一季')
+    expect(sb.queryByRole('link', { name: '星海旅人 第一季' })).not.toBeInTheDocument()
+    expect(sb.getByText('星海旅人 第一季')).toBeInTheDocument()
+  })
   it('合集：状态、合集、来源、集号对应、建出的绑定数、上次检查与错误、追更开关；不写完结，不请求详情', async () => {
     Object.assign(serverBinding(1), { status: 'dead', lastError: '番剧不存在、已下架或不可见' })
     renderRoutes('/catalog/1/11')
@@ -834,7 +886,7 @@ describe('上传弹幕文件夹', () => {
     await pickFolder(form, archive)
 
     expect(
-      await form.findByText('已选：星海旅人（3 个条目，忽略了 1 份不是 XML 的文件）'),
+      await form.findByText('已选：星海旅人（3 个条目，忽略了 1 份不支持的文件）'),
     ).toBeInTheDocument()
     await waitFor(() =>
       expect(previewNewFolder).toHaveBeenCalledWith(11, {
@@ -933,6 +985,24 @@ describe('上传弹幕文件夹', () => {
     expect(form.getByRole('table', { name: '预览表' })).toBeInTheDocument()
     fireEvent.click(form.getByRole('button', { name: '上传' }))
     await waitFor(() => expect(createFolder).toHaveBeenCalledTimes(2))
+  })
+
+  it('按 settings.danmakuFile.extensions 过滤文件夹中的弹幕文件', async () => {
+    vi.mocked(getSettings).mockResolvedValue(
+      settings({ danmakuFile: { extensions: ['.xml', '.ass'] } }),
+    )
+    vi.mocked(previewNewFolder).mockResolvedValue(archivePreview)
+    const form = await openFolderForm()
+
+    await pickFolder(form, [
+      picked('星海旅人/1/ep1.ass'),
+      picked('星海旅人/2/ep2.xml'),
+      picked('星海旅人/README.txt'),
+    ])
+
+    expect(
+      await form.findByText('已选：星海旅人（2 个条目，忽略了 1 份不支持的文件）'),
+    ).toBeInTheDocument()
   })
 })
 

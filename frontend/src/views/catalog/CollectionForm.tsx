@@ -86,7 +86,7 @@ export function AddCollectionForm({ season, onClose }: { season: Season; onClose
 }
 
 /**
- * 合集的季绑定卡片里的编辑：预填保存的链接、集号规则、集号对应，打开就预览并选中保存的候选。
+ * 合集的季绑定卡片里的编辑：预填保存的链接（若有）、集号规则、集号对应，有链接时打开即预览并选中保存的候选。
  * 没改表单也能保存（保存时删掉没有条目的槽位）
  */
 export function EditCollectionForm({
@@ -99,7 +99,7 @@ export function EditCollectionForm({
   const mode: CollectionFormMode = {
     verb: '保存',
     savedText: '已保存，正在后台补建',
-    initialLink: binding.link,
+    initialLink: binding.link ?? '',
     initialRules: savedRules(binding),
     previewKey: seasonBindingKeys.preview('collection', binding.id),
     preview: (form) => previewCollectionEdit(binding.id, form),
@@ -155,7 +155,7 @@ function CollectionFormBody({ mode }: { mode: CollectionFormMode }) {
       >
         <Input
           aria-label="合集的链接"
-          placeholder="粘贴 B 站番剧（ss、md、ep 链接）、空间里的合集页、多 P 投稿的链接或 b23.tv 短链"
+          placeholder="粘贴合集或番剧链接"
           value={link}
           disabled={save.isPending}
           onChange={(e) => setLink(e.target.value)}
@@ -197,7 +197,7 @@ function CollectionFormBody({ mode }: { mode: CollectionFormMode }) {
           {selected.sourceUrl ? (
             <SourceLink href={selected.sourceUrl}>{selected.title}</SourceLink>
           ) : (
-            <span className="font-medium">{selected.title}</span>
+            <span className="font-medium break-all">{selected.title}</span>
           )}
           <div className="text-xs text-muted-foreground">
             {selected.sourceLabel} · 共 {selected.items.length} 条

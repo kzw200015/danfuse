@@ -9,7 +9,7 @@ import (
 
 // Entry 已编好号的条目，取自 seasonbinding.NumberItems / NumberLabels 的输出。
 type Entry struct {
-	Source    string // 弹幕源的身份：合集为 source.CanonicalRef(ref)；文件夹为条目 ID
+	Source    string // 弹幕源的身份：合集为 source.CanonicalRef(ref)；文件夹为 file_set_id（新增未落库条目为 "new:<名称>"）
 	Label     string
 	Number    int    // Unmatched 为空时才有意义
 	Unmatched string // 非空表示对不上，内容是 source 给出的原因
@@ -25,7 +25,7 @@ type Episode struct {
 // Slot 这个季绑定在一集上建出的绑定。
 type Slot struct {
 	BindingID int64
-	Source    string // 同 Entry.Source：链接绑定为规范化的 ref，文件绑定为 entry_id
+	Source    string // 同 Entry.Source：远端绑定为规范化的 ref，文件绑定为 file_set_id
 	Title     string
 	Dead      bool
 }

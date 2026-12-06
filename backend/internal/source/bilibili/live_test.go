@@ -182,7 +182,7 @@ func TestLive(t *testing.T) {
 	if !*live {
 		t.Skip("live 模式默认关闭，用 -args -live 打开")
 	}
-	a := New(config.Defaults().Bilibili, discardLogger)
+	a := New(config.Defaults().Sources.Bilibili, discardLogger)
 	if *update {
 		a.client.http.Transport = recordFake(t).transport()
 	}
@@ -229,11 +229,11 @@ func TestSamples(t *testing.T) {
 		index int
 		want  danmaku.Danmaku
 	}{
-		{"单 P 投稿的 BV 链接", 170, danmaku.Danmaku{SourceID: 44722872605212679, TimeMs: 0, Mode: danmaku.ModeBottom, Color: 0xE70012, Text: "弹幕171"}},
-		{"多 P 投稿带 ?p=3", 95, danmaku.Danmaku{SourceID: 869452471, TimeMs: 120642, Mode: danmaku.ModeBottom, Color: 0, Text: "弹幕96"}},
+		{"单 P 投稿的 BV 链接", 170, danmaku.Danmaku{Platform: danmaku.PlatformBilibili, SourceID: "44722872605212679", TimeMs: 0, Mode: danmaku.ModeBottom, Color: 0xE70012, Text: "弹幕171"}},
+		{"多 P 投稿带 ?p=3", 95, danmaku.Danmaku{Platform: danmaku.PlatformBilibili, SourceID: "869452471", TimeMs: 120642, Mode: danmaku.ModeBottom, Color: 0, Text: "弹幕96"}},
 		// XML 独有的：protobuf 3 段共 473 条之后；时间由秒换算成毫秒
-		{"番剧 ep 链接", 474, danmaku.Danmaku{SourceID: 43856088912625669, TimeMs: 701035, Mode: danmaku.ModeTop, Color: 0xFFAA02, Text: `&<>"' 转义`}},
-		{"带 redirect_url 的投稿", 12, danmaku.Danmaku{SourceID: 38749444289069063, TimeMs: 95234, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "😀🎉 emoji"}},
+		{"番剧 ep 链接", 474, danmaku.Danmaku{Platform: danmaku.PlatformBilibili, SourceID: "43856088912625669", TimeMs: 701035, Mode: danmaku.ModeTop, Color: 0xFFAA02, Text: `&<>"' 转义`}},
+		{"带 redirect_url 的投稿", 12, danmaku.Danmaku{Platform: danmaku.PlatformBilibili, SourceID: "38749444289069063", TimeMs: 95234, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "😀🎉 emoji"}},
 	} {
 		if got := results[tt.name].Danmaku; len(got) <= tt.index || got[tt.index] != tt.want {
 			t.Errorf("%s：第 %d 条弹幕不符，want %+v", tt.name, tt.index+1, tt.want)
@@ -291,16 +291,20 @@ func checkCases(t *testing.T, a *Adapter, requests func() int) map[string]source
 			if tc.redactTitle {
 				title = redactedTitle // 输出里同样不出现与本项目无关的标题
 			}
-			t.Logf("%q，%d 秒，%d 条弹幕，%v", title, got.Duration, len(got.Danmaku), got.LogAttrs)
+			duration := -1
+			if got.Duration != nil {
+				duration = *got.Duration
+			}
+			t.Logf("%q，%d 秒，%d 条弹幕，%v", title, duration, len(got.Danmaku), got.LogAttrs)
 			titleOK := got.Title == tc.title || tc.redactTitle && got.Title != ""
-			if !titleOK || got.Duration != tc.duration {
-				t.Errorf("Fetch() = (%q, %d 秒), want (%q, %d 秒)", title, got.Duration, tc.title, tc.duration)
+			if !titleOK || got.Duration == nil || *got.Duration != tc.duration {
+				t.Errorf("Fetch() = (%q, %v 秒), want (%q, %d 秒)", title, got.Duration, tc.title, tc.duration)
 			}
 			if tc.closed != (len(got.Danmaku) == 0) {
 				t.Errorf("拉取到 %d 条弹幕，want 弹幕已关闭 = %v", len(got.Danmaku), tc.closed)
 			}
 			for _, d := range got.Danmaku {
-				if d.SourceID == 0 || !slices.Contains([]danmaku.Mode{1, 4, 5, 6}, d.Mode) || d.Color > 0xFFFFFF ||
+				if d.Platform != danmaku.PlatformBilibili || d.SourceID == "" || d.SourceID == "0" || !slices.Contains([]danmaku.Mode{1, 4, 5, 6}, d.Mode) || d.Color > 0xFFFFFF ||
 					!utf8.ValidString(d.Text) || strings.TrimSpace(d.Text) == "" || strings.Contains(d.Text, "\x00") {
 					t.Errorf("不符合内部格式的弹幕：%+v", d)
 				}

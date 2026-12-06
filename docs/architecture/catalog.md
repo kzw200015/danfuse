@@ -14,6 +14,14 @@
 - `series.poster_image_id` 不级联，顺序固定：同步换图为插入新图 → 剧指向新图 → 删除旧图；删除剧为先删剧、再删图：用 `DeleteSeries` 的 `RETURNING poster_image_id` 拿到海报 ID，在同一个事务里再删这张图，不先 SELECT。
 - 图片接口 `GET /api/images/:id` 是统一响应的例外：成功时直接返回原始字节和存下的 content-type（`c.Blob`），加 `Cache-Control: public, max-age=31536000, immutable`（海报换了会换新的图片 ID）；出错时照常 return error，由 errorHandler 输出统一结构。前端用 `src/api/images.ts` 的 `imageUrl(id)` 交给 `<img>` 加载，不经过 `request()`。
 
+## 剧列表统计与删除回收（ADR 0012）
+
+- `ListSeries`（`dao/series.sql`）：通过 `LEFT JOIN binding_remotes` 统计远端失效绑定数（`dead_binding_count`，`br.status = 'dead'`），并通过 `EXISTS` 查询 `season_binding_collections`（`sbc.follow`）判断是否有开着追更的合集季绑定（`following`）。
+- 删除剧、季、集（`service/series.go`）全部在显式事务内按自顶向下顺序 `FOR UPDATE` 加锁，阻塞并发的同步写入、单集上传与按季上传，并在级联删除之后显式调用 `binding.Service.DeleteFileSetsInTx` 回收不再被引用的 `file_sets`（不靠数据库触发器，外键 `ON DELETE RESTRICT` 兜底）：
+  - `DeleteEpisode`：锁 `episode`（`FOR UPDATE`），**只收集该集上 `season_binding_id IS NULL` 的独立文件绑定的 `file_set_id`**（`ListStandaloneFileSetIDsByEpisode`，绝不回收季绑定槽位引用的文件夹条目 `file_set`），删集后回收。
+  - `DeleteSeason`：锁 `season` → 按 `id` 升序锁本季全部 `episodes`（`FOR UPDATE`），收集本季全部独立文件绑定与本季所有文件夹条目的 `file_set_id`（`ListFileSetIDsBySeason`），删季后批量回收。
+  - `DeleteSeries`：按 `series` → `seasons (ORDER BY id)` → `episodes (ORDER BY id)` 自顶向下 `FOR UPDATE` 加锁，收集本剧全部独立文件绑定与文件夹条目的 `file_set_id`（`ListFileSetIDsBySeries`），删剧并删海报后再批量回收。
+
 ## 管理界面的同步状态
 
 - 根布局调用一次 `useLatestSyncRun`（`src/hooks/use-sync-runs.ts`），一直每 2 秒轮询最近一次同步（`GET /api/sync-runs/latest`），看到更新的一次同步结束后让剧列表和剧详情（`seriesKeys.list` 前缀）失效。

@@ -34,15 +34,15 @@ func UpstreamErr(ctx context.Context) error {
 func FakeVideos(names ...string) map[string]source.Fetched {
 	videos := make(map[string]source.Fetched, len(names))
 	for _, name := range names {
-		videos[name] = source.Fetched{Title: "弹幕源 " + name, Duration: 1420, Danmaku: []danmaku.Danmaku{
-			{SourceID: 1, TimeMs: 0, Mode: danmaku.ModeScroll, Text: name + " 前排"},
-			{SourceID: 2, TimeMs: 1500, Mode: danmaku.ModeTop, Color: 0xFFFFFF, Text: name + " 来了"},
+		videos[name] = source.Fetched{Title: "弹幕源 " + name, Duration: new(1420), Danmaku: []danmaku.Danmaku{
+			{SourceID: "1", TimeMs: 0, Mode: danmaku.ModeScroll, Text: name + " 前排"},
+			{SourceID: "2", TimeMs: 1500, Mode: danmaku.ModeTop, Color: 0xFFFFFF, Text: name + " 来了"},
 		}}
 	}
 	return videos
 }
 
-// FakeCollector 有合集的假适配器，不联网，ID 为 fake；集面板的链接都不认识。
+// FakeCollector 实现 LinkResolver 与 CollectionAdapter 的假适配器，不联网，ID 为 fake；单集链接默认不认识。
 //   - 合集链接 "list/<名字>" 识别为一个种类为 list 的候选 {"list":"<名字>"}；
 //     "both/<名字>" 识别为两个候选：种类 pages 的 {"pages":"<名字>"} 在前，种类 list 的 {"list":"<名字>"} 在后；
 //     "series/<名字>" 为 InvalidLink"暂不支持系列"；其他链接认不出。
@@ -53,6 +53,7 @@ func FakeVideos(names ...string) map[string]source.Fetched {
 //
 // 测试在后台补建停下来（synctest.Wait）之后才改它的字段；后台读写的计数和记录有锁保护。
 type FakeCollector struct {
+	DisplayName string
 	Collections map[string]source.Collection
 	ListErr     error
 	Videos      map[string]source.Fetched
@@ -68,21 +69,23 @@ type FakeCollector struct {
 	fetched []string // Fetch 过的弹幕源名字，按调用顺序
 }
 
-var _ source.Adapter = (*FakeCollector)(nil)
+var _ source.CollectionAdapter = (*FakeCollector)(nil)
 
 type fakeCollectionRef struct {
 	List  string `json:"list,omitempty"`
 	Pages string `json:"pages,omitempty"`
 }
 
-func (f *FakeCollector) ID() string                 { return "fake" }
-func (f *FakeCollector) Platform() danmaku.Platform { return danmaku.PlatformNone }
+func (f *FakeCollector) ID() string { return "fake" }
+
+func (f *FakeCollector) Name() string {
+	if f.DisplayName != "" {
+		return f.DisplayName
+	}
+	return "假源"
+}
 
 func (f *FakeCollector) Describe(ref source.Ref) (source.Display, error) { return DescribeFake(ref) }
-
-func (f *FakeCollector) ParseLink(context.Context, string) (source.Ref, error) {
-	return nil, source.ErrUnrecognized
-}
 
 func (f *FakeCollector) Fetch(ctx context.Context, ref source.Ref) (source.Fetched, error) {
 	var r FakeRef
@@ -186,4 +189,70 @@ func (f *FakeCollector) FetchedNames() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.fetched)
+}
+
+// FakeLinkAdapter 仅支持单集贴链接（LinkResolver，不实现 CollectionAdapter）的假适配器。
+// 通过 Videos 中预设的 source.Fetched，支持测试多平台（Platform）、无时长（Duration=nil）、
+// 无网页链接（EmptyURL=true）以及非整数字符串 SourceID。
+type FakeLinkAdapter struct {
+	AdapterID   string
+	DisplayName string
+	Prefix      string
+	EmptyURL    bool
+	Videos      map[string]source.Fetched
+	FetchErrs   map[string]error
+}
+
+var _ source.LinkResolver = (*FakeLinkAdapter)(nil)
+
+func (a *FakeLinkAdapter) ID() string {
+	if a.AdapterID != "" {
+		return a.AdapterID
+	}
+	return "linkfake"
+}
+
+func (a *FakeLinkAdapter) Name() string {
+	if a.DisplayName != "" {
+		return a.DisplayName
+	}
+	return "仅单集假源"
+}
+
+func (a *FakeLinkAdapter) Describe(ref source.Ref) (source.Display, error) {
+	d, err := DescribeFake(ref)
+	if err != nil {
+		return source.Display{}, err
+	}
+	if a.EmptyURL {
+		d.URL = ""
+	}
+	return d, nil
+}
+
+func (a *FakeLinkAdapter) ParseLink(_ context.Context, link string) (source.Ref, error) {
+	prefix := a.Prefix
+	if prefix == "" {
+		prefix = "link/"
+	}
+	name, ok := strings.CutPrefix(link, prefix)
+	if !ok {
+		return nil, source.ErrUnrecognized
+	}
+	return json.Marshal(FakeRef{Name: name})
+}
+
+func (a *FakeLinkAdapter) Fetch(_ context.Context, ref source.Ref) (source.Fetched, error) {
+	var r FakeRef
+	if err := json.Unmarshal(ref, &r); err != nil {
+		return source.Fetched{}, err
+	}
+	if err := a.FetchErrs[r.Name]; err != nil {
+		return source.Fetched{}, err
+	}
+	v, ok := a.Videos[r.Name]
+	if !ok {
+		return source.Fetched{}, &source.Error{Kind: source.NotFound, Message: "视频不存在、已删除或不可见"}
+	}
+	return v, nil
 }

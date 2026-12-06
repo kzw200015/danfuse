@@ -51,11 +51,11 @@ func TestFetchMergesXML(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []danmaku.Danmaku{
-		{SourceID: 1, TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "只在 protobuf"},
-		{SourceID: 2, TimeMs: 2000, Mode: danmaku.ModeBottom, Color: 0xFF0000, Text: "两边都有"},
-		{SourceID: 3, TimeMs: 361000, Mode: danmaku.ModeScroll, Text: "第二段"},
-		{SourceID: 4, TimeMs: 5000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "只在 XML"},
-		{SourceID: 5, TimeMs: 6000, Mode: danmaku.ModeTop, Color: 0x0000FF, Text: "也只在 XML"},
+		{Platform: danmaku.PlatformBilibili, SourceID: "1", TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "只在 protobuf"},
+		{Platform: danmaku.PlatformBilibili, SourceID: "2", TimeMs: 2000, Mode: danmaku.ModeBottom, Color: 0xFF0000, Text: "两边都有"},
+		{Platform: danmaku.PlatformBilibili, SourceID: "3", TimeMs: 361000, Mode: danmaku.ModeScroll, Text: "第二段"},
+		{Platform: danmaku.PlatformBilibili, SourceID: "4", TimeMs: 5000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "只在 XML"},
+		{Platform: danmaku.PlatformBilibili, SourceID: "5", TimeMs: 6000, Mode: danmaku.ModeTop, Color: 0x0000FF, Text: "也只在 XML"},
 	}
 	if diff := cmp.Diff(want, got.Danmaku); diff != "" {
 		t.Errorf("Danmaku (-want +got):\n%s", diff)

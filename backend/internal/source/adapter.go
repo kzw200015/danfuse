@@ -18,7 +18,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 )
 
-// Ref 弹幕源在平台内的引用，是适配器自己定义的 JSON，存入 bindings.ref（jsonb），
+// Ref 弹幕源在平台内的引用，是适配器自己定义的 JSON，存入 binding_remotes.ref（jsonb），
 // 参与唯一约束 (episode_id, adapter, ref)。适配器之外的代码不解析它。
 type Ref []byte
 
@@ -45,36 +45,40 @@ func CanonicalRef(ref Ref) string {
 	return strings.TrimSuffix(buf.String(), "\n")
 }
 
-// Adapter 源适配器，一个平台一个，方法都要实现：弹幕源的三个（ParseLink、Describe、Fetch）和合集的三个
-// （ParseCollectionLink、ListCollection、DescribeCollection，类型见 collection.go）。
-// 没有合集的平台，ParseCollectionLink 一律返回 ErrUnrecognized，另外两个不会被调用。
+// Adapter 源适配器的最小核心接口。
 // 只适用于按 ref 能重新拉取的弹幕源：弹幕文件没有链接、不能重新拉取，不是这个接口的实现。
+// 贴链接解析（LinkResolver）、合集（CollectionAdapter）和凭据状态上报（AuthReporter）均为可选能力接口。
 type Adapter interface {
-	// ID 存入 bindings.adapter、season_bindings.adapter，一经发布不能再改。
+	// ID 存入 binding_remotes.adapter、season_binding_collections.adapter，一经发布不能再改。
 	ID() string
-	// Platform 弹幕所在的平台；没有平台的弹幕源返回 danmaku.PlatformNone。
-	Platform() danmaku.Platform
+	// Name 展示给用户的来源名称（例如"B 站"）。
+	Name() string
+	// Describe 由 ref 生成展示用的弹幕源链接和标签，纯计算，不联网。Display.URL 允许为空串。
+	Describe(ref Ref) (Display, error)
+	// Fetch 按 ref 重新解析出当前的弹幕源（例如 B 站每次重新取 cid），取标题、时长和全部弹幕。
+	// 每条弹幕自带 Platform 与 SourceID。全有或全无：任何一个请求最终失败，整次返回 *Error，不返回部分弹幕。
+	// 重试已在内部做完；总时限由调用方的 ctx 决定，超时也返回 Kind 为 Upstream 的 *Error。
+	Fetch(ctx context.Context, ref Ref) (Fetched, error)
+}
 
+// LinkResolver 支持单集贴链接的源适配器。
+type LinkResolver interface {
+	Adapter
 	// ParseLink 识别集面板贴的链接并返回规范化的 ref：同一个弹幕源不论链接怎么写，ref 都相同。
 	// 不是本平台的链接返回 ErrUnrecognized；是本平台的但不能绑定（例如番剧一季的链接）返回 Kind 为 InvalidLink 的 *Error。
 	// 可能联网，例如跟随短链跳转。
 	ParseLink(ctx context.Context, link string) (Ref, error)
-	// Describe 由 ref 生成展示用的弹幕源链接和标签，纯计算，不联网。
-	Describe(ref Ref) (Display, error)
-	// Fetch 按 ref 重新解析出当前的弹幕源（例如 B 站每次重新取 cid），取标题、时长和全部弹幕。
-	// 全有或全无：任何一个请求最终失败，整次返回 *Error，不返回部分弹幕。
-	// 重试已在内部做完；总时限由调用方的 ctx 决定，超时也返回 Kind 为 Upstream 的 *Error。
-	Fetch(ctx context.Context, ref Ref) (Fetched, error)
+}
 
-	// ParseCollectionLink 识别季面板贴的链接，返回一个或多个候选合集，按适配器认为合适的顺序排列。
-	// 同一个合集不论链接怎么写，候选的 ref 都相同。不是本平台的链接返回 ErrUnrecognized；
-	// 是本平台的但不能作为合集绑定的，返回 Kind 为 InvalidLink 的 *Error，提示由适配器写。可能联网。
-	ParseCollectionLink(ctx context.Context, link string) ([]CollectionCandidate, error)
-	// ListCollection 按合集 ref 列出合集的标题、是否完结（取不到时为否）和全部条目，条目按合集里的顺序排列。
-	// 合集不存在时返回 Kind 为 NotFound 的 *Error。重复的 ref 和序号不在这里处理，见 seasonbinding.NumberItems。
-	ListCollection(ctx context.Context, ref CollectionRef) (Collection, error)
-	// DescribeCollection 由合集 ref 生成展示用的链接和标签，纯计算，不联网。
-	DescribeCollection(ref CollectionRef) (Display, error)
+// AuthStatus 源适配器的凭据配置状态。
+type AuthStatus struct {
+	Configured bool
+	Detail     string
+}
+
+// AuthReporter 上报源适配器凭据配置状态的可选接口；AuthStatus 返回 nil 表示该适配器无需凭据。
+type AuthReporter interface {
+	AuthStatus() *AuthStatus
 }
 
 // FetchTimeout 调用方给一次拉取的总时限，创建绑定时也包括解析链接（跟随短链也要联网），季绑定的预览、创建与补建也用它限定
@@ -84,14 +88,14 @@ const FetchTimeout = 25 * time.Second
 
 // Display 弹幕源在管理界面上的展示：链接和标签。
 type Display struct {
-	URL   string // 例如 https://www.bilibili.com/video/BV1xx411c7XX?p=2
+	URL   string // 空串表示没有网页链接；例如 https://www.bilibili.com/video/BV1xx411c7XX?p=2
 	Label string // 例如"B 站投稿 BV1xx411c7XX P2"
 }
 
 // Fetched 一次拉取的结果。
 type Fetched struct {
 	Title    string // 弹幕源的标题，例如 B 站投稿为"视频标题 / 分 P 标题"
-	Duration int    // 弹幕源视频的时长，秒
+	Duration *int   // 弹幕源视频的时长，秒；nil 表示无视频时长
 	Danmaku  []danmaku.Danmaku
 	// LogAttrs 适配器自己的统计（例如 B 站的 protobuf 条数、XML 条数和两者的交集），由调用方连同新增条数记一条 info 日志。
 	LogAttrs []slog.Attr

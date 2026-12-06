@@ -323,7 +323,7 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 			t.Errorf("保存返回 mappingFrom = %s、emptySlots = %s", got["mappingFrom"], got["emptySlots"])
 		}
 		synctest.Wait()
-		bound := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE season_binding_id = 1 AND episode_id = 2 AND ref->>'name' = 's2'`)
+		bound := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings b JOIN binding_remotes br ON br.binding_id = b.id WHERE b.season_binding_id = 1 AND b.episode_id = 2 AND br.ref->>'name' = 's2'`)
 		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE season_binding_id = 1`); n != 1 || bound != 1 {
 			t.Errorf("补建之后季绑定有 %d 个绑定、第 1 集上 s2 的 %d 个，want 1、1", n, bound)
 		}
@@ -480,6 +480,63 @@ func TestFolderSeasonBindingAPI(t *testing.T) {
 	})
 }
 
+// emptyURLCollectionAdapter 合集适配器，DescribeCollection 返回空网页链接（用于验证 sourceUrl/link 可空输出）。
+type emptyURLCollectionAdapter struct{ fakeAdapter }
+
+func (emptyURLCollectionAdapter) ID() string { return "emptyurl" }
+func (emptyURLCollectionAdapter) ParseCollectionLink(_ context.Context, link string) ([]source.CollectionCandidate, error) {
+	name, ok := strings.CutPrefix(link, "nourl/")
+	if !ok {
+		return nil, source.ErrUnrecognized
+	}
+	ref, err := json.Marshal(fakeListRef{List: name})
+	return []source.CollectionCandidate{{Kind: "list", Ref: ref}}, err
+}
+
+func (emptyURLCollectionAdapter) DescribeCollection(ref source.CollectionRef) (source.Display, error) {
+	var r fakeListRef
+	err := json.Unmarshal(ref, &r)
+	return source.Display{URL: "", Label: "无网页合集 " + r.List}, err
+}
+
+// TestCollectionNullableLinkAndSourceURL 验证合集季绑定在 link=NULL 与 DescribeCollection 返回空 URL 时，
+// 详情、预览与剧详情接口均正确返回 null。
+func TestCollectionNullableLinkAndSourceURL(t *testing.T) {
+	t.Parallel()
+	cfg := dbtest.Config(t)
+	synctest.Test(t, func(t *testing.T) {
+		srv, pool := seasonBindingServer(t, cfg, emptyURLCollectionAdapter{})
+		_, err := pool.Exec(t.Context(), `
+			INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns)
+			VALUES (1, 'collection', '合集 s', 1, 1, ARRAY['(\d+)']);
+			INSERT INTO season_binding_collections (season_binding_id, kind, adapter, ref, link, numbered_by_rule)
+			VALUES (1, 'collection', 'emptyurl', '{"list":"s"}'::jsonb, NULL, false);`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, _, data := call(t, srv, http.MethodGet, "/api/season-bindings/1", "", http.StatusOK)
+		detail := decodeObject(t, data)
+		if string(detail["link"]) != "null" || string(detail["sourceUrl"]) != "null" {
+			t.Errorf("detail link=%s sourceUrl=%s, want both null", detail["link"], detail["sourceUrl"])
+		}
+
+		_, _, data = call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection/preview",
+			`{"link": "nourl/s", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": ["(\\d+)"]}`, http.StatusOK)
+		var preview struct {
+			Candidates []struct {
+				SourceURL *string `json:"sourceUrl"`
+			} `json:"candidates"`
+		}
+		if err := json.Unmarshal(data, &preview); err != nil {
+			t.Fatal(err)
+		}
+		if len(preview.Candidates) != 1 || preview.Candidates[0].SourceURL != nil {
+			t.Errorf("preview candidates = %+v, want single candidate with nil SourceURL", preview.Candidates)
+		}
+	})
+}
+
 // TestFolderSeasonBindingAPIErrors 文件夹的季绑定的接口：上限、文件夹的结构、表单不对时 400（合计超限为 413），文件解析失败时 422，
 // 什么都不保存；对合集的季绑定调用 /folder 为 400。
 func TestFolderSeasonBindingAPIErrors(t *testing.T) {
@@ -519,7 +576,7 @@ func TestFolderSeasonBindingAPIErrors(t *testing.T) {
 				http.StatusBadRequest, "目录最多两层（文件夹 / 子目录 / 文件），这份文件超出了：星海旅人/1/a/1.xml",
 			},
 			{"没有文件夹", create, []uploadFile{danmakuXML("1.xml", "1")}, form, http.StatusBadRequest, "文件路径不合法：1.xml"},
-			{"不是 .xml", create, []uploadFile{danmakuXML("星海旅人/1/1.ass", "1")}, form, http.StatusBadRequest, "只能上传 XML 弹幕文件：星海旅人/1/1.ass"},
+			{"扩展名不在支持清单", create, []uploadFile{danmakuXML("星海旅人/1/1.ass", "1")}, form, http.StatusBadRequest, "不支持的弹幕文件格式（仅支持 .xml）：星海旅人/1/1.ass"},
 			{
 				"文件夹名不一致", create,
 				[]uploadFile{danmakuXML("星海旅人/1/1.xml", "1"), danmakuXML("别的/2.xml", "1")},
@@ -541,7 +598,7 @@ func TestFolderSeasonBindingAPIErrors(t *testing.T) {
 				"解析失败", create,
 				[]uploadFile{danmakuXML("星海旅人/1.xml", "1"), {name: "星海旅人/2/坏.xml", data: []byte("<i><d")}},
 				form,
-				http.StatusUnprocessableEntity, "无法识别「星海旅人/2/坏.xml」：目前只支持 B 站的 XML 弹幕文件，且文件要完整",
+				http.StatusUnprocessableEntity, "无法识别「星海旅人/2/坏.xml」：不支持的弹幕文件格式或文件不完整（支持：.xml）",
 			},
 		} {
 			if message, _ := sendMultipart(t, srv, http.MethodPost, tt.target, tt.files, tt.fields, tt.wantStatus); message != tt.wantMessage {

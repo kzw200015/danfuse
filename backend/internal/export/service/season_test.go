@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -37,7 +38,7 @@ func TestExportSeason(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := func(id int64, ms int32, text string) danmaku.Danmaku {
-		return danmaku.Danmaku{SourceID: id, TimeMs: ms, Mode: danmaku.ModeScroll, Text: text}
+		return danmaku.Danmaku{SourceID: strconv.FormatInt(id, 10), TimeMs: ms, Mode: danmaku.ModeScroll, Text: text}
 	}
 	insertBinding(t, pool, 3, "OP", 0, d(1, 100, "第一百集"))
 	insertBinding(t, pool, 1, "弹幕源 b", 0, d(2, 200, "b"))
@@ -70,7 +71,7 @@ func TestExportSeasonSpecials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	insertBinding(t, pool, 3, "OVA", 0, danmaku.Danmaku{SourceID: 1, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"})
+	insertBinding(t, pool, 3, "OVA", 0, danmaku.Danmaku{SourceID: "1", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"})
 
 	got := exportSeason(t, svc, 2)
 
@@ -84,7 +85,7 @@ func TestExportSeasonSpecials(t *testing.T) {
 func TestExportSeasonFromSeasonBinding(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
-	insertBinding(t, pool, 1, "手动", 0, danmaku.Danmaku{SourceID: 9, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "手动的"})
+	insertBinding(t, pool, 1, "手动", 0, danmaku.Danmaku{SourceID: "9", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "手动的"})
 	createFolderSeasonBinding(t, pool, testenv.Snapshot1("星海旅人/01.xml"), testenv.Snapshot2("星海旅人/02.xml"))
 
 	got := exportSeason(t, svc, 1)
@@ -104,7 +105,7 @@ func TestExportSeasonEmptyTitle(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE series SET title = ' ' WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
-	insertBinding(t, pool, 1, "OP", 0, danmaku.Danmaku{SourceID: 1, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"})
+	insertBinding(t, pool, 1, "OP", 0, danmaku.Danmaku{SourceID: "1", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"})
 
 	got := exportSeason(t, svc, 1)
 
@@ -114,15 +115,15 @@ func TestExportSeasonEmptyTitle(t *testing.T) {
 	assertStrings(t, "zip 里的文件", got.Paths, []string{"S01/S01E01/OP.xml"})
 }
 
-// insertLargeBinding 给集 episodeID 写入一个有 n 条弹幕的链接绑定，返回绑定 ID。弹幕的时间为 1..n 毫秒、ID 为 1..n，
+// insertLargeBinding 给集 episodeID 写入一个有 n 条弹幕的远端绑定，返回绑定 ID。弹幕的时间为 1..n 毫秒、ID 为 1..n，
 // 正文是各不相同的 32 位十六进制串，压缩后仍有 n × 十几字节，导出时超过 zip 的写缓冲。
 func insertLargeBinding(t *testing.T, pool *pgxpool.Pool, episodeID int64, title string, n int) int64 {
 	t.Helper()
 	id := insertBinding(t, pool, episodeID, title, 0)
 	_, err := pool.Exec(t.Context(), `
 		WITH d AS (
-			INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text)
-			SELECT $1, g, g, 1, 0, md5(g::text) FROM generate_series(1, $2::int) g
+			INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
+			SELECT $1, '', g::text, g, 1, 0, md5(g::text) FROM generate_series(1, $2::int) g
 		)
 		UPDATE bindings SET danmaku_count = $2, max_time_ms = $2 WHERE id = $1`, id, n)
 	if err != nil {
@@ -164,7 +165,7 @@ func TestExportSeasonSnapshot(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
 	insertLargeBinding(t, pool, 1, "第一集", 3000)
-	second := insertBinding(t, pool, 2, "第二集", 0, danmaku.Danmaku{SourceID: 1, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "删除前"})
+	second := insertBinding(t, pool, 2, "第二集", 0, danmaku.Danmaku{SourceID: "1", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "删除前"})
 
 	w := newGatedWriter(t.Context())
 	var name string
@@ -205,7 +206,7 @@ func TestExportSeasonNothingToExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	insertBinding(t, pool, 1, "空的", 0)
-	insertBinding(t, pool, 2, "太早", -5, danmaku.Danmaku{SourceID: 1, TimeMs: 4999, Mode: danmaku.ModeScroll, Text: "丢弃"})
+	insertBinding(t, pool, 2, "太早", -5, danmaku.Danmaku{SourceID: "1", TimeMs: 4999, Mode: danmaku.ModeScroll, Text: "丢弃"})
 
 	tests := []struct {
 		id      int64

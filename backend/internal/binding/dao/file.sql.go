@@ -10,73 +10,122 @@ import (
 	"time"
 )
 
-const addBindingFileCount = `-- name: AddBindingFileCount :exec
-UPDATE bindings
+const addFileSetFileCount = `-- name: AddFileSetFileCount :exec
+UPDATE file_sets
 SET file_count = file_count + $1::int
 WHERE id = $2
 `
 
-type AddBindingFileCountParams struct {
+type AddFileSetFileCountParams struct {
 	Files int32
 	ID    int64
 }
 
-// 追加文件后把新加入的份数计入 file_count，与文件在同一个事务里。
-func (q *Queries) AddBindingFileCount(ctx context.Context, arg AddBindingFileCountParams) error {
-	_, err := q.db.Exec(ctx, addBindingFileCount, arg.Files, arg.ID)
+// 把新加入的份数计入 file_sets.file_count，与文件在同一个事务里。
+func (q *Queries) AddFileSetFileCount(ctx context.Context, arg AddFileSetFileCountParams) error {
+	_, err := q.db.Exec(ctx, addFileSetFileCount, arg.Files, arg.ID)
 	return err
 }
 
-const getBindingFileContent = `-- name: GetBindingFileContent :one
+const deleteFileSets = `-- name: DeleteFileSets :exec
+DELETE FROM file_sets
+WHERE id = ANY($1::bigint[])
+`
+
+// 批量删除文件集（file_set_files 随外键级联删除）。
+func (q *Queries) DeleteFileSets(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, deleteFileSets, ids)
+	return err
+}
+
+const getFileSetFileContent = `-- name: GetFileSetFileContent :one
 SELECT content
-FROM binding_files
+FROM file_set_files
 WHERE id = $1
 `
 
 // 重新解析时逐份读出文件内容，不一次读进全部文件。
-func (q *Queries) GetBindingFileContent(ctx context.Context, id int64) ([]byte, error) {
-	row := q.db.QueryRow(ctx, getBindingFileContent, id)
+func (q *Queries) GetFileSetFileContent(ctx context.Context, id int64) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getFileSetFileContent, id)
 	var content []byte
 	err := row.Scan(&content)
 	return content, err
 }
 
-const getEntryFileContent = `-- name: GetEntryFileContent :one
-SELECT content
-FROM season_binding_entry_files
-WHERE id = $1
+const insertBindingFileSource = `-- name: InsertBindingFileSource :exec
+INSERT INTO binding_file_sources (binding_id, kind, file_set_id)
+VALUES ($1, 'file', $2)
 `
 
-// 重新解析季绑定建出的文件绑定时逐份读出条目的文件内容。
-func (q *Queries) GetEntryFileContent(ctx context.Context, id int64) ([]byte, error) {
-	row := q.db.QueryRow(ctx, getEntryFileContent, id)
-	var content []byte
-	err := row.Scan(&content)
-	return content, err
-}
-
-const insertBindingFile = `-- name: InsertBindingFile :execrows
-INSERT INTO binding_files (binding_id, name, sha256, size, content)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (binding_id, sha256) DO NOTHING
-`
-
-type InsertBindingFileParams struct {
+type InsertBindingFileSourceParams struct {
 	BindingID int64
-	Name      string
-	Sha256    []byte
-	Size      int32
-	Content   []byte
+	FileSetID int64
 }
 
-// 往绑定里加入一份弹幕文件。同一个绑定里已有内容相同的文件时什么都不做，返回 0。
-func (q *Queries) InsertBindingFile(ctx context.Context, arg InsertBindingFileParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertBindingFile,
-		arg.BindingID,
+// 建立文件绑定与文件集的关联。
+func (q *Queries) InsertBindingFileSource(ctx context.Context, arg InsertBindingFileSourceParams) error {
+	_, err := q.db.Exec(ctx, insertBindingFileSource, arg.BindingID, arg.FileSetID)
+	return err
+}
+
+const insertFileBinding = `-- name: InsertFileBinding :one
+INSERT INTO bindings (episode_id, kind, title, season_binding_id)
+VALUES ($1, 'file', $2, $3::bigint)
+RETURNING id
+`
+
+type InsertFileBindingParams struct {
+	EpisodeID       int64
+	Title           string
+	SeasonBindingID *int64
+}
+
+// 插入用弹幕文件建出的绑定（单集上传或季绑定文件夹槽位），随后写入 binding_file_sources 与弹幕。
+func (q *Queries) InsertFileBinding(ctx context.Context, arg InsertFileBindingParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertFileBinding, arg.EpisodeID, arg.Title, arg.SeasonBindingID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertFileSet = `-- name: InsertFileSet :one
+INSERT INTO file_sets (file_count, created_at)
+VALUES (0, $1)
+RETURNING id
+`
+
+// 创建一个空文件集，file_count 随后在同一个事务里随文件插入按实际新增份数累加。
+func (q *Queries) InsertFileSet(ctx context.Context, createdAt time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, insertFileSet, createdAt)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertFileSetFile = `-- name: InsertFileSetFile :execrows
+INSERT INTO file_set_files (file_set_id, name, sha256, size, content, uploaded_at)
+VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
+ON CONFLICT (file_set_id, sha256) DO NOTHING
+`
+
+type InsertFileSetFileParams struct {
+	FileSetID  int64
+	Name       string
+	Sha256     []byte
+	Size       int32
+	Content    []byte
+	UploadedAt *time.Time
+}
+
+// 往文件集里加入一份弹幕文件。同一个文件集里已有内容相同的文件时什么都不做，返回 0。
+func (q *Queries) InsertFileSetFile(ctx context.Context, arg InsertFileSetFileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertFileSetFile,
+		arg.FileSetID,
 		arg.Name,
 		arg.Sha256,
 		arg.Size,
 		arg.Content,
+		arg.UploadedAt,
 	)
 	if err != nil {
 		return 0, err
@@ -84,90 +133,36 @@ func (q *Queries) InsertBindingFile(ctx context.Context, arg InsertBindingFilePa
 	return result.RowsAffected(), nil
 }
 
-const insertFileBinding = `-- name: InsertFileBinding :one
-INSERT INTO bindings (episode_id, kind, title)
-VALUES ($1, 'file', $2)
-RETURNING id
-`
-
-type InsertFileBindingParams struct {
-	EpisodeID int64
-	Title     string
-}
-
-// 在集上用弹幕文件建出的绑定：没有适配器、ref 和时长，弹幕文件随后在同一个事务里加入。
-func (q *Queries) InsertFileBinding(ctx context.Context, arg InsertFileBindingParams) (int64, error) {
-	row := q.db.QueryRow(ctx, insertFileBinding, arg.EpisodeID, arg.Title)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
-}
-
-const listBindingFiles = `-- name: ListBindingFiles :many
+const listFileSetFiles = `-- name: ListFileSetFiles :many
 SELECT id, name, size, uploaded_at
-FROM binding_files
-WHERE binding_id = $1
+FROM file_set_files
+WHERE file_set_id = $1
 ORDER BY id
 `
 
-type ListBindingFilesRow struct {
+type ListFileSetFilesRow struct {
 	ID         int64
 	Name       string
 	Size       int32
-	UploadedAt time.Time
+	UploadedAt *time.Time
 }
 
-// 绑定的弹幕文件，不含内容，按加入的顺序排列。
-func (q *Queries) ListBindingFiles(ctx context.Context, bindingID int64) ([]ListBindingFilesRow, error) {
-	rows, err := q.db.Query(ctx, listBindingFiles, bindingID)
+// 文件集里的弹幕文件，不含内容，按加入的顺序排列。
+func (q *Queries) ListFileSetFiles(ctx context.Context, fileSetID int64) ([]ListFileSetFilesRow, error) {
+	rows, err := q.db.Query(ctx, listFileSetFiles, fileSetID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListBindingFilesRow
+	var items []ListFileSetFilesRow
 	for rows.Next() {
-		var i ListBindingFilesRow
+		var i ListFileSetFilesRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
 			&i.Size,
 			&i.UploadedAt,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listEntryFiles = `-- name: ListEntryFiles :many
-SELECT f.id, f.name, f.size
-FROM season_binding_entry_files f
-JOIN bindings b ON b.entry_id = f.entry_id
-WHERE b.id = $1
-ORDER BY f.id
-`
-
-type ListEntryFilesRow struct {
-	ID   int64
-	Name string
-	Size int32
-}
-
-// 季绑定建出的文件绑定的弹幕文件：它的条目的文件，不含内容，按存入的顺序排列。
-func (q *Queries) ListEntryFiles(ctx context.Context, id int64) ([]ListEntryFilesRow, error) {
-	rows, err := q.db.Query(ctx, listEntryFiles, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListEntryFilesRow
-	for rows.Next() {
-		var i ListEntryFilesRow
-		if err := rows.Scan(&i.ID, &i.Name, &i.Size); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

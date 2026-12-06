@@ -23,11 +23,11 @@ func TestExportEpisode(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
 	insertBinding(t, pool, 1, "弹幕源 a", 1,
-		danmaku.Danmaku{SourceID: 2, TimeMs: 3000, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "顶部"},
-		danmaku.Danmaku{SourceID: 1, TimeMs: 0, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "前排"},
+		danmaku.Danmaku{SourceID: "2", TimeMs: 3000, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "顶部"},
+		danmaku.Danmaku{SourceID: "1", TimeMs: 0, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "前排"},
 	)
-	insertBinding(t, pool, 1, "20130709", -0.5, danmaku.Danmaku{SourceID: 7, TimeMs: 1500, Mode: danmaku.ModeBottom, Text: "<&>"})
-	insertBinding(t, pool, 2, "别的集", 0, danmaku.Danmaku{SourceID: 9, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "不在这集"})
+	insertBinding(t, pool, 1, "20130709", -0.5, danmaku.Danmaku{SourceID: "7", TimeMs: 1500, Mode: danmaku.ModeBottom, Text: "<&>"})
+	insertBinding(t, pool, 2, "别的集", 0, danmaku.Danmaku{SourceID: "9", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "不在这集"})
 
 	got := exportEpisode(t, svc, 1)
 
@@ -68,7 +68,7 @@ func TestExportEpisodeZipName(t *testing.T) {
 		{7, "弹幕.zip"},
 	}
 	for _, tt := range tests {
-		insertBinding(t, pool, tt.episodeID, "弹幕源", 0, danmaku.Danmaku{SourceID: 1, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"})
+		insertBinding(t, pool, tt.episodeID, "弹幕源", 0, danmaku.Danmaku{SourceID: "1", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"})
 		if got := exportEpisode(t, svc, tt.episodeID); got.Name != tt.want {
 			t.Errorf("集 %d：zip 文件名 = %q, want %q", tt.episodeID, got.Name, tt.want)
 		}
@@ -80,7 +80,7 @@ func TestExportEpisodeZipName(t *testing.T) {
 func TestExportEpisodeDuplicateTitles(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
-	d := danmaku.Danmaku{SourceID: 1, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"}
+	d := danmaku.Danmaku{SourceID: "1", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"}
 	for _, title := range []string{"OP", "OP", "", "OP (2)", "弹幕", "OP"} {
 		insertBinding(t, pool, 1, title, 0, d)
 	}
@@ -98,9 +98,9 @@ func TestExportEpisodeSkipsEmpty(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
 	insertBinding(t, pool, 1, "OP", 0)
-	insertBinding(t, pool, 1, "太早", -5, danmaku.Danmaku{SourceID: 1, TimeMs: 4999, Mode: danmaku.ModeScroll, Text: "丢弃"})
-	dead := insertBinding(t, pool, 1, "OP", 0, danmaku.Danmaku{SourceID: 2, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "还在"})
-	if _, err := pool.Exec(t.Context(), `UPDATE bindings SET status = 'dead' WHERE id = $1`, dead); err != nil {
+	insertBinding(t, pool, 1, "太早", -5, danmaku.Danmaku{SourceID: "1", TimeMs: 4999, Mode: danmaku.ModeScroll, Text: "丢弃"})
+	dead := insertBinding(t, pool, 1, "OP", 0, danmaku.Danmaku{SourceID: "2", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "还在"})
+	if _, err := pool.Exec(t.Context(), `UPDATE binding_remotes SET status = 'dead' WHERE binding_id = $1`, dead); err != nil {
 		t.Fatal(err)
 	}
 
@@ -115,7 +115,7 @@ func TestExportEpisodeSkipsEmpty(t *testing.T) {
 func TestExportEpisodeFromSeasonBinding(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
-	insertBinding(t, pool, 1, "手动", 0, danmaku.Danmaku{SourceID: 9, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "手动的"})
+	insertBinding(t, pool, 1, "手动", 0, danmaku.Danmaku{SourceID: "9", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "手动的"})
 	createFolderSeasonBinding(t, pool, testenv.Snapshot1("星海旅人/01.xml"))
 
 	got := exportEpisode(t, svc, 1)
@@ -130,7 +130,7 @@ func TestExportEpisodeNothingToExport(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
 	insertBinding(t, pool, 1, "空的", 0)
-	insertBinding(t, pool, 1, "太早", -5, danmaku.Danmaku{SourceID: 1, TimeMs: 4999, Mode: danmaku.ModeScroll, Text: "丢弃"})
+	insertBinding(t, pool, 1, "太早", -5, danmaku.Danmaku{SourceID: "1", TimeMs: 4999, Mode: danmaku.ModeScroll, Text: "丢弃"})
 
 	tests := []struct {
 		id      int64

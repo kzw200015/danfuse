@@ -1,7 +1,11 @@
 package bilifmt
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,7 +26,7 @@ func TestDecode(t *testing.T) {
 	// d 一条 <d>：p 的 9 项依次为时间（秒）、模式、字号、颜色、发送时间、弹幕池、发送者哈希、原始 ID、屏蔽等级
 	d := func(p, text string) string { return `<d p="` + p + `">` + text + `</d>` }
 	want := func(text string) []danmaku.Danmaku {
-		return []danmaku.Danmaku{{SourceID: 7, TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0x123456, Text: text}}
+		return []danmaku.Danmaku{{Platform: danmaku.PlatformBilibili, SourceID: "7", TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0x123456, Text: text}}
 	}
 	text := func(s string) string { return d("1.50000,1,25,1193046,1700000000,0,abcdef12,7,10", s) }
 	tests := []struct {
@@ -38,9 +42,9 @@ func TestDecode(t *testing.T) {
 				d("12.3456,5,25,65280,1700000000,0,abcdef12,2213969828606745088,5", "顶部"),
 			},
 			want: []danmaku.Danmaku{
-				{SourceID: 1, TimeMs: 0, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "开头"},
-				{SourceID: 38749444289069063, TimeMs: 95234, Mode: danmaku.ModeBottom, Color: 0, Text: "底部"},
-				{SourceID: 2213969828606745088, TimeMs: 12346, Mode: danmaku.ModeTop, Color: 0x00FF00, Text: "顶部"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "1", TimeMs: 0, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "开头"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "38749444289069063", TimeMs: 95234, Mode: danmaku.ModeBottom, Color: 0, Text: "底部"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "2213969828606745088", TimeMs: 12346, Mode: danmaku.ModeTop, Color: 0x00FF00, Text: "顶部"},
 			},
 		},
 		{
@@ -51,15 +55,15 @@ func TestDecode(t *testing.T) {
 				d("1,0,25,0,0,0,x,7,10", "零"), d("1,-1,25,0,0,0,x,8,10", "负数"),
 			},
 			want: []danmaku.Danmaku{
-				{SourceID: 1, TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "a"},
-				{SourceID: 2, TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "b"},
-				{SourceID: 3, TimeMs: 1000, Mode: danmaku.ModeReverse, Text: "c"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "1", TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "a"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "2", TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "b"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "3", TimeMs: 1000, Mode: danmaku.ModeReverse, Text: "c"},
 			},
 		},
 		{
 			name: "颜色只取低 24 位",
 			ds:   []string{d("1.5,1,25,4294967295,0,0,x,7,10", "a")},
-			want: []danmaku.Danmaku{{SourceID: 7, TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "a"}},
+			want: []danmaku.Danmaku{{Platform: danmaku.PlatformBilibili, SourceID: "7", TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "a"}},
 		},
 		{
 			name: "特殊正文：emoji、实体转义、字符引用、换行",
@@ -122,7 +126,7 @@ func TestDecode(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Decode(doc(tt.ds...))
+			got, err := Decode(doc(tt.ds...), danmaku.PlatformBilibili)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,6 +135,17 @@ func TestDecode(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("传入 PlatformNone 时产出无平台弹幕", func(t *testing.T) {
+		got, err := Decode(doc(text("上传文件")), danmaku.PlatformNone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantNone := []danmaku.Danmaku{{Platform: danmaku.PlatformNone, SourceID: "7", TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0x123456, Text: "上传文件"}}
+		if diff := cmp.Diff(wantNone, got); diff != "" {
+			t.Errorf("Decode(PlatformNone) (-want +got):\n%s", diff)
+		}
+	})
 }
 
 // TestDecodeErrors 文档不完整、或有 <d> 却一条都认不出时整份报错；没有弹幕的文档解出 0 条。
@@ -148,7 +163,7 @@ func TestDecodeErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := Decode(tt.doc); (err != nil) != tt.wantErr {
+			if _, err := Decode(tt.doc, danmaku.PlatformBilibili); (err != nil) != tt.wantErr {
 				t.Errorf("Decode() err = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
@@ -163,20 +178,21 @@ func TestEncode(t *testing.T) {
 	}{
 		{"没有弹幕", nil},
 		{
-			"各模式、颜色、毫秒时间、超过 2^53 的原始 ID",
+			"各模式、颜色、毫秒时间、超过 2^53 与最大 int64 原始 ID",
 			[]danmaku.Danmaku{
-				{SourceID: 1, TimeMs: 0, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "开头"},
-				{SourceID: 2, TimeMs: 1, Mode: danmaku.ModeBottom, Color: 0, Text: "底部"},
-				{SourceID: 3, TimeMs: 95234, Mode: danmaku.ModeTop, Color: 0x00FF00, Text: "顶部"},
-				{SourceID: 2213969828606745088, TimeMs: 1500999, Mode: danmaku.ModeReverse, Color: 0x123456, Text: "逆向"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "1", TimeMs: 0, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "开头"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "2", TimeMs: 1, Mode: danmaku.ModeBottom, Color: 0, Text: "底部"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "3", TimeMs: 95234, Mode: danmaku.ModeTop, Color: 0x00FF00, Text: "顶部"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "2213969828606745088", TimeMs: 1500999, Mode: danmaku.ModeReverse, Color: 0x123456, Text: "逆向"},
+				{Platform: danmaku.PlatformBilibili, SourceID: strconv.FormatInt(math.MaxInt64, 10), TimeMs: 2000, Mode: danmaku.ModeScroll, Text: "max"},
 			},
 		},
 		{
 			"正文里要转义的字符、emoji、换行",
 			[]danmaku.Danmaku{
-				{SourceID: 7, TimeMs: 1500, Mode: danmaku.ModeScroll, Text: `&amp; <d p="1"> '单引号' & < > "`},
-				{SourceID: 8, TimeMs: 1500, Mode: danmaku.ModeScroll, Text: "😀🎉"},
-				{SourceID: 9, TimeMs: 1500, Mode: danmaku.ModeScroll, Text: "第一行\n第二行"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "7", TimeMs: 1500, Mode: danmaku.ModeScroll, Text: `&amp; <d p="1"> '单引号' & < > "`},
+				{Platform: danmaku.PlatformBilibili, SourceID: "8", TimeMs: 1500, Mode: danmaku.ModeScroll, Text: "😀🎉"},
+				{Platform: danmaku.PlatformBilibili, SourceID: "9", TimeMs: 1500, Mode: danmaku.ModeScroll, Text: "第一行\n第二行"},
 			},
 		},
 	}
@@ -186,7 +202,7 @@ func TestEncode(t *testing.T) {
 			if err := Encode(&b, tt.items); err != nil {
 				t.Fatal(err)
 			}
-			got, err := Decode([]byte(b.String()))
+			got, err := Decode([]byte(b.String()), danmaku.PlatformBilibili)
 			if err != nil {
 				t.Fatalf("Decode(%s): %v", b.String(), err)
 			}
@@ -195,4 +211,75 @@ func TestEncode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEncodeSourceIDHash(t *testing.T) {
+	expectedHash := func(p danmaku.Platform, sourceID string) string {
+		h := sha256.New()
+		h.Write([]byte(p))
+		h.Write([]byte{0})
+		h.Write([]byte(sourceID))
+		sum := h.Sum(nil)
+		v := binary.BigEndian.Uint64(sum[:8]) & ((1 << 63) - 1)
+		if v == 0 {
+			v = 1
+		}
+		return strconv.FormatUint(v, 10)
+	}
+
+	t.Run("规范正 int64 原样写出，非规范或非正整数按平台加内容哈希写出", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			platform danmaku.Platform
+			sourceID string
+			wantRaw  bool
+		}{
+			{"正整数", danmaku.PlatformBilibili, "12345", true},
+			{"无平台正整数", danmaku.PlatformNone, "12345", true},
+			{"最大 int64", danmaku.PlatformNone, "9223372036854775807", true},
+			{"前导零", danmaku.PlatformBilibili, "0123", false},
+			{"正号前缀", danmaku.PlatformBilibili, "+123", false},
+			{"零", danmaku.PlatformBilibili, "0", false},
+			{"负数", danmaku.PlatformBilibili, "-42", false},
+			{"溢出 int64", danmaku.PlatformBilibili, "9223372036854775808", false},
+			{"指纹字符串", danmaku.PlatformNone, "fp:deadbeef", false},
+			{"任意字符串", "acfun", "abc-123", false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				item := danmaku.Danmaku{Platform: tc.platform, SourceID: tc.sourceID, TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "hi"}
+				var b strings.Builder
+				if err := Encode(&b, []danmaku.Danmaku{item}); err != nil {
+					t.Fatal(err)
+				}
+				decoded, err := Decode([]byte(b.String()), tc.platform)
+				if err != nil {
+					t.Fatalf("Decode() err = %v\nXML: %s", err, b.String())
+				}
+				if len(decoded) != 1 {
+					t.Fatalf("len(decoded) = %d, want 1", len(decoded))
+				}
+				wantID := tc.sourceID
+				if !tc.wantRaw {
+					wantID = expectedHash(tc.platform, tc.sourceID)
+				}
+				if decoded[0].SourceID != wantID {
+					t.Errorf("encoded dmid = %q, want %q", decoded[0].SourceID, wantID)
+				}
+				v, err := strconv.ParseInt(decoded[0].SourceID, 10, 64)
+				if err != nil || v <= 0 {
+					t.Errorf("encoded dmid %q is not a positive int64", decoded[0].SourceID)
+				}
+			})
+		}
+	})
+
+	t.Run("跨平台同非整数 SourceID 哈希不同", func(t *testing.T) {
+		id1 := exportDMID(danmaku.PlatformNone, "fp:same")
+		id2 := exportDMID(danmaku.PlatformBilibili, "fp:same")
+		id3 := exportDMID("niconico", "fp:same")
+		if id1 == id2 || id1 == id3 || id2 == id3 {
+			t.Errorf("expected distinct hashes across platforms, got %q, %q, %q", id1, id2, id3)
+		}
+	})
 }

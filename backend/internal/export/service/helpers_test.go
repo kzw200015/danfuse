@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
@@ -39,7 +40,7 @@ func assertStrings(t *testing.T, what string, got, want []string) {
 	}
 }
 
-// insertBinding 给集 episodeID 写入一个链接绑定和它的弹幕（danmaku_count、max_time_ms 与弹幕一致），返回绑定 ID。
+// insertBinding 给集 episodeID 写入一个远端绑定和它的弹幕（danmaku_count、max_time_ms 与弹幕一致），返回绑定 ID。
 // ref 每次都不同，同一集里可以有标题相同的绑定。
 func insertBinding(t *testing.T, pool *pgxpool.Pool, episodeID int64, title string, offset float64, ds ...danmaku.Danmaku) int64 {
 	t.Helper()
@@ -48,19 +49,32 @@ func insertBinding(t *testing.T, pool *pgxpool.Pool, episodeID int64, title stri
 		maxMs = max(maxMs, d.TimeMs)
 	}
 	var id int64
-	err := pool.QueryRow(t.Context(), `
-		INSERT INTO bindings (episode_id, adapter, ref, title, duration, "offset", danmaku_count, max_time_ms)
-		VALUES ($1, 'fake', jsonb_build_object('name', gen_random_uuid()), $2, 1420, $3, $4, $5)
-		RETURNING id`, episodeID, title, offset, len(ds), maxMs).Scan(&id)
+	err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		now := time.Now().UTC()
+		if err := tx.QueryRow(t.Context(), `
+			INSERT INTO bindings (episode_id, kind, title, "offset", danmaku_count, max_time_ms, created_at)
+			VALUES ($1, 'remote', $2, $3, $4, $5, $6)
+			RETURNING id`, episodeID, title, offset, len(ds), maxMs, now).Scan(&id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(t.Context(), `
+			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
+			VALUES ($1, $2, 'remote', 'fake', jsonb_build_object('name', gen_random_uuid()), 1420, $3)`,
+			id, episodeID, now); err != nil {
+			return err
+		}
+		for _, d := range ds {
+			if _, err := tx.Exec(t.Context(), `
+				INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+				id, string(d.Platform), d.SourceID, d.TimeMs, int16(d.Mode), int32(d.Color), d.Text); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	for _, d := range ds {
-		_, err := pool.Exec(t.Context(), `INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text) VALUES ($1, $2, $3, $4, $5, $6)`,
-			id, d.SourceID, d.TimeMs, int16(d.Mode), int32(d.Color), d.Text)
-		if err != nil {
-			t.Fatal(err)
-		}
 	}
 	return id
 }
@@ -78,13 +92,13 @@ func createFolderSeasonBinding(t *testing.T, pool *pgxpool.Pool, files ...danmak
 // decodeXML 读回导出的一份 XML：每条弹幕一行"时间 模式 颜色 ID 正文"，按 XML 里的顺序。
 func decodeXML(t *testing.T, data []byte) []string {
 	t.Helper()
-	items, err := bilifmt.Decode(data)
+	items, err := bilifmt.Decode(data, danmaku.PlatformNone)
 	if err != nil {
 		t.Fatalf("导出的 XML 解不开：%v\n%s", err, data)
 	}
 	got := make([]string, len(items))
 	for i, d := range items {
-		got[i] = fmt.Sprintf("%d %d %06x %d %s", d.TimeMs, d.Mode, d.Color, d.SourceID, d.Text)
+		got[i] = fmt.Sprintf("%d %d %06x %s %s", d.TimeMs, d.Mode, d.Color, d.SourceID, d.Text)
 	}
 	return got
 }

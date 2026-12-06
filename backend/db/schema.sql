@@ -13,6 +13,14 @@ CREATE TABLE blocked_words (
     CONSTRAINT blocked_words_kind_check CHECK (kind = ANY (ARRAY['keyword'::text, 'regex'::text]))
 );
 
+CREATE TABLE file_sets (
+    id         bigint                   GENERATED ALWAYS AS IDENTITY,
+    file_count integer                  NOT NULL DEFAULT 0,
+    created_at timestamp with time zone NOT NULL DEFAULT now(),
+    CONSTRAINT file_sets_pkey PRIMARY KEY (id),
+    CONSTRAINT file_sets_file_count_check CHECK (file_count >= 0)
+);
+
 CREATE TABLE images (
     id           bigint                   GENERATED ALWAYS AS IDENTITY,
     content_type text                     NOT NULL,
@@ -46,6 +54,19 @@ CREATE TABLE sync_runs (
     CONSTRAINT sync_runs_pkey PRIMARY KEY (id),
     CONSTRAINT sync_runs_status_check CHECK (status = ANY (ARRAY['running'::text, 'succeeded'::text, 'failed'::text, 'interrupted'::text])),
     CONSTRAINT sync_runs_trigger_check CHECK (trigger = ANY (ARRAY['manual'::text, 'schedule'::text]))
+);
+
+CREATE TABLE file_set_files (
+    id          bigint                   GENERATED ALWAYS AS IDENTITY,
+    file_set_id bigint                   NOT NULL,
+    name        text                     NOT NULL,
+    sha256      bytea                    NOT NULL,
+    size        integer                  NOT NULL,
+    content     bytea                    NOT NULL,
+    uploaded_at timestamp with time zone,
+    CONSTRAINT file_set_files_pkey PRIMARY KEY (id),
+    CONSTRAINT file_set_files_file_set_id_sha256_key UNIQUE (file_set_id, sha256),
+    CONSTRAINT file_set_files_file_set_id_fkey FOREIGN KEY (file_set_id) REFERENCES file_sets(id) ON DELETE CASCADE
 );
 
 CREATE TABLE series (
@@ -101,43 +122,120 @@ CREATE TABLE episodes (
 CREATE TABLE season_bindings (
     id               bigint                   GENERATED ALWAYS AS IDENTITY,
     season_id        bigint                   NOT NULL,
-    adapter          text,
-    ref              jsonb,
     title            text                     NOT NULL,
     mapping_from     integer                  NOT NULL,
     mapping_to       integer                  NOT NULL,
-    follow           boolean                  NOT NULL DEFAULT true,
-    status           text                     NOT NULL DEFAULT 'active'::text,
-    last_error       text,
-    last_checked_at  timestamp with time zone,
     created_at       timestamp with time zone NOT NULL DEFAULT now(),
     episode_patterns text[]                   NOT NULL,
-    numbered_by_rule boolean,
     kind             text                     NOT NULL DEFAULT 'collection'::text,
-    link             text,
     CONSTRAINT season_bindings_pkey PRIMARY KEY (id),
+    CONSTRAINT season_bindings_id_kind_key UNIQUE (id, kind),
     CONSTRAINT season_bindings_episode_patterns_check CHECK (cardinality(episode_patterns) >= 1),
     CONSTRAINT season_bindings_kind_check CHECK (kind = ANY (ARRAY['collection'::text, 'folder'::text])),
-    CONSTRAINT season_bindings_kind_columns_check CHECK (kind = 'collection'::text AND adapter IS NOT NULL AND ref IS NOT NULL AND link IS NOT NULL AND numbered_by_rule IS NOT NULL OR kind = 'folder'::text AND adapter IS NULL AND ref IS NULL AND link IS NULL AND numbered_by_rule IS NULL AND NOT follow AND status = 'active'::text AND last_checked_at IS NULL AND last_error IS NULL),
     CONSTRAINT season_bindings_mapping_from_check CHECK (mapping_from >= 0),
     CONSTRAINT season_bindings_mapping_to_check CHECK (mapping_to >= 0),
-    CONSTRAINT season_bindings_status_check CHECK (status = ANY (ARRAY['active'::text, 'dead'::text])),
     CONSTRAINT season_bindings_season_id_fkey FOREIGN KEY (season_id) REFERENCES seasons(id) ON DELETE CASCADE
 );
 CREATE INDEX season_bindings_season_id_idx ON season_bindings (season_id);
 
-CREATE TABLE season_binding_entries (
-    id                bigint  GENERATED ALWAYS AS IDENTITY,
-    season_binding_id bigint  NOT NULL,
-    label             text    NOT NULL,
-    "position"        integer NOT NULL,
-    CONSTRAINT season_binding_entries_pkey PRIMARY KEY (id),
-    CONSTRAINT season_binding_entries_id_season_binding_id_key UNIQUE (id, season_binding_id),
-    CONSTRAINT season_binding_entries_season_binding_id_label_key UNIQUE (season_binding_id, label),
-    CONSTRAINT season_binding_entries_season_binding_id_fkey FOREIGN KEY (season_binding_id) REFERENCES season_bindings(id) ON DELETE CASCADE
+CREATE TABLE bindings (
+    id                bigint                   GENERATED ALWAYS AS IDENTITY,
+    episode_id        bigint                   NOT NULL,
+    "offset"          double precision         NOT NULL DEFAULT 0,
+    content_version   integer                  NOT NULL DEFAULT 0,
+    danmaku_count     integer                  NOT NULL DEFAULT 0,
+    title             text                     NOT NULL,
+    created_at        timestamp with time zone NOT NULL DEFAULT now(),
+    season_binding_id bigint,
+    kind              text                     NOT NULL,
+    max_time_ms       integer                  NOT NULL DEFAULT 0,
+    CONSTRAINT bindings_pkey PRIMARY KEY (id),
+    CONSTRAINT bindings_id_episode_id_kind_key UNIQUE (id, episode_id, kind),
+    CONSTRAINT bindings_id_kind_key UNIQUE (id, kind),
+    CONSTRAINT bindings_season_binding_id_episode_id_key UNIQUE (season_binding_id, episode_id),
+    CONSTRAINT bindings_kind_check CHECK (kind = ANY (ARRAY['remote'::text, 'file'::text])),
+    CONSTRAINT bindings_episode_id_fkey FOREIGN KEY (episode_id) REFERENCES episodes(id) ON DELETE CASCADE,
+    CONSTRAINT bindings_season_binding_id_fkey FOREIGN KEY (season_binding_id) REFERENCES season_bindings(id) ON DELETE CASCADE
+);
+CREATE INDEX bindings_episode_id_idx ON bindings (episode_id);
+
+CREATE TABLE season_binding_collections (
+    season_binding_id bigint                   NOT NULL,
+    kind              text                     NOT NULL DEFAULT 'collection'::text,
+    adapter           text                     NOT NULL,
+    ref               jsonb                    NOT NULL,
+    link              text,
+    numbered_by_rule  boolean                  NOT NULL,
+    follow            boolean                  NOT NULL DEFAULT true,
+    status            text                     NOT NULL DEFAULT 'active'::text,
+    last_error        text,
+    last_checked_at   timestamp with time zone,
+    CONSTRAINT season_binding_collections_pkey PRIMARY KEY (season_binding_id),
+    CONSTRAINT season_binding_collections_kind_check CHECK (kind = 'collection'::text),
+    CONSTRAINT season_binding_collections_status_check CHECK (status = ANY (ARRAY['active'::text, 'dead'::text])),
+    CONSTRAINT season_binding_collections_season_binding_id_kind_fkey FOREIGN KEY (season_binding_id, kind) REFERENCES season_bindings(id, kind) ON DELETE CASCADE
 );
 
-CREATE TABLE season_binding_items (
+CREATE TABLE season_binding_folder_entries (
+    id                bigint  GENERATED ALWAYS AS IDENTITY,
+    season_binding_id bigint  NOT NULL,
+    kind              text    NOT NULL DEFAULT 'folder'::text,
+    label             text    NOT NULL,
+    "position"        integer NOT NULL,
+    file_set_id       bigint  NOT NULL,
+    CONSTRAINT season_binding_folder_entries_pkey PRIMARY KEY (id),
+    CONSTRAINT season_binding_folder_entries_file_set_id_key UNIQUE (file_set_id),
+    CONSTRAINT season_binding_folder_entries_season_binding_id_label_key UNIQUE (season_binding_id, label),
+    CONSTRAINT season_binding_folder_entries_kind_check CHECK (kind = 'folder'::text),
+    CONSTRAINT season_binding_folder_entries_file_set_id_fkey FOREIGN KEY (file_set_id) REFERENCES file_sets(id) ON DELETE RESTRICT,
+    CONSTRAINT season_binding_folder_entries_season_binding_id_kind_fkey FOREIGN KEY (season_binding_id, kind) REFERENCES season_bindings(id, kind) ON DELETE CASCADE
+);
+
+CREATE TABLE binding_file_sources (
+    binding_id  bigint NOT NULL,
+    kind        text   NOT NULL DEFAULT 'file'::text,
+    file_set_id bigint NOT NULL,
+    CONSTRAINT binding_file_sources_pkey PRIMARY KEY (binding_id),
+    CONSTRAINT binding_file_sources_kind_check CHECK (kind = 'file'::text),
+    CONSTRAINT binding_file_sources_binding_id_kind_fkey FOREIGN KEY (binding_id, kind) REFERENCES bindings(id, kind) ON DELETE CASCADE,
+    CONSTRAINT binding_file_sources_file_set_id_fkey FOREIGN KEY (file_set_id) REFERENCES file_sets(id) ON DELETE RESTRICT
+);
+CREATE INDEX binding_file_sources_file_set_id_idx ON binding_file_sources (file_set_id);
+
+CREATE TABLE binding_remotes (
+    binding_id         bigint                   NOT NULL,
+    episode_id         bigint                   NOT NULL,
+    kind               text                     NOT NULL DEFAULT 'remote'::text,
+    adapter            text                     NOT NULL,
+    ref                jsonb                    NOT NULL,
+    duration           integer,
+    status             text                     NOT NULL DEFAULT 'active'::text,
+    last_fetched_at    timestamp with time zone,
+    fetch_attempted_at timestamp with time zone,
+    created_at         timestamp with time zone NOT NULL,
+    CONSTRAINT binding_remotes_pkey PRIMARY KEY (binding_id),
+    CONSTRAINT binding_remotes_episode_id_adapter_ref_key UNIQUE (episode_id, adapter, ref),
+    CONSTRAINT binding_remotes_duration_check CHECK (duration IS NULL OR duration >= 0),
+    CONSTRAINT binding_remotes_kind_check CHECK (kind = 'remote'::text),
+    CONSTRAINT binding_remotes_status_check CHECK (status = ANY (ARRAY['active'::text, 'dead'::text])),
+    CONSTRAINT binding_remotes_binding_id_episode_id_kind_fkey FOREIGN KEY (binding_id, episode_id, kind) REFERENCES bindings(id, episode_id, kind) ON DELETE CASCADE
+);
+CREATE INDEX binding_remotes_created_at_idx ON binding_remotes (created_at);
+
+CREATE TABLE danmaku (
+    binding_id bigint   NOT NULL,
+    source_id  text     NOT NULL,
+    time_ms    integer  NOT NULL,
+    mode       smallint NOT NULL,
+    color      integer  NOT NULL,
+    text       text     NOT NULL,
+    platform   text     NOT NULL DEFAULT ''::text,
+    CONSTRAINT danmaku_pkey PRIMARY KEY (binding_id, platform, source_id),
+    CONSTRAINT danmaku_color_check CHECK (color >= 0 AND color <= 16777215),
+    CONSTRAINT danmaku_binding_id_fkey FOREIGN KEY (binding_id) REFERENCES bindings(id) ON DELETE CASCADE
+);
+
+CREATE TABLE season_binding_collection_items (
     season_binding_id bigint                   NOT NULL,
     ref               jsonb                    NOT NULL,
     "position"        integer                  NOT NULL,
@@ -145,76 +243,6 @@ CREATE TABLE season_binding_items (
     label             text                     NOT NULL,
     last_error        text,
     last_error_at     timestamp with time zone,
-    CONSTRAINT season_binding_items_pkey PRIMARY KEY (season_binding_id, ref),
-    CONSTRAINT season_binding_items_season_binding_id_fkey FOREIGN KEY (season_binding_id) REFERENCES season_bindings(id) ON DELETE CASCADE
-);
-
-CREATE TABLE bindings (
-    id                 bigint                   GENERATED ALWAYS AS IDENTITY,
-    episode_id         bigint                   NOT NULL,
-    adapter            text,
-    ref                jsonb,
-    "offset"           double precision         NOT NULL DEFAULT 0,
-    status             text                     NOT NULL DEFAULT 'active'::text,
-    content_version    integer                  NOT NULL DEFAULT 0,
-    danmaku_count      integer                  NOT NULL DEFAULT 0,
-    title              text                     NOT NULL,
-    duration           integer,
-    last_fetched_at    timestamp with time zone,
-    created_at         timestamp with time zone NOT NULL DEFAULT now(),
-    season_binding_id  bigint,
-    kind               text                     NOT NULL DEFAULT 'link'::text,
-    file_count         integer                  NOT NULL DEFAULT 0,
-    fetch_attempted_at timestamp with time zone,
-    max_time_ms        integer                  NOT NULL DEFAULT 0,
-    entry_id           bigint,
-    CONSTRAINT bindings_pkey PRIMARY KEY (id),
-    CONSTRAINT bindings_episode_id_adapter_ref_key UNIQUE (episode_id, adapter, ref),
-    CONSTRAINT bindings_season_binding_id_episode_id_key UNIQUE (season_binding_id, episode_id),
-    CONSTRAINT bindings_entry_id_check CHECK (kind = 'link'::text AND entry_id IS NULL OR kind = 'file'::text AND (season_binding_id IS NULL) = (entry_id IS NULL)),
-    CONSTRAINT bindings_file_fetch_attempted_check CHECK (kind = 'link'::text OR fetch_attempted_at IS NULL),
-    CONSTRAINT bindings_kind_check CHECK (kind = ANY (ARRAY['link'::text, 'file'::text])),
-    CONSTRAINT bindings_kind_columns_check CHECK (kind = 'link'::text AND adapter IS NOT NULL AND ref IS NOT NULL AND duration IS NOT NULL AND file_count = 0 OR kind = 'file'::text AND adapter IS NULL AND ref IS NULL AND duration IS NULL AND status = 'active'::text AND last_fetched_at IS NULL),
-    CONSTRAINT bindings_status_check CHECK (status = ANY (ARRAY['active'::text, 'dead'::text])),
-    CONSTRAINT bindings_entry_id_fkey FOREIGN KEY (entry_id, season_binding_id) REFERENCES season_binding_entries(id, season_binding_id) ON DELETE CASCADE,
-    CONSTRAINT bindings_episode_id_fkey FOREIGN KEY (episode_id) REFERENCES episodes(id) ON DELETE CASCADE,
-    CONSTRAINT bindings_season_binding_id_fkey FOREIGN KEY (season_binding_id) REFERENCES season_bindings(id) ON DELETE CASCADE
-);
-CREATE INDEX bindings_link_created_at_idx ON bindings (created_at) WHERE kind = 'link'::text;
-
-CREATE TABLE season_binding_entry_files (
-    id       bigint  GENERATED ALWAYS AS IDENTITY,
-    entry_id bigint  NOT NULL,
-    name     text    NOT NULL,
-    sha256   bytea   NOT NULL,
-    size     integer NOT NULL,
-    content  bytea   NOT NULL,
-    CONSTRAINT season_binding_entry_files_pkey PRIMARY KEY (id),
-    CONSTRAINT season_binding_entry_files_entry_id_sha256_key UNIQUE (entry_id, sha256),
-    CONSTRAINT season_binding_entry_files_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES season_binding_entries(id) ON DELETE CASCADE
-);
-
-CREATE TABLE binding_files (
-    id          bigint                   GENERATED ALWAYS AS IDENTITY,
-    binding_id  bigint                   NOT NULL,
-    name        text                     NOT NULL,
-    sha256      bytea                    NOT NULL,
-    size        integer                  NOT NULL,
-    content     bytea                    NOT NULL,
-    uploaded_at timestamp with time zone NOT NULL DEFAULT now(),
-    CONSTRAINT binding_files_pkey PRIMARY KEY (id),
-    CONSTRAINT binding_files_binding_id_sha256_key UNIQUE (binding_id, sha256),
-    CONSTRAINT binding_files_binding_id_fkey FOREIGN KEY (binding_id) REFERENCES bindings(id) ON DELETE CASCADE
-);
-
-CREATE TABLE danmaku (
-    binding_id bigint   NOT NULL,
-    source_id  bigint   NOT NULL,
-    time_ms    integer  NOT NULL,
-    mode       smallint NOT NULL,
-    color      integer  NOT NULL,
-    text       text     NOT NULL,
-    CONSTRAINT danmaku_pkey PRIMARY KEY (binding_id, source_id),
-    CONSTRAINT danmaku_color_check CHECK (color >= 0 AND color <= 16777215),
-    CONSTRAINT danmaku_binding_id_fkey FOREIGN KEY (binding_id) REFERENCES bindings(id) ON DELETE CASCADE
+    CONSTRAINT season_binding_collection_items_pkey PRIMARY KEY (season_binding_id, ref),
+    CONSTRAINT season_binding_collection_items_season_binding_id_fkey FOREIGN KEY (season_binding_id) REFERENCES season_binding_collections(season_binding_id) ON DELETE CASCADE
 );

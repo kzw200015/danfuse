@@ -28,10 +28,10 @@ interface SeasonBindingBase {
 export interface CollectionSeasonBinding extends SeasonBindingBase {
   kind: 'collection'
   adapter: string
-  /** 创建或保存时贴的链接，编辑时预填 */
-  link: string
-  /** 合集在平台上的地址 */
-  sourceUrl: string
+  /** 创建或保存时贴的链接，编辑时预填；无链接时为 null */
+  link: string | null
+  /** 合集在平台上的地址；源无网页链接时为 null */
+  sourceUrl: string | null
   /** 例如"B 站番剧 ss41410"，含合集的种类 */
   sourceLabel: string
   /** 合集的序号由集号规则从条目名称认出（投稿合集、多 P 投稿）；番剧的集号由平台给出 */

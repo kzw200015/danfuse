@@ -77,11 +77,15 @@ func TestCommentsBlocked(t *testing.T) {
 	env := testenv.New(t)
 	testenv.SeedEpisodes(t, env.Pool)
 	_, err := env.Pool.Exec(t.Context(), `
+		INSERT INTO file_sets (file_count) VALUES (1);
+		INSERT INTO file_set_files (file_set_id, name, sha256, size, content, uploaded_at)
+			VALUES (1, '1.xml', sha256('<i></i>'::bytea), 7, '<i></i>'::bytea, now());
 		INSERT INTO bindings (episode_id, kind, title, danmaku_count, max_time_ms) VALUES (1, 'file', '弹幕文件', 3, 3000);
-		INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text) VALUES
-			(1, 1, 1000, 1, 0, '前排'),
-			(1, 2, 2000, 1, 0, '前方剧透'),
-			(1, 3, 3000, 1, 0, '2333');`)
+		INSERT INTO binding_file_sources (binding_id, kind, file_set_id) VALUES (1, 'file', 1);
+		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES
+			(1, '', '1', 1000, 1, 0, '前排'),
+			(1, '', '2', 2000, 1, 0, '前方剧透'),
+			(1, '', '3', 3000, 1, 0, '2333');`)
 	if err != nil {
 		t.Fatal(err)
 	}

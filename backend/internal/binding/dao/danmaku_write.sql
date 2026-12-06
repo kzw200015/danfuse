@@ -1,9 +1,10 @@
 -- name: InsertDanmaku :execrows
--- 写入一次拉取的弹幕，五个等长的数组按下标一一对应（SELECT 列表里的多个 unnest 同步展开）。
--- 按主键 (binding_id, source_id) 去重：已有的、以及同一批里重复的原始 ID 都跳过，返回实际插入的条数。
-INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text)
+-- 写入一批弹幕，六个等长的数组按下标一一对应（SELECT 列表里的多个 unnest 同步展开）。
+-- 按主键 (binding_id, platform, source_id) 去重：已有的、以及同一批里重复的都跳过，返回实际插入的条数。
+INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
 SELECT @binding_id::bigint,
-       unnest(@source_ids::bigint[]),
+       unnest(@platforms::text[]),
+       unnest(@source_ids::text[]),
        unnest(@time_ms::int[]),
        unnest(@modes::smallint[]),
        unnest(@colors::int[]),
@@ -26,15 +27,3 @@ SET danmaku_count   = CASE WHEN @replace::boolean THEN 0 ELSE danmaku_count END 
     max_time_ms     = GREATEST(CASE WHEN @replace::boolean THEN 0 ELSE max_time_ms END, @latest_ms::int)
 WHERE id = @id
 RETURNING *;
-
--- name: RecordFetch :exec
--- 一次拉取成功后更新弹幕源的信息：标题、时长用这次拉取的值覆盖，拉取成功即为 active。
--- 只更新拉取相关的列，不覆盖 offset；计数由 RecordDanmaku 维护。
--- 拉取时间由应用写入，同时也是上次尝试拉取的时间：定时拉取按它判断是否到期，与建出时间用同一个时钟。
-UPDATE bindings
-SET title              = @title,
-    duration           = @duration::int,
-    status             = 'active',
-    last_fetched_at    = @fetched_at::timestamptz,
-    fetch_attempted_at = @fetched_at::timestamptz
-WHERE id = @id;

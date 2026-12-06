@@ -1,44 +1,46 @@
--- name: InsertFileBinding :one
--- 在集上用弹幕文件建出的绑定：没有适配器、ref 和时长，弹幕文件随后在同一个事务里加入。
-INSERT INTO bindings (episode_id, kind, title)
-VALUES (@episode_id, 'file', @title)
+-- name: InsertFileSet :one
+-- 创建一个空文件集，file_count 随后在同一个事务里随文件插入按实际新增份数累加。
+INSERT INTO file_sets (file_count, created_at)
+VALUES (0, @created_at)
 RETURNING id;
 
--- name: InsertBindingFile :execrows
--- 往绑定里加入一份弹幕文件。同一个绑定里已有内容相同的文件时什么都不做，返回 0。
-INSERT INTO binding_files (binding_id, name, sha256, size, content)
-VALUES (@binding_id, @name, @sha256, @size, @content)
-ON CONFLICT (binding_id, sha256) DO NOTHING;
+-- name: InsertFileSetFile :execrows
+-- 往文件集里加入一份弹幕文件。同一个文件集里已有内容相同的文件时什么都不做，返回 0。
+INSERT INTO file_set_files (file_set_id, name, sha256, size, content, uploaded_at)
+VALUES (@file_set_id, @name, @sha256, @size, @content, sqlc.narg(uploaded_at)::timestamptz)
+ON CONFLICT (file_set_id, sha256) DO NOTHING;
 
--- name: ListBindingFiles :many
--- 绑定的弹幕文件，不含内容，按加入的顺序排列。
-SELECT id, name, size, uploaded_at
-FROM binding_files
-WHERE binding_id = $1
-ORDER BY id;
-
--- name: ListEntryFiles :many
--- 季绑定建出的文件绑定的弹幕文件：它的条目的文件，不含内容，按存入的顺序排列。
-SELECT f.id, f.name, f.size
-FROM season_binding_entry_files f
-JOIN bindings b ON b.entry_id = f.entry_id
-WHERE b.id = $1
-ORDER BY f.id;
-
--- name: GetEntryFileContent :one
--- 重新解析季绑定建出的文件绑定时逐份读出条目的文件内容。
-SELECT content
-FROM season_binding_entry_files
-WHERE id = $1;
-
--- name: GetBindingFileContent :one
--- 重新解析时逐份读出文件内容，不一次读进全部文件。
-SELECT content
-FROM binding_files
-WHERE id = $1;
-
--- name: AddBindingFileCount :exec
--- 追加文件后把新加入的份数计入 file_count，与文件在同一个事务里。
-UPDATE bindings
+-- name: AddFileSetFileCount :exec
+-- 把新加入的份数计入 file_sets.file_count，与文件在同一个事务里。
+UPDATE file_sets
 SET file_count = file_count + @files::int
 WHERE id = @id;
+
+-- name: DeleteFileSets :exec
+-- 批量删除文件集（file_set_files 随外键级联删除）。
+DELETE FROM file_sets
+WHERE id = ANY(@ids::bigint[]);
+
+-- name: InsertFileBinding :one
+-- 插入用弹幕文件建出的绑定（单集上传或季绑定文件夹槽位），随后写入 binding_file_sources 与弹幕。
+INSERT INTO bindings (episode_id, kind, title, season_binding_id)
+VALUES (@episode_id, 'file', @title, sqlc.narg(season_binding_id)::bigint)
+RETURNING id;
+
+-- name: InsertBindingFileSource :exec
+-- 建立文件绑定与文件集的关联。
+INSERT INTO binding_file_sources (binding_id, kind, file_set_id)
+VALUES (@binding_id, 'file', @file_set_id);
+
+-- name: ListFileSetFiles :many
+-- 文件集里的弹幕文件，不含内容，按加入的顺序排列。
+SELECT id, name, size, uploaded_at
+FROM file_set_files
+WHERE file_set_id = $1
+ORDER BY id;
+
+-- name: GetFileSetFileContent :one
+-- 重新解析时逐份读出文件内容，不一次读进全部文件。
+SELECT content
+FROM file_set_files
+WHERE id = $1;

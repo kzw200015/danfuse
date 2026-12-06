@@ -158,11 +158,11 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 | `follow.check_interval` | `DANFUSE_FOLLOW_CHECK_INTERVAL` | `12h` | 追更检查合集的周期 |
 | `scheduled_fetch.interval` | `DANFUSE_SCHEDULED_FETCH_INTERVAL` | `12h` | 定时拉取时，每个绑定距上次拉取（不论成败，包括手动重新拉取）满多久才再拉 |
 | `scheduled_fetch.window` | `DANFUSE_SCHEDULED_FETCH_WINDOW` | `336h` | 绑定在建出后多久之内定时拉取（默认 14 天）；`0` 表示关闭定时拉取。调大它或把 `interval` 调小都会增加 B 站请求量，见[定时拉取](#定时拉取)的请求量 |
-| `bilibili.sessdata` | `DANFUSE_BILIBILI_SESSDATA` | 空 | 可选。B 站登录 Cookie 里 SESSDATA 的值，配置后以登录身份拉取，弹幕更全 |
-| `bilibili.requests_per_second` | `DANFUSE_BILIBILI_REQUESTS_PER_SECOND` | `3` | 平均每秒最多请求 B 站几次，所有绑定、季绑定共用（空闲之后允许一次连发几个请求），可以是小数（例如 `0.5`）。经常提示"B 站限流"时调小；调小后拉取变慢，弹幕多的视频可能超过约 25 秒的拉取时限 |
-| `bilibili.burst` | `DANFUSE_BILIBILI_BURST` | `10` | 空闲之后最多连发几个请求，不受 `requests_per_second` 限制，贴链接、重新拉取时开头的几个请求不排队。至少 `1` |
-| `bilibili.fetch_concurrency` | `DANFUSE_BILIBILI_FETCH_CONCURRENCY` | `10` | 拉取一个视频的弹幕时同时进行的请求数，至少 `1`。总速率仍受 `requests_per_second` 限制 |
-| `bilibili.request_timeout` | `DANFUSE_BILIBILI_REQUEST_TIMEOUT` | `10s` | 请求 B 站时单个请求的超时，超时后照常重试；整次拉取另有约 25 秒的总时限 |
+| `sources.bilibili.sessdata` | `DANFUSE_SOURCES_BILIBILI_SESSDATA` | 空 | 可选。B 站登录 Cookie 里 SESSDATA 的值，配置后以登录身份拉取，弹幕更全 |
+| `sources.bilibili.requests_per_second` | `DANFUSE_SOURCES_BILIBILI_REQUESTS_PER_SECOND` | `3` | 平均每秒最多请求 B 站几次，所有绑定、季绑定共用（空闲之后允许一次连发几个请求），可以是小数（例如 `0.5`）。经常提示"B 站限流"时调小；调小后拉取变慢，弹幕多的视频可能超过约 25 秒的拉取时限 |
+| `sources.bilibili.burst` | `DANFUSE_SOURCES_BILIBILI_BURST` | `10` | 空闲之后最多连发几个请求，不受 `requests_per_second` 限制，贴链接、重新拉取时开头的几个请求不排队。至少 `1` |
+| `sources.bilibili.fetch_concurrency` | `DANFUSE_SOURCES_BILIBILI_FETCH_CONCURRENCY` | `10` | 拉取一个视频的弹幕时同时进行的请求数，至少 `1`。总速率仍受 `requests_per_second` 限制 |
+| `sources.bilibili.request_timeout` | `DANFUSE_SOURCES_BILIBILI_REQUEST_TIMEOUT` | `10s` | 请求 B 站时单个请求的超时，超时后照常重试；整次拉取另有约 25 秒的总时限 |
 | `danmaku_file.max_files` | `DANFUSE_DANMAKU_FILE_MAX_FILES` | `50` | 上传弹幕文件时一次最多几份 |
 | `danmaku_file.max_file_mb` | `DANFUSE_DANMAKU_FILE_MAX_FILE_MB` | `10` | 上传弹幕文件时单份的上限，单位 MB |
 | `danmaku_file.max_upload_mb` | `DANFUSE_DANMAKU_FILE_MAX_UPLOAD_MB` | `50` | 上传弹幕文件时一次合计的上限，单位 MB。调大时注意反向代理的请求体上限（例如 nginx 的 `client_max_body_size`） |
@@ -171,10 +171,10 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 
 - `catalog_source.kind` 为 `jellyfin` 时，`url`、`api_key`、`libraries` 都必须填写；`sync.interval` 大于 0 时必须配置目录源。
 - 例如，`url` 填 `http://jellyfin:8096`，`public_url` 填 `https://media.example.com/jellyfin`。
-- 配置含未识别的键或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池与慢 SQL 阈值非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`bilibili.requests_per_second`、`bilibili.request_timeout` 不大于 0，或 `bilibili.burst`、`bilibili.fetch_concurrency` 小于 1；上传弹幕文件的五个上限有小于 1 的。
+- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池与慢 SQL 阈值非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout` 不大于 0，或 `sources.bilibili.burst`、`sources.bilibili.fetch_concurrency` 小于 1；上传弹幕文件的五个上限有小于 1 的。
 - 启动时不连接 Jellyfin，两个服务的启动顺序互不影响；媒体库存不存在、类型对不对在每次同步时检查，有问题的会出现在同步记录的警告里。
 - **SESSDATA**：在浏览器里登录 B 站，从开发者工具的 Cookie 里找到 `SESSDATA`，原样复制它的值（里面的逗号显示为 `%2C`，不要还原），不能含空格、逗号、分号、引号和反斜杠。它会过期，过期后悄悄退化成未登录的效果，需要换上新的值后重启。没有配置时以未登录的身份拉取，弹幕可能不全。
-- Jellyfin 的 API key、SESSDATA 和 token 都不会写进日志；API key 和 SESSDATA 不入库，管理界面上只显示"已配置"。
+- Jellyfin 的 API key、SESSDATA 和 token 都不会写进日志；API key 和 SESSDATA 不入库，管理界面设置里仅显示凭据是否已配置。
 
 ## 设置播放器
 
@@ -352,7 +352,7 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 
 点集面板右上角的"上传弹幕文件"，在展开的上传区点击选择、或把文件拖进来，选好就上传。一次上传的几份文件合起来是一个弹幕源，建出一个绑定，例如同一个视频不同日期的几份历史快照；快照之间重复的弹幕只留一条。一整季的存档见[按季上传](#按季上传)。
 
-- 只支持 B 站的 XML 弹幕文件（`<d p="...">` 格式，旧版导出的也可以）。有一份认不出（例如混进了说明文件、JSON、压缩包）或文件不完整（下载时被截断）时，整次上传不创建绑定，提示写明是哪一份。
+- 目前只支持 B 站的 XML 弹幕文件（`.xml`，`<d p="...">` 格式，旧版导出的也可以）。有一份认不出（例如混进了说明文件、JSON、压缩包）或文件不完整（下载时被截断）时，整次上传不创建绑定，提示写明是哪一份。
 - 默认一次最多 50 份，单份不超过 10 MB，合计不超过 50 MB，可以用 `danmaku_file` 下的[配置项](#配置)调整。
 - 绑定的标题是第一份文件的文件名。文件里没有视频时长，卡片上不显示时长对比，需要时自己调[偏移](#偏移)。
 - 上传的弹幕不属于任何平台：插件里显示为"弹弹"来源，不是 BiliBili。同一集同时绑了在线的 B 站视频时，两边的弹幕按文本去重（校正后 5 秒内的同一句话只留一条）。
@@ -548,7 +548,7 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 - 投稿合集和多 P 投稿的集号只能从条目标题里认：UP 主的标题没写集号、或者写法不统一时，要自己填[集号规则](#季绑定)；预告、PV 标题里也写了"第N话"时会和正片撞号，同样要用规则排除。UP 主改了标题之后，下次补建按新标题重新认集号：认出的集变了时，在新的那一集新建或替换绑定，原来那一集的绑定留到下次保存表单时删除；认错了就改规则。
 - 投稿合集没有完结标志，追更一直开着时会一直定期检查（默认每 12 小时一次），完结后请手动关掉。
 - 手机 App 分享出来的整段文字（例如"【标题】 https://b23.tv/xxx"）不能直接贴，只贴其中的链接。
-- 只支持 B 站的弹幕源。
+- 目前只支持 B 站的弹幕源。
 
 ## 开发
 

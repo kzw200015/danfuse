@@ -159,7 +159,7 @@ func TestFileBindingUploadErrors(t *testing.T) {
 		{
 			"认不出", "/api/episodes/2/file-bindings",
 			[]uploadFile{danmakuXML("1.xml", "1"), {name: "README.html", data: []byte("<html></html>")}},
-			http.StatusUnprocessableEntity, "无法识别「README.html」：目前只支持 B 站的 XML 弹幕文件，且文件要完整",
+			http.StatusUnprocessableEntity, "无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml）",
 		},
 		{"集不存在", "/api/episodes/99/file-bindings", []uploadFile{danmakuXML("1.xml", "1")}, http.StatusNotFound, "集不存在"},
 		{"集 ID 不合法", "/api/episodes/0/file-bindings", []uploadFile{danmakuXML("1.xml", "1")}, http.StatusBadRequest, "集 ID 不合法"},

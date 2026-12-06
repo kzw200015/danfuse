@@ -11,7 +11,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
-// collectionRef season_bindings.ref 的结构，kind 区分合集的种类，也是候选的种类标识：
+// collectionRef season_binding_collections.ref 的结构，kind 区分合集的种类，也是候选的种类标识：
 //   - 番剧的一季 {"kind":"bangumi","seasonId":N}；
 //   - 投稿合集 {"kind":"ugcSeason","seasonId":N,"mid":M}：mid 是合集的作者，只用来生成展示的链接（空间里的合集页要带 mid）。
 //     它总是取自 B 站的接口（合集条目列表的 meta.mid、稿件 view 里 ugc_season.mid，两者都是合集作者），不取用户贴的链接里的，
@@ -36,7 +36,7 @@ const archivesPageSize = 100
 // maxArchivePages 列合集条目最多翻的页数，防止接口异常时一直翻下去。
 const maxArchivePages = 200
 
-// decodeCollectionRef 解析并校验 season_bindings.ref。
+// decodeCollectionRef 解析并校验 season_binding_collections.ref。
 func decodeCollectionRef(r source.CollectionRef) (collectionRef, error) {
 	var v collectionRef
 	if err := json.Unmarshal(r, &v); err != nil {
@@ -51,7 +51,7 @@ func decodeCollectionRef(r source.CollectionRef) (collectionRef, error) {
 	return collectionRef{}, fmt.Errorf("bilibili: invalid collection ref %s", r)
 }
 
-// encode 编码成 season_bindings.ref。字段只有字符串和整数，json.Marshal 不会出错。
+// encode 编码成 season_binding_collections.ref。字段只有字符串和整数，json.Marshal 不会出错。
 func (v collectionRef) encode() source.CollectionRef {
 	b, _ := json.Marshal(v)
 	return b

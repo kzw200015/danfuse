@@ -26,6 +26,31 @@ export interface ScheduledFetchSettings {
   window: number
 }
 
+/** 远端弹幕源支持的能力 */
+export interface SourceCapabilities {
+  link: boolean
+  collectionLink: boolean
+}
+
+/** 远端弹幕源的凭据配置状态 */
+export interface SourceAuth {
+  configured: boolean
+  detail?: string
+}
+
+/** 已注册的远端弹幕源设置 */
+export interface SourceSettings {
+  id: string
+  name: string
+  capabilities: SourceCapabilities
+  auth: SourceAuth | null
+}
+
+/** 弹幕文件设置 */
+export interface DanmakuFileSettings {
+  extensions: string[]
+}
+
 /** 只读的配置，对应后端 GET /api/settings */
 export interface Settings {
   /** 弹弹 API 的 token，null 表示没有设置 */
@@ -34,8 +59,10 @@ export interface Settings {
   catalogSource: CatalogSourceSettings | null
   /** 定时同步的间隔，单位秒，0 表示关闭 */
   syncInterval: number
-  /** 是否配置了 B 站的 SESSDATA；不返回它的值 */
-  bilibiliSessdataConfigured: boolean
+  /** 已注册的远端弹幕源及其能力、凭据配置状态（不含凭据原值） */
+  sources: SourceSettings[]
+  /** 当前支持的弹幕文件扩展名清单（小写、带前导点） */
+  danmakuFile: DanmakuFileSettings
   follow: FollowSettings
   scheduledFetch: ScheduledFetchSettings
 }

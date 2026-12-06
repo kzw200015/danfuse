@@ -61,27 +61,27 @@ var userPrefixes = map[danmaku.Platform]string{
 // toComment 一条弹幕转成协议里的 comment：cid 由平台与原始 ID 现算；
 // p 为"秒（两位小数）,模式,颜色（十进制）,用户"，用户字段只写平台前缀，后面不跟任何内容。
 // 协议只定义了模式 1、4、5，逆向（6）输出为 1。
-func toComment(it danmaku.Item) comment {
-	mode := it.Mode
+func toComment(d danmaku.Danmaku) comment {
+	mode := d.Mode
 	if mode == danmaku.ModeReverse {
 		mode = danmaku.ModeScroll
 	}
 	return comment{
-		CID: cid(it.Platform, it.SourceID),
-		P:   fmt.Sprintf("%.2f,%d,%d,%s", float64(it.TimeMs)/1000, mode, it.Color, userPrefixes[it.Platform]),
-		M:   it.Text,
+		CID: cid(d.Platform, d.SourceID),
+		P:   fmt.Sprintf("%.2f,%d,%d,%s", float64(d.TimeMs)/1000, mode, d.Color, userPrefixes[d.Platform]),
+		M:   d.Text,
 	}
 }
 
-// cid 弹弹play comment 的 cid：对"平台 ‖ 0x00 ‖ 原始 ID 的 8 字节大端"取 SHA-256，取前 8 字节、
-// 保留低 53 位（cid 在 JavaScript 里按 number 读），结果为 0 时取 1。原始 ID 最大约 2.2e18，不能直接当作 cid。
+// cid 弹弹play comment 的 cid：对"平台 ‖ 0x00 ‖ UTF-8(source_id)"取 SHA-256，取前 8 字节大端、
+// 保留低 53 位（cid 在 JavaScript 里按 number 读），结果为 0 时取 1。原始 ID 可能是任意长度字符串或超大整数，不能直接当作 cid。
 // 输出时现算、不存储：同一条弹幕不论来自哪个绑定，cid 都相同。
 // 算法一经发布不能再改；一集 10 万条弹幕时撞号的概率约为百万分之 0.5，撞了不处理。
-func cid(p danmaku.Platform, sourceID int64) int64 {
-	buf := make([]byte, 0, len(p)+1+8)
+func cid(p danmaku.Platform, sourceID string) int64 {
+	buf := make([]byte, 0, len(p)+1+len(sourceID))
 	buf = append(buf, p...)
 	buf = append(buf, 0)
-	buf = binary.BigEndian.AppendUint64(buf, uint64(sourceID))
+	buf = append(buf, sourceID...)
 	sum := sha256.Sum256(buf)
 	if id := int64(binary.BigEndian.Uint64(sum[:8]) & (1<<53 - 1)); id != 0 {
 		return id

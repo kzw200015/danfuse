@@ -8,9 +8,9 @@ import { ErrorNote } from '@/components/ErrorNote'
 import { Button } from '@/components/ui/button'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { useReloadSeries } from '@/hooks/use-series'
+import { danmakuFileAccept, useSettings } from '@/hooks/use-settings'
 import { cn } from '@/lib/utils'
 
-import { DANMAKU_FILE_ACCEPT } from './catalog'
 import { FormFrame, takeFiles } from './shared'
 
 /**
@@ -25,6 +25,8 @@ export default function AddFileBindingForm({
   onClose: () => void
 }) {
   const reload = useReloadSeries()
+  const { data: settings } = useSettings()
+  const accept = danmakuFileAccept(settings)
   const [dragging, setDragging] = useState(false)
   const create = useMutation({
     mutationFn: (files: File[]) => createFileBinding(episodeId, files),
@@ -71,17 +73,17 @@ export default function AddFileBindingForm({
         ) : (
           <>
             <span className="hover-none:hidden">
-              点击选择或拖到这里（B 站 XML，可多选，同一个视频的几份合成一个绑定）
+              点击选择或拖到这里（可多选，同一个视频的几份合成一个绑定）
             </span>
             <span className="hidden hover-none:inline">
-              点击选择弹幕文件（B 站 XML，可多选，同一个视频的几份合成一个绑定）
+              点击选择弹幕文件（可多选，同一个视频的几份合成一个绑定）
             </span>
           </>
         )}
         <input
           type="file"
           multiple
-          accept={DANMAKU_FILE_ACCEPT}
+          accept={accept}
           className="sr-only"
           aria-label="选择弹幕文件"
           disabled={create.isPending}

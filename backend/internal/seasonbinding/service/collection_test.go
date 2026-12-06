@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"testing/synctest"
@@ -124,8 +125,8 @@ func TestCreateCollectionChoosesKind(t *testing.T) {
 		f.CollectionKind = "list"
 		d := env.createWith(f)
 
-		if d.Link != "both/t" || d.SourceLabel != "假合集 t" {
-			t.Errorf("创建之后 link = %q、sourceLabel = %q, want both/t、假合集 t", d.Link, d.SourceLabel)
+		if d.Link == nil || *d.Link != "both/t" || d.SourceLabel != "假合集 t" {
+			t.Errorf("创建之后 link = %v、sourceLabel = %q, want both/t、假合集 t", d.Link, d.SourceLabel)
 		}
 	})
 }
@@ -329,7 +330,7 @@ func TestSaveCollectionSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if d.Link != "both/t" || d.Title != "合集 t" || d.SourceLabel != "假合集 t" || d.LastCheckedAt != nil ||
+		if d.Link == nil || *d.Link != "both/t" || d.Title != "合集 t" || d.SourceLabel != "假合集 t" || d.LastCheckedAt != nil ||
 			d.MappingFrom != 1 || d.MappingTo != 2 || len(d.EpisodePatterns) != 1 {
 			t.Errorf("保存之后 = %+v %+v", d.View, d.CollectionView)
 		}
@@ -371,8 +372,8 @@ func TestSaveCollectionFailed(t *testing.T) {
 		src.Release <- struct{}{}
 		synctest.Wait()
 		src.Started = nil
-		if d := env.get(tID); d.Link != "list/t" {
-			t.Errorf("link = %q, want 不变", d.Link)
+		if d := env.get(tID); d.Link == nil || *d.Link != "list/t" {
+			t.Errorf("link = %v, want 不变", d.Link)
 		}
 
 		_, err = env.svc.SaveCollection(t.Context(), 99, collectionForm("list/s"))
@@ -400,5 +401,78 @@ func TestSetFollowKeepsBindings(t *testing.T) {
 
 		assertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b 1"})
 		assertStrings(t, "没有条目的槽位", emptySlots(env.get(id)), []string{"2 弹幕源 b"})
+	})
+}
+
+// noURLCollector 模拟只给出标签、不提供网页链接（Display.URL == ""）且支持空链接标识的合集适配器。
+type noURLCollector struct {
+	*testenv.FakeCollector
+}
+
+func (a *noURLCollector) ParseCollectionLink(ctx context.Context, link string) ([]source.CollectionCandidate, error) {
+	if link == "" {
+		return a.FakeCollector.ParseCollectionLink(ctx, "list/s")
+	}
+	return a.FakeCollector.ParseCollectionLink(ctx, link)
+}
+
+func (a *noURLCollector) DescribeCollection(ref source.CollectionRef) (source.Display, error) {
+	d, err := a.FakeCollector.DescribeCollection(ref)
+	if err != nil {
+		return source.Display{}, err
+	}
+	d.URL = ""
+	return d, nil
+}
+
+// TestCollectionNullableLinkAndSourceURL 合集季绑定视图与预览候选的 link / sourceUrl 可空：
+// 适配器 DescribeCollection 返回空 URL 时 sourceUrl 输出 null；link 为空串时入库规整为 NULL 并输出 null。
+func TestCollectionNullableLinkAndSourceURL(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &noURLCollector{FakeCollector: &testenv.FakeCollector{
+			Collections: map[string]source.Collection{"s": {Title: "无链合集", Items: []source.CollectionItem{entry("a", 1)}}},
+			Videos:      testenv.FakeVideos("a"),
+		}}
+		env := newSeasonEnv(t, pool, src, 1)
+
+		p, err := env.svc.PreviewNewCollection(t.Context(), 1, collectionForm(""))
+		if err != nil {
+			t.Fatalf("PreviewNewCollection: %v", err)
+		}
+		if p.Candidates[0].SourceURL != nil {
+			t.Errorf("Candidate.SourceURL = %v, want nil", p.Candidates[0].SourceURL)
+		}
+
+		// CreateCollection 传入 Link == ""，由 SQL 写入边界规整为 NULL
+		d := env.createWith(collectionForm(""))
+		if d.Link != nil || d.SourceURL != nil {
+			t.Errorf(`CreateCollection("") link=%v sourceUrl=%v, want nil, nil`, d.Link, d.SourceURL)
+		}
+
+		// SaveCollection 从非空保存回空串时同样规整为 NULL
+		if _, err := env.svc.SaveCollection(t.Context(), d.ID, collectionForm("list/s")); err != nil {
+			t.Fatalf("SaveCollection(list/s): %v", err)
+		}
+		synctest.Wait()
+		if got := env.get(d.ID); got.Link == nil || *got.Link != "list/s" {
+			t.Fatalf("SaveCollection(list/s) link = %v, want list/s", got.Link)
+		}
+		saved, err := env.svc.SaveCollection(t.Context(), d.ID, collectionForm(""))
+		if err != nil {
+			t.Fatalf("SaveCollection(\"\"): %v", err)
+		}
+		synctest.Wait()
+		if saved.Link != nil || saved.SourceURL != nil {
+			t.Errorf("SaveCollection(\"\") link=%v sourceUrl=%v, want nil, nil", saved.Link, saved.SourceURL)
+		}
+
+		bySeries, err := env.svc.ListBySeries(t.Context(), 1)
+		if err != nil {
+			t.Fatalf("ListBySeries: %v", err)
+		}
+		if v := bySeries[1][0]; v.Link != nil || v.SourceURL != nil {
+			t.Errorf("ListBySeries() link=%v sourceUrl=%v, want nil, nil", v.Link, v.SourceURL)
+		}
 	})
 }

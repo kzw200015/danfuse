@@ -5,6 +5,7 @@ import type { Binding } from '@/api/bindings'
 import { episodeExportUrl } from '@/api/export'
 import { deleteEpisode, type Episode, type Season, type SeriesDetail } from '@/api/series'
 import { Button } from '@/components/ui/button'
+import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
 import { formatDuration } from '@/lib/time'
 
 import AddFileBindingForm from './AddFileBindingForm'
@@ -35,9 +36,12 @@ export default function EpisodePanel({
 }) {
   const path = useCatalogPath()
   const movie = series.type === 'movie'
+  const { data: settings } = useSettings()
+  const canLink = hasSourceCapability(settings, 'link')
   // 展开的添加表单，记着是哪一集的：换到别的集时自然收起，上一集的输入和失败提示不带过来
   const [adding, setAdding] = useState<{ episodeId: number; kind: Binding['kind'] } | null>(null)
-  const open = adding?.episodeId === episode.id ? adding.kind : null
+  const open =
+    adding?.episodeId === episode.id && (adding.kind !== 'remote' || canLink) ? adding.kind : null
   const close = () => setAdding(null)
 
   return (
@@ -79,15 +83,17 @@ export default function EpisodePanel({
                 title="导出这一集各绑定的弹幕（zip，每个绑定一份 XML，按偏移校正）"
                 disabled={!hasDanmaku(episode)}
               />
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={open !== null}
-                onClick={() => setAdding({ episodeId: episode.id, kind: 'link' })}
-              >
-                <LinkIcon />
-                绑定链接
-              </Button>
+              {canLink && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={open !== null}
+                  onClick={() => setAdding({ episodeId: episode.id, kind: 'remote' })}
+                >
+                  <LinkIcon />
+                  绑定链接
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -99,7 +105,7 @@ export default function EpisodePanel({
               </Button>
             </div>
           </div>
-          {open === 'link' && <AddLinkBindingForm episodeId={episode.id} onClose={close} />}
+          {open === 'remote' && <AddLinkBindingForm episodeId={episode.id} onClose={close} />}
           {open === 'file' && <AddFileBindingForm episodeId={episode.id} onClose={close} />}
           {episode.bindings.map((b) => (
             <BindingCard
@@ -112,7 +118,9 @@ export default function EpisodePanel({
           ))}
           {episode.bindings.length === 0 && (
             <p className="text-sm text-muted-foreground">
-              还没有绑定。点右上角"绑定链接"贴一条 B 站链接，或"上传弹幕文件"，弹幕会立即保存。
+              {canLink
+                ? '还没有绑定。点右上角"绑定链接"贴一条弹幕源链接，或"上传弹幕文件"，弹幕会立即保存。'
+                : '还没有绑定。点右上角"上传弹幕文件"，弹幕会立即保存。'}
             </p>
           )}
         </section>

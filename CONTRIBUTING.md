@@ -168,7 +168,7 @@ docker compose up -d --build danfuse                     # 构建并启动 danfu
 - **迁移文件推到 main 之后就算已经发布，不再修改**（推送 main 会发布镜像，用户的数据库已经执行过它）。改表结构一律新增迁移。
 - 已有数据需要用 Go 重新计算时（例如分词规则改变后重算搜索列），在同一目录按序号新增 Go 迁移，写法见 [`docs/architecture/catalog.md`](docs/architecture/catalog.md) 的"搜索列"一节。
 
-查询写在各领域 `dao/` 下的 `.sql` 文件里，按功能分文件、与 service 里同一功能的文件同名（例如 `backend/internal/binding/dao/link.sql`），同目录下的 `.go` 由 sqlc 生成，不要手改；改了查询之后执行 `go run ./cmd/dev sqlc`。`sqlc.yaml` 每个领域一组，新增领域时照样加一组。依赖在 `backend/internal/app/app.go` 的 `app.New` 里手写组装，路由在 `backend/internal/app/routes.go` 的 `Handlers.Mounts` 中集中登记，新增或修改模块时直接改那里。
+查询写在各领域 `dao/` 下的 `.sql` 文件里，按功能分文件、与 service 里同一功能的文件同名（例如 `backend/internal/binding/dao/remote.sql`），同目录下的 `.go` 由 sqlc 生成，不要手改；改了查询之后执行 `go run ./cmd/dev sqlc`。`sqlc.yaml` 每个领域一组，新增领域时照样加一组。依赖在 `backend/internal/app/app.go` 的 `app.New` 里手写组装，路由在 `backend/internal/app/routes.go` 的 `Handlers.Mounts` 中集中登记，新增或修改模块时直接改那里。
 
 ## 文档
 

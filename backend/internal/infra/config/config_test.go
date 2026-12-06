@@ -158,10 +158,10 @@ func TestLoadTunablesFromEnv(t *testing.T) {
 		"FOLLOW_CHECK_INTERVAL":                  "6h",
 		"SCHEDULED_FETCH_INTERVAL":               "1h",
 		"SCHEDULED_FETCH_WINDOW":                 "0", // 关闭定时拉取
-		"BILIBILI_REQUESTS_PER_SECOND":           "0.5",
-		"BILIBILI_BURST":                         "1",
-		"BILIBILI_FETCH_CONCURRENCY":             "2",
-		"BILIBILI_REQUEST_TIMEOUT":               "20s",
+		"SOURCES_BILIBILI_REQUESTS_PER_SECOND":   "0.5",
+		"SOURCES_BILIBILI_BURST":                 "1",
+		"SOURCES_BILIBILI_FETCH_CONCURRENCY":     "2",
+		"SOURCES_BILIBILI_REQUEST_TIMEOUT":       "20s",
 		"DANMAKU_FILE_MAX_FILES":                 "200",
 		"DANMAKU_FILE_MAX_FILE_MB":               "64",
 		"DANMAKU_FILE_MAX_UPLOAD_MB":             "256",
@@ -191,8 +191,8 @@ func TestLoadTunablesFromEnv(t *testing.T) {
 	if want := (ScheduledFetch{Interval: time.Hour}); cfg.ScheduledFetch != want {
 		t.Errorf("scheduled_fetch = %+v, want %+v", cfg.ScheduledFetch, want)
 	}
-	if want := (Bilibili{RequestsPerSecond: 0.5, Burst: 1, FetchConcurrency: 2, RequestTimeout: 20 * time.Second}); cfg.Bilibili != want {
-		t.Errorf("bilibili = %+v, want %+v", cfg.Bilibili, want)
+	if want := (Bilibili{RequestsPerSecond: 0.5, Burst: 1, FetchConcurrency: 2, RequestTimeout: 20 * time.Second}); cfg.Sources.Bilibili != want {
+		t.Errorf("sources.bilibili = %+v, want %+v", cfg.Sources.Bilibili, want)
 	}
 	if want := (DanmakuFile{MaxFiles: 200, MaxFileMB: 64, MaxUploadMB: 256, SeasonMaxFiles: 800, SeasonMaxUploadMB: 512}); cfg.DanmakuFile != want {
 		t.Errorf("danmaku_file = %+v, want %+v", cfg.DanmakuFile, want)
@@ -212,9 +212,9 @@ func TestLoadAccepts(t *testing.T) {
 		{"DANDANPLAY_TOKEN", "...", func(c *Config) any { return c.Dandanplay.Token }, "..."},
 		{"DATABASE_MAX_CONNS", "0", func(c *Config) any { return c.Database.MaxConns }, int32(0)}, // 0 表示用 pgx 的默认值
 		{"DATABASE_MAX_CONNS", "1", func(c *Config) any { return c.Database.MaxConns }, int32(1)},
-		{"BILIBILI_SESSDATA", "", func(c *Config) any { return c.Bilibili.Sessdata }, ""},
-		{"BILIBILI_SESSDATA", sessdata, func(c *Config) any { return c.Bilibili.Sessdata }, sessdata},
-		{"BILIBILI_SESSDATA", " " + sessdata + "\n", func(c *Config) any { return c.Bilibili.Sessdata }, sessdata},
+		{"SOURCES_BILIBILI_SESSDATA", "", func(c *Config) any { return c.Sources.Bilibili.Sessdata }, ""},
+		{"SOURCES_BILIBILI_SESSDATA", sessdata, func(c *Config) any { return c.Sources.Bilibili.Sessdata }, sessdata},
+		{"SOURCES_BILIBILI_SESSDATA", " " + sessdata + "\n", func(c *Config) any { return c.Sources.Bilibili.Sessdata }, sessdata},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
@@ -298,11 +298,11 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"check_interval 为 0", map[string]string{"FOLLOW_CHECK_INTERVAL": "0"}, "follow.check_interval"},
 		{"scheduled_fetch.interval 为 0", map[string]string{"SCHEDULED_FETCH_INTERVAL": "0"}, "scheduled_fetch.interval"},
 		{"scheduled_fetch.window 为负", map[string]string{"SCHEDULED_FETCH_WINDOW": "-1h"}, "scheduled_fetch.window"},
-		{"requests_per_second 为 0", map[string]string{"BILIBILI_REQUESTS_PER_SECOND": "0"}, "bilibili.requests_per_second"},
-		{"requests_per_second 为负", map[string]string{"BILIBILI_REQUESTS_PER_SECOND": "-1"}, "bilibili.requests_per_second"},
-		{"burst 为 0", map[string]string{"BILIBILI_BURST": "0"}, "bilibili.burst"},
-		{"fetch_concurrency 为 0", map[string]string{"BILIBILI_FETCH_CONCURRENCY": "0"}, "bilibili.fetch_concurrency"},
-		{"request_timeout 为 0", map[string]string{"BILIBILI_REQUEST_TIMEOUT": "0"}, "bilibili.request_timeout"},
+		{"requests_per_second 为 0", map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "0"}, "sources.bilibili.requests_per_second"},
+		{"requests_per_second 为负", map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "-1"}, "sources.bilibili.requests_per_second"},
+		{"burst 为 0", map[string]string{"SOURCES_BILIBILI_BURST": "0"}, "sources.bilibili.burst"},
+		{"fetch_concurrency 为 0", map[string]string{"SOURCES_BILIBILI_FETCH_CONCURRENCY": "0"}, "sources.bilibili.fetch_concurrency"},
+		{"request_timeout 为 0", map[string]string{"SOURCES_BILIBILI_REQUEST_TIMEOUT": "0"}, "sources.bilibili.request_timeout"},
 		{"max_files 为 0", map[string]string{"DANMAKU_FILE_MAX_FILES": "0"}, "danmaku_file"},
 		{"max_file_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_FILE_MB": "0"}, "danmaku_file"},
 		{"max_upload_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_UPLOAD_MB": "0"}, "danmaku_file"},
@@ -380,11 +380,124 @@ func TestLoadRejectsUnsupportedKind(t *testing.T) {
 func TestLoadRejectsInvalidSessdata(t *testing.T) {
 	for _, sessdata := range []string{"abc,1790000000", "abc def", "abc;def", `"abc"`, `abc\def`, "令牌"} {
 		t.Run(sessdata, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_DSN": dsn, "BILIBILI_SESSDATA": sessdata})
+			setEnv(t, map[string]string{"DATABASE_DSN": dsn, "SOURCES_BILIBILI_SESSDATA": sessdata})
 			_, err := Load("")
-			if err == nil || !strings.Contains(err.Error(), "bilibili.sessdata") || strings.Contains(err.Error(), sessdata) {
-				t.Errorf("err = %v, want 提到 bilibili.sessdata 且不含它的值", err)
+			if err == nil || !strings.Contains(err.Error(), "sources.bilibili.sessdata") || strings.Contains(err.Error(), sessdata) {
+				t.Errorf("err = %v, want 提到 sources.bilibili.sessdata 且不含它的值", err)
 			}
 		})
 	}
+}
+
+func TestLoadSourcesBilibiliFromFileAndEnvOverride(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(`
+database:
+  dsn: `+dsn+`
+sources:
+  bilibili:
+    sessdata: " file_cookie%2C123 "
+    requests_per_second: 1.5
+    burst: 4
+    fetch_concurrency: 3
+    request_timeout: 15s
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Bilibili{
+		Sessdata:          "file_cookie%2C123",
+		RequestsPerSecond: 1.5,
+		Burst:             4,
+		FetchConcurrency:  3,
+		RequestTimeout:    15 * time.Second,
+	}
+	if cfg.Sources.Bilibili != want {
+		t.Errorf("sources.bilibili = %+v, want %+v", cfg.Sources.Bilibili, want)
+	}
+
+	setEnv(t, map[string]string{
+		"SOURCES_BILIBILI_SESSDATA":            "env_cookie%2C456",
+		"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "2.5",
+	})
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.Sessdata = "env_cookie%2C456"
+	want.RequestsPerSecond = 2.5
+	if cfg.Sources.Bilibili != want {
+		t.Errorf("override sources.bilibili = %+v, want %+v", cfg.Sources.Bilibili, want)
+	}
+}
+
+func TestLoadRejectsLegacyBilibiliYAMLKey(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+	}{
+		{"带子键", "bilibili:\n  sessdata: abc\n"},
+		{"空字符串子键", "bilibili:\n  sessdata: \"\"\n"},
+		{"空映射", "bilibili: {}\n"},
+		{"null 值", "bilibili:\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "database:\n  dsn: " + dsn + "\n" + tt.yaml
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), "bilibili") || !strings.Contains(err.Error(), "sources.bilibili") {
+				t.Errorf("err = %v, want rejecting legacy bilibili key and prompting migration to sources.bilibili", err)
+			}
+		})
+	}
+}
+
+func TestLoadLegacyBilibiliEnvGuard(t *testing.T) {
+	t.Run("非空旧环境变量直接报错且不泄露值", func(t *testing.T) {
+		const secret = "secret_sessdata_value"
+		for _, tt := range []struct {
+			key, val string
+		}{
+			{"BILIBILI_SESSDATA", secret},
+			{"BILIBILI_REQUESTS_PER_SECOND", "5"},
+			{"BILIBILI_BURST", "2"},
+		} {
+			t.Run(tt.key, func(t *testing.T) {
+				setEnv(t, map[string]string{
+					"DATABASE_DSN": dsn,
+					tt.key:         tt.val,
+				})
+				_, err := Load("")
+				wantKey := envPrefix + "_" + tt.key
+				if err == nil || !strings.Contains(err.Error(), wantKey) || !strings.Contains(err.Error(), "DANFUSE_SOURCES_BILIBILI_") {
+					t.Fatalf("err = %v, want naming %s and DANFUSE_SOURCES_BILIBILI_*", err, wantKey)
+				}
+				if strings.Contains(err.Error(), tt.val) {
+					t.Errorf("err = %v must not contain env value %q", err, tt.val)
+				}
+			})
+		}
+	})
+
+	t.Run("空字符串旧环境变量放行", func(t *testing.T) {
+		setEnv(t, map[string]string{
+			"DATABASE_DSN":      dsn,
+			"BILIBILI_SESSDATA": "",
+		})
+		cfg, err := Load("")
+		if err != nil {
+			t.Fatalf("Load() unexpected error = %v", err)
+		}
+		if cfg.Sources.Bilibili.Sessdata != "" {
+			t.Errorf("sessdata = %q, want empty", cfg.Sources.Bilibili.Sessdata)
+		}
+	})
 }

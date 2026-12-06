@@ -51,7 +51,7 @@ func TestCollectionDetail(t *testing.T) {
 			ID: 1, SeasonID: 1, Kind: "collection", Title: "某番剧",
 			EpisodePatterns: seasonbinding.DefaultEpisodeRule().Patterns(), MappingFrom: 1, MappingTo: 1, BindingCount: 2,
 			CollectionView: &service.CollectionView{
-				Adapter: "fake", Link: "list/s", SourceURL: "https://fake.test/list/s", SourceLabel: "假合集 s",
+				Adapter: "fake", Link: new("list/s"), SourceURL: new("https://fake.test/list/s"), SourceLabel: "假合集 s",
 				Follow: true, Status: "active", LastCheckedAt: &start,
 			},
 		}
@@ -218,17 +218,22 @@ func TestDeleteSeasonBinding(t *testing.T) {
 			t.Fatalf("Delete(folder): %v", err)
 		}
 		assertStrings(t, "删掉文件夹的季绑定之后的绑定", env.bindings(), []string{"1 m -", "1 手动上传 -", "1 a 1", "2 b 1"})
-		for _, table := range []string{"season_binding_entries", "season_binding_entry_files"} {
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM `+table); n != 0 {
-				t.Errorf("%s 还有 %d 行", table, n)
-			}
+		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM season_binding_folder_entries`); n != 0 {
+			t.Errorf("season_binding_folder_entries 还有 %d 行", n)
+		}
+		// 仅剩手动上传的文件绑定那 1 个 file_set 和 1 份文件
+		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 1 {
+			t.Errorf("file_sets = %d, want 1", n)
+		}
+		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_set_files`); n != 1 {
+			t.Errorf("file_set_files = %d, want 1", n)
 		}
 
 		if err := env.svc.Delete(t.Context(), collection); err != nil {
 			t.Fatalf("Delete(collection): %v", err)
 		}
 		assertStrings(t, "删掉合集的季绑定之后的绑定", env.bindings(), []string{"1 m -", "1 手动上传 -"})
-		for _, table := range []string{"season_bindings", "season_binding_items"} {
+		for _, table := range []string{"season_bindings", "season_binding_collections", "season_binding_collection_items"} {
 			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM `+table); n != 0 {
 				t.Errorf("%s 还有 %d 行", table, n)
 			}
@@ -298,11 +303,11 @@ func TestDeleteSeasonBindingDuringDeleteSeason(t *testing.T) {
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		src := &testenv.FakeCollector{Collections: map[string]source.Collection{"s": {Items: []source.CollectionItem{entry("a", 1)}}}, Videos: testenv.FakeVideos("a")}
 		env := newSeasonEnv(t, pool, src, 1, 2)
-		env.exec(`INSERT INTO bindings (episode_id, adapter, ref, title, duration) VALUES (2, 'fake', '{"name": "m"}', '手动', 1420)`)
+		env.bindManually(2, "m")
 		id := env.create().ID
 
 		// 第 2 集上手动建的绑定被另一个事务锁住，删季（季 → 集 → 季绑定 → 绑定）停在它上面
-		release := env.holdRowLock(`SELECT id FROM bindings WHERE ref->>'name' = 'm' FOR UPDATE`)
+		release := env.holdRowLock(`SELECT b.id FROM bindings b JOIN binding_remotes br ON br.binding_id = b.id WHERE br.ref->>'name' = 'm' FOR UPDATE`)
 		deletedSeason := goDo(func() error { _, err := pool.Exec(t.Context(), `DELETE FROM seasons WHERE id = 1`); return err })
 		env.waitLockWaiters(1)
 		deletedBinding := goDo(func() error { return env.svc.Delete(t.Context(), id) })

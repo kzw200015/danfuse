@@ -1,10 +1,25 @@
 package source
 
 import (
+	"context"
 	"fmt"
 )
 
-// CollectionRef 合集在平台内的引用，是适配器自己定义的 JSON，存入 season_bindings.ref（jsonb）；
+// CollectionAdapter 支持合集季绑定的源适配器。
+type CollectionAdapter interface {
+	Adapter
+	// ParseCollectionLink 识别季面板贴的链接，返回一个或多个候选合集，按适配器认为合适的顺序排列。
+	// 同一个合集不论链接怎么写，候选的 ref 都相同。不是本平台的链接返回 ErrUnrecognized；
+	// 是本平台的但不能作为合集绑定的，返回 Kind 为 InvalidLink 的 *Error，提示由适配器写。可能联网。
+	ParseCollectionLink(ctx context.Context, link string) ([]CollectionCandidate, error)
+	// ListCollection 按合集 ref 列出合集的标题、是否完结（取不到时为否）和全部条目，条目按合集里的顺序排列。
+	// 合集不存在时返回 Kind 为 NotFound 的 *Error。重复的 ref 和序号不在这里处理，见 seasonbinding.NumberItems。
+	ListCollection(ctx context.Context, ref CollectionRef) (Collection, error)
+	// DescribeCollection 由合集 ref 生成展示用的链接和标签，纯计算，不联网。Display.URL 允许为空串。
+	DescribeCollection(ref CollectionRef) (Display, error)
+}
+
+// CollectionRef 合集在平台内的引用，是适配器自己定义的 JSON，存入 season_binding_collections.ref（jsonb）；
 // 保存表单时按它判断换没换合集。合集是平台上按顺序排列的一组弹幕源（例如 B 站番剧的一季、投稿合集、多 P 投稿）。
 // 与弹幕源的 Ref 分开，编译期不会混用；适配器之外的代码不解析它。
 type CollectionRef []byte

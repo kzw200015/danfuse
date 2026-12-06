@@ -56,7 +56,7 @@ func parseRule(t *testing.T, patterns ...string) seasonbinding.EpisodeRule {
 type seasonEnv struct {
 	t    *testing.T
 	pool *pgxpool.Pool
-	src  *testenv.FakeCollector
+	src  source.Adapter
 	svc  *service.Service
 	// bindingSvc 与 svc 共用的 binding.Service，查看建出的绑定、写入文件夹的槽位用
 	bindingSvc *bindingsvc.Service
@@ -68,7 +68,7 @@ type seasonEnv struct {
 var testFollow = config.Defaults().Follow
 
 // newSeasonEnv 在 synctest 气泡里调用，pool 是气泡里新建的连接池。集的建出时间为现在（假时间），与追更比较的时间一致。
-func newSeasonEnv(t *testing.T, pool *pgxpool.Pool, src *testenv.FakeCollector, episodes ...int) *seasonEnv {
+func newSeasonEnv(t *testing.T, pool *pgxpool.Pool, src source.Adapter, episodes ...int) *seasonEnv {
 	t.Helper()
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO series (type, title) VALUES ('tv', '星海旅人');
@@ -178,9 +178,10 @@ func (e *seasonEnv) setFollow(id int64, follow bool) {
 func (e *seasonEnv) bindings() []string {
 	e.t.Helper()
 	rows, err := e.pool.Query(e.t.Context(), `
-		SELECT format('%s %s %s', e.number, coalesce(b.ref->>'name', b.title), coalesce(b.season_binding_id::text, '-'))
+		SELECT format('%s %s %s', e.number, coalesce(br.ref->>'name', b.title), coalesce(b.season_binding_id::text, '-'))
 		FROM bindings b
 		JOIN episodes e ON e.id = b.episode_id
+		LEFT JOIN binding_remotes br ON br.binding_id = b.id
 		ORDER BY e.number, b.id`)
 	if err != nil {
 		e.t.Fatal(err)
@@ -196,10 +197,18 @@ func (e *seasonEnv) bindings() []string {
 func (e *seasonEnv) bindManually(number int, name string) {
 	e.t.Helper()
 	e.exec(`
-		INSERT INTO bindings (episode_id, adapter, ref, title, duration)
-		SELECT id, 'fake', jsonb_build_object('name', $2::text), '弹幕源 ' || $2, 1420
-		FROM episodes
-		WHERE season_id = 1 AND number = $1`, number, name)
+		WITH ep AS (
+			SELECT id FROM episodes WHERE season_id = 1 AND number = $1
+		),
+		ins AS (
+			INSERT INTO bindings (episode_id, kind, title, created_at)
+			SELECT id, 'remote', '弹幕源 ' || $2, $3
+			FROM ep
+			RETURNING id, episode_id, created_at
+		)
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
+		SELECT id, episode_id, 'remote', 'fake', jsonb_build_object('name', $2::text), 1420, created_at
+		FROM ins`, number, name, time.Now())
 }
 
 // folder 直接写入第 1 季的文件夹的季绑定"星海旅人"（默认规则、1 = 1），条目各一份弹幕文件；
@@ -210,7 +219,7 @@ func (e *seasonEnv) folder(labels []string, slots map[int]int) int64 {
 	for i, label := range labels {
 		entries[i] = testenv.FolderEntry{Label: label, Files: []danmakufile.File{testenv.Snapshot1(label + ".xml")}}
 	}
-	id, entryIDs := testenv.InsertFolderSeasonBinding(e.t, e.pool, 1, "星海旅人", 1, 1, entries...)
+	id, fileSetIDs := testenv.InsertFolderSeasonBinding(e.t, e.pool, 1, "星海旅人", 1, 1, entries...)
 	for i, number := range slots {
 		items, err := danmakufile.Parse(entries[i].Files[0].Name, entries[i].Files[0].Data)
 		if err != nil {
@@ -219,7 +228,7 @@ func (e *seasonEnv) folder(labels []string, slots map[int]int) int64 {
 		episodeID := testenv.QueryInt(e.t, e.pool, `SELECT id FROM episodes WHERE season_id = 1 AND number = $1`, number)
 		err = testenv.InTx(e.t, e.pool, func(tx pgx.Tx) error {
 			return e.bindingSvc.CreateFileSlotInTx(e.t.Context(), tx, bindingsvc.FileSlot{
-				SeasonBindingID: id, EpisodeID: episodeID, EntryID: entryIDs[i], Title: labels[i], Danmaku: items,
+				SeasonBindingID: id, EpisodeID: episodeID, FileSetID: fileSetIDs[i], Title: labels[i], Danmaku: items,
 			})
 		})
 		if err != nil {

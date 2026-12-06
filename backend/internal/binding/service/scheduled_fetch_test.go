@@ -46,14 +46,21 @@ func newFetchEnv(t *testing.T, pool *pgxpool.Pool, src *testenv.FakeCollector) *
 	return e
 }
 
-// bind 在第 1 集上建出弹幕源 name 的绑定（还没有弹幕），建出时间为 createdAt，上次拉取与尝试拉取的时间为 attemptedAt，返回绑定 ID。
+// bind 在第 1 集上建出弹幕源 name 的远端绑定（还没有弹幕），建出时间为 createdAt，上次拉取与尝试拉取的时间为 attemptedAt，返回绑定 ID。
 func (e *fetchEnv) bind(name string, createdAt, attemptedAt time.Time) int64 {
 	e.t.Helper()
 	var id int64
 	err := e.pool.QueryRow(e.t.Context(), `
-		INSERT INTO bindings (episode_id, adapter, ref, title, duration, created_at, last_fetched_at, fetch_attempted_at)
-		VALUES (1, 'fake', jsonb_build_object('name', $1::text), '弹幕源 ' || $1, 1420, $2, $3, $3)
-		RETURNING id`, name, createdAt, attemptedAt).Scan(&id)
+		INSERT INTO bindings (episode_id, kind, title, created_at)
+		VALUES (1, 'remote', '弹幕源 ' || $1, $2)
+		RETURNING id`, name, createdAt).Scan(&id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	_, err = e.pool.Exec(e.t.Context(), `
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at, last_fetched_at, fetch_attempted_at)
+		VALUES ($1, 1, 'remote', 'fake', jsonb_build_object('name', $2::text), 1420, $3, $4, $4)`,
+		id, name, createdAt, attemptedAt)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -84,8 +91,8 @@ func TestScheduledFetch(t *testing.T) {
 		if want := start.Add(testScheduledFetch.Interval); !got.LastFetchedAt.Equal(want) || !got.FetchAttemptedAt.Equal(want) {
 			t.Errorf("上次拉取 %v、尝试拉取 %v，want 都是 %v", got.LastFetchedAt, got.FetchAttemptedAt, want)
 		}
-		if got.DanmakuCount != 2 {
-			t.Errorf("弹幕 %d 条，want 2", got.DanmakuCount)
+		if got.Binding.DanmakuCount != 2 {
+			t.Errorf("弹幕 %d 条，want 2", got.Binding.DanmakuCount)
 		}
 
 		time.Sleep(testScheduledFetch.Interval / 2)
@@ -110,16 +117,22 @@ func TestScheduledFetchWindow(t *testing.T) {
 		env.bind("b", days13, overdue)                                         // 到期
 		env.bind("c", days13, now.Add(-testScheduledFetch.Interval+time.Hour)) // 还差一小时满 12 小时
 		d := env.bind("d", days13, overdue)                                    // 到期，但弹幕源已不存在
-		// 用弹幕文件建的绑定不能重新拉取，没有尝试拉取的时间
-		if _, err := pool.Exec(t.Context(), `INSERT INTO bindings (episode_id, kind, title, created_at) VALUES (1, 'file', '弹幕文件', $1)`, days13); err != nil {
+		// 用弹幕文件建的绑定不能重新拉取，没有 binding_remotes 行
+		if _, err := pool.Exec(t.Context(), `
+			WITH fs AS (INSERT INTO file_sets (file_count, created_at) VALUES (1, $1) RETURNING id),
+			     fsf AS (INSERT INTO file_set_files (file_set_id, name, sha256, size, content, uploaded_at)
+			             SELECT id, 'f.xml', '\x01'::bytea, 1, 'x'::bytea, $1 FROM fs),
+			     b AS (INSERT INTO bindings (episode_id, kind, title, created_at) VALUES (1, 'file', '弹幕文件', $1) RETURNING id)
+			INSERT INTO binding_file_sources (binding_id, kind, file_set_id)
+			SELECT b.id, 'file', fs.id FROM b, fs`, days13); err != nil {
 			t.Fatal(err)
 		}
 
 		time.Sleep(service.ScheduledFetchScanInterval)
 		synctest.Wait()
 		assertFetched(t, "拉取", src, "b", "d")
-		if b := getBinding(t, pool, d); b.Status != "dead" {
-			t.Errorf("d 的状态 = %s, want dead", b.Status)
+		if b := getBinding(t, pool, d); b.Status == nil || *b.Status != "dead" {
+			t.Errorf("d 的状态 = %v, want dead", b.Status)
 		}
 	})
 }

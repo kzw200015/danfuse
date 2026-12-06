@@ -127,7 +127,7 @@ export default function SeasonBindingCard({
           />
         )}
         <div className="min-w-0 flex-1">
-          {collection ? (
+          {collection?.sourceUrl ? (
             <SourceLink href={collection.sourceUrl}>{name}</SourceLink>
           ) : (
             <span className="font-medium break-all">{name}</span>

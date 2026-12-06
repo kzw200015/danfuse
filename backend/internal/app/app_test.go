@@ -3,12 +3,17 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"testing/synctest"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
+	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 )
 
 type fakeServer struct {
@@ -115,4 +120,62 @@ func TestRunStopsBackgroundWhenServerFails(t *testing.T) {
 			t.Error("HTTP 服务失败后后台循环未退出")
 		}
 	})
+}
+
+// TestNewRegistersBilibiliWithoutSessdata 未配置 SESSDATA 时 app.New 仍正常注册 B 站适配器，
+// 并通过 GET /api/settings 下发其能力与未配置凭据状态。
+func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name     string
+		sessdata string
+		wantAuth string
+	}{
+		{
+			name:     "未配置 SESSDATA",
+			sessdata: "",
+			wantAuth: `{"configured":false,"detail":"以未登录的身份拉取，弹幕可能不全"}`,
+		},
+		{
+			name:     "已配置 SESSDATA",
+			sessdata: "1a2b3c4d",
+			wantAuth: `{"configured":true}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Defaults()
+			cfg.Sources.Bilibili.Sessdata = tt.sessdata
+			a := New(&cfg, slog.New(slog.DiscardHandler), nil)
+			h, ok := a.server.(http.Handler)
+			if !ok {
+				t.Fatalf("a.server (%T) does not implement http.Handler", a.server)
+			}
+
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/settings", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET /api/settings status = %d, body = %s", rec.Code, rec.Body)
+			}
+			want := `{
+				"code": 0,
+				"message": "ok",
+				"data": {
+					"dandanplayToken": null,
+					"catalogSource": null,
+					"syncInterval": 0,
+					"sources": [{
+						"id": "bilibili",
+						"name": "B 站",
+						"capabilities": {"link": true, "collectionLink": true},
+						"auth": ` + tt.wantAuth + `
+					}],
+					"danmakuFile": {"extensions": [".xml"]},
+					"follow": {"scanInterval": 60, "checkInterval": 43200},
+					"scheduledFetch": {"interval": 43200, "window": 1209600}
+				}
+			}`
+			testutil.AssertJSON(t, rec.Body.Bytes(), want)
+		})
+	}
 }

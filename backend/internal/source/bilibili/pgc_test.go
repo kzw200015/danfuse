@@ -60,8 +60,8 @@ func TestFetchEpisode(t *testing.T) {
 			}
 			want := source.Fetched{
 				Title:    tt.title,
-				Duration: tt.duration,
-				Danmaku:  []danmaku.Danmaku{{SourceID: 11, TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "第一段"}},
+				Duration: new(tt.duration),
+				Danmaku:  []danmaku.Danmaku{{Platform: danmaku.PlatformBilibili, SourceID: "11", TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "第一段"}},
 				LogAttrs: []slog.Attr{slog.Int64("cid", tt.cid), slog.Int("protobuf", 1), slog.Int("xml", 0), slog.Int("overlap", 0)},
 			}
 			if diff := cmp.Diff(want, got, cmp.Comparer(slog.Attr.Equal)); diff != "" {
@@ -172,8 +172,8 @@ func TestFetchRedirect(t *testing.T) {
 
 			got, err := fetch(t, fake.adapter(), tt.link)
 
-			if err != nil || got.Title != tt.title || got.Duration != tt.duration {
-				t.Errorf("Fetch() = (%q, %d 秒, %v), want (%q, %d 秒)", got.Title, got.Duration, err, tt.title, tt.duration)
+			if err != nil || got.Title != tt.title || got.Duration == nil || *got.Duration != tt.duration {
+				t.Errorf("Fetch() = (%q, %v 秒, %v), want (%q, %d 秒)", got.Title, got.Duration, err, tt.title, tt.duration)
 			}
 			if req := slices.Sorted(slices.Values(fake.requested())); !slices.Equal(req, slices.Sorted(slices.Values(tt.requests))) {
 				t.Errorf("请求 = %q, want %q", req, tt.requests)

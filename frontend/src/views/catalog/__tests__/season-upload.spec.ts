@@ -5,8 +5,8 @@ import { picked } from '@/__tests__/utils'
 import { groupFolderFiles, hashEntries } from '../season-upload'
 
 /** 分组结果里看得到的部分：文件夹名、条目名称与各自文件的相对路径（顺序与文件相同） */
-function shape(paths: string[]) {
-  const result = groupFolderFiles(paths.map(picked))
+function shape(paths: string[], extensions?: readonly string[]) {
+  const result = groupFolderFiles(paths.map(picked), extensions)
   if (!result.ok) {
     return result
   }
@@ -24,7 +24,7 @@ function shape(paths: string[]) {
 describe('groupFolderFiles', () => {
   it.each([
     [
-      '一个子目录是一个条目，里面的 XML 合在一起',
+      '一个子目录是一个条目，里面的弹幕文件合在一起',
       ['来自新世界/1/20120930.xml', '来自新世界/1/560685.xml', '来自新世界/2/20121007.xml'],
       [
         {
@@ -55,7 +55,7 @@ describe('groupFolderFiles', () => {
     expect(shape(paths)).toEqual({ ok: true, folder: paths[0]!.split('/')[0], ignored: 0, entries })
   })
 
-  it('不是 .xml 的文件被忽略并计数，更深处的也一样', () => {
+  it('不在支持扩展名清单里的文件被忽略并计数，更深处的也一样', () => {
     expect(
       shape([
         '来自新世界/README.html',
@@ -80,9 +80,9 @@ describe('groupFolderFiles', () => {
       '目录最多两层（文件夹 / 子目录 / 文件），这份文件超出了：10月/来自新世界/1/20120930.xml',
     ],
     [
-      '一份 XML 都没有',
+      '一份支持的弹幕文件都没有',
       ['神探夏洛克/1/danmaku.json', '神探夏洛克/README.html'],
-      '所选文件夹里没有 XML 文件',
+      '所选文件夹里没有支持的弹幕文件',
     ],
     ['子目录和顶层文件同名', ['来自新世界/1/20120930.xml', '来自新世界/1.xml'], '条目名称重复：1'],
     ['顶层文件只差扩展名的大小写', ['来自新世界/1.xml', '来自新世界/1.XML'], '条目名称重复：1'],
@@ -90,11 +90,28 @@ describe('groupFolderFiles', () => {
     expect(shape(paths)).toEqual({ ok: false, error })
   })
 
-  it('浏览器不返回 webkitRelativePath 时给出明确提示，不误报没有 XML', () => {
+  it('浏览器不返回 webkitRelativePath 时给出明确提示，不误报没有支持的弹幕文件', () => {
     const plain = [new File(['<i></i>'], 'E01.xml', { type: 'text/xml' })]
     expect(groupFolderFiles(plain)).toEqual({
       ok: false,
       error: '当前浏览器不支持选择文件夹，请改用桌面浏览器按季上传，或进入单集上传弹幕文件',
+    })
+  })
+
+  it('按传入的扩展名清单过滤（不区分大小写）', () => {
+    const paths = ['番/1/a.ASS', '番/1/b.xml', '番/2.ass', '番/readme.txt']
+    expect(shape(paths, ['.xml', '.ass'])).toEqual({
+      ok: true,
+      folder: '番',
+      ignored: 1,
+      entries: [
+        { label: '1', paths: ['番/1/a.ASS', '番/1/b.xml'] },
+        { label: '2', paths: ['番/2.ass'] },
+      ],
+    })
+    expect(shape(['番/1.xml'], ['.ass'])).toEqual({
+      ok: false,
+      error: '所选文件夹里没有支持的弹幕文件',
     })
   })
 })

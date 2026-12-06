@@ -10,40 +10,42 @@ import (
 )
 
 const listBindingDanmakuPage = `-- name: ListBindingDanmakuPage :many
-SELECT source_id, time_ms, mode, color, text
+SELECT platform, source_id, time_ms, mode, color, text
 FROM danmaku
 WHERE binding_id = $1
   AND ($2::int IS NULL OR time_ms >= $2::int)
   AND ($3::int IS NULL
-       OR (time_ms, source_id) > ($3::int, $4::bigint))
-ORDER BY time_ms, source_id
-LIMIT $5
+       OR (time_ms, platform, source_id) > ($3::int, $4::text, $5::text))
+ORDER BY time_ms, platform, source_id
+LIMIT $6
 `
 
 type ListBindingDanmakuPageParams struct {
 	BindingID     int64
 	FromMs        *int32
 	AfterTimeMs   *int32
-	AfterSourceID *int64
+	AfterPlatform *string
+	AfterSourceID *string
 	PageLimit     int32
 }
 
 type ListBindingDanmakuPageRow struct {
-	SourceID int64
+	Platform string
+	SourceID string
 	TimeMs   int32
 	Mode     int16
 	Color    int32
 	Text     string
 }
 
-// 管理界面查看一个绑定的弹幕：时间未校正，按 (time_ms, source_id) 升序，从游标之后取一页。
-// from_ms 不为 NULL 时只取这个时间及以后的（跳转）；两个游标参数都为 NULL 时从头取。
-// 按 binding_id 的主键过滤后在内存里排序，一个绑定的条数不大，不另建索引。
+// 管理界面查看一个绑定的弹幕：时间未校正，按 (time_ms, platform, source_id) 升序，从游标之后取一页。
+// from_ms 不为 NULL 时只取这个时间及以后的（跳转）；游标参数为 NULL 时从头取。
 func (q *Queries) ListBindingDanmakuPage(ctx context.Context, arg ListBindingDanmakuPageParams) ([]ListBindingDanmakuPageRow, error) {
 	rows, err := q.db.Query(ctx, listBindingDanmakuPage,
 		arg.BindingID,
 		arg.FromMs,
 		arg.AfterTimeMs,
+		arg.AfterPlatform,
 		arg.AfterSourceID,
 		arg.PageLimit,
 	)
@@ -55,6 +57,7 @@ func (q *Queries) ListBindingDanmakuPage(ctx context.Context, arg ListBindingDan
 	for rows.Next() {
 		var i ListBindingDanmakuPageRow
 		if err := rows.Scan(
+			&i.Platform,
 			&i.SourceID,
 			&i.TimeMs,
 			&i.Mode,
@@ -72,42 +75,29 @@ func (q *Queries) ListBindingDanmakuPage(ctx context.Context, arg ListBindingDan
 }
 
 const listBindingsByEpisode = `-- name: ListBindingsByEpisode :many
-SELECT id, episode_id, adapter, ref, "offset", status, content_version, danmaku_count, title, duration, last_fetched_at, created_at, season_binding_id, kind, file_count, fetch_attempted_at, max_time_ms, entry_id
+SELECT id, "offset", danmaku_count
 FROM bindings
 WHERE episode_id = $1
 ORDER BY id
 `
 
+type ListBindingsByEpisodeRow struct {
+	ID           int64
+	Offset       float64
+	DanmakuCount int32
+}
+
 // 读取一集的弹幕用：这一集的全部绑定（含失效的），按创建顺序排列。集不存在时没有行。
-func (q *Queries) ListBindingsByEpisode(ctx context.Context, episodeID int64) ([]Binding, error) {
+func (q *Queries) ListBindingsByEpisode(ctx context.Context, episodeID int64) ([]ListBindingsByEpisodeRow, error) {
 	rows, err := q.db.Query(ctx, listBindingsByEpisode, episodeID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Binding
+	var items []ListBindingsByEpisodeRow
 	for rows.Next() {
-		var i Binding
-		if err := rows.Scan(
-			&i.ID,
-			&i.EpisodeID,
-			&i.Adapter,
-			&i.Ref,
-			&i.Offset,
-			&i.Status,
-			&i.ContentVersion,
-			&i.DanmakuCount,
-			&i.Title,
-			&i.Duration,
-			&i.LastFetchedAt,
-			&i.CreatedAt,
-			&i.SeasonBindingID,
-			&i.Kind,
-			&i.FileCount,
-			&i.FetchAttemptedAt,
-			&i.MaxTimeMs,
-			&i.EntryID,
-		); err != nil {
+		var i ListBindingsByEpisodeRow
+		if err := rows.Scan(&i.ID, &i.Offset, &i.DanmakuCount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -119,24 +109,35 @@ func (q *Queries) ListBindingsByEpisode(ctx context.Context, episodeID int64) ([
 }
 
 const listDanmakuByBindings = `-- name: ListDanmakuByBindings :many
-SELECT binding_id, source_id, time_ms, mode, color, text
+SELECT binding_id, platform, source_id, time_ms, mode, color, text
 FROM danmaku
 WHERE binding_id = ANY($1::bigint[])
 `
 
-// 这些绑定落库的弹幕，时间未校正，带上所属的绑定。合并时重新排序，这里不排。
+type ListDanmakuByBindingsRow struct {
+	BindingID int64
+	Platform  string
+	SourceID  string
+	TimeMs    int32
+	Mode      int16
+	Color     int32
+	Text      string
+}
+
+// 这些绑定落库的弹幕，时间未校正，带上所属绑定与平台。合并时重新排序，这里不排。
 // 一条 SELECT 读完：清空后重新拉取在一个事务里完成，每个绑定读到的要么全旧、要么全新。
-func (q *Queries) ListDanmakuByBindings(ctx context.Context, bindingIds []int64) ([]Danmaku, error) {
+func (q *Queries) ListDanmakuByBindings(ctx context.Context, bindingIds []int64) ([]ListDanmakuByBindingsRow, error) {
 	rows, err := q.db.Query(ctx, listDanmakuByBindings, bindingIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Danmaku
+	var items []ListDanmakuByBindingsRow
 	for rows.Next() {
-		var i Danmaku
+		var i ListDanmakuByBindingsRow
 		if err := rows.Scan(
 			&i.BindingID,
+			&i.Platform,
 			&i.SourceID,
 			&i.TimeMs,
 			&i.Mode,

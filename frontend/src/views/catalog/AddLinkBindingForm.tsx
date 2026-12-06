@@ -48,7 +48,7 @@ export default function AddLinkBindingForm({
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <Input
             aria-label="弹幕源链接"
-            placeholder="粘贴 B 站投稿、番剧单集链接或 b23.tv 短链，或 BV / av / ep 号"
+            placeholder="粘贴视频、番剧或弹幕源链接"
             value={link}
             disabled={create.isPending}
             onChange={(e) => setLink(e.target.value)}

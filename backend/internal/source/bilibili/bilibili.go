@@ -30,7 +30,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
-// ref bindings.ref 的结构，kind 区分弹幕源的种类：
+// ref binding_remotes.ref 的结构，kind 区分弹幕源的种类：
 //   - 投稿 {"kind":"video","aid":N,"page":P}：aid 是规范 ID，BV 号只在展示时由 aid 算出；
 //   - 番剧单集 {"kind":"episode","epId":N}。
 //
@@ -47,7 +47,7 @@ const (
 	kindEpisode = "episode"
 )
 
-// decodeRef 解析并校验 bindings.ref。
+// decodeRef 解析并校验 binding_remotes.ref。
 func decodeRef(r source.Ref) (ref, error) {
 	var v ref
 	if err := json.Unmarshal(r, &v); err != nil {
@@ -61,7 +61,7 @@ func decodeRef(r source.Ref) (ref, error) {
 	return ref{}, fmt.Errorf("bilibili: invalid ref %s", r)
 }
 
-// encode 编码成 bindings.ref。字段只有字符串和整数，json.Marshal 不会出错。
+// encode 编码成 binding_remotes.ref。字段只有字符串和整数，json.Marshal 不会出错。
 func (v ref) encode() source.Ref {
 	b, _ := json.Marshal(v)
 	return b
@@ -72,17 +72,34 @@ type Adapter struct {
 	fetchConcurrency int // 拉取一个弹幕源时同时进行的请求数：分段与 XML 一起算
 }
 
-var _ source.Adapter = (*Adapter)(nil)
+var (
+	_ source.Adapter           = (*Adapter)(nil)
+	_ source.LinkResolver      = (*Adapter)(nil)
+	_ source.CollectionAdapter = (*Adapter)(nil)
+	_ source.AuthReporter      = (*Adapter)(nil)
+)
 
 // New 不连 B 站。同一个进程里只应有一个 Adapter：令牌桶在它里面，所有绑定共用。
 func New(cfg config.Bilibili, logger *slog.Logger) *Adapter {
 	return &Adapter{client: newClient(cfg, logger), fetchConcurrency: cfg.FetchConcurrency}
 }
 
-// ID 存入 bindings.adapter，一经发布不能再改。
+// ID 存入 binding_remotes.adapter，一经发布不能再改。
 func (a *Adapter) ID() string { return "bilibili" }
 
-func (a *Adapter) Platform() danmaku.Platform { return danmaku.PlatformBilibili }
+// Name 展示给用户的来源名称。
+func (a *Adapter) Name() string { return "B 站" }
+
+// AuthStatus 上报 SESSDATA 凭据是否配置；未配置时适配器仍正常工作，只是弹幕可能不全。
+func (a *Adapter) AuthStatus() *source.AuthStatus {
+	if a.client.sessdata != "" {
+		return &source.AuthStatus{Configured: true}
+	}
+	return &source.AuthStatus{
+		Configured: false,
+		Detail:     "以未登录的身份拉取，弹幕可能不全",
+	}
+}
 
 // Describe 投稿显示由 aid 算出的 BV 号，分 P 不是第 1 个时加上 P 几；番剧显示 ep 号。
 func (a *Adapter) Describe(r source.Ref) (source.Display, error) {
@@ -152,7 +169,7 @@ func (a *Adapter) Fetch(ctx context.Context, r source.Ref) (source.Fetched, erro
 	items, overlap := mergeXML(proto, xml)
 	return source.Fetched{
 		Title:    m.title,
-		Duration: m.duration,
+		Duration: &m.duration,
 		Danmaku:  items,
 		LogAttrs: []slog.Attr{
 			slog.Int64("cid", m.cid),

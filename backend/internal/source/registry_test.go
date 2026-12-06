@@ -6,16 +6,25 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	"github.com/google/go-cmp/cmp"
 )
 
-// fakeAdapter 什么链接都不认识的适配器。
-type fakeAdapter struct{ id string }
+// fakeAdapter 只实现最小核心 Adapter，不支持链接解析或合集。
+type fakeAdapter struct {
+	id   string
+	name string
+}
 
 var _ Adapter = (*fakeAdapter)(nil)
 
-func (a *fakeAdapter) ID() string                 { return a.id }
-func (a *fakeAdapter) Platform() danmaku.Platform { return danmaku.PlatformNone }
+func (a *fakeAdapter) ID() string { return a.id }
+func (a *fakeAdapter) Name() string {
+	if a.name != "" {
+		return a.name
+	}
+	return a.id
+}
+
 func (a *fakeAdapter) Describe(Ref) (Display, error) {
 	return Display{}, nil
 }
@@ -24,49 +33,74 @@ func (a *fakeAdapter) Fetch(context.Context, Ref) (Fetched, error) {
 	return Fetched{}, nil
 }
 
-func (a *fakeAdapter) ParseLink(context.Context, string) (Ref, error) {
-	return nil, ErrUnrecognized
+// fakeAuthAdapter 额外实现 AuthReporter 的最小适配器。
+type fakeAuthAdapter struct {
+	fakeAdapter
+	auth *AuthStatus
 }
 
-func (a *fakeAdapter) ParseCollectionLink(context.Context, string) ([]CollectionCandidate, error) {
-	return nil, ErrUnrecognized
+var (
+	_ Adapter      = (*fakeAuthAdapter)(nil)
+	_ AuthReporter = (*fakeAuthAdapter)(nil)
+)
+
+func (a *fakeAuthAdapter) AuthStatus() *AuthStatus { return a.auth }
+
+// fakeLinkOnly 仅实现 LinkResolver（不实现 CollectionAdapter）。
+type fakeLinkOnly struct {
+	fakeAdapter
+	prefix string
+	asked  int
 }
 
-func (a *fakeAdapter) ListCollection(context.Context, CollectionRef) (Collection, error) {
-	return Collection{}, nil
+var _ LinkResolver = (*fakeLinkOnly)(nil)
+
+func newFakeLinkOnly(id string) *fakeLinkOnly {
+	l := &fakeLinkOnly{prefix: id + ":"}
+	l.id = id
+	return l
 }
 
-func (a *fakeAdapter) DescribeCollection(CollectionRef) (Display, error) {
-	return Display{}, nil
+func (l *fakeLinkOnly) ParseLink(_ context.Context, link string) (Ref, error) {
+	ref, err := parseFakePrefixed(&l.asked, l.prefix, link)
+	if err != nil {
+		return nil, err
+	}
+	return Ref(ref), nil
 }
 
-// fakeLinker 认识以 prefix 开头的链接，弹幕源与合集的链接规则相同；链接里带 "bad" 时返回 InvalidLink。
+// fakeLinker 同时实现 LinkResolver 和 CollectionAdapter。
 type fakeLinker struct {
 	fakeAdapter
 	prefix string
 	asked  int
 }
 
-var _ Adapter = (*fakeLinker)(nil)
+var (
+	_ Adapter           = (*fakeLinker)(nil)
+	_ LinkResolver      = (*fakeLinker)(nil)
+	_ CollectionAdapter = (*fakeLinker)(nil)
+)
 
 func newFakeLinker(id string) *fakeLinker {
-	return &fakeLinker{id: id, prefix: id + ":"}
+	l := &fakeLinker{prefix: id + ":"}
+	l.id = id
+	return l
 }
 
-// parse 两种链接共用的规则，返回 ref 的内容。
-func (l *fakeLinker) parse(link string) (string, error) {
-	l.asked++
+func parseFakePrefixed(asked *int, prefix, link string) (string, error) {
+	*asked++
 	switch {
-	case !strings.HasPrefix(link, l.prefix):
+	case !strings.HasPrefix(link, prefix):
 		return "", ErrUnrecognized
 	case strings.Contains(link, "bad"):
 		return "", &Error{Kind: InvalidLink, Message: "这个链接不能绑定"}
 	}
-	return `"` + strings.TrimPrefix(link, l.prefix) + `"`, nil
+	return `"` + strings.TrimPrefix(link, prefix) + `"`, nil
 }
 
 func (l *fakeLinker) ParseLink(_ context.Context, link string) (Ref, error) {
-	ref, err := l.parse(link)
+	ref, err := parseFakePrefixed(&l.asked, l.prefix, link)
 	if err != nil {
 		return nil, err
 	}
@@ -74,18 +108,28 @@ func (l *fakeLinker) ParseLink(_ context.Context, link string) (Ref, error) {
 }
 
 func (l *fakeLinker) ParseCollectionLink(_ context.Context, link string) ([]CollectionCandidate, error) {
-	ref, err := l.parse(link)
+	ref, err := parseFakePrefixed(&l.asked, l.prefix, link)
 	if err != nil {
 		return nil, err
 	}
 	return []CollectionCandidate{{Kind: "list", Ref: CollectionRef(ref)}}, nil
 }
 
-func TestRegistryGet(t *testing.T) {
-	plain, linker := &fakeAdapter{id: "file"}, newFakeLinker("site")
-	r := NewRegistry(plain, linker)
+func (l *fakeLinker) ListCollection(context.Context, CollectionRef) (Collection, error) {
+	return Collection{}, nil
+}
 
-	for _, want := range []Adapter{plain, linker} {
+func (l *fakeLinker) DescribeCollection(CollectionRef) (Display, error) {
+	return Display{}, nil
+}
+
+func TestRegistryGetAndGetCollection(t *testing.T) {
+	plain := &fakeAdapter{id: "plain"}
+	linkOnly := newFakeLinkOnly("linkonly")
+	linker := newFakeLinker("site")
+	r := NewRegistry(nil, plain, linkOnly, linker)
+
+	for _, want := range []Adapter{plain, linkOnly, linker} {
 		if got, err := r.Get(want.ID()); err != nil || got != want {
 			t.Errorf("Get(%q) = (%v, %v), want (%v, nil)", want.ID(), got, err, want)
 		}
@@ -93,11 +137,22 @@ func TestRegistryGet(t *testing.T) {
 	if got, err := r.Get("other"); err == nil || !strings.Contains(err.Error(), `"other"`) || got != nil {
 		t.Errorf("Get(未注册的 ID) = (%v, %v), want (nil, 指出 other 的错误)", got, err)
 	}
+
+	if got, err := r.GetCollection("site"); err != nil || got != linker {
+		t.Errorf("GetCollection(\"site\") = (%v, %v), want (%v, nil)", got, err, linker)
+	}
+	for _, id := range []string{"plain", "linkonly"} {
+		if got, err := r.GetCollection(id); err == nil || got != nil {
+			t.Errorf("GetCollection(%q) = (%v, %v), want error for unsupported collection", id, got, err)
+		}
+	}
+	if got, err := r.GetCollection("other"); err == nil || !strings.Contains(err.Error(), `"other"`) || got != nil {
+		t.Errorf("GetCollection(\"other\") = (%v, %v), want unknown adapter error", got, err)
+	}
 }
 
-// TestRegistryParse ParseLink 与 ParseCollectionLink 询问各适配器的规则相同，每个用例两个方法都测。
+// TestRegistryParse ParseLink 只问 LinkResolver、ParseCollectionLink 只问 CollectionAdapter，均按注册顺序匹配。
 func TestRegistryParse(t *testing.T) {
-	// 两个方法都返回认出链接的适配器和 ref；合集取唯一的那个候选的 ref
 	methods := map[string]func(ctx context.Context, r *Registry, link string) (Adapter, string, error){
 		"ParseLink": func(ctx context.Context, r *Registry, link string) (Adapter, string, error) {
 			adapter, ref, err := r.ParseLink(ctx, link)
@@ -120,7 +175,7 @@ func TestRegistryParse(t *testing.T) {
 		wantAdapter string // 为空表示期望出错
 		wantRef     string
 		wantMessage string
-		wantAsked   [2]int // 两个适配器各被问了几次
+		wantAsked   [2]int // 两个实现该能力的适配器各被问了几次
 	}{
 		{name: "第一个适配器认识", link: "a:1", wantAdapter: "a", wantRef: `"1"`, wantAsked: [2]int{1, 0}},
 		{name: "第一个不认识时交给下一个", link: "b:2", wantAdapter: "b", wantRef: `"2"`, wantAsked: [2]int{1, 1}},
@@ -131,7 +186,8 @@ func TestRegistryParse(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(method+"/"+tt.name, func(t *testing.T) {
 				a, b := newFakeLinker("a"), newFakeLinker("b")
-				r := NewRegistry(&fakeAdapter{id: "file"}, a, b)
+				linkOnly := newFakeLinkOnly("lo")
+				r := NewRegistry(&fakeAdapter{id: "plain"}, linkOnly, a, b)
 
 				adapter, ref, err := parse(t.Context(), r, tt.link)
 
@@ -148,7 +204,53 @@ func TestRegistryParse(t *testing.T) {
 				if got := [2]int{a.asked, b.asked}; got != tt.wantAsked {
 					t.Errorf("询问次数 = %v, want %v", got, tt.wantAsked)
 				}
+				wantLinkOnlyAsked := 0
+				if method == "ParseLink" {
+					wantLinkOnlyAsked = 1
+				}
+				if linkOnly.asked != wantLinkOnlyAsked {
+					t.Errorf("linkOnly.asked = %d, want %d", linkOnly.asked, wantLinkOnlyAsked)
+				}
 			})
 		}
 	}
+}
+
+func TestRegistryDescriptors(t *testing.T) {
+	t.Run("空注册表返回非 nil 空切片", func(t *testing.T) {
+		got := NewRegistry().Descriptors()
+		if got == nil || len(got) != 0 {
+			t.Fatalf("Descriptors() = %#v, want non-nil empty slice", got)
+		}
+	})
+
+	t.Run("按注册顺序输出能力与三态凭据状态", func(t *testing.T) {
+		noAuth := &fakeAuthAdapter{auth: nil}
+		noAuth.id, noAuth.name = "noauth", "无需凭据"
+		authed := &fakeAuthAdapter{auth: &AuthStatus{Configured: true}}
+		authed.id, authed.name = "authed", "已配置"
+		unauthed := &fakeAuthAdapter{auth: &AuthStatus{Configured: false, Detail: "缺少 Token"}}
+		unauthed.id, unauthed.name = "unauthed", "未配置"
+
+		r := NewRegistry(
+			&fakeAdapter{id: "plain", name: "纯搜索源"},
+			newFakeLinkOnly("linkonly"),
+			newFakeLinker("full"),
+			noAuth,
+			authed,
+			unauthed,
+		)
+		want := []Descriptor{
+			{ID: "plain", Name: "纯搜索源", Capabilities: Capabilities{Link: false, CollectionLink: false}, Auth: nil},
+			{ID: "linkonly", Name: "linkonly", Capabilities: Capabilities{Link: true, CollectionLink: false}, Auth: nil},
+			{ID: "full", Name: "full", Capabilities: Capabilities{Link: true, CollectionLink: true}, Auth: nil},
+			{ID: "noauth", Name: "无需凭据", Capabilities: Capabilities{Link: false, CollectionLink: false}, Auth: nil},
+			{ID: "authed", Name: "已配置", Capabilities: Capabilities{Link: false, CollectionLink: false}, Auth: &AuthStatus{Configured: true}},
+			{ID: "unauthed", Name: "未配置", Capabilities: Capabilities{Link: false, CollectionLink: false}, Auth: &AuthStatus{Configured: false, Detail: "缺少 Token"}},
+		}
+		got := r.Descriptors()
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("Descriptors() (-want +got):\n%s", diff)
+		}
+	})
 }

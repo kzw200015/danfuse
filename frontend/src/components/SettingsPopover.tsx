@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { CopyIcon, SettingsIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
-import type { Settings } from '@/api/settings'
+import type { Settings, SourceAuth, SourceSettings } from '@/api/settings'
 import BlockedWordsDialog from '@/components/BlockedWordsDialog'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Badge } from '@/components/ui/badge'
@@ -94,19 +94,47 @@ function SettingsContent({ onManageBlockedWords }: { onManageBlockedWords: () =>
         <h3 className="text-sm font-medium">屏蔽词</h3>
         <BlockedWordsSummary onManage={onManageBlockedWords} />
       </section>
-      <Separator />
-      <section className="grid gap-1.5">
-        <h3 className="text-sm font-medium">B 站</h3>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-          <dt className="text-muted-foreground">SESSDATA</dt>
-          <dd>
-            {data.bilibiliSessdataConfigured
-              ? '已配置'
-              : '未配置，以未登录的身份拉取，弹幕可能不全'}
-          </dd>
-        </dl>
-      </section>
+      {data.sources.map((s) => (
+        <Fragment key={s.id}>
+          <Separator />
+          <RemoteSourceSection source={s} />
+        </Fragment>
+      ))}
     </div>
+  )
+}
+
+function formatSourceAuth(auth: SourceAuth): string {
+  const status = auth.configured ? '已配置' : '未配置'
+  return auth.detail ? `${status}，${auth.detail}` : status
+}
+
+function RemoteSourceSection({ source }: { source: SourceSettings }) {
+  const caps = [
+    source.capabilities.link && '单集链接',
+    source.capabilities.collectionLink && '合集链接',
+  ].filter((c): c is string => Boolean(c))
+
+  return (
+    <section aria-label={source.name} className="grid gap-1.5">
+      <h3 className="text-sm font-medium">{source.name}</h3>
+      {(caps.length > 0 || source.auth !== null) && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+          {caps.length > 0 && (
+            <>
+              <dt className="text-muted-foreground">支持</dt>
+              <dd>{caps.join('、')}</dd>
+            </>
+          )}
+          {source.auth !== null && (
+            <>
+              <dt className="text-muted-foreground">凭据</dt>
+              <dd>{formatSourceAuth(source.auth)}</dd>
+            </>
+          )}
+        </dl>
+      )}
+    </section>
   )
 }
 

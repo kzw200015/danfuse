@@ -6,6 +6,7 @@ import type { SeasonBindingKind } from '@/api/season-bindings'
 import { deleteSeason, type Season, type SeriesDetail } from '@/api/series'
 import { Button } from '@/components/ui/button'
 import { useSeries } from '@/hooks/use-series'
+import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
 
 import { bindingStats, hasDanmaku, seasonName } from './catalog'
 import { AddCollectionForm } from './CollectionForm'
@@ -25,9 +26,14 @@ export default function SeasonPanel({ series, season }: { series: SeriesDetail; 
   const stats = bindingStats(season.episodes)
   // 与剧详情同一份缓存，不另外请求；季绑定卡片用它判断剧详情和轮询到的详情哪个新
   const { dataUpdatedAt } = useSeries(series.id)
+  const { data: settings } = useSettings()
+  const canCollection = hasSourceCapability(settings, 'collectionLink')
   // 展开的添加表单，记着是哪一季的：换到别的季时自然收起
   const [adding, setAdding] = useState<{ seasonId: number; kind: SeasonBindingKind } | null>(null)
-  const open = adding?.seasonId === season.id ? adding.kind : null
+  const open =
+    adding?.seasonId === season.id && (adding.kind !== 'collection' || canCollection)
+      ? adding.kind
+      : null
   const close = () => setAdding(null)
   return (
     <div>
@@ -60,15 +66,17 @@ export default function SeasonPanel({ series, season }: { series: SeriesDetail; 
                 title="导出这一季各集的弹幕（zip，每集一个子目录、每个绑定一份 XML，按偏移校正）"
                 disabled={!season.episodes.some(hasDanmaku)}
               />
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={open !== null}
-                onClick={() => setAdding({ seasonId: season.id, kind: 'collection' })}
-              >
-                <PlusIcon />
-                绑定合集
-              </Button>
+              {canCollection && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={open !== null}
+                  onClick={() => setAdding({ seasonId: season.id, kind: 'collection' })}
+                >
+                  <PlusIcon />
+                  绑定合集
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -81,9 +89,9 @@ export default function SeasonPanel({ series, season }: { series: SeriesDetail; 
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
-            把 B 站番剧的一季、投稿合集或多 P
-            投稿绑到这一季上，按集号对应在后台为各集建出绑定，开着追更时自动补建新出的集；手上有整季的弹幕存档时上传弹幕文件夹。
-            季绑定建出的绑定只能在这里改。
+            {canCollection
+              ? '把合集绑到这一季上，按集号对应在后台为各集建出绑定，开着追更时自动补建新出的集；手上有整季的弹幕存档时上传弹幕文件夹。季绑定建出的绑定只能在这里改。'
+              : '手上有整季的弹幕存档时上传弹幕文件夹，按集号对应当场为各集建出绑定。季绑定建出的绑定只能在这里改。'}
           </p>
           {open === 'collection' && <AddCollectionForm season={season} onClose={close} />}
           {open === 'folder' && <AddFolderForm season={season} onClose={close} />}

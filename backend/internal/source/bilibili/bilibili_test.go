@@ -285,11 +285,11 @@ func TestFetch(t *testing.T) {
 
 	want := source.Fetched{
 		Title:    "合辑 / 第二首",
-		Duration: 721,
+		Duration: new(721),
 		Danmaku: []danmaku.Danmaku{
-			{SourceID: 11, TimeMs: 1000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "第一段"},
-			{SourceID: 12, TimeMs: 359999, Mode: danmaku.ModeBottom, Text: "段尾"},
-			{SourceID: 31, TimeMs: 720500, Mode: danmaku.ModeTop, Color: 0x00FF00, Text: "最后"},
+			{Platform: danmaku.PlatformBilibili, SourceID: "11", TimeMs: 1000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "第一段"},
+			{Platform: danmaku.PlatformBilibili, SourceID: "12", TimeMs: 359999, Mode: danmaku.ModeBottom, Text: "段尾"},
+			{Platform: danmaku.PlatformBilibili, SourceID: "31", TimeMs: 720500, Mode: danmaku.ModeTop, Color: 0x00FF00, Text: "最后"},
 		},
 		LogAttrs: []slog.Attr{slog.Int64("cid", 102), slog.Int("protobuf", 3), slog.Int("xml", 0), slog.Int("overlap", 0)},
 	}
@@ -371,8 +371,8 @@ func TestFetchDanmakuClosed(t *testing.T) {
 
 	got, err := fetch(t, fake.adapter(), "av170001")
 
-	if err != nil || len(got.Danmaku) != 0 || got.Title != "视频" || got.Duration != 30 {
-		t.Errorf("Fetch() = (%+v, %v), want 成功、0 条", got, err)
+	if err != nil || len(got.Danmaku) != 0 || got.Title != "视频" || got.Duration == nil || *got.Duration != 30 {
+		t.Errorf("Fetch() = (%+v, %v), want 成功、0 条、30 秒", got, err)
 	}
 }
 
@@ -557,7 +557,7 @@ func TestFetchAllOrNothing(t *testing.T) {
 	}
 }
 
-// TestFetchSegmentConcurrency 单个绑定内的分段与 XML 并发请求，同时进行的请求数恰好达到上限 bilibili.fetch_concurrency。
+// TestFetchSegmentConcurrency 单个绑定内的分段与 XML 并发请求，同时进行的请求数恰好达到上限 sources.bilibili.fetch_concurrency。
 func TestFetchSegmentConcurrency(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		samples := map[string][]response{
@@ -577,7 +577,7 @@ func TestFetchSegmentConcurrency(t *testing.T) {
 		if len(fake.requested()) != 22 {
 			t.Errorf("请求 = %q, want 元数据、XML 加 20 段", fake.requested())
 		}
-		if want := config.Defaults().Bilibili.FetchConcurrency; fake.maxInflight != want {
+		if want := config.Defaults().Sources.Bilibili.FetchConcurrency; fake.maxInflight != want {
 			t.Errorf("最多同时请求了 %d 个，want %d", fake.maxInflight, want)
 		}
 	})
@@ -629,4 +629,39 @@ func TestSessdata(t *testing.T) {
 	if got := slices.Sorted(slices.Values(fake.requested())); !slices.Equal(got, want) {
 		t.Errorf("请求 = %q, want %q", got, want)
 	}
+}
+
+func TestAdapterMetadataAndAuthStatus(t *testing.T) {
+	t.Run("未配置 SESSDATA 仍正常注册并上报未配置提示", func(t *testing.T) {
+		a := New(config.Defaults().Sources.Bilibili, discardLogger)
+		if a.ID() != "bilibili" || a.Name() != "B 站" {
+			t.Fatalf("ID/Name = (%q, %q), want (\"bilibili\", \"B 站\")", a.ID(), a.Name())
+		}
+		got := source.NewRegistry(a).Descriptors()
+		want := []source.Descriptor{{
+			ID:           "bilibili",
+			Name:         "B 站",
+			Capabilities: source.Capabilities{Link: true, CollectionLink: true},
+			Auth:         &source.AuthStatus{Configured: false, Detail: "以未登录的身份拉取，弹幕可能不全"},
+		}}
+		if diff := gocmp.Diff(want, got); diff != "" {
+			t.Errorf("Descriptors() (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("已配置 SESSDATA 时上报已配置", func(t *testing.T) {
+		cfg := config.Defaults().Sources.Bilibili
+		cfg.Sessdata = "1a2b3c"
+		a := New(cfg, discardLogger)
+		got := source.NewRegistry(a).Descriptors()
+		want := []source.Descriptor{{
+			ID:           "bilibili",
+			Name:         "B 站",
+			Capabilities: source.Capabilities{Link: true, CollectionLink: true},
+			Auth:         &source.AuthStatus{Configured: true},
+		}}
+		if diff := gocmp.Diff(want, got); diff != "" {
+			t.Errorf("Descriptors() (-want +got):\n%s", diff)
+		}
+	})
 }

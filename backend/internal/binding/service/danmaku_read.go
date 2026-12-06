@@ -1,9 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"strconv"
+	"io"
 	"strings"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
@@ -30,17 +34,23 @@ type DanmakuPage struct {
 	Next  *string       `json:"next"`
 }
 
-// ListDanmaku 查看绑定保存的弹幕，按弹幕源时间升序（同一时间按原始 ID），从游标 after 之后取一页；after 为空时从头取。
+type danmakuCursor struct {
+	T *int32  `json:"t"`
+	P *string `json:"p"`
+	S *string `json:"s"`
+}
+
+// ListDanmaku 查看绑定保存的弹幕，按 (time_ms, platform, source_id) 升序，从游标 after 之后取一页；after 为空时从头取。
 // fromMs 不为 nil 时只取弹幕源时间在它及以后的（跳转），翻页时也照传。
 // 绑定不存在时 404，游标不合法时 400。各页分别读取，翻页期间绑定的弹幕变了也不处理。
 func (s *Service) ListDanmaku(ctx context.Context, id int64, fromMs *int32, after string) (DanmakuPage, error) {
 	params := dao.ListBindingDanmakuPageParams{BindingID: id, FromMs: fromMs, PageLimit: danmakuPageSize + 1}
 	if after != "" {
-		timeMs, sourceID, ok := parseDanmakuCursor(after)
+		timeMs, platform, sourceID, ok := parseDanmakuCursor(after)
 		if !ok {
 			return DanmakuPage{}, errInvalidDanmakuCursor
 		}
-		params.AfterTimeMs, params.AfterSourceID = &timeMs, &sourceID
+		params.AfterTimeMs, params.AfterPlatform, params.AfterSourceID = &timeMs, &platform, &sourceID
 	}
 	if _, err := s.getBinding(ctx, id); err != nil {
 		return DanmakuPage{}, err
@@ -55,7 +65,7 @@ func (s *Service) ListDanmaku(ctx context.Context, id int64, fromMs *int32, afte
 	if len(rows) > danmakuPageSize {
 		rows = rows[:danmakuPageSize]
 		last := rows[len(rows)-1]
-		next := formatDanmakuCursor(last.TimeMs, last.SourceID)
+		next := formatDanmakuCursor(last.TimeMs, last.Platform, last.SourceID)
 		page.Next = &next
 	}
 	page.Items = make([]DanmakuView, len(rows))
@@ -65,24 +75,38 @@ func (s *Service) ListDanmaku(ctx context.Context, id int64, fromMs *int32, afte
 	return page, nil
 }
 
-// formatDanmakuCursor 游标是一页最后一条的时间与原始 ID，对外不透明。
-func formatDanmakuCursor(timeMs int32, sourceID int64) string {
-	return strconv.FormatInt(int64(timeMs), 10) + "_" + strconv.FormatInt(sourceID, 10)
+// formatDanmakuCursor 游标是一页最后一条的 (time_ms, platform, source_id) JSON 三元组经 base64.RawURLEncoding 编码的结果，对外不透明。
+func formatDanmakuCursor(timeMs int32, platform, sourceID string) string {
+	raw, _ := json.Marshal(danmakuCursor{T: &timeMs, P: &platform, S: &sourceID})
+	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
-// parseDanmakuCursor 解析 formatDanmakuCursor 给出的游标，不合法时 ok 为 false。
-func parseDanmakuCursor(cursor string) (timeMs int32, sourceID int64, ok bool) {
-	t, id, found := strings.Cut(cursor, "_")
-	tv, err1 := strconv.ParseInt(t, 10, 32)
-	iv, err2 := strconv.ParseInt(id, 10, 64)
-	if !found || err1 != nil || err2 != nil {
-		return 0, 0, false
+// parseDanmakuCursor 严格解析 formatDanmakuCursor 给出的游标：拒绝非法 base64、非法/尾随 JSON、未知字段、缺失或 null 字段、空 sourceID 以及 NUL 字节。
+func parseDanmakuCursor(cursor string) (timeMs int32, platform, sourceID string, ok bool) {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
+	if err != nil {
+		return 0, "", "", false
 	}
-	return int32(tv), iv, true
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var c danmakuCursor
+	if err := dec.Decode(&c); err != nil {
+		return 0, "", "", false
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return 0, "", "", false
+	}
+	if c.T == nil || c.P == nil || c.S == nil || *c.S == "" ||
+		strings.ContainsRune(*c.P, 0) || strings.ContainsRune(*c.S, 0) {
+		return 0, "", "", false
+	}
+	return *c.T, *c.P, *c.S, true
 }
 
-// EpisodeTracks 一集的全部弹幕（弹弹 API 的 comment），交给 danmaku.Merge 屏蔽、校正、跨源去重、排序：读出这一集的绑定（失效的照常参与），
-// 再用一条查询取出这些绑定的全部弹幕，按绑定分组。集不存在或没有绑定时返回空。播放时不向平台现取（不做 live 存储模式，见 ADR 0002）。
+// EpisodeTracks 一集的全部弹幕（弹弹 API 的 comment），交给 danmaku.Merge 屏蔽、校正、跨源去重、排序：
+// 读出这一集的绑定（失效的照常参与），再用一条查询取出这些绑定的全部弹幕（直接从弹幕行读取 platform），按绑定分组。
+// 集不存在或没有绑定时返回空。播放时不向平台现取（不做 live 存储模式，见 ADR 0002）。
 // 不包事务：所有绑定的弹幕一条 SELECT 读完，不会读到某次重新拉取的一半；查完绑定列表后某个绑定被删除时，它的弹幕读成空的。
 func (s *Service) EpisodeTracks(ctx context.Context, episodeID int64) ([]danmaku.Track, error) {
 	bindings, err := s.q.ListBindingsByEpisode(ctx, episodeID)
@@ -96,11 +120,7 @@ func (s *Service) EpisodeTracks(ctx context.Context, episodeID int64) ([]danmaku
 	ids := make([]int64, len(bindings))
 	byBinding := make(map[int64][]danmaku.Danmaku, len(bindings))
 	for i, b := range bindings {
-		platform, err := s.platform(b)
-		if err != nil {
-			return nil, err
-		}
-		tracks[i] = danmaku.Track{BindingID: b.ID, Platform: platform, Offset: b.Offset}
+		tracks[i] = danmaku.Track{BindingID: b.ID, Offset: b.Offset}
 		ids[i] = b.ID
 		byBinding[b.ID] = make([]danmaku.Danmaku, 0, b.DanmakuCount)
 	}
@@ -109,8 +129,14 @@ func (s *Service) EpisodeTracks(ctx context.Context, episodeID int64) ([]danmaku
 		return nil, fmt.Errorf("list danmaku of episode %d: %w", episodeID, err)
 	}
 	for _, r := range rows {
-		byBinding[r.BindingID] = append(byBinding[r.BindingID],
-			danmaku.Danmaku{TimeMs: r.TimeMs, Mode: danmaku.Mode(r.Mode), Color: uint32(r.Color), Text: r.Text, SourceID: r.SourceID})
+		byBinding[r.BindingID] = append(byBinding[r.BindingID], danmaku.Danmaku{
+			Platform: danmaku.Platform(r.Platform),
+			SourceID: r.SourceID,
+			TimeMs:   r.TimeMs,
+			Mode:     danmaku.Mode(r.Mode),
+			Color:    uint32(r.Color),
+			Text:     r.Text,
+		})
 	}
 	for i := range tracks {
 		tracks[i].Items = byBinding[tracks[i].BindingID]

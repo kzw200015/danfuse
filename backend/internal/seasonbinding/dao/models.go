@@ -11,23 +11,15 @@ import (
 type SeasonBinding struct {
 	ID              int64
 	SeasonID        int64
-	Adapter         *string
-	Ref             []byte
 	Title           string
 	MappingFrom     int32
 	MappingTo       int32
-	Follow          bool
-	Status          string
-	LastError       *string
-	LastCheckedAt   *time.Time
 	CreatedAt       time.Time
 	EpisodePatterns []string
-	NumberedByRule  *bool
 	Kind            string
-	Link            *string
 }
 
-type SeasonBindingItem struct {
+type SeasonBindingCollectionItem struct {
 	SeasonBindingID int64
 	Ref             []byte
 	Position        int32

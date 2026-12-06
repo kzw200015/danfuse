@@ -93,7 +93,7 @@ async function settingValue(dialog: HTMLElement, term: string) {
 }
 
 describe('设置弹出层', () => {
-  it('只读显示配置，API key、SESSDATA 只显示已配置', async () => {
+  it('只读显示配置，API key、源凭据只显示状态', async () => {
     vi.mocked(getSettings).mockResolvedValue(
       settings({
         catalogSource: {
@@ -103,7 +103,14 @@ describe('设置弹出层', () => {
           libraries: ['番剧', '电影'],
         },
         syncInterval: 86400,
-        bilibiliSessdataConfigured: true,
+        sources: [
+          {
+            id: 'bilibili',
+            name: 'B 站',
+            capabilities: { link: true, collectionLink: true },
+            auth: { configured: true },
+          },
+        ],
       }),
     )
     renderRoutes('/catalog')
@@ -119,7 +126,59 @@ describe('设置弹出层', () => {
     expect(await settingValue(dialog, '定时拉取')).toBe(
       '绑定建出后 336 小时内，每 12 小时重新拉取一次',
     )
-    expect(await settingValue(dialog, 'SESSDATA')).toBe('已配置')
+    const bili = await within(dialog).findByRole('region', { name: 'B 站' })
+    expect(await settingValue(bili, '支持')).toBe('单集链接、合集链接')
+    expect(await settingValue(bili, '凭据')).toBe('已配置')
+  })
+
+  it('动态渲染多个远端源及三态凭据状态（auth 为 null 时不显示凭据行）', async () => {
+    vi.mocked(getSettings).mockResolvedValue(
+      settings({
+        sources: [
+          {
+            id: 'no-auth',
+            name: '公开源',
+            capabilities: { link: true, collectionLink: false },
+            auth: null,
+          },
+          {
+            id: 'authed-detail',
+            name: '会员源',
+            capabilities: { link: true, collectionLink: true },
+            auth: { configured: true, detail: '大会员有效' },
+          },
+          {
+            id: 'unauthed-detail',
+            name: '待配源',
+            capabilities: { link: false, collectionLink: true },
+            auth: { configured: false, detail: '缺少 Token' },
+          },
+          {
+            id: 'unauthed-plain',
+            name: '纯未配源',
+            capabilities: { link: true, collectionLink: false },
+            auth: { configured: false },
+          },
+        ],
+      }),
+    )
+    renderRoutes('/catalog')
+
+    const dialog = await openSettings()
+
+    const noAuth = await within(dialog).findByRole('region', { name: '公开源' })
+    expect(await settingValue(noAuth, '支持')).toBe('单集链接')
+    expect(within(noAuth).queryByText('凭据')).not.toBeInTheDocument()
+
+    const authed = within(dialog).getByRole('region', { name: '会员源' })
+    expect(await settingValue(authed, '凭据')).toBe('已配置，大会员有效')
+
+    const unauthedDetail = within(dialog).getByRole('region', { name: '待配源' })
+    expect(await settingValue(unauthedDetail, '支持')).toBe('合集链接')
+    expect(await settingValue(unauthedDetail, '凭据')).toBe('未配置，缺少 Token')
+
+    const unauthedPlain = within(dialog).getByRole('region', { name: '纯未配源' })
+    expect(await settingValue(unauthedPlain, '凭据')).toBe('未配置')
   })
 
   it('未配置公网地址时，提示访问时使用接口地址', async () => {
@@ -140,7 +199,7 @@ describe('设置弹出层', () => {
     expect(await settingValue(dialog, '公网地址')).toBe('未配置，访问时使用接口地址')
   })
 
-  it('未配置目录源、SESSDATA，关闭定时拉取', async () => {
+  it('未配置目录源、源凭据，关闭定时拉取', async () => {
     vi.mocked(getSettings).mockResolvedValue(
       settings({ scheduledFetch: { interval: 43200, window: 0 } }),
     )
@@ -150,7 +209,7 @@ describe('设置弹出层', () => {
 
     expect(await within(dialog).findByText('未配置目录源')).toBeInTheDocument()
     expect(await settingValue(dialog, '定时拉取')).toBe('关闭')
-    expect(await settingValue(dialog, 'SESSDATA')).toBe('未配置，以未登录的身份拉取，弹幕可能不全')
+    expect(await settingValue(dialog, '凭据')).toBe('未配置，以未登录的身份拉取，弹幕可能不全')
   })
 
   it('弹弹 API 地址按当前页面的地址拼出，可以复制', async () => {

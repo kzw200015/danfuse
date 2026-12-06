@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/app"
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku/bilifmt"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
@@ -77,7 +78,7 @@ func TestExportBinding(t *testing.T) {
 		if _, params, err := mime.ParseMediaType(disposition); err != nil || params["filename"] != tt.wantFilename {
 			t.Errorf("%s: 解出的文件名 = %q（%v）, want %q", tt.target, params["filename"], err, tt.wantFilename)
 		}
-		items, err := bilifmt.Decode(rec.Body.Bytes())
+		items, err := bilifmt.Decode(rec.Body.Bytes(), danmaku.PlatformNone)
 		if err != nil || len(items) != tt.wantCount {
 			t.Errorf("%s: 读回 %d 条弹幕（%v）, want %d\n%s", tt.target, len(items), err, tt.wantCount, rec.Body)
 		}
@@ -172,10 +173,12 @@ func TestExportSeasonAbort(t *testing.T) {
 	pool := dbtest.Open(t, cfg)
 	seedCatalog(t, pool)
 	_, err := pool.Exec(t.Context(), `
-		INSERT INTO bindings (episode_id, adapter, ref, title, duration, danmaku_count, max_time_ms) VALUES
-			(2, 'fake', '{"name": "e"}', '弹幕源 e', 1420, 3000, 3000); -- 绑定 5
-		INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text)
-			SELECT 5, g, g, 1, 0, md5(g::text) FROM generate_series(1, 3000) g;`)
+		INSERT INTO bindings (episode_id, kind, title, danmaku_count, max_time_ms) VALUES
+			(2, 'remote', '弹幕源 e', 3000, 3000); -- 绑定 5
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
+		SELECT id, episode_id, 'remote', 'fake', '{"name": "e"}'::jsonb, 1420, created_at FROM bindings WHERE id = 5;
+		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
+			SELECT 5, '', g::text, g, 1, 0, md5(g::text) FROM generate_series(1, 3000) g;`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,4 +226,44 @@ func TestExportSeasonErrors(t *testing.T) {
 		{http.MethodGet, "/api/seasons/99/export", "", http.StatusNotFound, "季不存在"},
 		{http.MethodGet, "/api/seasons/2/export", "", http.StatusNotFound, "这一季没有可导出的弹幕"},
 	})
+}
+
+// TestExportBindingNonIntegerSourceID 验证非整数与多平台 source_id 经 GET /api/bindings/{id}/export 导出为确定性、合法的 B 站 XML。
+func TestExportBindingNonIntegerSourceID(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t)
+	seedCatalog(t, pool)
+	_, err := pool.Exec(t.Context(), `
+		INSERT INTO bindings (episode_id, kind, title, danmaku_count, max_time_ms) VALUES
+			(2, 'remote', '非整数导出', 4, 3000); -- 绑定 5
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, created_at)
+		SELECT id, episode_id, 'remote', 'fake', '{"name":"nonint"}'::jsonb, created_at FROM bindings WHERE id = 5;
+		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES
+			(5, '', 'fp:deadbeef', 1000, 1, 16777215, '指纹'),
+			(5, 'bilibili', 'fp:deadbeef', 1000, 1, 16777215, 'B站指纹'),
+			(5, 'other', 'ext_弹幕', 2000, 5, 255, '非整数'),
+			(5, 'bilibili', '12345', 3000, 4, 0, '规范正整数');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := exportServer(t, pool, nil)
+
+	rec1 := serve(t, srv, http.MethodGet, "/api/bindings/5/export", "")
+	rec2 := serve(t, srv, http.MethodGet, "/api/bindings/5/export", "")
+	if rec1.Code != http.StatusOK || rec2.Code != http.StatusOK {
+		t.Fatalf("status = %d/%d, want 200", rec1.Code, rec2.Code)
+	}
+	if !bytes.Equal(rec1.Body.Bytes(), rec2.Body.Bytes()) {
+		t.Fatalf("两次导出 XML 不一致：\n%s\nvs\n%s", rec1.Body.String(), rec2.Body.String())
+	}
+	items, err := bilifmt.Decode(rec1.Body.Bytes(), danmaku.PlatformNone)
+	if err != nil || len(items) != 4 {
+		t.Fatalf("Decode() = %d items, err = %v", len(items), err)
+	}
+	if items[0].SourceID == items[1].SourceID {
+		t.Errorf("不同平台相同非整数 source_id 导出 dmid 碰撞：%q", items[0].SourceID)
+	}
+	if items[3].SourceID != "12345" {
+		t.Errorf("规范正整数 source_id = %q, want 12345", items[3].SourceID)
+	}
 }

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,8 +26,13 @@ type Config struct {
 	Sync           Sync           `mapstructure:"sync"`
 	Follow         Follow         `mapstructure:"follow"`
 	ScheduledFetch ScheduledFetch `mapstructure:"scheduled_fetch"`
-	Bilibili       Bilibili       `mapstructure:"bilibili"`
+	Sources        Sources        `mapstructure:"sources"`
 	DanmakuFile    DanmakuFile    `mapstructure:"danmaku_file"`
+}
+
+// Sources 远端弹幕源适配器的配置。
+type Sources struct {
+	Bilibili Bilibili `mapstructure:"bilibili"`
 }
 
 type Server struct {
@@ -152,6 +159,10 @@ func Defaults() Config {
 
 // Load 读取配置。path 为空时仅使用默认值和环境变量。
 func Load(path string) (*Config, error) {
+	if err := checkLegacyEnv(); err != nil {
+		return nil, err
+	}
+
 	v := viper.New()
 	setDefaults(v)
 
@@ -163,6 +174,11 @@ func Load(path string) (*Config, error) {
 		v.SetConfigFile(path)
 		if err := v.ReadInConfig(); err != nil {
 			return nil, fmt.Errorf("read config %s: %w", path, err)
+		}
+		// viper 的 UnmarshalExact 只校验叶子键，空映射（bilibili: {}）和空值（bilibili:）会悄悄跳过；
+		// 前者在 InConfig 为 true，后者会进入 AllKeys，两者合并拦截。
+		if v.InConfig("bilibili") || slices.Contains(v.AllKeys(), "bilibili") {
+			return nil, errors.New(`config: legacy top-level key "bilibili" is no longer supported; use "sources.bilibili" instead`)
 		}
 	}
 
@@ -225,11 +241,11 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("scheduled_fetch.interval", 12*time.Hour)
 	v.SetDefault("scheduled_fetch.window", 14*24*time.Hour)
 
-	v.SetDefault("bilibili.sessdata", "")
-	v.SetDefault("bilibili.requests_per_second", 3.0)
-	v.SetDefault("bilibili.burst", 10)
-	v.SetDefault("bilibili.fetch_concurrency", 10)
-	v.SetDefault("bilibili.request_timeout", 10*time.Second)
+	v.SetDefault("sources.bilibili.sessdata", "")
+	v.SetDefault("sources.bilibili.requests_per_second", 3.0)
+	v.SetDefault("sources.bilibili.burst", 10)
+	v.SetDefault("sources.bilibili.fetch_concurrency", 10)
+	v.SetDefault("sources.bilibili.request_timeout", 10*time.Second)
 
 	v.SetDefault("danmaku_file.max_files", 50)
 	v.SetDefault("danmaku_file.max_file_mb", 10)
@@ -245,7 +261,7 @@ func (c *Config) normalize() {
 	c.Log.Format = strings.ToLower(strings.TrimSpace(c.Log.Format))
 	c.Database.DSN = strings.TrimSpace(c.Database.DSN)
 
-	c.Bilibili.Sessdata = strings.TrimSpace(c.Bilibili.Sessdata)
+	c.Sources.Bilibili.Sessdata = strings.TrimSpace(c.Sources.Bilibili.Sessdata)
 	jf := &c.CatalogSource.Jellyfin
 	jf.URL = strings.TrimRight(strings.TrimSpace(jf.URL), "/")
 	jf.PublicURL = strings.TrimRight(strings.TrimSpace(jf.PublicURL), "/")
@@ -374,20 +390,20 @@ func (c *Config) validate() error {
 	}
 	// 原样作为 Cookie 的值发送：只能是浏览器里看到的那一串（逗号编码成了 %2C）。
 	// 含有 Cookie 值不允许的字符时 net/http 会加引号或丢掉这些字符，登录态悄悄失效，不如启动时就报错
-	if strings.ContainsFunc(c.Bilibili.Sessdata, func(r rune) bool { return !isCookieOctet(r) }) {
-		return errors.New("config: bilibili.sessdata must be the cookie value as shown in the browser (no spaces, commas, semicolons, quotes or backslashes)")
+	if strings.ContainsFunc(c.Sources.Bilibili.Sessdata, func(r rune) bool { return !isCookieOctet(r) }) {
+		return errors.New("config: sources.bilibili.sessdata must be the cookie value as shown in the browser (no spaces, commas, semicolons, quotes or backslashes)")
 	}
-	if c.Bilibili.RequestsPerSecond <= 0 {
-		return errors.New("config: bilibili.requests_per_second must be positive")
+	if c.Sources.Bilibili.RequestsPerSecond <= 0 {
+		return errors.New("config: sources.bilibili.requests_per_second must be positive")
 	}
-	if c.Bilibili.Burst < 1 {
-		return errors.New("config: bilibili.burst must be at least 1")
+	if c.Sources.Bilibili.Burst < 1 {
+		return errors.New("config: sources.bilibili.burst must be at least 1")
 	}
-	if c.Bilibili.FetchConcurrency < 1 {
-		return errors.New("config: bilibili.fetch_concurrency must be at least 1")
+	if c.Sources.Bilibili.FetchConcurrency < 1 {
+		return errors.New("config: sources.bilibili.fetch_concurrency must be at least 1")
 	}
-	if c.Bilibili.RequestTimeout <= 0 {
-		return errors.New("config: bilibili.request_timeout must be positive")
+	if c.Sources.Bilibili.RequestTimeout <= 0 {
+		return errors.New("config: sources.bilibili.request_timeout must be positive")
 	}
 	if df := c.DanmakuFile; df.MaxFiles < 1 || df.MaxFileMB < 1 || df.MaxUploadMB < 1 || df.SeasonMaxFiles < 1 || df.SeasonMaxUploadMB < 1 {
 		return errors.New("config: danmaku_file.max_files, max_file_mb, max_upload_mb, season_max_files and season_max_upload_mb must be at least 1")
@@ -409,4 +425,19 @@ func validateJellyfinURL(key, value string) error {
 // isCookieOctet RFC 6265 允许出现在 Cookie 值里的字符：可见的 ASCII 字符，除去 " , ; \。
 func isCookieOctet(r rune) bool {
 	return r > ' ' && r < 0x7f && r != '"' && r != ',' && r != ';' && r != '\\'
+}
+
+// checkLegacyEnv 拦截仍保留旧 DANFUSE_BILIBILI_* 前缀的非空环境变量，避免升级后静默退化为默认值或未登录状态。
+// 完全为空的字符串按未配置忽略（例如 compose 里的 ${VAR:-} 默认空串）。
+func checkLegacyEnv() error {
+	env := os.Environ()
+	slices.Sort(env)
+	legacyPrefix := envPrefix + "_BILIBILI_"
+	for _, entry := range env {
+		key, val, ok := strings.Cut(entry, "=")
+		if ok && strings.HasPrefix(key, legacyPrefix) && val != "" {
+			return fmt.Errorf("config: legacy environment variable %s is no longer supported; use %s_SOURCES_BILIBILI_* instead", key, envPrefix)
+		}
+	}
+	return nil
 }

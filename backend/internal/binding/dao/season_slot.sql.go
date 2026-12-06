@@ -20,37 +20,10 @@ type DeleteSlotsParams struct {
 	EpisodeIds      []int64
 }
 
-// 删掉季绑定在这些集上的槽位（它建出的绑定），弹幕随外键级联删除。
+// 删掉季绑定在这些集上的槽位（它建出的绑定），弹幕与绑定子表行随外键级联删除。
 func (q *Queries) DeleteSlots(ctx context.Context, arg DeleteSlotsParams) error {
 	_, err := q.db.Exec(ctx, deleteSlots, arg.SeasonBindingID, arg.EpisodeIds)
 	return err
-}
-
-const insertEntryBinding = `-- name: InsertEntryBinding :one
-INSERT INTO bindings (episode_id, kind, title, season_binding_id, entry_id)
-VALUES ($1, 'file', $2, $3::bigint, $4::bigint)
-RETURNING id
-`
-
-type InsertEntryBindingParams struct {
-	EpisodeID       int64
-	Title           string
-	SeasonBindingID int64
-	EntryID         int64
-}
-
-// 文件夹的季绑定按条目建出的文件绑定：弹幕文件存在条目上（season_binding_entry_files），这里没有 binding_files，file_count 为 0。
-// 撞上槽位约束时报错（调用方先删掉旧的槽位）。
-func (q *Queries) InsertEntryBinding(ctx context.Context, arg InsertEntryBindingParams) (int64, error) {
-	row := q.db.QueryRow(ctx, insertEntryBinding,
-		arg.EpisodeID,
-		arg.Title,
-		arg.SeasonBindingID,
-		arg.EntryID,
-	)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
 }
 
 const lockEpisodes = `-- name: LockEpisodes :many

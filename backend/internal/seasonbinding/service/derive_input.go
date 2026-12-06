@@ -25,7 +25,7 @@ type derivedInput struct {
 }
 
 // storedInput 按季绑定保存的表单和上次列出的结果（合集）、保存的条目（文件夹）组装派生的输入，详情用。q 可以在事务里。
-func storedInput(ctx context.Context, q *dao.Queries, sb dao.SeasonBinding) (derivedInput, error) {
+func storedInput(ctx context.Context, q *dao.Queries, sb dao.SeasonBinding, colAdapter *string, numberedByRule *bool) (derivedInput, error) {
 	rule, err := formRule(sb)
 	if err != nil {
 		return derivedInput{}, err
@@ -34,12 +34,15 @@ func storedInput(ctx context.Context, q *dao.Queries, sb dao.SeasonBinding) (der
 	adapter := ""
 	switch sb.Kind {
 	case KindCollection:
-		adapter = *sb.Adapter
+		if colAdapter == nil {
+			return derivedInput{}, fmt.Errorf("season binding %d: missing collection adapter", sb.ID)
+		}
+		adapter = *colAdapter
 		rows, err := q.ListSeasonBindingItems(ctx, sb.ID)
 		if err != nil {
 			return derivedInput{}, fmt.Errorf("list items of season binding %d: %w", sb.ID, err)
 		}
-		in.entries = collectionEntries(seasonbinding.NumberItems(storedCollection(sb, rows), rule))
+		in.entries = collectionEntries(seasonbinding.NumberItems(storedCollection(numberedByRule, rows), rule))
 		in.errors = make(map[string]ItemError, len(rows))
 		for _, r := range rows {
 			in.errors[source.CanonicalRef(r.Ref)] = ItemError{LastError: r.LastError, LastErrorAt: r.LastErrorAt}
@@ -82,10 +85,10 @@ func collectionEntries(items []source.CollectionItem) []Entry {
 // noPlatformNumber 不按规则编号的合集（番剧），上次列出时平台没有给出整数集号的条目对不上的原因。
 const noPlatformNumber = "平台没有给出整数集号"
 
-// storedCollection 合集上次列出的结果（season_binding_items，按位置排列）拼回 source.Collection，再交给 seasonbinding.NumberItems 编号：
+// storedCollection 合集上次列出的结果（season_binding_collection_items，按位置排列）拼回 source.Collection，再交给 seasonbinding.NumberItems 编号：
 // 按规则编号的合集由集号规则从标签认出，其余用保存的平台集号（为空时对不上）。
-func storedCollection(sb dao.SeasonBinding, rows []dao.SeasonBindingItem) source.Collection {
-	col := source.Collection{NumberedByRule: sb.NumberedByRule != nil && *sb.NumberedByRule, Items: make([]source.CollectionItem, len(rows))}
+func storedCollection(numberedByRule *bool, rows []dao.SeasonBindingCollectionItem) source.Collection {
+	col := source.Collection{NumberedByRule: numberedByRule != nil && *numberedByRule, Items: make([]source.CollectionItem, len(rows))}
 	for i, r := range rows {
 		it := source.CollectionItem{Ref: r.Ref, Label: r.Label}
 		switch {
@@ -116,14 +119,14 @@ func folderEntries(title string, entries []formEntry, rule seasonbinding.Episode
 	return out
 }
 
-// entrySource 保存的条目作为弹幕源的身份（Entry.Source、文件绑定的 Slot.Source）。
-func entrySource(entryID int64) string {
-	return strconv.FormatInt(entryID, 10)
+// fileSetSource 文件集 ID 转为弹幕源身份（Entry.Source、文件绑定的 Slot.Source）。
+func fileSetSource(fileSetID int64) string {
+	return strconv.FormatInt(fileSetID, 10)
 }
 
 // episodeSlots 派生的输入 episodes（键为集号）：一季的全部集，连同季绑定 seasonBindingID 在各集的槽位
 // （为 nil 时，例如新建的预览，没有槽位）；adapter 不为空（合集）时另查各集上别的绑定占用的、这个适配器的弹幕源。
-// 链接绑定的弹幕源为规范化的 ref，文件绑定的为条目 ID。
+// 远端绑定的弹幕源为规范化的 ref，文件绑定的为 file_set_id。
 func episodeSlots(ctx context.Context, q *dao.Queries, seasonID int64, seasonBindingID *int64, adapter string) (map[int]Episode, error) {
 	rows, err := q.ListSeasonEpisodeSlots(ctx, dao.ListSeasonEpisodeSlotsParams{SeasonID: seasonID, SeasonBindingID: seasonBindingID})
 	if err != nil {
@@ -134,8 +137,8 @@ func episodeSlots(ctx context.Context, q *dao.Queries, seasonID int64, seasonBin
 		ep := Episode{ID: r.ID}
 		if r.BindingID != nil {
 			slot := Slot{BindingID: *r.BindingID, Title: emptyIfNull(r.BindingTitle), Dead: emptyIfNull(r.BindingStatus) == "dead"}
-			if r.BindingEntryID != nil {
-				slot.Source = entrySource(*r.BindingEntryID)
+			if r.BindingFileSetID != nil {
+				slot.Source = fileSetSource(*r.BindingFileSetID)
 			} else {
 				slot.Source = source.CanonicalRef(r.BindingRef)
 			}
