@@ -2,18 +2,18 @@ import { request, slowRequestTimeout, uploadRequestTimeout } from './request'
 
 export type BindingStatus = 'active' | 'dead'
 
-/** 绑定：一集与一个弹幕源的对应关系，对应后端 service.BindingView；按 kind 区分弹幕源的形态 */
-export type Binding = LinkBinding | FileBinding
+/** 绑定：一集与一个弹幕源的对应关系，对应后端 service.View；按 kind 区分弹幕源的形态 */
+export type Binding = RemoteBinding | FileBinding
 
-/** 贴链接（或季绑定补建）建的绑定 */
-export interface LinkBinding extends BindingBase {
-  kind: 'link'
+/** 远端弹幕源（贴链接或季绑定补建）建的绑定 */
+export interface RemoteBinding extends BindingBase {
+  kind: 'remote'
   /** 源适配器的 ID */
   adapter: string
-  /** 弹幕源在平台上的地址 */
-  sourceUrl: string
-  /** 弹幕源视频的时长，秒 */
-  duration: number
+  /** 弹幕源在平台上的地址；源无网页链接时为 null */
+  sourceUrl: string | null
+  /** 弹幕源视频的时长，秒；无时长时为 null */
+  duration: number | null
 }
 
 /** 上传弹幕文件建的绑定：没有适配器、链接和时长，不会失效 */
@@ -40,7 +40,7 @@ interface BindingBase {
   /** 最晚一条弹幕的时间，毫秒，未校正；没有弹幕时为 0 */
   maxTimeMs: number
   lastFetchedAt: string | null
-  /** 建出这个绑定的季绑定；手动贴链接建的、或季绑定已被删除的为 null */
+  /** 建出这个绑定的季绑定；在集上手动建的为 null */
   seasonBindingId: number | null
 }
 

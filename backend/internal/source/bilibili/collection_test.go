@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -242,8 +243,8 @@ func TestListBangumi(t *testing.T) {
 			if err != nil || got.Title != "某番剧" || got.Finished != (finished == 1) {
 				t.Fatalf("ListCollection() = (%q, 完结 %v, %v), want (某番剧, %v)", got.Title, got.Finished, err, finished == 1)
 			}
-			if !reflect.DeepEqual(items(got), want) {
-				t.Errorf("条目 = %+v\nwant %+v", items(got), want)
+			if diff := cmp.Diff(want, items(got), cmp.AllowUnexported(item{})); diff != "" {
+				t.Errorf("条目 (-want +got):\n%s", diff)
 			}
 		})
 	}
@@ -314,8 +315,8 @@ func TestListUGCSeason(t *testing.T) {
 					t.Fatalf("ListCollection() = (%q, 完结 %v, 按规则编号 %v, %v), want (2026EWC, 没有完结标志, 按规则编号)",
 						got.Title, got.Finished, got.NumberedByRule, err)
 				}
-				if !reflect.DeepEqual(items(got), tt.want) {
-					t.Errorf("条目 = %+v\nwant %+v", items(got), tt.want)
+				if diff := cmp.Diff(tt.want, items(got), cmp.AllowUnexported(item{})); diff != "" {
+					t.Errorf("条目 (-want +got):\n%s", diff)
 				}
 			}
 			if req := fake.requested(); !slices.Equal(req, tt.requests) {
@@ -375,8 +376,11 @@ func TestListMultiPage(t *testing.T) {
 		{ref: page(2), label: "合辑"},
 		{ref: page(3), label: "合辑"},
 	}
-	if err != nil || got.Title != "合辑" || got.Finished || !got.NumberedByRule || !reflect.DeepEqual(items(got), want) {
-		t.Errorf("ListCollection() = (%q, 按规则编号 %v, %+v, %v)\nwant (合辑, 按规则编号, %+v)", got.Title, got.NumberedByRule, items(got), err, want)
+	if err != nil || got.Title != "合辑" || got.Finished || !got.NumberedByRule {
+		t.Fatalf("ListCollection() = (%q, 完结 %v, 按规则编号 %v, %v), want (合辑, false, true, nil)", got.Title, got.Finished, got.NumberedByRule, err)
+	}
+	if diff := cmp.Diff(want, items(got), cmp.AllowUnexported(item{})); diff != "" {
+		t.Errorf("条目 (-want +got):\n%s", diff)
 	}
 }
 

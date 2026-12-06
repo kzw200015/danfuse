@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -51,16 +52,7 @@ func (s *ScheduledFetchService) Run(ctx context.Context) {
 		<-ctx.Done()
 		return
 	}
-	ticker := time.NewTicker(scheduledFetchScanInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.scan(ctx)
-		}
-	}
+	background.RunPeriodic(ctx, scheduledFetchScanInterval, scheduledFetchScanInterval, s.scan)
 }
 
 // scheduledFetchRound 一轮定时拉取的结果，只用于日志。

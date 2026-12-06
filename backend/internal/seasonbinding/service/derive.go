@@ -4,12 +4,12 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/kzw200015/danfuse/backend/internal/source"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 )
 
-// Entry 已编好号的条目，取自 source.NumberItems / NumberLabels 的输出。
+// Entry 已编好号的条目，取自 seasonbinding.NumberItems / NumberLabels 的输出。
 type Entry struct {
-	Source    string // 弹幕源的身份：合集为 source.CanonicalRef(ref)；文件夹为条目 ID
+	Source    string // 弹幕源的身份：合集为 source.CanonicalRef(ref)；文件夹为 file_set_id（新增未落库条目为 "new:<名称>"）
 	Label     string
 	Number    int    // Unmatched 为空时才有意义
 	Unmatched string // 非空表示对不上，内容是 source 给出的原因
@@ -25,7 +25,7 @@ type Episode struct {
 // Slot 这个季绑定在一集上建出的绑定。
 type Slot struct {
 	BindingID int64
-	Source    string // 同 Entry.Source：链接绑定为规范化的 ref，文件绑定为 entry_id
+	Source    string // 同 Entry.Source：远端绑定为规范化的 ref，文件绑定为 file_set_id
 	Title     string
 	Dead      bool
 }
@@ -77,9 +77,9 @@ func (r Result) emptyEpisodeIDs() []int64 {
 }
 
 // Derive 按集号对应把条目对到本季的各集，与这个季绑定的槽位比较，算出每个条目的状态和没有条目对到的槽位。
-// 纯函数，只管集号对应和槽位：编号、认不出集号、集号重复、去掉重复的弹幕源都由 source 事先做好，
+// 纯函数，只管集号对应和槽位：编号、认不出集号、集号重复、去掉重复的弹幕源都由 seasonbinding 事先做好，
 // 所以对到同一集的条目至多一个。episodes 的键为集号。
-func Derive(entries []Entry, m source.Mapping, episodes map[int]Episode) Result {
+func Derive(entries []Entry, m seasonbinding.Mapping, episodes map[int]Episode) Result {
 	items := make([]Item, len(entries))
 	claimed := make(map[int]bool, len(entries)) // 有条目对到的集
 	for i, e := range entries {
@@ -100,7 +100,7 @@ func Derive(entries []Entry, m source.Mapping, episodes map[int]Episode) Result 
 }
 
 // deriveItem 依次判断一个条目：对不上、在起点之前、目录里没有这一集，再看那一集：已有同源绑定、槽位为空、同源保留、不同源替换。
-func deriveItem(e Entry, m source.Mapping, episodes map[int]Episode) Item {
+func deriveItem(e Entry, m seasonbinding.Mapping, episodes map[int]Episode) Item {
 	if e.Unmatched != "" {
 		return Item{Entry: e, Status: StatusUnmatched}
 	}

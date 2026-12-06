@@ -23,11 +23,11 @@ func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
 		}
 		return Detail{}, fmt.Errorf("get season binding %d: %w", id, err)
 	}
-	view, err := s.view(row.SeasonBinding, row.BindingCount, row.EntryCount, row.Running)
+	view, err := s.view(row)
 	if err != nil {
 		return Detail{}, err
 	}
-	in, err := storedInput(ctx, s.q, row.SeasonBinding)
+	in, err := storedInput(ctx, s.q, row.SeasonBinding, row.Adapter, row.NumberedByRule)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -49,7 +49,7 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 	}
 	views := make(map[int64][]View) // 季 ID → 这一季的季绑定
 	for _, row := range rows {
-		v, err := s.view(row.SeasonBinding, row.BindingCount, row.EntryCount, row.Running)
+		v, err := s.view(dao.GetSeasonBindingSummaryRow(row))
 		if err != nil {
 			return nil, err
 		}
@@ -80,17 +80,17 @@ func (s *Service) SetFollow(ctx context.Context, id int64, follow bool) (Detail,
 // Backfill 立即补建，按种类分派：合集在后台补建（正在补建时 409"正在补建"，不排第二次），返回时补建刚开始；
 // 文件夹当场补建完（见 backfillFolder）。都返回详情。不存在时 404。
 func (s *Service) Backfill(ctx context.Context, id int64) (Detail, error) {
-	sb, err := s.getSeasonBinding(ctx, id, errSeasonBindingNotFound)
+	row, err := s.getSeasonBinding(ctx, id, errSeasonBindingNotFound)
 	if err != nil {
 		return Detail{}, err
 	}
-	switch sb.Kind {
+	switch row.SeasonBinding.Kind {
 	case KindCollection:
 		err = s.trigger(ctx, id)
 	case KindFolder:
-		err = s.backfillFolder(ctx, sb)
+		err = s.backfillFolder(ctx, row.SeasonBinding)
 	default:
-		err = fmt.Errorf("season binding %d: unknown kind %q", id, sb.Kind)
+		err = fmt.Errorf("season binding %d: unknown kind %q", id, row.SeasonBinding.Kind)
 	}
 	if err != nil {
 		return Detail{}, err
@@ -99,21 +99,30 @@ func (s *Service) Backfill(ctx context.Context, id int64) (Detail, error) {
 }
 
 // Delete 删除季绑定，两种一样，不拿租约：一个事务里先锁住季和它（lockSeasonBinding；进行中的补建写入事务先提交，
-// 之后补建再也锁不到它，随即结束），再删掉它；建出的绑定（连同弹幕）、条目表、条目和条目的文件随外键级联删除。
+// 之后补建再也锁不到它，随即结束），若为文件夹季绑定先收集条目的 file_set_id，再删掉季绑定（建出的绑定、子表、条目随外键级联删除），
+// 最后由 binding.Service.DeleteFileSetsInTx 显式回收 file_sets。
 // 不存在时返回 404（删除前季被删除也是）。
 func (s *Service) Delete(ctx context.Context, id int64) error {
-	sb, err := s.getSeasonBinding(ctx, id, errSeasonBindingNotFound)
+	row, err := s.getSeasonBinding(ctx, id, errSeasonBindingNotFound)
 	if err != nil {
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if _, err := lockSeasonBinding(ctx, q, sb.SeasonID, id); err != nil {
+		locked, err := lockSeasonBinding(ctx, q, row.SeasonBinding.SeasonID, id)
+		if err != nil {
 			return err
+		}
+		var fileSetIDs []int64
+		if locked.Kind == KindFolder {
+			fileSetIDs, err = q.ListFolderEntryFileSetIDs(ctx, id)
+			if err != nil {
+				return fmt.Errorf("list file sets of season binding %d: %w", id, err)
+			}
 		}
 		if err := q.DeleteSeasonBinding(ctx, id); err != nil {
 			return fmt.Errorf("delete season binding %d: %w", id, err)
 		}
-		return nil
+		return s.bindings.DeleteFileSetsInTx(ctx, tx, fileSetIDs)
 	})
 }

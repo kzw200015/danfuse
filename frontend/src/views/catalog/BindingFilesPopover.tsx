@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import type { Binding } from '@/api/bindings'
+import type { FileBinding } from '@/api/bindings'
 import { ErrorNote } from '@/components/ErrorNote'
 import {
   Popover,
@@ -17,7 +17,7 @@ import { formatFileSize } from './catalog'
 /**
  * 用弹幕文件建的绑定的标签（"弹幕文件 · 5 份"），点开是文件列表：文件名、大小、加入时间（季绑定建出的没有）。打开时才取
  */
-export default function BindingFilesPopover({ binding }: { binding: Binding }) {
+export default function BindingFilesPopover({ binding }: { binding: FileBinding }) {
   const [open, setOpen] = useState(false)
   return (
     <Popover open={open} onOpenChange={setOpen}>

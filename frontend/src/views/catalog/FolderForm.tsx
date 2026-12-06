@@ -24,6 +24,7 @@ import {
   useSeasonBindingPreview,
   useWatchSeasonBinding,
 } from '@/hooks/use-season-bindings'
+import { danmakuFileExtensions, useSettings } from '@/hooks/use-settings'
 import { cn } from '@/lib/utils'
 
 import { defaultRules, savedRules } from './season-binding'
@@ -63,7 +64,7 @@ export interface FolderFormMode {
 }
 
 /**
- * 季面板上"上传弹幕文件夹"展开的表单：选文件夹（每个子目录或顶层的每份 XML 是一个条目），按集号规则、集号对应
+ * 季面板上"上传弹幕文件夹"展开的表单：选文件夹（每个子目录或顶层的每份弹幕文件是一个条目），按集号规则、集号对应
  * 看保存后的结果，上传后当场建出各集的绑定，要么全部成功，要么什么都不保存
  */
 export function AddFolderForm({ season, onClose }: { season: Season; onClose: () => void }) {
@@ -130,6 +131,8 @@ interface Picked {
 
 /** 表单从上到下：选文件夹、集号规则、集号对应、预览、保存。集号规则、集号对应改了之后约 0.6 秒自动重新预览 */
 function FolderFormBody({ mode }: { mode: FolderFormMode }) {
+  const { data: settings } = useSettings()
+  const extensions = danmakuFileExtensions(settings)
   const [picked, setPicked] = useState<Picked | null>(null)
   const [pickError, setPickError] = useState<string | null>(null)
   // 正在计算选好的文件的哈希（本地计算，不是请求）；计算期间不能再选
@@ -165,7 +168,7 @@ function FolderFormBody({ mode }: { mode: FolderFormMode }) {
   async function pick(files: File[]) {
     if (files.length === 0) return
     setPicked(null)
-    const grouped = groupFolderFiles(files)
+    const grouped = groupFolderFiles(files, extensions)
     if (!grouped.ok) {
       setPickError(grouped.error)
       return
@@ -214,7 +217,7 @@ function FolderFormBody({ mode }: { mode: FolderFormMode }) {
           {picked && (
             <span className="text-xs">
               已选：{picked.folder}（{picked.entries.length} 个条目
-              {picked.ignored > 0 && `，忽略了 ${picked.ignored} 份不是 XML 的文件`}）
+              {picked.ignored > 0 && `，忽略了 ${picked.ignored} 份不支持的文件`}）
             </span>
           )}
         </div>

@@ -1,11 +1,33 @@
 package handler
 
 import (
-	"github.com/labstack/echo/v5"
+	"net/http"
 
+	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
+
+type sourceCapabilitiesSettings struct {
+	Link           bool `json:"link"`
+	CollectionLink bool `json:"collectionLink"`
+}
+
+type sourceAuthSettings struct {
+	Configured bool   `json:"configured"`
+	Detail     string `json:"detail,omitempty"`
+}
+
+type sourceSettings struct {
+	ID           string                     `json:"id"`
+	Name         string                     `json:"name"`
+	Capabilities sourceCapabilitiesSettings `json:"capabilities"`
+	Auth         *sourceAuthSettings        `json:"auth"`
+}
+
+type danmakuFileSettings struct {
+	Extensions []string `json:"extensions"`
+}
 
 type settingsResponse struct {
 	// DandanplayToken 弹弹 API 的 token，nil 表示没有设置。管理界面用它拼出插件地址；
@@ -15,8 +37,10 @@ type settingsResponse struct {
 	// SyncInterval 定时同步的间隔，单位秒，0 表示关闭。
 	// 与管理 API 里其他时长（集的时长、绑定的偏移）一样用秒，前端不用解析 Go 的 Duration 写法。
 	SyncInterval float64 `json:"syncInterval"`
-	// BilibiliSessdataConfigured 是否配置了 B 站的 SESSDATA。只给出是否配置，不返回值：它就是账号的登录凭据。
-	BilibiliSessdataConfigured bool `json:"bilibiliSessdataConfigured"`
+	// Sources 已注册的远端弹幕源及其能力、凭据配置状态（不含凭据原值）。
+	Sources []sourceSettings `json:"sources"`
+	// DanmakuFile 当前支持的弹幕文件扩展名清单（小写、带前导点）。
+	DanmakuFile danmakuFileSettings `json:"danmakuFile"`
 	// Follow 追更的时间规则，管理界面据此写出追更的说明。
 	Follow followSettings `json:"follow"`
 	// ScheduledFetch 定时拉取的时间规则，管理界面据此写出定时拉取的说明。
@@ -44,11 +68,30 @@ type catalogSourceSettings struct {
 }
 
 // Get GET /api/settings
-func (h *Handler) Get(c *echo.Context) error {
+func (h *Handler) Get(w http.ResponseWriter, _ *http.Request) error {
 	cfg := h.cfg
+	descs := h.sources.Descriptors()
+	sources := make([]sourceSettings, 0, len(descs))
+	for _, desc := range descs {
+		var auth *sourceAuthSettings
+		if desc.Auth != nil {
+			auth = &sourceAuthSettings{
+				Configured: desc.Auth.Configured,
+				Detail:     desc.Auth.Detail,
+			}
+		}
+		sources = append(sources, sourceSettings{
+			ID:           desc.ID,
+			Name:         desc.Name,
+			Capabilities: sourceCapabilitiesSettings(desc.Capabilities),
+			Auth:         auth,
+		})
+	}
+
 	resp := settingsResponse{
-		SyncInterval:               cfg.Sync.Interval.Seconds(),
-		BilibiliSessdataConfigured: cfg.Bilibili.Sessdata != "",
+		SyncInterval: cfg.Sync.Interval.Seconds(),
+		Sources:      sources,
+		DanmakuFile:  danmakuFileSettings{Extensions: danmakufile.Extensions()},
 		Follow: followSettings{
 			ScanInterval:  cfg.Follow.ScanInterval.Seconds(),
 			CheckInterval: cfg.Follow.CheckInterval.Seconds(),
@@ -68,5 +111,5 @@ func (h *Handler) Get(c *echo.Context) error {
 			Kind: cfg.CatalogSource.Kind, URL: jf.URL, PublicURL: jf.PublicURL, Libraries: jf.Libraries,
 		}
 	}
-	return response.OK(c, resp)
+	return response.OK(w, resp)
 }

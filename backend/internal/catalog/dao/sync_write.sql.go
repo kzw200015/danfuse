@@ -7,6 +7,7 @@ package dao
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -17,22 +18,23 @@ SET original_title    = $1,
     premiere_date     = $2,
     tmdb_id           = $3,
     catalog_source_id = $4,
-    updated_at        = now()
-WHERE type = $5
-  AND title = $6
-  AND year IS NOT DISTINCT FROM $7::int
+    updated_at        = $5
+WHERE type = $6
+  AND title = $7
+  AND year IS NOT DISTINCT FROM $8::int
   AND tmdb_id IS NULL
 RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date
 `
 
 type AdoptSeriesByNaturalKeyParams struct {
-	OriginalTitle   *string     `json:"originalTitle"`
-	PremiereDate    pgtype.Date `json:"premiereDate"`
-	TmdbID          *int64      `json:"tmdbId"`
-	CatalogSourceID *string     `json:"catalogSourceId"`
-	Type            string      `json:"type"`
-	Title           string      `json:"title"`
-	Year            *int32      `json:"year"`
+	OriginalTitle   *string
+	PremiereDate    pgtype.Date
+	TmdbID          *int64
+	CatalogSourceID *string
+	UpdatedAt       time.Time
+	Type            string
+	Title           string
+	Year            *int32
 }
 
 // 按自然键 (type, title, year) 在没有 TMDB ID 的剧里找一部，覆盖原名、首播日期、目录源 ID 并补上 TMDB ID（目录源没给时仍为空）。
@@ -43,6 +45,7 @@ func (q *Queries) AdoptSeriesByNaturalKey(ctx context.Context, arg AdoptSeriesBy
 		arg.PremiereDate,
 		arg.TmdbID,
 		arg.CatalogSourceID,
+		arg.UpdatedAt,
 		arg.Type,
 		arg.Title,
 		arg.Year,
@@ -71,13 +74,13 @@ RETURNING id, type, title, original_title, year, created_at, updated_at, poster_
 `
 
 type InsertSeriesParams struct {
-	Type            string      `json:"type"`
-	Title           string      `json:"title"`
-	OriginalTitle   *string     `json:"originalTitle"`
-	Year            *int32      `json:"year"`
-	PremiereDate    pgtype.Date `json:"premiereDate"`
-	TmdbID          *int64      `json:"tmdbId"`
-	CatalogSourceID *string     `json:"catalogSourceId"`
+	Type            string
+	Title           string
+	OriginalTitle   *string
+	Year            *int32
+	PremiereDate    pgtype.Date
+	TmdbID          *int64
+	CatalogSourceID *string
 }
 
 func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (Series, error) {
@@ -116,12 +119,12 @@ WHERE se.id = u.id
 `
 
 type SetSeasonSearchVectorsParams struct {
-	Ids     []int64  `json:"ids"`
-	Vectors []string `json:"vectors"`
+	Ids     []int64
+	Vectors []string
 }
 
 // 一条语句写入多季的搜索列，没变的不重写（列上有 GIN 索引，重写一行要重新插入它的全部词条）。
-// 搜索列是 Go 生成的 tsvector 文本（catalog.SearchVector），直接转换，不经过 PostgreSQL 的分词器。
+// 搜索列是 Go 生成的 tsvector 文本（fulltext.SearchVector），直接转换，不经过 PostgreSQL 的分词器。
 func (q *Queries) SetSeasonSearchVectors(ctx context.Context, arg SetSeasonSearchVectorsParams) error {
 	_, err := q.db.Exec(ctx, setSeasonSearchVectors, arg.Ids, arg.Vectors)
 	return err
@@ -134,8 +137,8 @@ WHERE id = $1
 `
 
 type SetSeriesPosterParams struct {
-	ID            int64  `json:"id"`
-	PosterImageID *int64 `json:"posterImageId"`
+	ID            int64
+	PosterImageID *int64
 }
 
 // 剧指向新的海报，没有图时为 null。
@@ -151,20 +154,21 @@ SET title             = $1,
     year              = $3,
     premiere_date     = $4,
     catalog_source_id = $5,
-    updated_at        = now()
-WHERE type = $6
-  AND tmdb_id = $7::bigint
+    updated_at        = $6
+WHERE type = $7
+  AND tmdb_id = $8::bigint
 RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date
 `
 
 type UpdateSeriesByTMDBIDParams struct {
-	Title           string      `json:"title"`
-	OriginalTitle   *string     `json:"originalTitle"`
-	Year            *int32      `json:"year"`
-	PremiereDate    pgtype.Date `json:"premiereDate"`
-	CatalogSourceID *string     `json:"catalogSourceId"`
-	Type            string      `json:"type"`
-	TmdbID          int64       `json:"tmdbId"`
+	Title           string
+	OriginalTitle   *string
+	Year            *int32
+	PremiereDate    pgtype.Date
+	CatalogSourceID *string
+	UpdatedAt       time.Time
+	Type            string
+	TmdbID          int64
 }
 
 // 按身份 (type, tmdb_id) 更新一部剧：标题、年份、原名、首播日期、目录源 ID 都随目录源覆盖（见 docs/adr/0007）。没有这部剧时没有行。
@@ -176,6 +180,7 @@ func (q *Queries) UpdateSeriesByTMDBID(ctx context.Context, arg UpdateSeriesByTM
 		arg.Year,
 		arg.PremiereDate,
 		arg.CatalogSourceID,
+		arg.UpdatedAt,
 		arg.Type,
 		arg.TmdbID,
 	)
@@ -206,7 +211,7 @@ WITH written AS (
     ON CONFLICT (season_id, number) DO UPDATE
     SET title      = excluded.title,
         duration   = excluded.duration,
-        updated_at = now()
+        updated_at = $5
     WHERE (episodes.title, episodes.duration) IS DISTINCT FROM (excluded.title, excluded.duration)
     RETURNING xmax = 0 AS created
 )
@@ -215,10 +220,11 @@ FROM written
 `
 
 type UpsertEpisodesParams struct {
-	SeasonID  int64    `json:"seasonId"`
-	Numbers   []int32  `json:"numbers"`
-	Titles    []string `json:"titles"`
-	Durations []int32  `json:"durations"`
+	SeasonID  int64
+	Numbers   []int32
+	Titles    []string
+	Durations []int32
+	UpdatedAt time.Time
 }
 
 // 一条语句写入一季的集，按自然键 (season_id, number) 匹配：匹配上且标题或时长变了就覆盖，没变的不重写；匹配不上就新增。
@@ -230,6 +236,7 @@ func (q *Queries) UpsertEpisodes(ctx context.Context, arg UpsertEpisodesParams) 
 		arg.Numbers,
 		arg.Titles,
 		arg.Durations,
+		arg.UpdatedAt,
 	)
 	var column_1 int32
 	err := row.Scan(&column_1)
@@ -241,25 +248,31 @@ INSERT INTO seasons (series_id, number, title)
 VALUES ($1, $2, $3)
 ON CONFLICT (series_id, number) DO UPDATE
 SET title      = excluded.title,
-    updated_at = now()
+    updated_at = $4
 RETURNING id, (xmax = 0)::boolean AS created
 `
 
 type UpsertSeasonParams struct {
-	SeriesID int64   `json:"seriesId"`
-	Number   int32   `json:"number"`
-	Title    *string `json:"title"`
+	SeriesID  int64
+	Number    int32
+	Title     *string
+	UpdatedAt time.Time
 }
 
 type UpsertSeasonRow struct {
-	ID      int64 `json:"id"`
-	Created bool  `json:"created"`
+	ID      int64
+	Created bool
 }
 
 // 按自然键 (series_id, number) 写入一季：匹配上就用目录源的数据覆盖键以外的字段，匹配不上就新增。
 // created 表示这一行是这次新增的：新插入的行 xmax 为 0，ON CONFLICT DO UPDATE 更新过的行不为 0。
 func (q *Queries) UpsertSeason(ctx context.Context, arg UpsertSeasonParams) (UpsertSeasonRow, error) {
-	row := q.db.QueryRow(ctx, upsertSeason, arg.SeriesID, arg.Number, arg.Title)
+	row := q.db.QueryRow(ctx, upsertSeason,
+		arg.SeriesID,
+		arg.Number,
+		arg.Title,
+		arg.UpdatedAt,
+	)
 	var i UpsertSeasonRow
 	err := row.Scan(&i.ID, &i.Created)
 	return i, err

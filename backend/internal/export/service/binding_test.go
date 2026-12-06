@@ -1,13 +1,16 @@
 package service_test
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	"github.com/kzw200015/danfuse/backend/internal/danmaku/bilifmt"
 	"github.com/kzw200015/danfuse/backend/internal/export/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -20,15 +23,15 @@ func exportBinding(t *testing.T, svc *service.Service, id int64) (string, []stri
 	return name, decodeXML(t, data)
 }
 
-// TestExportBinding 一个绑定保存的全部弹幕，按偏移校正（t + offset，四舍五入到毫秒）后按校正后的时间升序、同一时间按原始 ID，
+// TestExportBinding 一个绑定保存的全部弹幕，按偏移校正（t + offset，四舍五入到毫秒）后按校正后的时间升序、同一时间按 (platform, source_id)，
 // 文件名为绑定标题。
 func TestExportBinding(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
 	id := insertBinding(t, pool, 1, "第 1 话", 1.2346,
-		danmaku.Danmaku{SourceID: 9, TimeMs: 3000, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "顶部"},
-		danmaku.Danmaku{SourceID: 5, TimeMs: 0, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "前排"},
-		danmaku.Danmaku{SourceID: 3, TimeMs: 0, Mode: danmaku.ModeBottom, Color: 0, Text: "<&>"},
+		danmaku.Danmaku{Platform: danmaku.PlatformBilibili, SourceID: "9", TimeMs: 3000, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "顶部"},
+		danmaku.Danmaku{Platform: danmaku.PlatformBilibili, SourceID: "5", TimeMs: 0, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "前排"},
+		danmaku.Danmaku{Platform: danmaku.PlatformNone, SourceID: "3", TimeMs: 0, Mode: danmaku.ModeBottom, Color: 0, Text: "<&>"},
 	)
 
 	name, got := exportBinding(t, svc, id)
@@ -36,11 +39,55 @@ func TestExportBinding(t *testing.T) {
 	if name != "第 1 话.xml" {
 		t.Errorf("文件名 = %q, want %q", name, "第 1 话.xml")
 	}
-	testutil.AssertStrings(t, "弹幕", got, []string{
+	assertStrings(t, "弹幕", got, []string{
 		"1235 4 000000 3 <&>",
 		"1235 1 ffffff 5 前排",
 		"4235 5 ff0000 9 顶部",
 	})
+}
+
+// TestExportBindingNonIntegerSourceID 验证非整数与跨平台 source_id 均导出合法且确定性的 B 站 XML。
+func TestExportBindingNonIntegerSourceID(t *testing.T) {
+	t.Parallel()
+	svc, pool := newService(t)
+	id := insertBinding(t, pool, 1, "混合平台", 0,
+		danmaku.Danmaku{Platform: danmaku.PlatformBilibili, SourceID: "fp:same", TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "bili"},
+		danmaku.Danmaku{Platform: danmaku.PlatformNone, SourceID: "fp:same", TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "none"},
+		danmaku.Danmaku{Platform: "other", SourceID: "ext_弹幕", TimeMs: 1000, Mode: danmaku.ModeTop, Color: 0x123456, Text: "other"},
+		danmaku.Danmaku{Platform: danmaku.PlatformBilibili, SourceID: "-42", TimeMs: 2000, Mode: danmaku.ModeBottom, Text: "neg"},
+		danmaku.Danmaku{Platform: danmaku.PlatformBilibili, SourceID: "12345", TimeMs: 3000, Mode: danmaku.ModeScroll, Text: "raw"},
+	)
+
+	_, raw1 := capture(t, func(open service.Open) error { return svc.ExportBinding(t.Context(), id, open) })
+	_, raw2 := capture(t, func(open service.Open) error { return svc.ExportBinding(t.Context(), id, open) })
+	if !bytes.Equal(raw1, raw2) {
+		t.Fatalf("非整数 source_id 导出不稳定：\nfirst:\n%s\nsecond:\n%s", raw1, raw2)
+	}
+
+	items, err := bilifmt.Decode(raw1, danmaku.PlatformNone)
+	if err != nil {
+		t.Fatalf("导出的 XML 解不开：%v\n%s", err, raw1)
+	}
+	if len(items) != 5 {
+		t.Fatalf("len(items) = %d, want 5", len(items))
+	}
+	// 排序按 (time_ms, platform, source_id)：t=1000 时 "" < "bilibili" < "other"
+	wantTexts := []string{"none", "bili", "other", "neg", "raw"}
+	gotTexts := make([]string, len(items))
+	for i, it := range items {
+		gotTexts[i] = it.Text
+		v, err := strconv.ParseInt(it.SourceID, 10, 64)
+		if err != nil || v <= 0 {
+			t.Errorf("item[%d] dmid = %q, want positive int64", i, it.SourceID)
+		}
+	}
+	assertStrings(t, "导出顺序", gotTexts, wantTexts)
+	if items[0].SourceID == items[1].SourceID {
+		t.Errorf("同 source_id 跨平台哈希碰撞：%q", items[0].SourceID)
+	}
+	if items[4].SourceID != "12345" {
+		t.Errorf("规范正整数 dmid = %q, want 12345", items[4].SourceID)
+	}
 }
 
 // TestExportBindingNegativeOffset 负偏移：校正后为负的丢弃，为 0 的保留。
@@ -48,28 +95,28 @@ func TestExportBindingNegativeOffset(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
 	id := insertBinding(t, pool, 1, "提前", -2,
-		danmaku.Danmaku{SourceID: 1, TimeMs: 1999, Mode: danmaku.ModeScroll, Text: "太早"},
-		danmaku.Danmaku{SourceID: 2, TimeMs: 2000, Mode: danmaku.ModeScroll, Text: "开头"},
-		danmaku.Danmaku{SourceID: 3, TimeMs: 62500, Mode: danmaku.ModeScroll, Text: "一分钟"},
+		danmaku.Danmaku{SourceID: "1", TimeMs: 1999, Mode: danmaku.ModeScroll, Text: "太早"},
+		danmaku.Danmaku{SourceID: "2", TimeMs: 2000, Mode: danmaku.ModeScroll, Text: "开头"},
+		danmaku.Danmaku{SourceID: "3", TimeMs: 62500, Mode: danmaku.ModeScroll, Text: "一分钟"},
 	)
 
 	_, got := exportBinding(t, svc, id)
 
-	testutil.AssertStrings(t, "弹幕", got, []string{"0 1 000000 2 开头", "60500 1 000000 3 一分钟"})
+	assertStrings(t, "弹幕", got, []string{"0 1 000000 2 开头", "60500 1 000000 3 一分钟"})
 }
 
 // TestExportBindingDead 失效的绑定照常导出它保存的弹幕。
 func TestExportBindingDead(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
-	id := insertBinding(t, pool, 1, "已下架", 0, danmaku.Danmaku{SourceID: 1, TimeMs: 500, Mode: danmaku.ModeScroll, Text: "还在"})
-	if _, err := pool.Exec(t.Context(), `UPDATE bindings SET status = 'dead' WHERE id = $1`, id); err != nil {
+	id := insertBinding(t, pool, 1, "已下架", 0, danmaku.Danmaku{SourceID: "1", TimeMs: 500, Mode: danmaku.ModeScroll, Text: "还在"})
+	if _, err := pool.Exec(t.Context(), `UPDATE binding_remotes SET status = 'dead' WHERE binding_id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 
 	_, got := exportBinding(t, svc, id)
 
-	testutil.AssertStrings(t, "弹幕", got, []string{"500 1 000000 1 还在"})
+	assertStrings(t, "弹幕", got, []string{"500 1 000000 1 还在"})
 }
 
 // TestExportBindingFromSeasonBinding 季绑定建出的绑定和手动建的一样导出：文件夹的季绑定按子目录建出的文件绑定，标题为条目名称。
@@ -84,7 +131,7 @@ func TestExportBindingFromSeasonBinding(t *testing.T) {
 	if name != "01.xml" {
 		t.Errorf("文件名 = %q, want 01.xml", name)
 	}
-	testutil.AssertStrings(t, "弹幕", got, []string{"1500 1 ffffff 1 前排", "61250 1 ffffff 2 好看"})
+	assertStrings(t, "弹幕", got, []string{"1500 1 ffffff 1 前排", "61250 1 ffffff 2 好看"})
 }
 
 // TestExportBindingNotFound 绑定不存在时 404，不给出文件名。

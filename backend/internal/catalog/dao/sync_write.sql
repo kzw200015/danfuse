@@ -7,7 +7,7 @@ SET title             = sqlc.arg(title),
     year              = sqlc.arg(year),
     premiere_date     = sqlc.arg(premiere_date),
     catalog_source_id = sqlc.arg(catalog_source_id),
-    updated_at        = now()
+    updated_at        = sqlc.arg(updated_at)
 WHERE type = sqlc.arg(type)
   AND tmdb_id = sqlc.arg(tmdb_id)::bigint
 RETURNING *;
@@ -20,7 +20,7 @@ SET original_title    = sqlc.arg(original_title),
     premiere_date     = sqlc.arg(premiere_date),
     tmdb_id           = sqlc.arg(tmdb_id),
     catalog_source_id = sqlc.arg(catalog_source_id),
-    updated_at        = now()
+    updated_at        = sqlc.arg(updated_at)
 WHERE type = sqlc.arg(type)
   AND title = sqlc.arg(title)
   AND year IS NOT DISTINCT FROM sqlc.narg(year)::int
@@ -45,7 +45,7 @@ INSERT INTO seasons (series_id, number, title)
 VALUES ($1, $2, $3)
 ON CONFLICT (series_id, number) DO UPDATE
 SET title      = excluded.title,
-    updated_at = now()
+    updated_at = $4
 RETURNING id, (xmax = 0)::boolean AS created;
 
 -- name: UpsertEpisodes :one
@@ -61,7 +61,7 @@ WITH written AS (
     ON CONFLICT (season_id, number) DO UPDATE
     SET title      = excluded.title,
         duration   = excluded.duration,
-        updated_at = now()
+        updated_at = @updated_at
     WHERE (episodes.title, episodes.duration) IS DISTINCT FROM (excluded.title, excluded.duration)
     RETURNING xmax = 0 AS created
 )
@@ -70,7 +70,7 @@ FROM written;
 
 -- name: SetSeasonSearchVectors :exec
 -- 一条语句写入多季的搜索列，没变的不重写（列上有 GIN 索引，重写一行要重新插入它的全部词条）。
--- 搜索列是 Go 生成的 tsvector 文本（catalog.SearchVector），直接转换，不经过 PostgreSQL 的分词器。
+-- 搜索列是 Go 生成的 tsvector 文本（fulltext.SearchVector），直接转换，不经过 PostgreSQL 的分词器。
 UPDATE seasons se
 SET search_vector = u.vector::tsvector
 FROM (SELECT unnest(@ids::bigint[]) AS id, unnest(@vectors::text[]) AS vector) u

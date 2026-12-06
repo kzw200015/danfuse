@@ -2,11 +2,9 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
-	"path"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,7 +15,10 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
-var errNotFileBinding = apierr.ErrBadRequest.WithMessage("这个绑定不是用弹幕文件建的")
+var (
+	errNotFileBinding = apierr.ErrBadRequest.WithMessage("这个绑定不是用弹幕文件建的")
+	errEmptyFileSet   = errors.New("file set must contain at least one file")
+)
 
 // FilesAdded 追加文件的结果。
 type FilesAdded struct {
@@ -31,89 +32,103 @@ type FilesAdded struct {
 type FileView struct {
 	Name string `json:"name"`
 	Size int32  `json:"size"` // 字节
-	// UploadedAt 加入绑定的时间；季绑定建出的文件绑定的文件在条目上，不记加入时间，为 null
+	// UploadedAt 加入文件集的时间；季绑定文件夹条目建出的文件集不记加入时间，为 null
 	UploadedAt *time.Time `json:"uploadedAt"`
 }
 
-// ParsedFile 解析好的一份弹幕文件，连同内容的哈希。
-type ParsedFile struct {
-	danmakufile.File
-	Sum     [sha256.Size]byte
-	Danmaku []danmaku.Danmaku
-}
-
-// ParseFiles 解析上传的全部弹幕文件、算出内容的哈希，在写入事务之前做完。
-// 有一份认不出就整次返回 422，提示里用文件的 Name 写明是哪一份。
-func ParseFiles(files []danmakufile.File) ([]ParsedFile, error) {
-	parsed := make([]ParsedFile, len(files))
-	for i, f := range files {
-		items, err := ParseFile(f.Name, f.Data)
-		if err != nil {
-			return nil, err
-		}
-		parsed[i] = ParsedFile{File: f, Sum: sha256.Sum256(f.Data), Danmaku: items}
-	}
-	return parsed, nil
-}
-
-// ParseFile 解析一份弹幕文件：认不出时 422，提示用 *danmakufile.Error 的 Message（带着 name），底层原因只进日志。
-func ParseFile(name string, data []byte) ([]danmaku.Danmaku, error) {
-	items, err := danmakufile.Parse(name, data)
+// fileAPIError 把 *danmakufile.Error 转成管理 API 的 422 错误，提示用 Message，底层原因只进日志。
+func fileAPIError(err error) error {
 	if fileErr, ok := errors.AsType[*danmakufile.Error](err); ok {
-		return nil, apierr.ErrUnprocessable.WithMessage(fileErr.Message).Wrap(fileErr.Err)
+		return apierr.ErrUnprocessable.WithMessage(fileErr.Message).Wrap(fileErr.Err)
 	}
-	return items, err
+	return err
 }
 
 // CreateFromFiles 用一组弹幕文件给一集创建绑定：一次上传的几份文件合起来是一个弹幕源。
-// 先解析（有一份认不出就不创建），再在一个事务里锁住这一集、建出绑定、存下原文件、写入弹幕。
+// 先解析（有一份认不出就不创建），再在一个事务里锁住这一集、创建文件集、建出绑定并写入弹幕。
 // 标题取第一份文件的文件名（去掉扩展名）。同一集可以有多个用弹幕文件建的绑定，不查重。
 func (s *Service) CreateFromFiles(ctx context.Context, episodeID int64, files []danmakufile.File) (View, error) {
-	parsed, err := ParseFiles(files)
+	if len(files) == 0 {
+		return View{}, apierr.ErrBadRequest.WithMessage("请选择要上传的文件")
+	}
+	parsed, err := danmakufile.ParseAll(files)
 	if err != nil {
-		return View{}, err
+		return View{}, fileAPIError(err)
 	}
 	var (
-		binding  dao.Binding
-		newFiles int
-		added    int64
+		bindingID int64
+		newFiles  int
+		added     int64
 	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if err := lockEpisode(ctx, q, episodeID, errEpisodeNotFound); err != nil {
 			return err
 		}
-		id, err := q.InsertFileBinding(ctx, dao.InsertFileBindingParams{
-			EpisodeID: episodeID,
-			Title:     danmakufile.Title(files[0].Name),
-		})
+		uploadedAt := time.Now()
+		fileSetID, n, items, err := createFileSet(ctx, q, parsed, &uploadedAt)
 		if err != nil {
-			return fmt.Errorf("insert file binding of episode %d: %w", episodeID, err)
+			return err
 		}
-		binding, newFiles, added, err = addFiles(ctx, q, id, parsed)
+		newFiles = n
+		bindingID, added, err = insertFileBinding(ctx, q, fileInsertParams{
+			EpisodeID: episodeID,
+			Title:     danmakufile.Title(parsed[0].Name),
+			FileSetID: fileSetID,
+		}, items)
 		return err
 	})
 	if err != nil {
 		return View{}, err
 	}
-	s.logFiles(ctx, "danmaku files added", binding, newFiles, added)
-	return s.view(ctx, binding)
+	s.logFiles(ctx, "danmaku files added", bindingID, newFiles, added)
+	return s.view(ctx, bindingID)
+}
+
+type fileInsertParams struct {
+	EpisodeID       int64
+	Title           string
+	SeasonBindingID *int64
+	FileSetID       int64
+}
+
+// insertFileBinding 在调用方已锁住集的写入事务里插入文件绑定主表、子表并写入弹幕（CreateFromFiles 与 CreateFileSlotInTx 共用）。
+func insertFileBinding(ctx context.Context, q *dao.Queries, p fileInsertParams, items []danmaku.Danmaku) (int64, int64, error) {
+	id, err := q.InsertFileBinding(ctx, dao.InsertFileBindingParams{
+		EpisodeID:       p.EpisodeID,
+		Title:           p.Title,
+		SeasonBindingID: p.SeasonBindingID,
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("insert file binding of episode %d: %w", p.EpisodeID, err)
+	}
+	if err := q.InsertBindingFileSource(ctx, dao.InsertBindingFileSourceParams{
+		BindingID: id,
+		FileSetID: p.FileSetID,
+	}); err != nil {
+		return 0, 0, fmt.Errorf("insert binding file source of binding %d: %w", id, err)
+	}
+	_, added, err := writeDanmaku(ctx, q, id, items, false)
+	if err != nil {
+		return 0, 0, err
+	}
+	return id, added, nil
 }
 
 // AppendFiles 追加文件：往用弹幕文件建的绑定里再加入弹幕文件，只增不删。
-// 绑定里已有内容相同的文件时跳过它，全部跳过时什么都不改（Files 为 0）。弹幕按原始 ID 去重。
+// 绑定里已有内容相同的文件时跳过它，全部跳过时什么都不改（Files 为 0）。弹幕按主键去重。
 // 季绑定建出的文件绑定不能追加（409）。
 func (s *Service) AppendFiles(ctx context.Context, id int64, files []danmakufile.File) (FilesAdded, error) {
-	b, err := s.getFileBinding(ctx, id)
+	b, fileSetID, err := s.getFileBinding(ctx, id)
 	if err != nil {
 		return FilesAdded{}, err
 	}
-	if err := s.checkNotBuilt(ctx, b); err != nil {
+	if err := checkNotBuilt(ctx, s.q, b.Binding.ID, b.Binding.SeasonBindingID); err != nil {
 		return FilesAdded{}, err
 	}
-	parsed, err := ParseFiles(files)
+	parsed, err := danmakufile.ParseAll(files)
 	if err != nil {
-		return FilesAdded{}, err
+		return FilesAdded{}, fileAPIError(err)
 	}
 	var (
 		newFiles int
@@ -124,55 +139,78 @@ func (s *Service) AppendFiles(ctx context.Context, id int64, files []danmakufile
 		if err := lockBinding(ctx, q, id); err != nil {
 			return err
 		}
-		var err error
-		b, newFiles, added, err = addFiles(ctx, q, id, parsed)
+		uploadedAt := time.Now()
+		var items []danmaku.Danmaku
+		newFiles, items, err = addFilesToSet(ctx, q, fileSetID, parsed, &uploadedAt)
+		if err != nil {
+			return err
+		}
+		_, added, err = writeDanmaku(ctx, q, id, items, false)
 		return err
 	})
 	if err != nil {
 		return FilesAdded{}, err
 	}
-	s.logFiles(ctx, "danmaku files added", b, newFiles, added)
-	view, err := s.view(ctx, b)
+	s.logFiles(ctx, "danmaku files added", id, newFiles, added)
+	view, err := s.view(ctx, id)
 	if err != nil {
 		return FilesAdded{}, err
 	}
 	return FilesAdded{Binding: view, Files: newFiles, Skipped: len(files) - newFiles, Added: added}, nil
 }
 
-// addFiles 在写入事务里把解析好的文件加入绑定：存下原文件，文件名取 base name（绑定里已有内容相同的跳过），
-// 写入新加入的文件的弹幕，再更新绑定的文件份数与弹幕计数。调用方已在同一个事务里锁住或刚插入这个绑定。
-func addFiles(ctx context.Context, q *dao.Queries, bindingID int64, files []ParsedFile) (dao.Binding, int, int64, error) {
+// createFileSet 在写入事务里创建一个新文件集并插入所有文件，返回 file_set_id、实际写入份数和去重后的文件弹幕。
+func createFileSet(ctx context.Context, q *dao.Queries, files []danmakufile.ParsedFile, uploadedAt *time.Time) (int64, int, []danmaku.Danmaku, error) {
+	if len(files) == 0 {
+		return 0, 0, nil, errEmptyFileSet
+	}
+	fileSetID, err := q.InsertFileSet(ctx, time.Now())
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("insert file set: %w", err)
+	}
+	newFiles, items, err := addFilesToSet(ctx, q, fileSetID, files, uploadedAt)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	return fileSetID, newFiles, items, nil
+}
+
+// addFilesToSet 往已有文件集里加入解析好的文件（同文件集按 sha256 去重），累加 file_sets.file_count。
+func addFilesToSet(ctx context.Context, q *dao.Queries, fileSetID int64, files []danmakufile.ParsedFile, uploadedAt *time.Time) (int, []danmaku.Danmaku, error) {
 	var (
 		items    []danmaku.Danmaku
 		newFiles int
 	)
 	for _, f := range files {
-		n, err := q.InsertBindingFile(ctx, dao.InsertBindingFileParams{
-			BindingID: bindingID,
-			Name:      path.Base(f.Name),
-			Sha256:    f.Sum[:],
-			Size:      int32(len(f.Data)),
-			Content:   f.Data,
+		n, err := q.InsertFileSetFile(ctx, dao.InsertFileSetFileParams{
+			FileSetID:  fileSetID,
+			Name:       f.Name,
+			Sha256:     f.Sum[:],
+			Size:       int32(len(f.Data)),
+			Content:    f.Data,
+			UploadedAt: uploadedAt,
 		})
 		if err != nil {
-			return dao.Binding{}, 0, 0, fmt.Errorf("insert file %q of binding %d: %w", f.Name, bindingID, err)
+			return 0, nil, fmt.Errorf("insert file %q into file set %d: %w", f.Name, fileSetID, err)
 		}
 		if n > 0 {
 			newFiles++
 			items = append(items, f.Danmaku...)
 		}
 	}
-	if err := q.AddBindingFileCount(ctx, dao.AddBindingFileCountParams{ID: bindingID, Files: int32(newFiles)}); err != nil {
-		return dao.Binding{}, 0, 0, fmt.Errorf("count files of binding %d: %w", bindingID, err)
+	if newFiles > 0 {
+		if err := q.AddFileSetFileCount(ctx, dao.AddFileSetFileCountParams{ID: fileSetID, Files: int32(newFiles)}); err != nil {
+			return 0, nil, fmt.Errorf("count files of file set %d: %w", fileSetID, err)
+		}
 	}
-	b, added, err := writeDanmaku(ctx, q, bindingID, items, false)
-	return b, newFiles, added, err
+	return newFiles, items, nil
 }
 
-// Reparse 重新解析：按绑定保存的全部弹幕文件（季绑定建出的为条目的文件）重新解析，在一个事务里替换现有弹幕。
+// Reparse 重新解析：按绑定关联的 file_set 里的全部弹幕文件重新解析，在一个事务里替换现有弹幕。
+// 无论是单集手动上传还是季绑定建出的槽位，均统一通过 file_set_id 读取。
 // 文件逐份读出、解析、写入，不一次读进全部文件。有一份解析不了时返回 422，什么都不改。
 func (s *Service) Reparse(ctx context.Context, id int64) (View, error) {
-	b, err := s.getFileBinding(ctx, id)
+	_, fileSetID, err := s.getFileBinding(ctx, id)
 	if err != nil {
 		return View{}, err
 	}
@@ -189,19 +227,19 @@ func (s *Service) Reparse(ctx context.Context, id int64) (View, error) {
 		if err := q.DeleteDanmaku(ctx, id); err != nil {
 			return fmt.Errorf("delete danmaku of binding %d: %w", id, err)
 		}
-		list, err := storedFiles(ctx, q, b)
+		list, err := q.ListFileSetFiles(ctx, fileSetID)
 		if err != nil {
-			return err
+			return fmt.Errorf("list files of file set %d: %w", fileSetID, err)
 		}
 		files = len(list)
 		for _, f := range list {
-			content, err := f.content(ctx, q)
+			content, err := q.GetFileSetFileContent(ctx, f.ID)
 			if err != nil {
-				return fmt.Errorf("get file %d of binding %d: %w", f.id, id, err)
+				return fmt.Errorf("get file %d of binding %d: %w", f.ID, id, err)
 			}
-			items, err := ParseFile(f.Name, content)
+			items, err := danmakufile.Parse(f.Name, content)
 			if err != nil {
-				return err
+				return fileAPIError(err)
 			}
 			n, err := insertDanmaku(ctx, q, id, items)
 			if err != nil {
@@ -210,86 +248,50 @@ func (s *Service) Reparse(ctx context.Context, id int64) (View, error) {
 			added += n
 			latest = max(latest, latestTime(items))
 		}
-		b, err = recordDanmaku(ctx, q, id, true, added, latest)
+		_, err = recordDanmaku(ctx, q, id, true, added, latest)
 		return err
 	})
 	if err != nil {
 		return View{}, err
 	}
-	s.logFiles(ctx, "danmaku files reparsed", b, files, added)
-	return s.view(ctx, b)
+	s.logFiles(ctx, "danmaku files reparsed", id, files, added)
+	return s.view(ctx, id)
 }
 
-// storedFile 绑定保存的一份弹幕文件（不含内容）：在集上上传的存在 binding_files，季绑定建出的存在条目上。
-type storedFile struct {
-	FileView
-	id      int64
-	inEntry bool
-}
-
-// content 逐份读出文件的内容。
-func (f storedFile) content(ctx context.Context, q *dao.Queries) ([]byte, error) {
-	if f.inEntry {
-		return q.GetEntryFileContent(ctx, f.id)
-	}
-	return q.GetBindingFileContent(ctx, f.id)
-}
-
-// storedFiles 绑定保存的弹幕文件，按加入的顺序：季绑定建出的文件绑定读条目的文件。
-func storedFiles(ctx context.Context, q *dao.Queries, b dao.Binding) ([]storedFile, error) {
-	if b.EntryID != nil {
-		rows, err := q.ListEntryFiles(ctx, b.ID)
-		if err != nil {
-			return nil, fmt.Errorf("list entry files of binding %d: %w", b.ID, err)
-		}
-		files := make([]storedFile, len(rows))
-		for i, r := range rows {
-			files[i] = storedFile{Name: r.Name, Size: r.Size, id: r.ID, inEntry: true}
-		}
-		return files, nil
-	}
-	rows, err := q.ListBindingFiles(ctx, b.ID)
-	if err != nil {
-		return nil, fmt.Errorf("list files of binding %d: %w", b.ID, err)
-	}
-	files := make([]storedFile, len(rows))
-	for i, r := range rows {
-		files[i] = storedFile{Name: r.Name, Size: r.Size, UploadedAt: &r.UploadedAt, id: r.ID}
-	}
-	return files, nil
-}
-
-// ListFiles 绑定里的弹幕文件，按加入的顺序排列；季绑定建出的文件绑定为条目的文件。
+// ListFiles 绑定关联文件集里的弹幕文件，按加入的顺序排列。
 func (s *Service) ListFiles(ctx context.Context, id int64) ([]FileView, error) {
-	b, err := s.getFileBinding(ctx, id)
+	_, fileSetID, err := s.getFileBinding(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	files, err := storedFiles(ctx, s.q, b)
+	rows, err := s.q.ListFileSetFiles(ctx, fileSetID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list files of file set %d: %w", fileSetID, err)
 	}
-	views := make([]FileView, len(files))
-	for i, f := range files {
-		views[i] = f.FileView
+	views := make([]FileView, len(rows))
+	for i, r := range rows {
+		views[i] = FileView{Name: r.Name, Size: r.Size, UploadedAt: r.UploadedAt}
 	}
 	return views, nil
 }
 
-// getFileBinding 取出用弹幕文件建的绑定：不存在时 404，是贴链接建的时 400。kind 建出后不变，在事务之外确认即可。
-func (s *Service) getFileBinding(ctx context.Context, id int64) (dao.Binding, error) {
+// getFileBinding 取出用弹幕文件建的绑定及其 file_set_id：不存在时 404，是远端绑定时 400。kind 建出后不变，在事务之外确认即可。
+func (s *Service) getFileBinding(ctx context.Context, id int64) (dao.GetBindingRow, int64, error) {
 	b, err := s.getBinding(ctx, id)
 	if err != nil {
-		return dao.Binding{}, err
+		return dao.GetBindingRow{}, 0, err
 	}
-	if b.Kind != kindFile {
-		return dao.Binding{}, errNotFileBinding
+	if b.Binding.Kind != KindFile {
+		return dao.GetBindingRow{}, 0, errNotFileBinding
 	}
-	return b, nil
+	if b.FileSetID == nil {
+		return dao.GetBindingRow{}, 0, fmt.Errorf("binding %d: file binding has no file_set_id", id)
+	}
+	return b, *b.FileSetID, nil
 }
 
 // logFiles 加入、重新解析弹幕文件之后记一条 info 日志。
-func (s *Service) logFiles(ctx context.Context, msg string, b dao.Binding, files int, added int64) {
+func (s *Service) logFiles(ctx context.Context, msg string, bindingID int64, files int, added int64) {
 	s.logger.LogAttrs(ctx, slog.LevelInfo, msg,
-		slog.Int64("binding_id", b.ID), slog.Int("files", files), slog.Int64("added", added))
+		slog.Int64("binding_id", bindingID), slog.Int("files", files), slog.Int64("added", added))
 }

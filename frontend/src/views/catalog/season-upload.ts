@@ -13,7 +13,7 @@ export interface UploadEntry {
 }
 
 /**
- * 分组的结果：所选的文件夹名、条目与忽略的（不是 .xml 的）份数，或给用户看的错误（超过两层、没有 XML、条目名称重复），
+ * 分组的结果：所选的文件夹名、条目与忽略的（不支持扩展名的）份数，或给用户看的错误（超过两层、没有支持的弹幕文件、条目名称重复），
  * 出错时不进入预览。后端按同一套规则校验
  */
 export type FolderGrouping =
@@ -25,8 +25,16 @@ function stripExtension(name: string) {
   return dot > 0 ? name.slice(0, dot) : name
 }
 
-/** 把目录选择选出的文件按相对路径（webkitRelativePath）分成条目 */
-export function groupFolderFiles(files: readonly File[]): FolderGrouping {
+function hasSupportedExtension(path: string, extensions: readonly string[]): boolean {
+  const base = path.slice(path.lastIndexOf('/') + 1).toLowerCase()
+  return extensions.some((ext) => base.length > ext.length && base.endsWith(ext))
+}
+
+/** 把目录选择选出的文件按相对路径（webkitRelativePath）分成条目；extensions 须为小写带前导点（如 ['.xml']） */
+export function groupFolderFiles(
+  files: readonly File[],
+  extensions: readonly string[] = ['.xml'],
+): FolderGrouping {
   if (files.length > 0 && files.every((f) => !f.webkitRelativePath)) {
     return {
       ok: false,
@@ -42,11 +50,11 @@ export function groupFolderFiles(files: readonly File[]): FolderGrouping {
   let ignored = 0
   for (const file of sorted) {
     const path = file.webkitRelativePath
-    if (!path.toLowerCase().endsWith('.xml')) {
+    if (!hasSupportedExtension(path, extensions)) {
       ignored++
       continue
     }
-    // 目录选择给出的路径以所选文件夹名开头：文件夹/x.xml 或 文件夹/子目录/x.xml
+    // 目录选择给出的路径以所选文件夹名开头：文件夹/x.<ext> 或 文件夹/子目录/x.<ext>
     const [folder = '', child = '', ...rest] = path.split('/')
     if (rest.length > 1) {
       return {
@@ -67,7 +75,7 @@ export function groupFolderFiles(files: readonly File[]): FolderGrouping {
     folderName = folder
   }
   if (entries.size === 0) {
-    return { ok: false, error: '所选文件夹里没有 XML 文件' }
+    return { ok: false, error: '所选文件夹里没有支持的弹幕文件' }
   }
   const labels = new Set<string>()
   for (const { label } of entries.values()) {

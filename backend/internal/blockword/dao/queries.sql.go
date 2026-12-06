@@ -17,16 +17,16 @@ RETURNING id, kind, pattern, created_at
 `
 
 type CreateBlockedWordParams struct {
-	Kind     string `json:"kind"`
-	Pattern  string `json:"pattern"`
-	DedupKey string `json:"dedupKey"`
+	Kind     string
+	Pattern  string
+	DedupKey string
 }
 
 type CreateBlockedWordRow struct {
-	ID        int64     `json:"id"`
-	Kind      string    `json:"kind"`
-	Pattern   string    `json:"pattern"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID        int64
+	Kind      string
+	Pattern   string
+	CreatedAt time.Time
 }
 
 // 同类型、dedup_key 相同时违反唯一约束。
@@ -62,10 +62,10 @@ ORDER BY id DESC
 `
 
 type ListBlockedWordsRow struct {
-	ID        int64     `json:"id"`
-	Kind      string    `json:"kind"`
-	Pattern   string    `json:"pattern"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID        int64
+	Kind      string
+	Pattern   string
+	CreatedAt time.Time
 }
 
 // 全部屏蔽词，新加的在前。
@@ -75,7 +75,7 @@ func (q *Queries) ListBlockedWords(ctx context.Context) ([]ListBlockedWordsRow, 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListBlockedWordsRow{}
+	var items []ListBlockedWordsRow
 	for rows.Next() {
 		var i ListBlockedWordsRow
 		if err := rows.Scan(

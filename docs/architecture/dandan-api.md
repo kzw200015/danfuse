@@ -5,11 +5,11 @@
 ## 接口与分工
 
 - 实现从识别、搜索到取弹幕的接口：`match` 按文件名识别到集；`search/episodes` 一步搜到季和集；`search/anime` 搜到季，再用 `bangumi/{bangumiId}` 取集；`comment` 取弹幕；`related` 是给插件的空兼容接口。对外的作品（animeId、bangumiId）就是季，episodeId 就是集。
-- `dandan` 是一个领域，分三层：`handler/`（`routes.go` 是入口与路由，`protocol.go` 放各接口共用的协议部分，每个接口一个文件：`search.go`、`bangumi.go`、`comment.go`、`match.go`、`related.go`，请求与响应的结构、转换成协议结构的函数都在里面）只做协议参数转换和响应格式化（type、typeDescription、"第N话"、p、cid、平台前缀）；识别、搜索、取季与取弹幕交给 `service/` 的 `dandan.Service`，它的查询（搜索季、取季和集）在 `dao/queries.sql`，读的是目录的表。
-- `dandan.Service` 返回的类型（`dandan.Season`、`SearchResult`、`MatchResult` 等，季的类别用 `naming.KindOf`）是内部结构，不含任何协议格式。
+- `dandan` 是一个领域，分三层：`handler/`（`handler.go` 是入口，`middleware.go` 放 token 校验与 CORS 中间件，路由集中在 `internal/app/routes.go` 注册；`protocol.go` 放各接口共用的协议部分，每个接口一个文件：`search.go`、`bangumi.go`、`comment.go`、`match.go`、`related.go`，请求与响应的结构、转换成协议结构的函数都在里面）只做协议参数转换和响应格式化（type、typeDescription、"第N话"、p、cid、平台前缀）；识别、搜索、取季与取弹幕交给 `service/` 的 `dandan.Service`，它的查询（搜索季、取季和集）在 `dao/queries.sql`，读的是目录的表。
+- `dandan.Service` 返回的类型（`dandan.Season`、`SearchResult`、`MatchResult` 等，季的名称与类别由同包 `season.go` 的 `SeasonName`/`kindOf` 算出）是内部结构，不含任何协议格式。
 - `Match` 按名称识别一集：名称里要写明集号，其余交给同一个搜索，候选唯一且标题与剧名或原名 `fulltext.SameWords` 时才算确定（`isMatched`）。
 - 搜索关键词和 match 的文件名按 `naming.Parse`（`internal/naming`）认出季号、集号（规则见 [`catalog.md`](catalog.md)），集号以 `search/episodes` 的 `episode` 参数优先；按集号过滤时只返回有这一集的季，每季只带这一集（`Season.EpisodeCount` 仍是总集数）。
-- 取弹幕时 `dandan.Service.Comments` 同时（errgroup）向 `binding.Service.EpisodeTracks` 要这一集各绑定的弹幕、向 `blockword.Service.Blocklist` 要一份编译好的屏蔽词（`danmaku.Blocklist`），再交给 `danmaku.Merge` 先去掉正文命中屏蔽词的，再做校正和跨源去重。校正是 `danmaku.Correct`，与导出共用同一条规则（见 [`export.md`](export.md)）。`EpisodeTracks` 用一条查询读出这一集所有绑定落库的弹幕，平台取自绑定的适配器（弹幕文件为无平台）。`Blocklist` 每次都读表，内容与上次编译时相同就复用编译结果（`atomic.Pointer`），否则重新编译，所以改了屏蔽词（包括在别的实例上改的）下次取弹幕就生效；cid 由 `danmaku.CID` 在输出时现算，不存储。
+- 取弹幕时 `dandan.Service.Comments` 同时（errgroup）向 `binding.Service.EpisodeTracks` 要这一集各绑定的弹幕（`[]danmaku.Track`，每条 `danmaku.Danmaku` 自带 `Platform` 与 `SourceID`，没有额外的 `danmaku.Item` 包装）、向 `blockword.Service.Blocklist` 要一份编译好的屏蔽词（`danmaku.Blocklist`），再交给 `danmaku.Merge` 先去掉正文命中屏蔽词的，再做校正、按 `(platform, source_id)` 与归一化正文跨源去重。校正是 `danmaku.Correct`，与导出共用同一条规则（见 [`export.md`](export.md)）。`EpisodeTracks` 用一条查询直接从 `danmaku` 行读出这一集所有绑定落库的弹幕及其逐条 `platform`（不再反查源适配器注册表；弹幕文件一律为无平台）。`Blocklist` 每次都读表，内容与上次编译时相同就复用编译结果（`atomic.Pointer`），否则重新编译，所以改了屏蔽词（包括在别的实例上改的）下次取弹幕就生效；输出时 `dandan/handler/comment.go` 按每条弹幕的 `Platform` 映出协议用户前缀（如 `bilibili` → `[BiliBili]`，无平台不加前缀），并用统一算法现算 `cid`（对 `platform || 0x00 || UTF-8(source_id)` 取 SHA-256 前 8 字节大端并保留低 53 位，为 0 时取 1），不存储。
 - 屏蔽词的匹配规则在 `danmaku/blocklist.go`：关键词与正文都按跨源去重的同一套规则归一化后看是否包含，全部正则合成一条、对原始正文匹配。屏蔽只作用于弹弹 API 的输出，保存的弹幕和管理界面查看绑定的弹幕都不受影响。
 
 ## 响应格式
@@ -21,14 +21,14 @@
 
 ## 路由
 
-在 `internal/dandan/handler/routes.go` 的 `Register` 里注册（token 经 `NewHandler` 传入）：
+在 `internal/app/routes.go` 的 `registerDandan` 里挂在 `/dandanplay` 下（token 经 `dandanhandler.NewHandler` 传入）：
 
-- 配置了 `dandanplay.token` 时前缀注册为 `/dandanplay/:token/api/v2`，由组中间件常数时间比较 token，不对时 404（5xx 日志里记的路由模式因此不含 token）。
+- 配置了 `dandanplay.token` 时前缀注册为 `/dandanplay/{token}/api/v2`，由 `CheckToken` 中间件常数时间比较 token，不对时交由 `server.NotFound` 返回 404（请求日志与 5xx 日志均不泄露 token）。
 - CORS（带 Origin 的请求回 `Access-Control-Allow-Origin: *`，允许 GET、POST（`match`），预检回显请求头）与 Gzip 只挂在这个路由组上，管理 API 不加。
 
 ## 测试
 
-HTTP 测试在 `internal/server/dandan_test.go`（搜索、识别、取季的规则由 `internal/dandan/service/service_test.go` 覆盖，合并弹幕由 `internal/binding/service/danmaku_read_test.go` 覆盖）：
+HTTP 测试在 `internal/apitest/dandan_test.go`（搜索、识别、取季的规则由 `internal/dandan/service/service_test.go` 覆盖，合并弹幕由 `internal/binding/service/danmaku_read_test.go` 覆盖）：
 
 - 插件不调用的 `search/anime`、`bangumi`、`match` 按官方 Swagger 的结构断言完整 JSON；`TestSearchAnimeBangumiComment` 检查三步的 ID 前后衔接、两条搜索路径列出的集相同（`dandanPost` 发 `match` 的 POST；名称的解析规则在 `naming` 包的 `TestParse` 单独测）。
 - 插件契约测试按 jellyfin-danmaku 插件实际的调用方式重放请求（`pluginGet` 跨域、带 `Accept-Encoding`，关键词不做 URL 编码、按浏览器的规则转义），按插件的读法断言（`pluginMatch` 取 `animes[0]`，按"集号 − 首集标题里第N话的 N"取集；`pluginComments` 把 `p` 按逗号拆成时间、模式、颜色、用户，按用户名前缀分来源）。

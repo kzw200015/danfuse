@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,13 +26,23 @@ type Config struct {
 	Sync           Sync           `mapstructure:"sync"`
 	Follow         Follow         `mapstructure:"follow"`
 	ScheduledFetch ScheduledFetch `mapstructure:"scheduled_fetch"`
-	Bilibili       Bilibili       `mapstructure:"bilibili"`
+	Sources        Sources        `mapstructure:"sources"`
 	DanmakuFile    DanmakuFile    `mapstructure:"danmaku_file"`
 }
 
+// Sources 远端弹幕源适配器的配置。
+type Sources struct {
+	Bilibili Bilibili `mapstructure:"bilibili"`
+}
+
 type Server struct {
-	Addr            string        `mapstructure:"addr"`
-	GracefulTimeout time.Duration `mapstructure:"graceful_timeout"`
+	Addr              string        `mapstructure:"addr"`
+	GracefulTimeout   time.Duration `mapstructure:"graceful_timeout"`
+	ReadTimeout       time.Duration `mapstructure:"read_timeout"` // 0 表示不限
+	ReadHeaderTimeout time.Duration `mapstructure:"read_header_timeout"`
+	WriteTimeout      time.Duration `mapstructure:"write_timeout"` // 0 表示不限
+	IdleTimeout       time.Duration `mapstructure:"idle_timeout"`
+	MaxBodyBytes      int64         `mapstructure:"max_body_bytes"` // 0 表示不限
 }
 
 type Log struct {
@@ -45,6 +57,16 @@ type Database struct {
 	MaxConnLifetime time.Duration `mapstructure:"max_conn_lifetime"`
 	MaxConnIdleTime time.Duration `mapstructure:"max_conn_idle_time"`
 	ConnectTimeout  time.Duration `mapstructure:"connect_timeout"` // 启动时建立连接池、检查连通性的超时
+	AutoMigrate     bool          `mapstructure:"auto_migrate"`    // 启动时是否自动执行未应用的迁移
+	MigrateTimeout  time.Duration `mapstructure:"migrate_timeout"` // 执行数据库迁移的超时上限
+	SlowSQL         SlowSQL       `mapstructure:"slow_sql"`
+}
+
+// SlowSQL 慢 SQL 日志的阈值，超过时记 warn 日志。
+type SlowSQL struct {
+	QueryThreshold   time.Duration `mapstructure:"query_threshold"`   // SQL 执行耗时，含读取结果的时间
+	AcquireThreshold time.Duration `mapstructure:"acquire_threshold"` // 从连接池取连接的等待时间
+	HoldThreshold    time.Duration `mapstructure:"hold_threshold"`    // 一次借出到归还的时间
 }
 
 // Dandanplay 弹弹 API。
@@ -137,6 +159,10 @@ func Defaults() Config {
 
 // Load 读取配置。path 为空时仅使用默认值和环境变量。
 func Load(path string) (*Config, error) {
+	if err := checkLegacyEnv(); err != nil {
+		return nil, err
+	}
+
 	v := viper.New()
 	setDefaults(v)
 
@@ -149,10 +175,15 @@ func Load(path string) (*Config, error) {
 		if err := v.ReadInConfig(); err != nil {
 			return nil, fmt.Errorf("read config %s: %w", path, err)
 		}
+		// viper 的 UnmarshalExact 只校验叶子键，空映射（bilibili: {}）和空值（bilibili:）会悄悄跳过；
+		// 前者在 InConfig 为 true，后者会进入 AllKeys，两者合并拦截。
+		if v.InConfig("bilibili") || slices.Contains(v.AllKeys(), "bilibili") {
+			return nil, errors.New(`config: legacy top-level key "bilibili" is no longer supported; use "sources.bilibili" instead`)
+		}
 	}
 
 	var cfg Config
-	if err := v.Unmarshal(&cfg); err != nil {
+	if err := v.UnmarshalExact(&cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
 	cfg.normalize()
@@ -162,14 +193,22 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// setDefaults 为所有配置项设置默认值。
+// setDefaults 为所有配置项设置默认值。默认值面向生产：不传 -config 时（镜像里就是这样运行的）只用默认值和环境变量。
+// configs/config.example.yaml 列出全部配置项，取值与这里一致（config_test 检查两者同步）。
 // 注意：viper 的 AutomaticEnv 只对已知 key 生效，新增配置项时务必在这里登记默认值，环境变量才能覆盖。
 func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.addr", ":8080")
 	v.SetDefault("server.graceful_timeout", 10*time.Second)
+	// 上传整季弹幕文件（默认上限 200 MB）和当场拉取、导出弹幕都可能耗时较长，默认不限制整次请求的读、写超时（0 表示不限）；
+	// 仍通过 read_header_timeout 和 idle_timeout 限制慢速连接。
+	v.SetDefault("server.read_timeout", time.Duration(0))
+	v.SetDefault("server.read_header_timeout", 5*time.Second)
+	v.SetDefault("server.write_timeout", time.Duration(0))
+	v.SetDefault("server.idle_timeout", 2*time.Minute)
+	v.SetDefault("server.max_body_bytes", int64(1<<20))
 
 	v.SetDefault("log.level", "info")
-	v.SetDefault("log.format", "text")
+	v.SetDefault("log.format", "json") // 便于日志系统采集
 
 	v.SetDefault("database.dsn", "")
 	v.SetDefault("database.max_conns", 10)
@@ -177,6 +216,11 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("database.max_conn_lifetime", time.Hour)
 	v.SetDefault("database.max_conn_idle_time", 30*time.Minute)
 	v.SetDefault("database.connect_timeout", 10*time.Second)
+	v.SetDefault("database.auto_migrate", true)
+	v.SetDefault("database.migrate_timeout", 2*time.Minute)
+	v.SetDefault("database.slow_sql.query_threshold", time.Second)
+	v.SetDefault("database.slow_sql.acquire_threshold", 100*time.Millisecond)
+	v.SetDefault("database.slow_sql.hold_threshold", 5*time.Second)
 
 	v.SetDefault("dandanplay.token", "")
 
@@ -197,11 +241,11 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("scheduled_fetch.interval", 12*time.Hour)
 	v.SetDefault("scheduled_fetch.window", 14*24*time.Hour)
 
-	v.SetDefault("bilibili.sessdata", "")
-	v.SetDefault("bilibili.requests_per_second", 3.0)
-	v.SetDefault("bilibili.burst", 10)
-	v.SetDefault("bilibili.fetch_concurrency", 10)
-	v.SetDefault("bilibili.request_timeout", 10*time.Second)
+	v.SetDefault("sources.bilibili.sessdata", "")
+	v.SetDefault("sources.bilibili.requests_per_second", 3.0)
+	v.SetDefault("sources.bilibili.burst", 10)
+	v.SetDefault("sources.bilibili.fetch_concurrency", 10)
+	v.SetDefault("sources.bilibili.request_timeout", 10*time.Second)
 
 	v.SetDefault("danmaku_file.max_files", 50)
 	v.SetDefault("danmaku_file.max_file_mb", 10)
@@ -210,9 +254,14 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("danmaku_file.season_max_upload_mb", 200)
 }
 
-// normalize 规整配置值：url 去掉末尾的 /；媒体库名去掉首尾空白，丢弃空项（例如环境变量末尾多了逗号）；SESSDATA 去掉首尾空白。
+// normalize 在校验之前规整配置值：去掉首尾空白、统一大小写；url 去掉末尾的 /；媒体库名丢弃空项（例如环境变量末尾多了逗号）。
 func (c *Config) normalize() {
-	c.Bilibili.Sessdata = strings.TrimSpace(c.Bilibili.Sessdata)
+	c.Server.Addr = strings.TrimSpace(c.Server.Addr)
+	c.Log.Level = strings.ToLower(strings.TrimSpace(c.Log.Level))
+	c.Log.Format = strings.ToLower(strings.TrimSpace(c.Log.Format))
+	c.Database.DSN = strings.TrimSpace(c.Database.DSN)
+
+	c.Sources.Bilibili.Sessdata = strings.TrimSpace(c.Sources.Bilibili.Sessdata)
 	jf := &c.CatalogSource.Jellyfin
 	jf.URL = strings.TrimRight(strings.TrimSpace(jf.URL), "/")
 	jf.PublicURL = strings.TrimRight(strings.TrimSpace(jf.PublicURL), "/")
@@ -226,14 +275,63 @@ func (c *Config) normalize() {
 }
 
 func (c *Config) validate() error {
+	if c.Server.Addr == "" {
+		return errors.New("config: server.addr is required")
+	}
+	if c.Server.GracefulTimeout <= 0 {
+		return errors.New("config: server.graceful_timeout must be positive")
+	}
+	if c.Server.ReadTimeout < 0 {
+		return errors.New("config: server.read_timeout must not be negative (0 means no limit)")
+	}
+	if c.Server.ReadHeaderTimeout < 0 {
+		return errors.New("config: server.read_header_timeout must not be negative (0 means no limit)")
+	}
+	if c.Server.WriteTimeout < 0 {
+		return errors.New("config: server.write_timeout must not be negative (0 means no limit)")
+	}
+	if c.Server.IdleTimeout < 0 {
+		return errors.New("config: server.idle_timeout must not be negative (0 means no limit)")
+	}
+	if c.Server.MaxBodyBytes < 0 {
+		return errors.New("config: server.max_body_bytes must not be negative (0 means no limit)")
+	}
+	switch c.Log.Level {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("config: invalid log.level %q (must be debug, info, warn, or error)", c.Log.Level)
+	}
+	switch c.Log.Format {
+	case "text", "json":
+	default:
+		return fmt.Errorf("config: invalid log.format %q (must be text or json)", c.Log.Format)
+	}
 	if c.Database.DSN == "" {
 		return errors.New("config: database.dsn is required")
 	}
 	if c.Database.MaxConns < 0 {
 		return errors.New("config: database.max_conns must not be negative (0 means the pgx default)")
 	}
+	if c.Database.MinConns < 0 {
+		return errors.New("config: database.min_conns must not be negative")
+	}
+	if c.Database.MaxConns > 0 && c.Database.MinConns > c.Database.MaxConns {
+		return errors.New("config: database.min_conns must not exceed database.max_conns")
+	}
+	if c.Database.MaxConnLifetime < 0 {
+		return errors.New("config: database.max_conn_lifetime must not be negative")
+	}
+	if c.Database.MaxConnIdleTime < 0 {
+		return errors.New("config: database.max_conn_idle_time must not be negative")
+	}
 	if c.Database.ConnectTimeout <= 0 {
 		return errors.New("config: database.connect_timeout must be positive")
+	}
+	if c.Database.MigrateTimeout <= 0 {
+		return errors.New("config: database.migrate_timeout must be positive")
+	}
+	if c.Database.SlowSQL.QueryThreshold <= 0 || c.Database.SlowSQL.AcquireThreshold <= 0 || c.Database.SlowSQL.HoldThreshold <= 0 {
+		return errors.New("config: database.slow_sql thresholds must be positive")
 	}
 
 	// "." 和 ".." 在路径里表示当前目录、上级目录，会被浏览器和反向代理改写
@@ -292,20 +390,20 @@ func (c *Config) validate() error {
 	}
 	// 原样作为 Cookie 的值发送：只能是浏览器里看到的那一串（逗号编码成了 %2C）。
 	// 含有 Cookie 值不允许的字符时 net/http 会加引号或丢掉这些字符，登录态悄悄失效，不如启动时就报错
-	if strings.ContainsFunc(c.Bilibili.Sessdata, func(r rune) bool { return !isCookieOctet(r) }) {
-		return errors.New("config: bilibili.sessdata must be the cookie value as shown in the browser (no spaces, commas, semicolons, quotes or backslashes)")
+	if strings.ContainsFunc(c.Sources.Bilibili.Sessdata, func(r rune) bool { return !isCookieOctet(r) }) {
+		return errors.New("config: sources.bilibili.sessdata must be the cookie value as shown in the browser (no spaces, commas, semicolons, quotes or backslashes)")
 	}
-	if c.Bilibili.RequestsPerSecond <= 0 {
-		return errors.New("config: bilibili.requests_per_second must be positive")
+	if c.Sources.Bilibili.RequestsPerSecond <= 0 {
+		return errors.New("config: sources.bilibili.requests_per_second must be positive")
 	}
-	if c.Bilibili.Burst < 1 {
-		return errors.New("config: bilibili.burst must be at least 1")
+	if c.Sources.Bilibili.Burst < 1 {
+		return errors.New("config: sources.bilibili.burst must be at least 1")
 	}
-	if c.Bilibili.FetchConcurrency < 1 {
-		return errors.New("config: bilibili.fetch_concurrency must be at least 1")
+	if c.Sources.Bilibili.FetchConcurrency < 1 {
+		return errors.New("config: sources.bilibili.fetch_concurrency must be at least 1")
 	}
-	if c.Bilibili.RequestTimeout <= 0 {
-		return errors.New("config: bilibili.request_timeout must be positive")
+	if c.Sources.Bilibili.RequestTimeout <= 0 {
+		return errors.New("config: sources.bilibili.request_timeout must be positive")
 	}
 	if df := c.DanmakuFile; df.MaxFiles < 1 || df.MaxFileMB < 1 || df.MaxUploadMB < 1 || df.SeasonMaxFiles < 1 || df.SeasonMaxUploadMB < 1 {
 		return errors.New("config: danmaku_file.max_files, max_file_mb, max_upload_mb, season_max_files and season_max_upload_mb must be at least 1")
@@ -327,4 +425,19 @@ func validateJellyfinURL(key, value string) error {
 // isCookieOctet RFC 6265 允许出现在 Cookie 值里的字符：可见的 ASCII 字符，除去 " , ; \。
 func isCookieOctet(r rune) bool {
 	return r > ' ' && r < 0x7f && r != '"' && r != ',' && r != ';' && r != '\\'
+}
+
+// checkLegacyEnv 拦截仍保留旧 DANFUSE_BILIBILI_* 前缀的非空环境变量，避免升级后静默退化为默认值或未登录状态。
+// 完全为空的字符串按未配置忽略（例如 compose 里的 ${VAR:-} 默认空串）。
+func checkLegacyEnv() error {
+	env := os.Environ()
+	slices.Sort(env)
+	legacyPrefix := envPrefix + "_BILIBILI_"
+	for _, entry := range env {
+		key, val, ok := strings.Cut(entry, "=")
+		if ok && strings.HasPrefix(key, legacyPrefix) && val != "" {
+			return fmt.Errorf("config: legacy environment variable %s is no longer supported; use %s_SOURCES_BILIBILI_* instead", key, envPrefix)
+		}
+	}
+	return nil
 }

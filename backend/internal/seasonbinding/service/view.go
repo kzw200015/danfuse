@@ -14,7 +14,7 @@ type View struct {
 	SeasonID int64  `json:"seasonId"`
 	Kind     string `json:"kind"`  // collection | folder
 	Title    string `json:"title"` // 合集的季绑定为合集标题，每次列出时更新；文件夹的季绑定为上传的文件夹名
-	// EpisodePatterns 集号规则：一组正则，取法见 source.EpisodeRule
+	// EpisodePatterns 集号规则：一组正则，取法见 seasonbinding.EpisodeRule
 	EpisodePatterns []string `json:"episodePatterns"`
 	MappingFrom     int32    `json:"mappingFrom"` // 集号对应：条目第 mappingFrom 集为本地第 mappingTo 集
 	MappingTo       int32    `json:"mappingTo"`
@@ -28,10 +28,10 @@ type View struct {
 
 // CollectionView 只属于合集的季绑定的字段。sourceUrl / sourceLabel 由适配器的 DescribeCollection 生成。
 type CollectionView struct {
-	Adapter     string `json:"adapter"`
-	Link        string `json:"link"` // 创建或保存时贴的链接，编辑时预填
-	SourceURL   string `json:"sourceUrl"`
-	SourceLabel string `json:"sourceLabel"` // 例如"B 站番剧 ss41410"，含合集的种类
+	Adapter     string  `json:"adapter"`
+	Link        *string `json:"link"`        // 创建或保存时贴的链接，编辑时预填；无链接时为 null
+	SourceURL   *string `json:"sourceUrl"`   // 源无网页链接时为 null
+	SourceLabel string  `json:"sourceLabel"` // 例如"B 站番剧 ss41410"，含合集的种类
 	// NumberedByRule 合集的序号由集号规则从条目的标签认出（投稿合集、多 P 投稿），上次列出时由适配器给出
 	NumberedByRule bool       `json:"numberedByRule"`
 	Follow         bool       `json:"follow"`
@@ -159,8 +159,8 @@ func slotView(episode int, s Slot) SlotView {
 }
 
 // view 季绑定的 JSON。合集的季绑定的链接和标签交给它的适配器生成；文件夹的季绑定没有合集，不经过适配器。
-// entryCount 只用于文件夹，running 只用于合集。
-func (s *Service) view(sb dao.SeasonBinding, bindingCount, entryCount int32, running bool) (View, error) {
+func (s *Service) view(row dao.GetSeasonBindingSummaryRow) (View, error) {
+	sb := row.SeasonBinding
 	v := View{
 		ID:              sb.ID,
 		SeasonID:        sb.SeasonID,
@@ -169,32 +169,39 @@ func (s *Service) view(sb dao.SeasonBinding, bindingCount, entryCount int32, run
 		EpisodePatterns: sb.EpisodePatterns,
 		MappingFrom:     sb.MappingFrom,
 		MappingTo:       sb.MappingTo,
-		BindingCount:    bindingCount,
+		BindingCount:    row.BindingCount,
 		CreatedAt:       sb.CreatedAt,
 	}
 	if sb.Kind == KindFolder {
-		v.FolderView = &FolderView{EntryCount: entryCount}
+		v.FolderView = &FolderView{EntryCount: row.EntryCount}
 		return v, nil
 	}
-	adapter, err := s.sources.Get(*sb.Adapter)
+	if row.Adapter == nil || row.NumberedByRule == nil || row.Follow == nil || row.Status == nil {
+		return View{}, fmt.Errorf("season binding %d: missing collection row", sb.ID)
+	}
+	adapter, err := s.sources.GetCollection(*row.Adapter)
 	if err != nil {
 		return View{}, fmt.Errorf("season binding %d: %w", sb.ID, err)
 	}
-	d, err := adapter.DescribeCollection(sb.Ref)
+	d, err := adapter.DescribeCollection(row.Ref)
 	if err != nil {
 		return View{}, fmt.Errorf("describe season binding %d: %w", sb.ID, err)
 	}
+	var sourceURL *string
+	if d.URL != "" {
+		sourceURL = new(d.URL)
+	}
 	v.CollectionView = &CollectionView{
-		Adapter:        *sb.Adapter,
-		Link:           emptyIfNull(sb.Link),
-		SourceURL:      d.URL,
+		Adapter:        *row.Adapter,
+		Link:           row.Link,
+		SourceURL:      sourceURL,
 		SourceLabel:    d.Label,
-		NumberedByRule: sb.NumberedByRule != nil && *sb.NumberedByRule,
-		Follow:         sb.Follow,
-		Status:         sb.Status,
-		LastError:      sb.LastError,
-		LastCheckedAt:  sb.LastCheckedAt,
-		Running:        running,
+		NumberedByRule: *row.NumberedByRule,
+		Follow:         *row.Follow,
+		Status:         *row.Status,
+		LastError:      row.LastError,
+		LastCheckedAt:  row.LastCheckedAt,
+		Running:        row.Running,
 	}
 	return v, nil
 }

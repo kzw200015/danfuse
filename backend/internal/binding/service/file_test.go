@@ -3,10 +3,11 @@ package service_test
 import (
 	"bytes"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
@@ -21,9 +22,9 @@ var (
 	snapshot1       = testenv.Snapshot1("20130709.xml")
 	snapshot2       = testenv.Snapshot2("20130711.xml")
 	snapshotDanmaku = []danmaku.Danmaku{
-		{SourceID: 1, TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "前排"},
-		{SourceID: 2, TimeMs: 61250, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "好看"},
-		{SourceID: 3, TimeMs: 120000, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "顶部"},
+		{SourceID: "1", TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "前排"},
+		{SourceID: "2", TimeMs: 61250, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "好看"},
+		{SourceID: "3", TimeMs: 120000, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "顶部"},
 	}
 	notDanmaku = danmakufile.File{Name: "README.html", Data: []byte("<html><body>历史弹幕</body></html>")}
 )
@@ -40,7 +41,7 @@ func TestCreateFromFiles(t *testing.T) {
 
 	want := service.View{
 		ID:             1,
-		Kind:           "file",
+		Kind:           service.KindFile,
 		SourceLabel:    "弹幕文件 · 2 份",
 		Title:          "20130709",
 		Status:         "active",
@@ -48,8 +49,8 @@ func TestCreateFromFiles(t *testing.T) {
 		ContentVersion: 1,
 		MaxTimeMs:      120000,
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("CreateFromFiles() = %+v\nwant %+v", got, want)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("CreateFromFiles() (-want +got):\n%s", diff)
 	}
 	if items := readDanmaku(t, pool, got.ID); !slices.Equal(items, snapshotDanmaku) {
 		t.Errorf("落库的弹幕 = %+v\nwant %+v", items, snapshotDanmaku)
@@ -91,11 +92,12 @@ func TestCreateFromFilesErrors(t *testing.T) {
 		status    int
 		message   string
 	}{
+		{"空文件切片", 1, nil, http.StatusBadRequest, "请选择要上传的文件"},
 		{
 			"有一份认不出：整次不创建", 1,
 			[]danmakufile.File{snapshot1, notDanmaku},
 			http.StatusUnprocessableEntity,
-			"无法识别「README.html」：目前只支持 B 站的 XML 弹幕文件，且文件要完整",
+			"无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml）",
 		},
 		{"集不存在", 99, []danmakufile.File{snapshot1}, http.StatusNotFound, "集不存在"},
 	}
@@ -108,7 +110,7 @@ func TestCreateFromFilesErrors(t *testing.T) {
 
 			testutil.AssertAppError(t, err, tt.status, tt.message)
 			assertNothingWritten(t, pool)
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM binding_files`); n != 0 {
+			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_set_files`); n != 0 {
 				t.Errorf("存下了 %d 份文件", n)
 			}
 		})
@@ -126,7 +128,7 @@ func TestAppendFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 一份新的、一份已有的：已有的跳过；新的那份与已有的重叠的弹幕按原始 ID 去重
+	// 一份新的、一份已有的：已有的跳过；新的那份与已有的重叠的弹幕按主键去重
 	got, err := svc.AppendFiles(t.Context(), created.ID, []danmakufile.File{snapshot2, snapshot1})
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +143,7 @@ func TestAppendFiles(t *testing.T) {
 	if items := readDanmaku(t, pool, created.ID); !slices.Equal(items, snapshotDanmaku) {
 		t.Errorf("落库的弹幕 = %+v\nwant %+v", items, snapshotDanmaku)
 	}
-	if v := getBinding(t, pool, created.ID).ContentVersion; v != 2 {
+	if v := getBinding(t, pool, created.ID).Binding.ContentVersion; v != 2 {
 		t.Errorf("content_version = %d, want 2", v)
 	}
 
@@ -153,13 +155,13 @@ func TestAppendFiles(t *testing.T) {
 	if got.Files != 0 || got.Skipped != 2 || got.Added != 0 || got.Binding.SourceLabel != "弹幕文件 · 2 份" {
 		t.Errorf("全部已有：AppendFiles() = %+v", got)
 	}
-	if v := getBinding(t, pool, created.ID).ContentVersion; v != 2 {
+	if v := getBinding(t, pool, created.ID).Binding.ContentVersion; v != 2 {
 		t.Errorf("全部已有：content_version = %d, want 2", v)
 	}
 
 	// 有一份认不出：什么都不加
 	_, err = svc.AppendFiles(t.Context(), created.ID, []danmakufile.File{testenv.XMLFile("新.xml", "1,1,25,0,0,0,x,9", "新"), notDanmaku})
-	testutil.AssertAppError(t, err, http.StatusUnprocessableEntity, "无法识别「README.html」：目前只支持 B 站的 XML 弹幕文件，且文件要完整")
+	testutil.AssertAppError(t, err, http.StatusUnprocessableEntity, "无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml）")
 	if names := testenv.FileNames(t, svc, created.ID); len(names) != 2 {
 		t.Errorf("有一份认不出：弹幕文件 = %v, want 仍是 2 份", names)
 	}
@@ -170,7 +172,7 @@ func TestFileBindingKind(t *testing.T) {
 	t.Parallel()
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
 	svc, _ := newBindingService(t, adapter, testenv.Logger(t))
-	link, err := svc.Create(t.Context(), 1, "fake/s1")
+	remote, err := svc.Create(t.Context(), 1, "fake/s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,11 +182,11 @@ func TestFileBindingKind(t *testing.T) {
 	}
 
 	const notFile = "这个绑定不是用弹幕文件建的"
-	_, err = svc.AppendFiles(t.Context(), link.ID, []danmakufile.File{snapshot2})
+	_, err = svc.AppendFiles(t.Context(), remote.ID, []danmakufile.File{snapshot2})
 	testutil.AssertAppError(t, err, http.StatusBadRequest, notFile)
-	_, err = svc.Reparse(t.Context(), link.ID)
+	_, err = svc.Reparse(t.Context(), remote.ID)
 	testutil.AssertAppError(t, err, http.StatusBadRequest, notFile)
-	_, err = svc.ListFiles(t.Context(), link.ID)
+	_, err = svc.ListFiles(t.Context(), remote.ID)
 	testutil.AssertAppError(t, err, http.StatusBadRequest, notFile)
 	_, _, err = svc.Refetch(t.Context(), file.ID, false)
 	testutil.AssertAppError(t, err, http.StatusBadRequest, "用弹幕文件建的绑定不能重新拉取")
@@ -215,8 +217,8 @@ func TestReparse(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = pool.Exec(t.Context(), `
-		DELETE FROM danmaku WHERE binding_id = 1 AND source_id = 3;
-		INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text) VALUES (1, 4, 0, 1, 0, '旧规则解析出的');
+		DELETE FROM danmaku WHERE binding_id = 1 AND source_id = '3';
+		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES (1, '', '4', 0, 1, 0, '旧规则解析出的');
 		UPDATE bindings SET "offset" = 3 WHERE id = 1;`)
 	if err != nil {
 		t.Fatal(err)
@@ -233,7 +235,7 @@ func TestReparse(t *testing.T) {
 	if items := readDanmaku(t, pool, created.ID); !slices.Equal(items, snapshotDanmaku) {
 		t.Errorf("落库的弹幕 = %+v\nwant %+v", items, snapshotDanmaku)
 	}
-	if v := getBinding(t, pool, created.ID).ContentVersion; v != 2 {
+	if v := getBinding(t, pool, created.ID).Binding.ContentVersion; v != 2 {
 		t.Errorf("content_version = %d, want 2", v)
 	}
 	if wantLog := `level=INFO msg="danmaku files reparsed" binding_id=1 files=2 added=3`; !strings.Contains(logs.String(), wantLog) {
@@ -249,13 +251,13 @@ func TestReparseUnparsable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE binding_files SET content = '<html></html>'`); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE file_set_files SET content = '<html></html>'`); err != nil {
 		t.Fatal(err)
 	}
 
 	_, err = svc.Reparse(t.Context(), created.ID)
 
-	testutil.AssertAppError(t, err, http.StatusUnprocessableEntity, "无法识别「20130709.xml」：目前只支持 B 站的 XML 弹幕文件，且文件要完整")
+	testutil.AssertAppError(t, err, http.StatusUnprocessableEntity, "无法识别「20130709.xml」：不支持的弹幕文件格式或文件不完整（支持：.xml）")
 	if items := readDanmaku(t, pool, created.ID); len(items) != 2 {
 		t.Errorf("弹幕 = %+v, want 原来的 2 条", items)
 	}

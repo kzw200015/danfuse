@@ -2,7 +2,6 @@ package service_test
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"slices"
 	"testing"
@@ -12,20 +11,21 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
+	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
+	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 // TestSourceLinkWithoutCatalogSource 未配置目录源时，存着目录源 ID 的剧也没有链接。
 func TestSourceLinkWithoutCatalogSource(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
-	if _, err := pool.Exec(t.Context(), `INSERT INTO series (type, title, catalog_source_id) VALUES ('tv', '星海旅人', 'jf-1')`); err != nil {
+	env := testenv.New(t)
+	if _, err := env.Pool.Exec(t.Context(), `INSERT INTO series (type, title, catalog_source_id) VALUES ('tv', '星海旅人', 'jf-1')`); err != nil {
 		t.Fatal(err)
 	}
-	env := testenv.New(pool, slog.New(slog.DiscardHandler))
-	svc := service.NewService(pool, nil, env.Bindings, env.SeasonBindings)
+	svc := service.NewService(env.Pool, nil, env.Bindings, env.SeasonBindings)
 
 	detail, err := svc.GetSeries(t.Context(), 1)
 	if err != nil {
@@ -49,13 +49,20 @@ func catalogItems() []catalog.Item {
 func seedBindings(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	_, err := pool.Exec(t.Context(), `
-		INSERT INTO bindings (episode_id, adapter, ref, title, duration, danmaku_count) VALUES
-			(1, 'fake', '{"name": "a"}', 'a', 30, 2),
-			(1, 'fake', '{"name": "b"}', 'b', 30, 1),
-			(3, 'fake', '{"name": "c"}', 'c', 30, 1),
-			(4, 'fake', '{"name": "d"}', 'd', 5400, 1);
-		INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text)
-		SELECT b.id, n, 0, 1, 0, '弹幕'
+		WITH ins AS (
+			INSERT INTO bindings (episode_id, kind, title, danmaku_count) VALUES
+				(1, 'remote', 'a', 2),
+				(1, 'remote', 'b', 1),
+				(3, 'remote', 'c', 1),
+				(4, 'remote', 'd', 1)
+			RETURNING id, episode_id, title, created_at
+		)
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
+		SELECT id, episode_id, 'remote', 'fake', jsonb_build_object('name', title),
+		       CASE WHEN episode_id = 4 THEN 5400 ELSE 30 END, created_at
+		FROM ins;
+		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
+		SELECT b.id, '', n::text, 0, 1, 0, '弹幕'
 		FROM bindings b, generate_series(1, b.danmaku_count) AS n;`)
 	if err != nil {
 		t.Fatal(err)
@@ -73,8 +80,9 @@ func readImages(t *testing.T, pool *pgxpool.Pool) []string {
 	return images
 }
 
-func newCatalogService(pool *pgxpool.Pool) *service.Service {
-	return testenv.New(pool, slog.New(slog.DiscardHandler)).Catalog
+func newCatalogService(t *testing.T, pool *pgxpool.Pool) *service.Service {
+	t.Helper()
+	return testenv.NewWithPool(t, pool).Catalog
 }
 
 // TestDeleteCatalog 删除剧、季、集：下级的季、集、绑定和弹幕随之删除，别的剧、季、集不受影响；删除剧时它的海报一并删除。
@@ -120,7 +128,7 @@ func TestDeleteCatalog(t *testing.T) {
 			testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 				testenv.SyncOnce(t, testenv.StartSync(t, pool, &testenv.FakeCatalog{Items: catalogItems()}))
 				seedBindings(t, pool)
-				svc := newCatalogService(pool)
+				svc := newCatalogService(t, pool)
 
 				if err := tt.del(svc, t.Context(), tt.id); err != nil {
 					t.Fatalf("删除：%v", err)
@@ -171,7 +179,7 @@ func TestDeleteDuringSync(t *testing.T) {
 
 				src.Gate = make(chan struct{})
 				runID := testenv.TriggerSync(t, svc) // 同步已经开始，停在第一部剧「星海旅人」之前
-				if err := tt.del(newCatalogService(pool), t.Context(), tt.id); err != nil {
+				if err := tt.del(newCatalogService(t, pool), t.Context(), tt.id); err != nil {
 					t.Fatalf("删除：%v", err)
 				}
 				for range src.Items {
@@ -210,4 +218,352 @@ func TestDeleteDuringSync(t *testing.T) {
 			})
 		})
 	}
+}
+
+func folderForm() seasonbindingsvc.FolderForm {
+	return seasonbindingsvc.FolderForm{
+		Mapping: seasonbinding.Mapping{From: 1, To: 1},
+		Rule:    seasonbinding.DefaultEpisodeRule(),
+	}
+}
+
+// TestListSeriesStats ListSeries 正确统计 binding_remotes 的 dead_binding_count 与 season_binding_collections 的 following
+// （文件夹季绑定与文件绑定不影响这两项）。
+func TestListSeriesStats(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		testenv.SyncOnce(t, testenv.StartSync(t, pool, &testenv.FakeCatalog{Items: catalogItems()}))
+		seedBindings(t, pool)
+		env := testenv.NewWithPool(t, pool)
+
+		// 给剧 1 的集 1 加一个独立文件绑定，给剧 1 的第 1 季建一个合集季绑定（follow=true）
+		if _, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{testenv.Snapshot1("manual.xml")}); err != nil {
+			t.Fatal(err)
+		}
+		sbID := testenv.InsertCollectionSeasonBinding(t, pool, 1, "s", 1, 1)
+		// 给剧 2（季 3）只建一个文件夹季绑定，不应该让剧 2 的 following 为 true
+		testenv.InsertFolderSeasonBinding(t, pool, 3, "长夜灯塔", 1, 1, testenv.FolderEntry{
+			Label: "01", Files: []danmakufile.File{testenv.Snapshot1("01.xml")},
+		})
+
+		// 标记剧 1 的一个远端绑定为 dead
+		if _, err := pool.Exec(t.Context(), `UPDATE binding_remotes SET status = 'dead' WHERE binding_id = 1`); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := env.Catalog.ListSeries(t.Context())
+		if err != nil {
+			t.Fatalf("ListSeries: %v", err)
+		}
+		if len(got) != 2 {
+			t.Fatalf("ListSeries returned %d series, want 2", len(got))
+		}
+		// 剧 1：2 季 3 集，已绑定 2 集，4 个绑定（3 个远端 + 1 个文件），1 个失效，following=true
+		s1 := got[0]
+		if s1.SeasonCount != 2 || s1.EpisodeCount != 3 || s1.BoundEpisodeCount != 2 ||
+			s1.BindingCount != 4 || s1.DeadBindingCount != 1 || !s1.Following {
+			t.Errorf("series 1 summary = %+v", s1)
+		}
+		// 剧 2：1 季 1 集，1 个远端绑定（active），0 个失效，following=false
+		s2 := got[1]
+		if s2.SeasonCount != 1 || s2.EpisodeCount != 1 || s2.BoundEpisodeCount != 1 ||
+			s2.BindingCount != 1 || s2.DeadBindingCount != 0 || s2.Following {
+			t.Errorf("series 2 summary = %+v", s2)
+		}
+
+		// 关闭剧 1 合集季绑定的追更后 following 变为 false
+		if _, err := pool.Exec(t.Context(), `UPDATE season_binding_collections SET follow = false WHERE season_binding_id = $1`, sbID); err != nil {
+			t.Fatal(err)
+		}
+		got, err = env.Catalog.ListSeries(t.Context())
+		if err != nil {
+			t.Fatalf("ListSeries after unfollow: %v", err)
+		}
+		if got[0].Following {
+			t.Error("series 1 following = true after unfollow, want false")
+		}
+	})
+}
+
+// TestDeleteFileSetReclamation 验证删集、删季、删剧的 file_set 回收边界：
+//   - DeleteEpisode：仅回收本集独立文件绑定的 file_set，绝不删除文件夹季绑定条目的 file_set；
+//     之后重新同步建回该集，立即补建（Backfill）能用保留下来的文件夹条目 file_set 重新建出槽位绑定；
+//   - DeleteSeason：回收本季全部独立文件绑定与文件夹条目的 file_set，不影响同剧其他季与其他剧；
+//   - DeleteSeries：回收整部剧全部独立文件绑定与文件夹条目的 file_set 及海报，不影响其他剧。
+func TestDeleteFileSetReclamation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DeleteEpisode_只删独立文件集_保留文件夹条目并在重同步后补建", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			src := &testenv.FakeCatalog{Items: catalogItems()}
+			syncSvc := testenv.StartSync(t, pool, src)
+			testenv.SyncOnce(t, syncSvc)
+			env := testenv.NewWithPool(t, pool)
+
+			// 集 1：1 个独立文件绑定 + 1 个文件夹季绑定（条目 01 -> 集 1，02 -> 集 2）
+			standalone, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{testenv.Snapshot1("standalone.xml")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			folderDetail, err := env.SeasonBindings.CreateFolder(t.Context(), 1, []danmakufile.File{
+				testenv.Snapshot1("星海旅人/01.xml"),
+				testenv.Snapshot2("星海旅人/02.xml"),
+			}, folderForm())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			standaloneFS := testenv.QueryInt(t, pool, `SELECT file_set_id FROM binding_file_sources WHERE binding_id = $1`, standalone.ID)
+			folderEntry1FS := testenv.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '01'`, folderDetail.ID)
+
+			if err := env.Catalog.DeleteEpisode(t.Context(), 1); err != nil {
+				t.Fatalf("DeleteEpisode(1): %v", err)
+			}
+			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets WHERE id = $1`, standaloneFS); n != 0 {
+				t.Errorf("独立文件绑定的 file_set %d 未被回收", standaloneFS)
+			}
+			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets WHERE id = $1`, folderEntry1FS); n != 1 {
+				t.Errorf("文件夹条目的 file_set %d 被误删", folderEntry1FS)
+			}
+
+			// 重新同步把第 1 集以新 ID 建回来，文件夹季绑定立即补建重新建出槽位
+			testenv.SyncOnce(t, syncSvc)
+			newEp1 := testenv.QueryInt(t, pool, `SELECT id FROM episodes WHERE season_id = 1 AND number = 1`)
+			if newEp1 == 1 {
+				t.Fatalf("重同步后的集 1 ID 应为新 ID")
+			}
+			if _, err := env.SeasonBindings.Backfill(t.Context(), folderDetail.ID); err != nil {
+				t.Fatalf("Backfill after resync: %v", err)
+			}
+			if n := testenv.QueryInt(t, pool, `
+				SELECT count(*) FROM bindings b
+				JOIN binding_file_sources bfs ON bfs.binding_id = b.id
+				WHERE b.episode_id = $1 AND b.season_binding_id = $2 AND bfs.file_set_id = $3`,
+				newEp1, folderDetail.ID, folderEntry1FS); n != 1 {
+				t.Errorf("重同步并补建后新集 %d 应使用保留的 file_set %d 建出槽位，实际 %d", newEp1, folderEntry1FS, n)
+			}
+		})
+	})
+
+	t.Run("DeleteSeason_回收本季独立与文件夹文件集", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			testenv.SyncOnce(t, testenv.StartSync(t, pool, &testenv.FakeCatalog{Items: catalogItems()}))
+			env := testenv.NewWithPool(t, pool)
+
+			// 季 1：集 1 独立文件绑定 + 文件夹季绑定（含未对上集的条目花絮）
+			if _, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{testenv.Snapshot1("s1.xml")}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := env.SeasonBindings.CreateFolder(t.Context(), 1, []danmakufile.File{
+				testenv.Snapshot1("星海旅人/01.xml"),
+				testenv.Snapshot1("星海旅人/花絮.xml"),
+			}, folderForm()); err != nil {
+				t.Fatal(err)
+			}
+			// 季 2（集 3）：独立文件绑定，删季 1 后应保留
+			if _, err := env.Bindings.CreateFromFiles(t.Context(), 3, []danmakufile.File{testenv.Snapshot2("s2.xml")}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := env.Catalog.DeleteSeason(t.Context(), 1); err != nil {
+				t.Fatalf("DeleteSeason(1): %v", err)
+			}
+			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 1 {
+				t.Errorf("删季 1 后剩余 file_sets = %d, want 1（仅季 2 的）", n)
+			}
+		})
+	})
+
+	t.Run("DeleteSeries_回收整部剧全部文件集与海报", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			testenv.SyncOnce(t, testenv.StartSync(t, pool, &testenv.FakeCatalog{Items: catalogItems()}))
+			env := testenv.NewWithPool(t, pool)
+
+			// 剧 1（季 1 集 1、季 2 集 3）均有独立与文件夹文件集
+			if _, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{testenv.Snapshot1("s1.xml")}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := env.SeasonBindings.CreateFolder(t.Context(), 2, []danmakufile.File{
+				testenv.Snapshot1("星海旅人 S2/01.xml"),
+			}, folderForm()); err != nil {
+				t.Fatal(err)
+			}
+			// 剧 2（季 3 集 4）有独立文件集，应保留
+			if _, err := env.Bindings.CreateFromFiles(t.Context(), 4, []danmakufile.File{testenv.Snapshot2("movie.xml")}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := env.Catalog.DeleteSeries(t.Context(), 1); err != nil {
+				t.Fatalf("DeleteSeries(1): %v", err)
+			}
+			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 1 {
+				t.Errorf("删剧 1 后剩余 file_sets = %d, want 1（仅剧 2 的）", n)
+			}
+			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM images`); n != 0 {
+				t.Errorf("删剧 1 后剩余 images = %d, want 0", n)
+			}
+		})
+	})
+}
+
+// runConcurrentWithLock 在另一个事务里持锁，并发启动两个操作并等它们都在数据库锁上排队后放锁。
+func runConcurrentWithLock(t *testing.T, pool *pgxpool.Pool, lockSQL string, lockArgs []any, op1, op2 func() error) (error, error) {
+	t.Helper()
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), lockSQL, lockArgs...); err != nil {
+		t.Fatalf("%s: %v", lockSQL, err)
+	}
+	ch1, ch2 := make(chan error, 1), make(chan error, 1)
+	go func() { ch1 <- op1() }()
+	go func() { ch2 <- op2() }()
+	waited := false
+	for range 100000 {
+		if testenv.QueryInt(t, pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= 2 {
+			waited = true
+			break
+		}
+	}
+	if !waited {
+		_ = tx.Rollback(context.Background())
+		t.Fatalf("等不到 2 个连接在等锁（%s）", lockSQL)
+	}
+	_ = tx.Rollback(context.Background())
+	return <-ch1, <-ch2
+}
+
+// TestConcurrentUploadVsDelete 验证并发上传（单集文件创建/追加、文件夹创建/换文件夹）与删集/删季/删剧交错时，
+// 依靠自顶向下 FOR UPDATE 行锁与事务内回收，不发生死锁且不产生任何孤儿 file_sets（AssertInvariants 全绿）。
+func TestConcurrentUploadVsDelete(t *testing.T) {
+	t.Parallel()
+
+	t.Run("CreateFromFiles_vs_DeleteEpisode", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			testenv.SeedEpisodes(t, pool)
+			env := testenv.NewWithPool(t, pool)
+
+			errUpload, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM episodes WHERE id = 1 FOR UPDATE`, nil,
+				func() error {
+					_, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{testenv.Snapshot1("a.xml")})
+					return err
+				},
+				func() error {
+					return env.Catalog.DeleteEpisode(t.Context(), 1)
+				},
+			)
+			if errDel != nil {
+				t.Fatalf("DeleteEpisode: %v", errDel)
+			}
+			// 若上传先于删集提交则 errUpload == nil，否则 404；两种结果均不能留下孤儿 file_set
+			if errUpload != nil {
+				testutil.AssertAppError(t, errUpload, http.StatusNotFound, "集不存在")
+			}
+			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
+				t.Errorf("file_sets = %d, want 0", n)
+			}
+		})
+	})
+
+	t.Run("AppendFiles_vs_DeleteEpisode", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			testenv.SeedEpisodes(t, pool)
+			env := testenv.NewWithPool(t, pool)
+			b, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{testenv.Snapshot1("a.xml")})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			errAppend, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM bindings WHERE id = $1 FOR UPDATE`, []any{b.ID},
+				func() error {
+					_, err := env.Bindings.AppendFiles(t.Context(), b.ID, []danmakufile.File{testenv.Snapshot2("b.xml")})
+					return err
+				},
+				func() error {
+					return env.Catalog.DeleteEpisode(t.Context(), 1)
+				},
+			)
+			if errDel != nil {
+				t.Fatalf("DeleteEpisode: %v", errDel)
+			}
+			if errAppend != nil {
+				testutil.AssertAppError(t, errAppend, http.StatusNotFound, "绑定已被删除")
+			}
+			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
+				t.Errorf("file_sets = %d, want 0", n)
+			}
+		})
+	})
+
+	t.Run("CreateFolder_vs_DeleteSeason", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			testenv.SeedEpisodes(t, pool)
+			env := testenv.NewWithPool(t, pool)
+
+			errFolder, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM seasons WHERE id = 1 FOR UPDATE`, nil,
+				func() error {
+					_, err := env.SeasonBindings.CreateFolder(t.Context(), 1, []danmakufile.File{
+						testenv.Snapshot1("星海旅人/01.xml"),
+						testenv.Snapshot2("星海旅人/02.xml"),
+					}, folderForm())
+					return err
+				},
+				func() error {
+					return env.Catalog.DeleteSeason(t.Context(), 1)
+				},
+			)
+			if errDel != nil {
+				t.Fatalf("DeleteSeason: %v", errDel)
+			}
+			if errFolder != nil {
+				testutil.AssertAppError(t, errFolder, http.StatusNotFound, "这一季已被删除")
+			}
+			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
+				t.Errorf("file_sets = %d, want 0", n)
+			}
+		})
+	})
+
+	t.Run("SaveFolder_vs_DeleteSeries", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			testenv.SeedEpisodes(t, pool)
+			env := testenv.NewWithPool(t, pool)
+			d, err := env.SeasonBindings.CreateFolder(t.Context(), 1, []danmakufile.File{
+				testenv.Snapshot1("星海旅人/01.xml"),
+			}, folderForm())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			errSave, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM seasons WHERE id = 1 FOR UPDATE`, nil,
+				func() error {
+					_, err := env.SeasonBindings.SaveFolder(t.Context(), d.ID, []danmakufile.File{
+						testenv.Snapshot2("星海旅人 新/01.xml"),
+						testenv.Snapshot1("星海旅人 新/02.xml"),
+					}, folderForm())
+					return err
+				},
+				func() error {
+					return env.Catalog.DeleteSeries(t.Context(), 1)
+				},
+			)
+			if errDel != nil {
+				t.Fatalf("DeleteSeries: %v", errDel)
+			}
+			if errSave != nil {
+				testutil.AssertAppError(t, errSave, http.StatusNotFound, "季绑定不存在")
+			}
+			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
+				t.Errorf("file_sets = %d, want 0", n)
+			}
+		})
+	})
 }

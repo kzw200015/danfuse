@@ -13,6 +13,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/dao"
+	"github.com/kzw200015/danfuse/backend/internal/fulltext"
 )
 
 // syncCatalog 列出目录源的清单，再一部剧一部剧地写入目录。每处理完一部剧（包括跳过的）写入一次进度。
@@ -47,7 +48,7 @@ func (s *SyncService) syncCatalog(ctx context.Context, run *syncRun) error {
 
 // saveProgress 写入进度。保存的警告没有新增时不重写 warnings 列（最多 maxSyncWarnings 条，每部剧都重写一遍不划算）。
 func (s *SyncService) saveProgress(ctx context.Context, run *syncRun) error {
-	p := run.params(statusRunning, nil)
+	p := run.params(statusRunning, nil, nil)
 	if len(run.warnings) == run.savedWarnings {
 		p.Warnings = nil
 	}
@@ -93,10 +94,11 @@ type createdCounts struct{ series, seasons, episodes int32 }
 // 同一个身份出现多次时后写的覆盖先写的。返回这个事务里新增的剧、季、集数量。
 // 网络请求都在事务之外：适配在交出这部剧之前已经取完了它的季和集、下载完了海报。
 func (s *SyncService) writeSeries(ctx context.Context, series catalog.Series) (createdCounts, error) {
+	now := time.Now()
 	var created createdCounts
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		seriesRow, seriesCreated, err := upsertSeries(ctx, q, series)
+		seriesRow, seriesCreated, err := upsertSeries(ctx, q, series, now)
 		if err != nil {
 			return err
 		}
@@ -106,9 +108,10 @@ func (s *SyncService) writeSeries(ctx context.Context, series catalog.Series) (c
 
 		for _, season := range series.Seasons {
 			seasonRow, err := q.UpsertSeason(ctx, dao.UpsertSeasonParams{
-				SeriesID: seriesRow.ID,
-				Number:   int32(season.Number),
-				Title:    nullIfEmpty(season.Title),
+				SeriesID:  seriesRow.ID,
+				Number:    int32(season.Number),
+				Title:     nullIfEmpty(season.Title),
+				UpdatedAt: now,
 			})
 			if err != nil {
 				return fmt.Errorf("upsert season %d: %w", season.Number, err)
@@ -117,7 +120,7 @@ func (s *SyncService) writeSeries(ctx context.Context, series catalog.Series) (c
 				created.seasons++
 			}
 
-			n, err := upsertEpisodes(ctx, q, seasonRow.ID, season.Episodes)
+			n, err := upsertEpisodes(ctx, q, seasonRow.ID, season.Episodes, now)
 			if err != nil {
 				return fmt.Errorf("upsert episodes of season %d: %w", season.Number, err)
 			}
@@ -141,8 +144,8 @@ func (s *SyncService) writeSeries(ctx context.Context, series catalog.Series) (c
 }
 
 // upsertEpisodes 一条语句写入一季的集（见 UpsertEpisodes），返回新增的集数。集号相同的以后出现的为准。
-func upsertEpisodes(ctx context.Context, q *dao.Queries, seasonID int64, episodes []catalog.Episode) (int32, error) {
-	p := dao.UpsertEpisodesParams{SeasonID: seasonID}
+func upsertEpisodes(ctx context.Context, q *dao.Queries, seasonID int64, episodes []catalog.Episode, updatedAt time.Time) (int32, error) {
+	p := dao.UpsertEpisodesParams{SeasonID: seasonID, UpdatedAt: updatedAt}
 	index := make(map[int]int, len(episodes)) // 集号 → 在参数数组里的下标
 	for _, ep := range episodes {
 		duration := int32(-1) // 存为 null
@@ -168,7 +171,7 @@ func upsertEpisodes(ctx context.Context, q *dao.Queries, seasonID int64, episode
 //  3. 都没找到就新增。
 //
 // 分三步而不是一条 ON CONFLICT：同步持有租约，没有并发的写入者；同步进行中删除的剧，下一步按新行处理即可。
-func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series) (dao.Series, bool, error) {
+func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, updatedAt time.Time) (dao.Series, bool, error) {
 	if series.TMDBID != nil {
 		row, err := q.UpdateSeriesByTMDBID(ctx, dao.UpdateSeriesByTMDBIDParams{
 			Type:            string(series.Type),
@@ -178,6 +181,7 @@ func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series) (d
 			Year:            int32Ptr(series.Year),
 			PremiereDate:    date(series.PremiereDate),
 			CatalogSourceID: nullIfEmpty(series.SourceID),
+			UpdatedAt:       updatedAt,
 		})
 		if err == nil {
 			return row, false, nil
@@ -195,6 +199,7 @@ func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series) (d
 		PremiereDate:    date(series.PremiereDate),
 		TmdbID:          series.TMDBID,
 		CatalogSourceID: nullIfEmpty(series.SourceID),
+		UpdatedAt:       updatedAt,
 	})
 	if err == nil {
 		return row, false, nil
@@ -228,7 +233,7 @@ func writeSearchVectors(ctx context.Context, q *dao.Queries, seriesID int64, ser
 	p := dao.SetSeasonSearchVectorsParams{Ids: make([]int64, len(seasons)), Vectors: make([]string, len(seasons))}
 	for i, se := range seasons {
 		p.Ids[i] = se.ID
-		p.Vectors[i] = SearchVector(series.Type, series.Title, series.OriginalTitle, int(se.Number), emptyIfNull(se.Title))
+		p.Vectors[i] = fulltext.SearchVector(series.Type, series.Title, series.OriginalTitle, int(se.Number), emptyIfNull(se.Title))
 	}
 	if err := q.SetSeasonSearchVectors(ctx, p); err != nil {
 		return fmt.Errorf("set search vectors: %w", err)

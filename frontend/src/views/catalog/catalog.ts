@@ -214,9 +214,6 @@ export function catalogPath(...segments: (number | 'season')[]) {
   return ['/catalog', ...segments].join('/')
 }
 
-/** 选择弹幕文件时的文件类型：目前只支持 B 站的 XML 弹幕文件 */
-export const DANMAKU_FILE_ACCEPT = '.xml,text/xml,application/xml'
-
 /** 文件大小，例如 512 B、12.3 KB、1.2 MB */
 export function formatFileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`

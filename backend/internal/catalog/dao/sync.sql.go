@@ -17,8 +17,8 @@ RETURNING id
 `
 
 type CreateSyncRunParams struct {
-	Trigger   string    `json:"trigger"`
-	StartedAt time.Time `json:"startedAt"`
+	Trigger   string
+	StartedAt time.Time
 }
 
 // 开始时间取自应用的时钟：定时同步按它算下一次的时间。
@@ -92,18 +92,18 @@ LIMIT $1
 `
 
 type ListSyncRunsRow struct {
-	ID              int64      `json:"id"`
-	Trigger         string     `json:"trigger"`
-	Status          string     `json:"status"`
-	StartedAt       time.Time  `json:"startedAt"`
-	FinishedAt      *time.Time `json:"finishedAt"`
-	Total           *int32     `json:"total"`
-	Done            int32      `json:"done"`
-	CreatedSeries   int32      `json:"createdSeries"`
-	CreatedSeasons  int32      `json:"createdSeasons"`
-	CreatedEpisodes int32      `json:"createdEpisodes"`
-	WarningCount    int32      `json:"warningCount"`
-	Error           *string    `json:"error"`
+	ID              int64
+	Trigger         string
+	Status          string
+	StartedAt       time.Time
+	FinishedAt      *time.Time
+	Total           *int32
+	Done            int32
+	CreatedSeries   int32
+	CreatedSeasons  int32
+	CreatedEpisodes int32
+	WarningCount    int32
+	Error           *string
 }
 
 // 列表不带警告正文。
@@ -113,7 +113,7 @@ func (q *Queries) ListSyncRuns(ctx context.Context, limit int32) ([]ListSyncRuns
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSyncRunsRow{}
+	var items []ListSyncRunsRow
 	for rows.Next() {
 		var i ListSyncRunsRow
 		if err := rows.Scan(
@@ -151,24 +151,25 @@ SET status           = $1,
     warnings         = coalesce($7, warnings),
     warning_count    = $8,
     error            = $9,
-    finished_at      = CASE WHEN $1 = 'running' THEN NULL ELSE now() END
-WHERE id = $10
+    finished_at      = $10
+WHERE id = $11
 `
 
 type UpdateSyncRunParams struct {
-	Status          string   `json:"status"`
-	Total           *int32   `json:"total"`
-	Done            int32    `json:"done"`
-	CreatedSeries   int32    `json:"createdSeries"`
-	CreatedSeasons  int32    `json:"createdSeasons"`
-	CreatedEpisodes int32    `json:"createdEpisodes"`
-	Warnings        []string `json:"warnings"`
-	WarningCount    int32    `json:"warningCount"`
-	Error           *string  `json:"error"`
-	ID              int64    `json:"id"`
+	Status          string
+	Total           *int32
+	Done            int32
+	CreatedSeries   int32
+	CreatedSeasons  int32
+	CreatedEpisodes int32
+	Warnings        []string
+	WarningCount    int32
+	Error           *string
+	FinishedAt      *time.Time
+	ID              int64
 }
 
-// 写入一次同步的进度或最终状态；状态不再是 running 时记下结束时间。warnings 为 null 时不改（警告没有新增的进度）。
+// 写入一次同步的进度或最终状态；状态不再是 running 时由应用侧传入 finished_at。warnings 为 null 时不改（警告没有新增的进度）。
 func (q *Queries) UpdateSyncRun(ctx context.Context, arg UpdateSyncRunParams) error {
 	_, err := q.db.Exec(ctx, updateSyncRun,
 		arg.Status,
@@ -180,6 +181,7 @@ func (q *Queries) UpdateSyncRun(ctx context.Context, arg UpdateSyncRunParams) er
 		arg.Warnings,
 		arg.WarningCount,
 		arg.Error,
+		arg.FinishedAt,
 		arg.ID,
 	)
 	return err

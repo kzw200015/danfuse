@@ -10,14 +10,14 @@ import (
 )
 
 const deleteStaleSeasonBindingItems = `-- name: DeleteStaleSeasonBindingItems :exec
-DELETE FROM season_binding_items i
+DELETE FROM season_binding_collection_items i
 WHERE i.season_binding_id = $1
   AND NOT EXISTS (SELECT 1 FROM unnest($2::text[]) AS r (ref) WHERE r.ref::jsonb = i.ref)
 `
 
 type DeleteStaleSeasonBindingItemsParams struct {
-	SeasonBindingID int64    `json:"seasonBindingId"`
-	Refs            []string `json:"refs"`
+	SeasonBindingID int64
+	Refs            []string
 }
 
 // 删掉合集里已经没有的条目。refs 是这次列出的全部 ref（JSON 文本），按 jsonb 比较。
@@ -27,142 +27,183 @@ func (q *Queries) DeleteStaleSeasonBindingItems(ctx context.Context, arg DeleteS
 }
 
 const insertSeasonBinding = `-- name: InsertSeasonBinding :one
-INSERT INTO season_bindings (season_id, kind, adapter, ref, link, title, mapping_from, mapping_to, episode_patterns,
-                             numbered_by_rule)
-VALUES ($1, 'collection', $2::text, $3::jsonb, $4::text, $5, $6::int, $7::int,
-        $8::text[], $9::boolean)
+INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns)
+VALUES ($1, 'collection', $2, $3::int, $4::int, $5::text[])
 RETURNING id
 `
 
 type InsertSeasonBindingParams struct {
-	SeasonID        int64    `json:"seasonId"`
-	Adapter         string   `json:"adapter"`
-	Ref             []byte   `json:"ref"`
-	Link            string   `json:"link"`
-	Title           string   `json:"title"`
-	MappingFrom     int32    `json:"mappingFrom"`
-	MappingTo       int32    `json:"mappingTo"`
-	EpisodePatterns []string `json:"episodePatterns"`
-	NumberedByRule  bool     `json:"numberedByRule"`
+	SeasonID        int64
+	Title           string
+	MappingFrom     int32
+	MappingTo       int32
+	EpisodePatterns []string
 }
 
-// 合集的季绑定。同一季可以多次绑定同一个合集。
+// 合集的季绑定主表行。同一季可以多次绑定同一个合集。
 func (q *Queries) InsertSeasonBinding(ctx context.Context, arg InsertSeasonBindingParams) (int64, error) {
 	row := q.db.QueryRow(ctx, insertSeasonBinding,
 		arg.SeasonID,
-		arg.Adapter,
-		arg.Ref,
-		arg.Link,
 		arg.Title,
 		arg.MappingFrom,
 		arg.MappingTo,
 		arg.EpisodePatterns,
-		arg.NumberedByRule,
 	)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
 }
 
-const recordSeasonBindingListed = `-- name: RecordSeasonBindingListed :one
-UPDATE season_bindings
-SET status           = 'active',
-    last_error       = NULL,
-    title            = $1,
-    numbered_by_rule = $2::boolean
-WHERE id = $3
-RETURNING id, season_id, adapter, ref, title, mapping_from, mapping_to, follow, status, last_error, last_checked_at, created_at, episode_patterns, numbered_by_rule, kind, link
+const insertSeasonBindingCollection = `-- name: InsertSeasonBindingCollection :exec
+INSERT INTO season_binding_collections (season_binding_id, kind, adapter, ref, link, numbered_by_rule)
+VALUES ($1, 'collection', $2::text, $3::jsonb, $4::text, $5::boolean)
 `
 
-type RecordSeasonBindingListedParams struct {
-	Title          string `json:"title"`
-	NumberedByRule bool   `json:"numberedByRule"`
-	ID             int64  `json:"id"`
+type InsertSeasonBindingCollectionParams struct {
+	SeasonBindingID int64
+	Adapter         string
+	Ref             []byte
+	Link            *string
+	NumberedByRule  bool
 }
 
-// 一次列出成功：季绑定恢复为正常、清掉错误，更新合集标题与是否按集号规则编号；返回更新后的季绑定（表单），
-// 同一个事务里随后保存条目、派生。季绑定已被删除时没有行。
-func (q *Queries) RecordSeasonBindingListed(ctx context.Context, arg RecordSeasonBindingListedParams) (SeasonBinding, error) {
-	row := q.db.QueryRow(ctx, recordSeasonBindingListed, arg.Title, arg.NumberedByRule, arg.ID)
-	var i SeasonBinding
+// 合集的季绑定子表行；link 空串由调用方规整为 NULL。
+func (q *Queries) InsertSeasonBindingCollection(ctx context.Context, arg InsertSeasonBindingCollectionParams) error {
+	_, err := q.db.Exec(ctx, insertSeasonBindingCollection,
+		arg.SeasonBindingID,
+		arg.Adapter,
+		arg.Ref,
+		arg.Link,
+		arg.NumberedByRule,
+	)
+	return err
+}
+
+const recordCollectionListed = `-- name: RecordCollectionListed :one
+WITH updated_sb AS (
+    UPDATE season_bindings
+    SET title = $1
+    WHERE id = $2
+    RETURNING id, season_id, mapping_from, mapping_to, episode_patterns
+),
+updated_col AS (
+    UPDATE season_binding_collections
+    SET status           = 'active',
+        last_error       = NULL,
+        numbered_by_rule = $3::boolean
+    WHERE season_binding_id = $2
+    RETURNING season_binding_id, adapter
+)
+SELECT updated_sb.id,
+       updated_sb.season_id,
+       updated_sb.mapping_from,
+       updated_sb.mapping_to,
+       updated_sb.episode_patterns,
+       updated_col.adapter
+FROM updated_sb
+JOIN updated_col ON updated_col.season_binding_id = updated_sb.id
+`
+
+type RecordCollectionListedParams struct {
+	Title          string
+	ID             int64
+	NumberedByRule bool
+}
+
+type RecordCollectionListedRow struct {
+	ID              int64
+	SeasonID        int64
+	MappingFrom     int32
+	MappingTo       int32
+	EpisodePatterns []string
+	Adapter         string
+}
+
+// 一次列出成功：更新合集标题，恢复为正常、清掉错误并更新是否按集号规则编号，返回季绑定表单列与 adapter。
+// 季绑定已被删除时没有行。
+func (q *Queries) RecordCollectionListed(ctx context.Context, arg RecordCollectionListedParams) (RecordCollectionListedRow, error) {
+	row := q.db.QueryRow(ctx, recordCollectionListed, arg.Title, arg.ID, arg.NumberedByRule)
+	var i RecordCollectionListedRow
 	err := row.Scan(
 		&i.ID,
 		&i.SeasonID,
-		&i.Adapter,
-		&i.Ref,
-		&i.Title,
 		&i.MappingFrom,
 		&i.MappingTo,
-		&i.Follow,
-		&i.Status,
-		&i.LastError,
-		&i.LastCheckedAt,
-		&i.CreatedAt,
 		&i.EpisodePatterns,
-		&i.NumberedByRule,
-		&i.Kind,
-		&i.Link,
+		&i.Adapter,
 	)
 	return i, err
 }
 
 const saveCollectionForm = `-- name: SaveCollectionForm :exec
-UPDATE season_bindings
+WITH updated_sb AS (
+    UPDATE season_bindings
+    SET title            = $6,
+        mapping_from     = $7::int,
+        mapping_to       = $8::int,
+        episode_patterns = $9::text[]
+    WHERE id = $5
+)
+UPDATE season_binding_collections
 SET adapter          = $1::text,
     ref              = $2::jsonb,
     link             = $3::text,
-    mapping_from     = $4::int,
-    mapping_to       = $5::int,
-    episode_patterns = $6::text[],
+    numbered_by_rule = $4::boolean,
+    status           = 'active',
+    last_error       = NULL,
     last_checked_at  = CASE WHEN adapter = $1::text AND ref = $2::jsonb THEN last_checked_at END
-WHERE id = $7
+WHERE season_binding_id = $5
 `
 
 type SaveCollectionFormParams struct {
-	Adapter         string   `json:"adapter"`
-	Ref             []byte   `json:"ref"`
-	Link            string   `json:"link"`
-	MappingFrom     int32    `json:"mappingFrom"`
-	MappingTo       int32    `json:"mappingTo"`
-	EpisodePatterns []string `json:"episodePatterns"`
-	ID              int64    `json:"id"`
+	Adapter         string
+	Ref             []byte
+	Link            *string
+	NumberedByRule  bool
+	ID              int64
+	Title           string
+	MappingFrom     int32
+	MappingTo       int32
+	EpisodePatterns []string
 }
 
-// 保存合集的表单（调用方已锁住季绑定）：链接、选的合集、集号对应、集号规则。换成另一个合集（适配器或 ref 变了）时
-// 清掉上次检查时间，追更按从没检查过算。
-// 合集的标题、是否按规则编号和条目随后由 RecordSeasonBindingListed 与 UpsertSeasonBindingItems 写入。
+// 保存合集的季绑定表单并记录本次列出结果（调用方已锁住季绑定）：
+// 一步更新主表的标题、集号对应、集号规则，以及子表的适配器、ref、链接、是否按规则编号、状态；
+// 换成另一个合集（适配器或 ref 变了）时清掉上次检查时间，追更按从没检查过算。
 func (q *Queries) SaveCollectionForm(ctx context.Context, arg SaveCollectionFormParams) error {
 	_, err := q.db.Exec(ctx, saveCollectionForm,
 		arg.Adapter,
 		arg.Ref,
 		arg.Link,
+		arg.NumberedByRule,
+		arg.ID,
+		arg.Title,
 		arg.MappingFrom,
 		arg.MappingTo,
 		arg.EpisodePatterns,
-		arg.ID,
 	)
 	return err
 }
 
 const upsertSeasonBindingItems = `-- name: UpsertSeasonBindingItems :exec
-INSERT INTO season_binding_items (season_binding_id, ref, position, number, label)
+INSERT INTO season_binding_collection_items (season_binding_id, ref, "position", number, label)
 SELECT $1::bigint,
        unnest($2::text[])::jsonb,
        unnest($3::int[]),
        nullif(unnest($4::int[]), -1),
        unnest($5::text[])
 ON CONFLICT (season_binding_id, ref) DO UPDATE
-SET position = excluded.position,
-    number   = excluded.number,
-    label    = excluded.label
+SET "position" = excluded."position",
+    number     = excluded.number,
+    label      = excluded.label
 `
 
 type UpsertSeasonBindingItemsParams struct {
-	SeasonBindingID int64    `json:"seasonBindingId"`
-	Refs            []string `json:"refs"`
-	Positions       []int32  `json:"positions"`
-	Numbers         []int32  `json:"numbers"`
-	Labels          []string `json:"labels"`
+	SeasonBindingID int64
+	Refs            []string
+	Positions       []int32
+	Numbers         []int32
+	Labels          []string
 }
 
 // 写入一次列出的结果，各数组按下标一一对应，ref 是 JSON 文本。number 是平台给的集号，为 -1 时存为 null

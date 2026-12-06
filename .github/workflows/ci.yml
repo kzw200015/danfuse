@@ -30,10 +30,12 @@ jobs:
         with:
           version: v2.15
           working-directory: backend
-      # 数据库测试由 testcontainers 起 postgres:18 容器，GitHub 的 Ubuntu runner 自带 Docker
-      - run: go test ./...
+      # 数据库测试通过 cmd/dev test 共享 1 个 postgres:18 容器，GitHub 的 Ubuntu runner 自带 Docker
+      - run: go run ./cmd/dev test -race ./...
+      # 检查 sqlc 生成代码与查询 SQL 同步（版本与当前生成头对齐）
+      - run: go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate && git diff --exit-code internal/
       # db/schema.sql 由迁移生成，改了迁移要一起提交
-      - run: make schema && git diff --exit-code db/schema.sql
+      - run: go run ./cmd/dev schema && git diff --exit-code db/schema.sql
 
   frontend:
     runs-on: ubuntu-latest
@@ -59,7 +61,6 @@ jobs:
       - run: pnpm test:unit --run
 
   image:
-    if: github.event_name == 'push'
     needs: [backend, frontend]
     runs-on: ubuntu-latest
     permissions:
@@ -68,7 +69,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - if: github.event_name == 'push'
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -80,13 +82,14 @@ jobs:
           tags: |
             type=raw,value=latest
             type=sha
+      # PR 验证 Dockerfile 可构建（单平台、不推送）；推送 main 时构建并发布多平台镜像
       # Dockerfile 的前两个阶段在构建机的平台上运行、Go 交叉编译，两个平台都不需要 QEMU
       - uses: docker/build-push-action@v7
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
+          platforms: ${{ github.event_name == 'push' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}

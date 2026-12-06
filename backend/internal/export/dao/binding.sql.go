@@ -16,8 +16,8 @@ WHERE id = $1
 `
 
 type GetBindingRow struct {
-	Title  string  `json:"title"`
-	Offset float64 `json:"offset"`
+	Title  string
+	Offset float64
 }
 
 // 导出一个绑定：文件名用的标题与校正用的偏移。绑定不存在时没有行。
@@ -29,21 +29,22 @@ func (q *Queries) GetBinding(ctx context.Context, id int64) (GetBindingRow, erro
 }
 
 const listDanmakuByBinding = `-- name: ListDanmakuByBinding :many
-SELECT source_id, time_ms, mode, color, text
+SELECT platform, source_id, time_ms, mode, color, text
 FROM danmaku
 WHERE binding_id = $1
-ORDER BY time_ms, source_id
+ORDER BY time_ms, platform, source_id
 `
 
 type ListDanmakuByBindingRow struct {
-	SourceID int64  `json:"sourceId"`
-	TimeMs   int32  `json:"timeMs"`
-	Mode     int16  `json:"mode"`
-	Color    int32  `json:"color"`
-	Text     string `json:"text"`
+	Platform string
+	SourceID string
+	TimeMs   int32
+	Mode     int16
+	Color    int32
+	Text     string
 }
 
-// 一个绑定保存的全部弹幕，按时间、同一时间按原始 ID。同一个绑定的弹幕校正时平移同一个偏移再四舍五入到毫秒，
+// 一个绑定保存的全部弹幕，按时间、同一时间按平台与原始 ID。同一个绑定的弹幕校正时平移同一个偏移再四舍五入到毫秒，
 // 不改变先后，所以这也是校正后的顺序，调用方不再排序。
 func (q *Queries) ListDanmakuByBinding(ctx context.Context, bindingID int64) ([]ListDanmakuByBindingRow, error) {
 	rows, err := q.db.Query(ctx, listDanmakuByBinding, bindingID)
@@ -51,10 +52,11 @@ func (q *Queries) ListDanmakuByBinding(ctx context.Context, bindingID int64) ([]
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListDanmakuByBindingRow{}
+	var items []ListDanmakuByBindingRow
 	for rows.Next() {
 		var i ListDanmakuByBindingRow
 		if err := rows.Scan(
+			&i.Platform,
 			&i.SourceID,
 			&i.TimeMs,
 			&i.Mode,

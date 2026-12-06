@@ -3,7 +3,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 
-import type { FileBinding, LinkBinding } from '@/api/bindings'
+import type { FileBinding, RemoteBinding } from '@/api/bindings'
 import { ApiError } from '@/api/request'
 import type { CollectionSeasonBinding, FolderSeasonBinding } from '@/api/season-bindings'
 import { getSeries, listSeries, type SeriesDetail, type SeriesSummary } from '@/api/series'
@@ -76,13 +76,21 @@ export function mockSyncRuns() {
 /** 推进假时间（vi.useFakeTimers），期间到点的轮询照常触发 */
 export const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 
-/** 配置，默认是什么都没配置 */
+/** 配置，默认是什么都没配置（远端源保留默认 B 站占位以匹配默认后端注册） */
 export function settings(patch: Partial<Settings> = {}): Settings {
   return {
     dandanplayToken: null,
     catalogSource: null,
     syncInterval: 0,
-    bilibiliSessdataConfigured: false,
+    sources: [
+      {
+        id: 'bilibili',
+        name: 'B 站',
+        capabilities: { link: true, collectionLink: true },
+        auth: { configured: false, detail: '以未登录的身份拉取，弹幕可能不全' },
+      },
+    ],
+    danmakuFile: { extensions: ['.xml'] },
     follow: { scanInterval: 60, checkInterval: 43200 },
     scheduledFetch: { interval: 43200, window: 1209600 },
     ...patch,
@@ -99,10 +107,10 @@ export function mockRootLayout() {
 }
 
 /** 一个绑定，默认是正常的 B 站投稿 */
-export function binding(id: number, patch: Partial<LinkBinding> = {}): LinkBinding {
+export function binding(id: number, patch: Partial<RemoteBinding> = {}): RemoteBinding {
   return {
     id,
-    kind: 'link',
+    kind: 'remote',
     adapter: 'bilibili',
     sourceUrl: `https://www.bilibili.com/video/BV1xx411c7X${id}`,
     sourceLabel: `B 站投稿 BV1xx411c7X${id}`,

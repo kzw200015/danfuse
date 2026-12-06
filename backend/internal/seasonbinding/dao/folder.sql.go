@@ -10,31 +10,31 @@ import (
 )
 
 const deleteSeasonBindingEntries = `-- name: DeleteSeasonBindingEntries :exec
-DELETE FROM season_binding_entries
+DELETE FROM season_binding_folder_entries
 WHERE id = ANY ($1::bigint[])
 `
 
-// 换文件夹时删掉没对上的条目，条目的文件随外键级联删除；它们建出的绑定由调用方事先删掉（DeleteSlotsInTx）。
+// 换文件夹时删掉没对上的条目；它们建出的绑定由调用方事先删掉（DeleteSlotsInTx），关联的 file_set 由调用方在删条目后调用 DeleteFileSetsInTx 回收。
 func (q *Queries) DeleteSeasonBindingEntries(ctx context.Context, ids []int64) error {
 	_, err := q.db.Exec(ctx, deleteSeasonBindingEntries, ids)
 	return err
 }
 
 const insertFolderSeasonBinding = `-- name: InsertFolderSeasonBinding :one
-INSERT INTO season_bindings (season_id, kind, title, follow, mapping_from, mapping_to, episode_patterns)
-VALUES ($1, 'folder', $2, false, $3::int, $4::int, $5::text[])
-RETURNING id, season_id, adapter, ref, title, mapping_from, mapping_to, follow, status, last_error, last_checked_at, created_at, episode_patterns, numbered_by_rule, kind, link
+INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns)
+VALUES ($1, 'folder', $2, $3::int, $4::int, $5::text[])
+RETURNING id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind
 `
 
 type InsertFolderSeasonBindingParams struct {
-	SeasonID        int64    `json:"seasonId"`
-	Title           string   `json:"title"`
-	MappingFrom     int32    `json:"mappingFrom"`
-	MappingTo       int32    `json:"mappingTo"`
-	EpisodePatterns []string `json:"episodePatterns"`
+	SeasonID        int64
+	Title           string
+	MappingFrom     int32
+	MappingTo       int32
+	EpisodePatterns []string
 }
 
-// 文件夹的季绑定，标题为文件夹名。只属于合集的列为空，追更恒为关。
+// 文件夹的季绑定，标题为文件夹名。
 func (q *Queries) InsertFolderSeasonBinding(ctx context.Context, arg InsertFolderSeasonBindingParams) (SeasonBinding, error) {
 	row := q.db.QueryRow(ctx, insertFolderSeasonBinding,
 		arg.SeasonID,
@@ -47,107 +47,56 @@ func (q *Queries) InsertFolderSeasonBinding(ctx context.Context, arg InsertFolde
 	err := row.Scan(
 		&i.ID,
 		&i.SeasonID,
-		&i.Adapter,
-		&i.Ref,
 		&i.Title,
 		&i.MappingFrom,
 		&i.MappingTo,
-		&i.Follow,
-		&i.Status,
-		&i.LastError,
-		&i.LastCheckedAt,
 		&i.CreatedAt,
 		&i.EpisodePatterns,
-		&i.NumberedByRule,
 		&i.Kind,
-		&i.Link,
 	)
 	return i, err
 }
 
-const insertSeasonBindingEntries = `-- name: InsertSeasonBindingEntries :many
-INSERT INTO season_binding_entries (season_binding_id, label, position)
+const insertSeasonBindingEntries = `-- name: InsertSeasonBindingEntries :exec
+INSERT INTO season_binding_folder_entries (season_binding_id, kind, label, "position", file_set_id)
 SELECT $1::bigint,
+       'folder',
        unnest($2::text[]),
-       unnest($3::int[])
-RETURNING id, label
+       unnest($3::int[]),
+       unnest($4::bigint[])
 `
 
 type InsertSeasonBindingEntriesParams struct {
-	SeasonBindingID int64    `json:"seasonBindingId"`
-	Labels          []string `json:"labels"`
-	Positions       []int32  `json:"positions"`
+	SeasonBindingID int64
+	Labels          []string
+	Positions       []int32
+	FileSetIds      []int64
 }
 
-type InsertSeasonBindingEntriesRow struct {
-	ID    int64  `json:"id"`
-	Label string `json:"label"`
-}
-
-// 文件夹的条目，名称不带文件夹名，各数组按下标一一对应。带回 ID 与名称（一个季绑定里名称不重复），由调用方按名称对回。
-// 同 InsertDanmaku，SELECT 列表里的多个 unnest 同步展开。
-func (q *Queries) InsertSeasonBindingEntries(ctx context.Context, arg InsertSeasonBindingEntriesParams) ([]InsertSeasonBindingEntriesRow, error) {
-	rows, err := q.db.Query(ctx, insertSeasonBindingEntries, arg.SeasonBindingID, arg.Labels, arg.Positions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []InsertSeasonBindingEntriesRow{}
-	for rows.Next() {
-		var i InsertSeasonBindingEntriesRow
-		if err := rows.Scan(&i.ID, &i.Label); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const insertSeasonBindingEntryFiles = `-- name: InsertSeasonBindingEntryFiles :exec
-INSERT INTO season_binding_entry_files (entry_id, name, sha256, size, content)
-SELECT unnest($1::bigint[]),
-       unnest($2::text[]),
-       unnest($3::bytea[]),
-       unnest($4::int[]),
-       unnest($5::bytea[])
-ON CONFLICT (entry_id, sha256) DO NOTHING
-`
-
-type InsertSeasonBindingEntryFilesParams struct {
-	EntryIds []int64  `json:"entryIds"`
-	Names    []string `json:"names"`
-	Sha256s  [][]byte `json:"sha256s"`
-	Sizes    []int32  `json:"sizes"`
-	Contents [][]byte `json:"contents"`
-}
-
-// 条目的弹幕文件，各数组按下标一一对应，按加入的顺序。条目里内容相同的文件只存一份。
-// 同 InsertDanmaku，SELECT 列表里的多个 unnest 同步展开。
-func (q *Queries) InsertSeasonBindingEntryFiles(ctx context.Context, arg InsertSeasonBindingEntryFilesParams) error {
-	_, err := q.db.Exec(ctx, insertSeasonBindingEntryFiles,
-		arg.EntryIds,
-		arg.Names,
-		arg.Sha256s,
-		arg.Sizes,
-		arg.Contents,
+// 文件夹的条目，名称不带文件夹名，各数组按下标一一对应。
+// file_set_id 由调用方事先通过 binding.Service.CreateFileSetInTx 建好。
+func (q *Queries) InsertSeasonBindingEntries(ctx context.Context, arg InsertSeasonBindingEntriesParams) error {
+	_, err := q.db.Exec(ctx, insertSeasonBindingEntries,
+		arg.SeasonBindingID,
+		arg.Labels,
+		arg.Positions,
+		arg.FileSetIds,
 	)
 	return err
 }
 
 const listSeasonBindingEntries = `-- name: ListSeasonBindingEntries :many
-SELECT id, label, position
-FROM season_binding_entries
+SELECT id, label, "position", file_set_id
+FROM season_binding_folder_entries
 WHERE season_binding_id = $1
-ORDER BY position
+ORDER BY "position"
 `
 
 type ListSeasonBindingEntriesRow struct {
-	ID       int64  `json:"id"`
-	Label    string `json:"label"`
-	Position int32  `json:"position"`
+	ID        int64
+	Label     string
+	Position  int32
+	FileSetID int64
 }
 
 // 文件夹的季绑定保存的条目（不含文件），按位置排列。
@@ -157,10 +106,15 @@ func (q *Queries) ListSeasonBindingEntries(ctx context.Context, seasonBindingID 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonBindingEntriesRow{}
+	var items []ListSeasonBindingEntriesRow
 	for rows.Next() {
 		var i ListSeasonBindingEntriesRow
-		if err := rows.Scan(&i.ID, &i.Label, &i.Position); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Label,
+			&i.Position,
+			&i.FileSetID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -172,29 +126,29 @@ func (q *Queries) ListSeasonBindingEntries(ctx context.Context, seasonBindingID 
 }
 
 const listSeasonBindingEntryFiles = `-- name: ListSeasonBindingEntryFiles :many
-SELECT entry_id, name, content
-FROM season_binding_entry_files
-WHERE entry_id = ANY ($1::bigint[])
-ORDER BY entry_id, id
+SELECT file_set_id, name, content
+FROM file_set_files
+WHERE file_set_id = ANY ($1::bigint[])
+ORDER BY file_set_id, id
 `
 
 type ListSeasonBindingEntryFilesRow struct {
-	EntryID int64  `json:"entryId"`
-	Name    string `json:"name"`
-	Content []byte `json:"content"`
+	FileSetID int64
+	Name      string
+	Content   []byte
 }
 
-// 一组条目的弹幕文件连同内容，按条目、加入的顺序，建出文件绑定时解析。
-func (q *Queries) ListSeasonBindingEntryFiles(ctx context.Context, entryIds []int64) ([]ListSeasonBindingEntryFilesRow, error) {
-	rows, err := q.db.Query(ctx, listSeasonBindingEntryFiles, entryIds)
+// 一组文件集的弹幕文件连同内容，按文件集、加入的顺序，建出文件绑定时解析。
+func (q *Queries) ListSeasonBindingEntryFiles(ctx context.Context, fileSetIds []int64) ([]ListSeasonBindingEntryFilesRow, error) {
+	rows, err := q.db.Query(ctx, listSeasonBindingEntryFiles, fileSetIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonBindingEntryFilesRow{}
+	var items []ListSeasonBindingEntryFilesRow
 	for rows.Next() {
 		var i ListSeasonBindingEntryFilesRow
-		if err := rows.Scan(&i.EntryID, &i.Name, &i.Content); err != nil {
+		if err := rows.Scan(&i.FileSetID, &i.Name, &i.Content); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -206,15 +160,15 @@ func (q *Queries) ListSeasonBindingEntryFiles(ctx context.Context, entryIds []in
 }
 
 const listSeasonBindingEntryHashes = `-- name: ListSeasonBindingEntryHashes :many
-SELECT f.entry_id, f.sha256
-FROM season_binding_entry_files f
-JOIN season_binding_entries en ON en.id = f.entry_id
-WHERE en.season_binding_id = $1
+SELECT fe.id AS entry_id, fsf.sha256
+FROM file_set_files fsf
+JOIN season_binding_folder_entries fe ON fe.file_set_id = fsf.file_set_id
+WHERE fe.season_binding_id = $1
 `
 
 type ListSeasonBindingEntryHashesRow struct {
-	EntryID int64  `json:"entryId"`
-	Sha256  []byte `json:"sha256"`
+	EntryID int64
+	Sha256  []byte
 }
 
 // 文件夹的季绑定的各条目的文件哈希，换文件夹时按"名称 + 文件哈希的集合"对上保存的条目。
@@ -224,7 +178,7 @@ func (q *Queries) ListSeasonBindingEntryHashes(ctx context.Context, seasonBindin
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonBindingEntryHashesRow{}
+	var items []ListSeasonBindingEntryHashesRow
 	for rows.Next() {
 		var i ListSeasonBindingEntryHashesRow
 		if err := rows.Scan(&i.EntryID, &i.Sha256); err != nil {
@@ -239,18 +193,18 @@ func (q *Queries) ListSeasonBindingEntryHashes(ctx context.Context, seasonBindin
 }
 
 const setSeasonBindingEntryPositions = `-- name: SetSeasonBindingEntryPositions :exec
-UPDATE season_binding_entries e
-SET position = p.position
-FROM (SELECT unnest($1::bigint[]) AS id, unnest($2::int[]) AS position) AS p
-WHERE e.id = p.id
+UPDATE season_binding_folder_entries fe
+SET "position" = p."position"
+FROM (SELECT unnest($1::bigint[]) AS id, unnest($2::int[]) AS "position") AS p
+WHERE fe.id = p.id
 `
 
 type SetSeasonBindingEntryPositionsParams struct {
-	Ids       []int64 `json:"ids"`
-	Positions []int32 `json:"positions"`
+	Ids       []int64
+	Positions []int32
 }
 
-// 换文件夹时沿用的条目，位置改为在新文件夹里的，两个数组按下标一一对应（同 InsertDanmaku，两个 unnest 同步展开）。
+// 换文件夹时沿用的条目，位置改为在新文件夹里的，两个数组按下标一一对应。
 func (q *Queries) SetSeasonBindingEntryPositions(ctx context.Context, arg SetSeasonBindingEntryPositionsParams) error {
 	_, err := q.db.Exec(ctx, setSeasonBindingEntryPositions, arg.Ids, arg.Positions)
 	return err
@@ -263,15 +217,15 @@ SET title            = $1,
     mapping_to       = $3::int,
     episode_patterns = $4::text[]
 WHERE id = $5
-RETURNING id, season_id, adapter, ref, title, mapping_from, mapping_to, follow, status, last_error, last_checked_at, created_at, episode_patterns, numbered_by_rule, kind, link
+RETURNING id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind
 `
 
 type UpdateFolderSeasonBindingParams struct {
-	Title           string   `json:"title"`
-	MappingFrom     int32    `json:"mappingFrom"`
-	MappingTo       int32    `json:"mappingTo"`
-	EpisodePatterns []string `json:"episodePatterns"`
-	ID              int64    `json:"id"`
+	Title           string
+	MappingFrom     int32
+	MappingTo       int32
+	EpisodePatterns []string
+	ID              int64
 }
 
 // 保存文件夹的季绑定的表单：标题（换文件夹时为新的文件夹名）、集号规则、集号对应。返回更新后的季绑定。
@@ -287,20 +241,12 @@ func (q *Queries) UpdateFolderSeasonBinding(ctx context.Context, arg UpdateFolde
 	err := row.Scan(
 		&i.ID,
 		&i.SeasonID,
-		&i.Adapter,
-		&i.Ref,
 		&i.Title,
 		&i.MappingFrom,
 		&i.MappingTo,
-		&i.Follow,
-		&i.Status,
-		&i.LastError,
-		&i.LastCheckedAt,
 		&i.CreatedAt,
 		&i.EpisodePatterns,
-		&i.NumberedByRule,
 		&i.Kind,
-		&i.Link,
 	)
 	return i, err
 }

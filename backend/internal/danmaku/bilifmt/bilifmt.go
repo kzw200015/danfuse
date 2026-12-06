@@ -5,6 +5,8 @@ package bilifmt
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"html"
@@ -21,12 +23,12 @@ import (
 // 正文里的 < 和 & 都已转义。导出给 B 站适配器的样本录制，脱敏时认出的正是解码时认得出的那些。
 var XMLElem = regexp.MustCompile(`<d\s(?:[^>]*?\s)?p="([^"]*)"[^>]*>([^<]*)</d>`)
 
-// Decode 解析 XML 弹幕并映射成内部格式，映射规则与 protobuf 相同（NewDanmaku）。
+// Decode 解析 XML 弹幕并映射成内部格式，映射规则与 protobuf 相同（NewDanmaku），并赋予指定的 platform。
 // 不用 encoding/xml：它遇到非法的 UTF-8 字节或 XML 不允许的控制字符（包括 &#8; 这样的字符引用）就整份报错，
 // 一条坏弹幕会让整份失败。这里逐条匹配 <d>，属性与正文按 HTML 的规则反转义，p 的内容不对的单条丢弃。
 // 要求文档完整（以 </i> 结尾，之后只能有空白和注释），被截断的文档不会只解出一部分弹幕；
 // 有 <d> 却一条都认不出时说明格式变了，按错误处理，不悄悄变成 0 条。
-func Decode(b []byte) ([]danmaku.Danmaku, error) {
+func Decode(b []byte, platform danmaku.Platform) ([]danmaku.Danmaku, error) {
 	if !bytes.HasSuffix(trimTrailingComments(b), []byte("</i>")) {
 		return nil, errors.New("not a complete danmaku XML document")
 	}
@@ -36,7 +38,7 @@ func Decode(b []byte) ([]danmaku.Danmaku, error) {
 	}
 	var items []danmaku.Danmaku
 	for _, m := range elems {
-		if d, ok := decodeElem(html.UnescapeString(string(m[1])), html.UnescapeString(string(m[2]))); ok {
+		if d, ok := decodeElem(platform, html.UnescapeString(string(m[1])), html.UnescapeString(string(m[2]))); ok {
 			items = append(items, d)
 		}
 	}
@@ -46,8 +48,9 @@ func Decode(b []byte) ([]danmaku.Danmaku, error) {
 // textEscaper 编码时正文的转义：只转义 & < > "，其余原样写出。
 var textEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")
 
-// Encode 把弹幕按 items 的顺序写成 B 站的 XML 弹幕，是 Decode 的逆过程：编码再解码得到同样的弹幕。
-// 每条为 <d p="时间,模式,25,颜色,0,0,,原始 ID,0">：时间为秒、精确到毫秒，模式、颜色（十进制 RGB）与原始 ID 用保存的值，
+// Encode 把弹幕按 items 的顺序写成 B 站的 XML 弹幕，是 Decode 的逆过程：
+// 对规范十进制正 64 位整数 SourceID 原样写出，其余按 (Platform, SourceID) 哈希成正 64 位整数 dmid 写出；
+// 时间为秒、精确到毫秒，模式、颜色（十进制 RGB）用保存的值，
 // 字号、发送时间、弹幕池、发送者哈希、屏蔽等级是固定的默认值。
 // 正文不做清洗：XML 不允许的字符原样写出。
 func Encode(w io.Writer, items []danmaku.Danmaku) error {
@@ -55,10 +58,30 @@ func Encode(w io.Writer, items []danmaku.Danmaku) error {
 	bw := bufio.NewWriter(w)
 	fmt.Fprint(bw, `<?xml version="1.0" encoding="UTF-8"?>`+"\n<i>\n")
 	for _, d := range items {
-		fmt.Fprintf(bw, `<d p="%.3f,%d,25,%d,0,0,,%d,0">%s</d>`+"\n", float64(d.TimeMs)/1000, d.Mode, d.Color, d.SourceID, textEscaper.Replace(d.Text))
+		fmt.Fprintf(bw, `<d p="%.3f,%d,25,%d,0,0,,%s,0">%s</d>`+"\n",
+			float64(d.TimeMs)/1000, d.Mode, d.Color, exportDMID(d.Platform, d.SourceID), textEscaper.Replace(d.Text))
 	}
 	fmt.Fprint(bw, "</i>\n")
 	return bw.Flush()
+}
+
+// exportDMID 导出 XML 时的第 8 项 dmid：
+// 若 sourceID 为规范十进制正 64 位整数（排除前导零与 '+'），原样写出；
+// 否则对 platform || 0x00 || utf8(sourceID) 取 SHA-256 前 8 字节大端整数并清零符号位（结果为 0 时取 1）。
+func exportDMID(p danmaku.Platform, sourceID string) string {
+	if v, err := strconv.ParseInt(sourceID, 10, 64); err == nil && v > 0 && strconv.FormatInt(v, 10) == sourceID {
+		return sourceID
+	}
+	var stackBuf [128]byte
+	buf := append(stackBuf[:0], p...)
+	buf = append(buf, 0)
+	buf = append(buf, sourceID...)
+	sum := sha256.Sum256(buf)
+	v := binary.BigEndian.Uint64(sum[:8]) & ((1 << 63) - 1)
+	if v == 0 {
+		v = 1
+	}
+	return strconv.FormatUint(v, 10)
 }
 
 // trimTrailingComments 去掉文档末尾的空白和 XML 注释。有些流传的弹幕文件在 </i> 之后附了注释
@@ -76,7 +99,7 @@ func trimTrailingComments(b []byte) []byte {
 
 // decodeElem p 用逗号分隔：时间（秒，带小数）、模式、字号、颜色（十进制 RGB）、发送时间、弹幕池、发送者哈希、
 // 原始弹幕 ID、屏蔽等级。只用时间、模式、颜色和 ID；时间换算成毫秒，四舍五入。
-func decodeElem(p, text string) (danmaku.Danmaku, bool) {
+func decodeElem(platform danmaku.Platform, p, text string) (danmaku.Danmaku, bool) {
 	f := strings.Split(p, ",")
 	if len(f) < 8 {
 		return danmaku.Danmaku{}, false
@@ -89,7 +112,7 @@ func decodeElem(p, text string) (danmaku.Danmaku, bool) {
 	if errors.Join(err1, err2, err3, err4) != nil || !(ms >= math.MinInt32 && ms <= math.MaxInt32) { // 后者也排除了 NaN
 		return danmaku.Danmaku{}, false
 	}
-	return NewDanmaku(id, int32(ms), mode, color, text)
+	return NewDanmaku(platform, id, int32(ms), mode, color, text)
 }
 
 // NewDanmaku 把 B 站一条弹幕的字段映射成内部格式，protobuf 与 XML 共用；不是普通的文字弹幕、没有 ID 或正文为空时 ok 为 false。
@@ -97,8 +120,16 @@ func decodeElem(p, text string) (danmaku.Danmaku, bool) {
 //   - 颜色：只取低 24 位，大会员渐变色忽略；
 //   - 正文：去掉非法的 UTF-8 字节和 NUL（PostgreSQL 的 text 存不了），以及 XML 1.0 不允许的字符（导出的 XML 要能被
 //     严格的解析器打开），其余原样保留；去掉空白后为空的丢弃。
-func NewDanmaku(id int64, timeMs int32, mode int64, color uint64, text string) (danmaku.Danmaku, bool) {
-	d := danmaku.Danmaku{SourceID: id, TimeMs: timeMs, Color: uint32(color & 0xFFFFFF)}
+func NewDanmaku(platform danmaku.Platform, id int64, timeMs int32, mode int64, color uint64, text string) (danmaku.Danmaku, bool) {
+	if id == 0 {
+		return danmaku.Danmaku{}, false
+	}
+	d := danmaku.Danmaku{
+		Platform: platform,
+		SourceID: strconv.FormatInt(id, 10),
+		TimeMs:   timeMs,
+		Color:    uint32(color & 0xFFFFFF),
+	}
 	switch mode {
 	case 1, 2, 3:
 		d.Mode = danmaku.ModeScroll
@@ -108,7 +139,7 @@ func NewDanmaku(id int64, timeMs int32, mode int64, color uint64, text string) (
 		return danmaku.Danmaku{}, false
 	}
 	d.Text = strings.Map(dropXMLInvalid, strings.ToValidUTF8(text, ""))
-	if d.SourceID == 0 || strings.TrimSpace(d.Text) == "" {
+	if strings.TrimSpace(d.Text) == "" {
 		return danmaku.Danmaku{}, false
 	}
 	return d, true

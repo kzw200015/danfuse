@@ -11,41 +11,41 @@ import (
 )
 
 type Episode struct {
-	ID        int64     `json:"id"`
-	SeasonID  int64     `json:"seasonId"`
-	Number    int32     `json:"number"`
-	Title     *string   `json:"title"`
-	Duration  *int32    `json:"duration"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID        int64
+	SeasonID  int64
+	Number    int32
+	Title     *string
+	Duration  *int32
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type Series struct {
-	ID              int64       `json:"id"`
-	Type            string      `json:"type"`
-	Title           string      `json:"title"`
-	OriginalTitle   *string     `json:"originalTitle"`
-	Year            *int32      `json:"year"`
-	CreatedAt       time.Time   `json:"createdAt"`
-	UpdatedAt       time.Time   `json:"updatedAt"`
-	PosterImageID   *int64      `json:"posterImageId"`
-	TmdbID          *int64      `json:"tmdbId"`
-	CatalogSourceID *string     `json:"catalogSourceId"`
-	PremiereDate    pgtype.Date `json:"premiereDate"`
+	ID              int64
+	Type            string
+	Title           string
+	OriginalTitle   *string
+	Year            *int32
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	PosterImageID   *int64
+	TmdbID          *int64
+	CatalogSourceID *string
+	PremiereDate    pgtype.Date
 }
 
 type SyncRun struct {
-	ID              int64      `json:"id"`
-	Trigger         string     `json:"trigger"`
-	Status          string     `json:"status"`
-	StartedAt       time.Time  `json:"startedAt"`
-	FinishedAt      *time.Time `json:"finishedAt"`
-	Total           *int32     `json:"total"`
-	Done            int32      `json:"done"`
-	CreatedSeries   int32      `json:"createdSeries"`
-	CreatedSeasons  int32      `json:"createdSeasons"`
-	CreatedEpisodes int32      `json:"createdEpisodes"`
-	Warnings        []string   `json:"warnings"`
-	WarningCount    int32      `json:"warningCount"`
-	Error           *string    `json:"error"`
+	ID              int64
+	Trigger         string
+	Status          string
+	StartedAt       time.Time
+	FinishedAt      *time.Time
+	Total           *int32
+	Done            int32
+	CreatedSeries   int32
+	CreatedSeasons  int32
+	CreatedEpisodes int32
+	Warnings        []string
+	WarningCount    int32
+	Error           *string
 }

@@ -13,6 +13,7 @@ import (
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
@@ -37,15 +38,15 @@ const internalErrorMessage = "服务器内部错误，详见日志"
 func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(s.follow.ScanInterval)
 	defer ticker.Stop()
-	s.loop.Run(ctx, ticker.C, func(ctx context.Context) {
-		s.loop.Spawn(func() { s.scan(ctx) })
-	})
+	s.loop.Run(ctx, ticker.C, s.scan)
 }
 
 // trigger 请 Run 的循环立即在后台补建一次。正在补建时返回 errBackfillRunning；
-// Run 已经返回（服务正在关闭）时返回 errShuttingDown（503），它包着 background.ErrStopped。
+// Run 停止接收（服务正在关闭）时返回 errShuttingDown（503），它包着 background.ErrStopped。
 func (s *Service) trigger(ctx context.Context, id int64) error {
-	err := s.loop.Call(ctx, func(ctx context.Context) error { return s.start(ctx, id) })
+	err := s.loop.Start(ctx, func(ctx context.Context) (background.Task, error) {
+		return s.prepareBackfill(ctx, id)
+	})
 	if errors.Is(err, background.ErrStopped) {
 		return errShuttingDown.Wrap(err)
 	}
@@ -61,17 +62,16 @@ func (s *Service) startBackfill(ctx context.Context, id int64) {
 	}
 }
 
-// start 拿到按季绑定的租约就在后台补建一轮，租约由补建的 goroutine 持有到结束；拿不到时返回 errBackfillRunning。
-func (s *Service) start(ctx context.Context, id int64) error {
+// prepareBackfill 拿到按季绑定的租约并返回在后台补建一轮的任务，租约由任务持有到结束；拿不到时返回 errBackfillRunning。
+func (s *Service) prepareBackfill(ctx context.Context, id int64) (background.Task, error) {
 	lease, err := s.tryBackfillLease(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	s.loop.Spawn(func() {
+	return func(context.Context) {
 		defer lease.Release()
 		s.backfill(lease.Context(), id, triggerManual, nil)
-	})
-	return nil
+	}, nil
 }
 
 // tryBackfillLease 拿按季绑定的补建租约：补建与保存表单都要持有它；拿不到（正在补建）时返回 errBackfillRunning。
@@ -245,18 +245,21 @@ func (s *Service) backfill(ctx context.Context, id int64, trigger string, due []
 // runBackfill 一轮补建的步骤 1 到 3。上游错误记在 r 里正常返回；季绑定被删除时返回 errSeasonBindingGone；
 // 其余返回的错误是服务器内部错误。只会遇到合集的季绑定：文件夹的季绑定追更恒为关，立即补建按种类分派。
 func (s *Service) runBackfill(ctx context.Context, r *backfillRound) error {
-	sb, err := s.getSeasonBinding(ctx, r.id, errSeasonBindingGone)
+	row, err := s.getSeasonBinding(ctx, r.id, errSeasonBindingGone)
 	if err != nil {
 		return err
 	}
-	r.seasonID = sb.SeasonID
-	adapter, err := s.sources.Get(*sb.Adapter)
+	r.seasonID = row.SeasonBinding.SeasonID
+	if row.Adapter == nil {
+		return fmt.Errorf("season binding %d: missing collection adapter", r.id)
+	}
+	adapter, err := s.sources.GetCollection(*row.Adapter)
 	if err != nil {
 		return err
 	}
 
 	listCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
-	col, err := adapter.ListCollection(listCtx, sb.Ref)
+	col, err := adapter.ListCollection(listCtx, row.Ref)
 	cancel()
 	if err != nil {
 		srcErr, ok := errors.AsType[*source.Error](err)
@@ -267,11 +270,16 @@ func (s *Service) runBackfill(ctx context.Context, r *backfillRound) error {
 		return nil
 	}
 
-	var plan Result
+	var (
+		plan        Result
+		formAdapter string
+	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		// 表单在锁住季绑定的那一句里读：保存表单的事务要么已经提交、这里读到新的表单，要么等这个事务提交
-		form, err := saveListed(ctx, q, r.id, col, errSeasonBindingGone)
+		var form dao.SeasonBinding
+		var err error
+		form, formAdapter, err = saveListed(ctx, q, r.id, col, errSeasonBindingGone)
 		if err != nil {
 			return err
 		}
@@ -279,11 +287,11 @@ func (s *Service) runBackfill(ctx context.Context, r *backfillRound) error {
 		if err != nil {
 			return err
 		}
-		episodes, err := episodeSlots(ctx, q, form.SeasonID, &form.ID, *form.Adapter)
+		episodes, err := episodeSlots(ctx, q, form.SeasonID, &form.ID, formAdapter)
 		if err != nil {
 			return err
 		}
-		plan = Derive(collectionEntries(source.NumberItems(col, rule)), formMapping(form), episodes)
+		plan = Derive(collectionEntries(seasonbinding.NumberItems(col, rule)), formMapping(form), episodes)
 		return nil
 	})
 	if err != nil {
@@ -302,7 +310,7 @@ func (s *Service) runBackfill(ctx context.Context, r *backfillRound) error {
 		case StatusNoEpisode:
 			r.noEpisode++
 		case StatusCreate, StatusReplace:
-			if stop, err := s.backfillItem(ctx, r, sb, adapter, it); stop || err != nil {
+			if stop, err := s.backfillItem(ctx, r, row.SeasonBinding, formAdapter, adapter, it); stop || err != nil {
 				return err
 			}
 		}
@@ -312,7 +320,7 @@ func (s *Service) runBackfill(ctx context.Context, r *backfillRound) error {
 
 // backfillItem 新建或替换一个槽位：在事务之外拉取，再写入（见 saveSlot）。
 // 拉取失败时：限流记下原因、结束这一轮（stop 为 true）；其他错误记在条目上，继续下一个。
-func (s *Service) backfillItem(ctx context.Context, r *backfillRound, sb dao.SeasonBinding, adapter source.Adapter, it Item) (stop bool, err error) {
+func (s *Service) backfillItem(ctx context.Context, r *backfillRound, sb dao.SeasonBinding, adapterID string, adapter source.CollectionAdapter, it Item) (stop bool, err error) {
 	ref := source.Ref(it.Entry.Source) // 规范化的 ref 是合法的 JSON，原样交给适配器
 	fetchCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
 	fetched, err := adapter.Fetch(fetchCtx, ref)
@@ -334,14 +342,14 @@ func (s *Service) backfillItem(ctx context.Context, r *backfillRound, sb dao.Sea
 		r.failed++
 		return false, s.setItemError(ctx, r.id, ref, &message)
 	}
-	return false, s.saveSlot(ctx, r, sb, it, ref, fetched)
+	return false, s.saveSlot(ctx, r, sb, adapterID, it, ref, fetched)
 }
 
 // saveSlot 补建一个槽位的写入事务：锁住季、季绑定（没有了就结束这一轮，返回 errSeasonBindingGone），
-// 替换时先删掉槽位里原来的绑定，再由 binding.Service.CreateLinkSlotInTx 锁住集、建出绑定、写入弹幕，最后清掉条目的失败原因。
+// 替换时先删掉槽位里原来的绑定，再由 binding.Service.CreateRemoteSlotInTx 锁住集、建出绑定、写入弹幕，最后清掉条目的失败原因。
 // 拉取期间集被删除（ErrEpisodeGone）时跳过这个条目；有人在那一集绑定了同一个弹幕源（ErrSourceBound）时整个事务回滚，
 // 原来的绑定保留，计入 alreadyBound，再另外清掉条目的失败原因。
-func (s *Service) saveSlot(ctx context.Context, r *backfillRound, sb dao.SeasonBinding, it Item, ref source.Ref, fetched source.Fetched) error {
+func (s *Service) saveSlot(ctx context.Context, r *backfillRound, sb dao.SeasonBinding, adapterID string, it Item, ref source.Ref, fetched source.Fetched) error {
 	now := time.Now()
 	var saved bindingsvc.Saved
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -362,8 +370,8 @@ func (s *Service) saveSlot(ctx context.Context, r *backfillRound, sb dao.SeasonB
 			}
 		}
 		var err error
-		saved, err = s.bindings.CreateLinkSlotInTx(ctx, tx, bindingsvc.LinkSlot{
-			SeasonBindingID: sb.ID, EpisodeID: it.EpisodeID, Adapter: *sb.Adapter, Ref: ref, Fetched: fetched, CreatedAt: now,
+		saved, err = s.bindings.CreateRemoteSlotInTx(ctx, tx, bindingsvc.RemoteSlot{
+			SeasonBindingID: sb.ID, EpisodeID: it.EpisodeID, Adapter: adapterID, Ref: ref, Fetched: fetched, CreatedAt: now,
 		})
 		if err != nil {
 			return err

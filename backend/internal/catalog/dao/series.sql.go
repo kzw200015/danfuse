@@ -11,32 +11,26 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteEpisode = `-- name: DeleteEpisode :execrows
+const deleteEpisode = `-- name: DeleteEpisode :exec
 DELETE FROM episodes
 WHERE id = $1
 `
 
 // 删除一集，绑定和弹幕随外键级联删除。
-func (q *Queries) DeleteEpisode(ctx context.Context, id int64) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteEpisode, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteEpisode(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteEpisode, id)
+	return err
 }
 
-const deleteSeason = `-- name: DeleteSeason :execrows
+const deleteSeason = `-- name: DeleteSeason :exec
 DELETE FROM seasons
 WHERE id = $1
 `
 
-// 删除一季，集、绑定和弹幕随外键级联删除。
-func (q *Queries) DeleteSeason(ctx context.Context, id int64) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteSeason, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// 删除一季，集、季绑定、绑定和弹幕随外键级联删除。
+func (q *Queries) DeleteSeason(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteSeason, id)
+	return err
 }
 
 const deleteSeries = `-- name: DeleteSeries :one
@@ -45,9 +39,7 @@ WHERE id = $1
 RETURNING poster_image_id
 `
 
-// 删除一部剧，季、集、绑定和弹幕随外键级联删除。带回它的海报 ID，由调用方在同一个事务里删掉这张图（先删剧、再删图）。
-// 用 RETURNING 取，不先 SELECT：同步正在写这部剧时，删除等它的事务提交，再按最新的一行删除，取到的是同步刚换上的海报。
-// 剧不存在时没有行。
+// 删除一部剧，季、集、季绑定、绑定和弹幕随外键级联删除。带回它的海报 ID，由调用方在同一个事务里删掉这张图。
 func (q *Queries) DeleteSeries(ctx context.Context, id int64) (*int64, error) {
 	row := q.db.QueryRow(ctx, deleteSeries, id)
 	var poster_image_id *int64
@@ -95,7 +87,7 @@ func (q *Queries) ListEpisodesBySeries(ctx context.Context, seriesID int64) ([]E
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Episode{}
+	var items []Episode
 	for rows.Next() {
 		var i Episode
 		if err := rows.Scan(
@@ -117,6 +109,80 @@ func (q *Queries) ListEpisodesBySeries(ctx context.Context, seriesID int64) ([]E
 	return items, nil
 }
 
+const listFileSetIDsBySeason = `-- name: ListFileSetIDsBySeason :many
+SELECT bfs.file_set_id
+FROM binding_file_sources bfs
+JOIN bindings b ON b.id = bfs.binding_id
+JOIN episodes e ON e.id = b.episode_id
+WHERE e.season_id = $1
+  AND b.season_binding_id IS NULL
+UNION
+SELECT fe.file_set_id
+FROM season_binding_folder_entries fe
+JOIN season_bindings sb ON sb.id = fe.season_binding_id
+WHERE sb.season_id = $1
+ORDER BY file_set_id
+`
+
+// 删季前收集本季全部独立文件绑定与文件夹条目的 file_set_id，删季后由 binding.Service.DeleteFileSetsInTx 回收。
+func (q *Queries) ListFileSetIDsBySeason(ctx context.Context, seasonID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listFileSetIDsBySeason, seasonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var file_set_id int64
+		if err := rows.Scan(&file_set_id); err != nil {
+			return nil, err
+		}
+		items = append(items, file_set_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFileSetIDsBySeries = `-- name: ListFileSetIDsBySeries :many
+SELECT bfs.file_set_id
+FROM binding_file_sources bfs
+JOIN bindings b ON b.id = bfs.binding_id
+JOIN episodes e ON e.id = b.episode_id
+JOIN seasons se ON se.id = e.season_id
+WHERE se.series_id = $1
+  AND b.season_binding_id IS NULL
+UNION
+SELECT fe.file_set_id
+FROM season_binding_folder_entries fe
+JOIN season_bindings sb ON sb.id = fe.season_binding_id
+JOIN seasons se ON se.id = sb.season_id
+WHERE se.series_id = $1
+ORDER BY file_set_id
+`
+
+// 删剧前收集本剧全部独立文件绑定与文件夹条目的 file_set_id，删剧后由 binding.Service.DeleteFileSetsInTx 回收。
+func (q *Queries) ListFileSetIDsBySeries(ctx context.Context, seriesID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listFileSetIDsBySeries, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var file_set_id int64
+		if err := rows.Scan(&file_set_id); err != nil {
+			return nil, err
+		}
+		items = append(items, file_set_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSeasonsBySeries = `-- name: ListSeasonsBySeries :many
 SELECT id, number, title
 FROM seasons
@@ -125,9 +191,9 @@ ORDER BY number
 `
 
 type ListSeasonsBySeriesRow struct {
-	ID     int64   `json:"id"`
-	Number int32   `json:"number"`
-	Title  *string `json:"title"`
+	ID     int64
+	Number int32
+	Title  *string
 }
 
 // 剧详情、同步重算搜索列用：只选这几列，不取搜索列本身。
@@ -137,7 +203,7 @@ func (q *Queries) ListSeasonsBySeries(ctx context.Context, seriesID int64) ([]Li
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonsBySeriesRow{}
+	var items []ListSeasonsBySeriesRow
 	for rows.Next() {
 		var i ListSeasonsBySeriesRow
 		if err := rows.Scan(&i.ID, &i.Number, &i.Title); err != nil {
@@ -153,43 +219,46 @@ func (q *Queries) ListSeasonsBySeries(ctx context.Context, seriesID int64) ([]Li
 
 const listSeries = `-- name: ListSeries :many
 SELECT s.id, s.type, s.title, s.original_title, s.year, s.premiere_date, s.tmdb_id, s.poster_image_id,
-       count(DISTINCT se.id)::int                         AS season_count,
-       count(DISTINCT e.id)::int                          AS episode_count,
-       count(DISTINCT b.episode_id)::int                  AS bound_episode_count,
-       count(b.id)::int                                   AS binding_count,
-       count(b.id) FILTER (WHERE b.status = 'dead')::int AS dead_binding_count,
+       count(DISTINCT se.id)::int                                 AS season_count,
+       count(DISTINCT e.id)::int                                  AS episode_count,
+       count(DISTINCT b.episode_id)::int                          AS bound_episode_count,
+       count(b.id)::int                                           AS binding_count,
+       count(br.binding_id) FILTER (WHERE br.status = 'dead')::int AS dead_binding_count,
        EXISTS (SELECT 1
-               FROM season_bindings sb
+               FROM season_binding_collections sbc
+               JOIN season_bindings sb ON sb.id = sbc.season_binding_id
                JOIN seasons fse ON fse.id = sb.season_id
                WHERE fse.series_id = s.id
-                 AND sb.follow)                           AS following
+                 AND sbc.follow)                                  AS following
 FROM series s
 LEFT JOIN seasons se ON se.series_id = s.id
 LEFT JOIN episodes e ON e.season_id = se.id
 LEFT JOIN bindings b ON b.episode_id = e.id
+LEFT JOIN binding_remotes br ON br.binding_id = b.id
 GROUP BY s.id
 ORDER BY s.id
 `
 
 type ListSeriesRow struct {
-	ID                int64       `json:"id"`
-	Type              string      `json:"type"`
-	Title             string      `json:"title"`
-	OriginalTitle     *string     `json:"originalTitle"`
-	Year              *int32      `json:"year"`
-	PremiereDate      pgtype.Date `json:"premiereDate"`
-	TmdbID            *int64      `json:"tmdbId"`
-	PosterImageID     *int64      `json:"posterImageId"`
-	SeasonCount       int32       `json:"seasonCount"`
-	EpisodeCount      int32       `json:"episodeCount"`
-	BoundEpisodeCount int32       `json:"boundEpisodeCount"`
-	BindingCount      int32       `json:"bindingCount"`
-	DeadBindingCount  int32       `json:"deadBindingCount"`
-	Following         bool        `json:"following"`
+	ID                int64
+	Type              string
+	Title             string
+	OriginalTitle     *string
+	Year              *int32
+	PremiereDate      pgtype.Date
+	TmdbID            *int64
+	PosterImageID     *int64
+	SeasonCount       int32
+	EpisodeCount      int32
+	BoundEpisodeCount int32
+	BindingCount      int32
+	DeadBindingCount  int32
+	Following         bool
 }
 
 // 剧列表：全部剧连同季数、集数和绑定统计，一条 SQL 聚合。没有季、集、绑定的计为 0。
-// 一集有多个绑定时连接出多行，所以季数、集数、已绑定集数都按 DISTINCT 计。following 表示有开着追更的季绑定。
+// 一集有多个绑定时连接出多行，所以季数、集数、已绑定集数都按 DISTINCT 计。following 表示有开着追更的合集季绑定。
+// dead_binding_count 只统计远端绑定（binding_remotes.status = 'dead'）。
 // tmdb_id 用来在列表上标出没有 TMDB ID、按标题和年份对应的剧。
 func (q *Queries) ListSeries(ctx context.Context) ([]ListSeriesRow, error) {
 	rows, err := q.db.Query(ctx, listSeries)
@@ -197,7 +266,7 @@ func (q *Queries) ListSeries(ctx context.Context) ([]ListSeriesRow, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeriesRow{}
+	var items []ListSeriesRow
 	for rows.Next() {
 		var i ListSeriesRow
 		if err := rows.Scan(
@@ -224,4 +293,162 @@ func (q *Queries) ListSeries(ctx context.Context) ([]ListSeriesRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const listStandaloneFileSetIDsByEpisode = `-- name: ListStandaloneFileSetIDsByEpisode :many
+SELECT bfs.file_set_id
+FROM binding_file_sources bfs
+JOIN bindings b ON b.id = bfs.binding_id
+WHERE b.episode_id = $1
+  AND b.season_binding_id IS NULL
+ORDER BY bfs.file_set_id
+`
+
+// 删集前只收集这一集的独立文件绑定（season_binding_id IS NULL）的 file_set_id；
+// 绝不收集季绑定槽位引用的文件夹条目 file_set。
+func (q *Queries) ListStandaloneFileSetIDsByEpisode(ctx context.Context, episodeID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listStandaloneFileSetIDsByEpisode, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var file_set_id int64
+		if err := rows.Scan(&file_set_id); err != nil {
+			return nil, err
+		}
+		items = append(items, file_set_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockEpisodeForUpdate = `-- name: LockEpisodeForUpdate :one
+SELECT id
+FROM episodes
+WHERE id = $1
+FOR UPDATE
+`
+
+func (q *Queries) LockEpisodeForUpdate(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, lockEpisodeForUpdate, id)
+	var id_2 int64
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const lockEpisodesBySeasonForUpdate = `-- name: LockEpisodesBySeasonForUpdate :many
+SELECT id
+FROM episodes
+WHERE season_id = $1
+ORDER BY id
+FOR UPDATE
+`
+
+func (q *Queries) LockEpisodesBySeasonForUpdate(ctx context.Context, seasonID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, lockEpisodesBySeasonForUpdate, seasonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockEpisodesBySeriesForUpdate = `-- name: LockEpisodesBySeriesForUpdate :many
+SELECT e.id
+FROM episodes e
+JOIN seasons se ON se.id = e.season_id
+WHERE se.series_id = $1
+ORDER BY e.id
+FOR UPDATE OF e
+`
+
+func (q *Queries) LockEpisodesBySeriesForUpdate(ctx context.Context, seriesID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, lockEpisodesBySeriesForUpdate, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockSeasonForUpdate = `-- name: LockSeasonForUpdate :one
+SELECT id
+FROM seasons
+WHERE id = $1
+FOR UPDATE
+`
+
+func (q *Queries) LockSeasonForUpdate(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, lockSeasonForUpdate, id)
+	var id_2 int64
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const lockSeasonsBySeriesForUpdate = `-- name: LockSeasonsBySeriesForUpdate :many
+SELECT id
+FROM seasons
+WHERE series_id = $1
+ORDER BY id
+FOR UPDATE
+`
+
+func (q *Queries) LockSeasonsBySeriesForUpdate(ctx context.Context, seriesID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, lockSeasonsBySeriesForUpdate, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockSeriesForUpdate = `-- name: LockSeriesForUpdate :one
+SELECT id
+FROM series
+WHERE id = $1
+FOR UPDATE
+`
+
+func (q *Queries) LockSeriesForUpdate(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, lockSeriesForUpdate, id)
+	var id_2 int64
+	err := row.Scan(&id_2)
+	return id_2, err
 }

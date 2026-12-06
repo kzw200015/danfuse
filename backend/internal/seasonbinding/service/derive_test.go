@@ -1,11 +1,12 @@
 package service_test
 
 import (
-	"reflect"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
-	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 // numberedEntry 一个有序号的条目，弹幕源与标签同名。
@@ -19,11 +20,11 @@ func boundSlot(bindingID int64, src string) *service.Slot {
 }
 
 func TestDerive(t *testing.T) {
-	same := source.Mapping{From: 1, To: 1}
+	same := seasonbinding.Mapping{From: 1, To: 1}
 	tests := []struct {
 		name     string
 		entries  []service.Entry
-		mapping  source.Mapping
+		mapping  seasonbinding.Mapping
 		episodes map[int]service.Episode
 		want     service.Result
 	}{
@@ -57,7 +58,7 @@ func TestDerive(t *testing.T) {
 		{
 			name:     "对不上：原因原样输出，即使序号恰好能对到有槽位的集",
 			entries:  []service.Entry{{Source: "a", Label: "SP", Unmatched: "集号「SP」不是整数"}},
-			mapping:  source.Mapping{From: 0, To: 0},
+			mapping:  seasonbinding.Mapping{From: 0, To: 0},
 			episodes: map[int]service.Episode{0: {ID: 100}},
 			want: service.Result{Items: []service.Item{
 				{Entry: service.Entry{Source: "a", Label: "SP", Unmatched: "集号「SP」不是整数"}, Status: service.StatusUnmatched},
@@ -66,7 +67,7 @@ func TestDerive(t *testing.T) {
 		{
 			name:     "序号在起点之前",
 			entries:  []service.Entry{numberedEntry("a", 13), numberedEntry("b", 14)},
-			mapping:  source.Mapping{From: 14, To: 1},
+			mapping:  seasonbinding.Mapping{From: 14, To: 1},
 			episodes: map[int]service.Episode{1: {ID: 101}},
 			want: service.Result{Items: []service.Item{
 				{Entry: numberedEntry("a", 13), Status: service.StatusBeforeStart},
@@ -76,7 +77,7 @@ func TestDerive(t *testing.T) {
 		{
 			name:     "目录里没有对到的集：带上对到的集号",
 			entries:  []service.Entry{numberedEntry("a", 2)},
-			mapping:  source.Mapping{From: 1, To: 12},
+			mapping:  seasonbinding.Mapping{From: 1, To: 12},
 			episodes: map[int]service.Episode{12: {ID: 112}},
 			want: service.Result{Items: []service.Item{
 				{Entry: numberedEntry("a", 2), Status: service.StatusNoEpisode, Episode: 13},
@@ -124,7 +125,7 @@ func TestDerive(t *testing.T) {
 		{
 			name:     "条目改对到另一集：那一集新建，原来那一集变成空槽位",
 			entries:  []service.Entry{numberedEntry("a", 1)},
-			mapping:  source.Mapping{From: 1, To: 2},
+			mapping:  seasonbinding.Mapping{From: 1, To: 2},
 			episodes: map[int]service.Episode{1: {ID: 101, Slot: boundSlot(11, "a")}, 2: {ID: 102}},
 			want: service.Result{
 				Items: []service.Item{{Entry: numberedEntry("a", 1), Status: service.StatusCreate, Episode: 2, EpisodeID: 102}},
@@ -162,8 +163,8 @@ func TestDerive(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := service.Derive(tt.entries, tt.mapping, tt.episodes)
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("Derive() =\n%+v\nwant\n%+v", got, tt.want)
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("Derive() (-want +got):\n%s", diff)
 			}
 		})
 	}

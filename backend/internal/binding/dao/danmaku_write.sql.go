@@ -7,7 +7,6 @@ package dao
 
 import (
 	"context"
-	"time"
 )
 
 const deleteDanmaku = `-- name: DeleteDanmaku :exec
@@ -22,30 +21,33 @@ func (q *Queries) DeleteDanmaku(ctx context.Context, bindingID int64) error {
 }
 
 const insertDanmaku = `-- name: InsertDanmaku :execrows
-INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text)
+INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
 SELECT $1::bigint,
-       unnest($2::bigint[]),
-       unnest($3::int[]),
-       unnest($4::smallint[]),
-       unnest($5::int[]),
-       unnest($6::text[])
+       unnest($2::text[]),
+       unnest($3::text[]),
+       unnest($4::int[]),
+       unnest($5::smallint[]),
+       unnest($6::int[]),
+       unnest($7::text[])
 ON CONFLICT DO NOTHING
 `
 
 type InsertDanmakuParams struct {
-	BindingID int64    `json:"bindingId"`
-	SourceIds []int64  `json:"sourceIds"`
-	TimeMs    []int32  `json:"timeMs"`
-	Modes     []int16  `json:"modes"`
-	Colors    []int32  `json:"colors"`
-	Texts     []string `json:"texts"`
+	BindingID int64
+	Platforms []string
+	SourceIds []string
+	TimeMs    []int32
+	Modes     []int16
+	Colors    []int32
+	Texts     []string
 }
 
-// 写入一次拉取的弹幕，五个等长的数组按下标一一对应（SELECT 列表里的多个 unnest 同步展开）。
-// 按主键 (binding_id, source_id) 去重：已有的、以及同一批里重复的原始 ID 都跳过，返回实际插入的条数。
+// 写入一批弹幕，六个等长的数组按下标一一对应（SELECT 列表里的多个 unnest 同步展开）。
+// 按主键 (binding_id, platform, source_id) 去重：已有的、以及同一批里重复的都跳过，返回实际插入的条数。
 func (q *Queries) InsertDanmaku(ctx context.Context, arg InsertDanmakuParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertDanmaku,
 		arg.BindingID,
+		arg.Platforms,
 		arg.SourceIds,
 		arg.TimeMs,
 		arg.Modes,
@@ -64,14 +66,14 @@ SET danmaku_count   = CASE WHEN $1::boolean THEN 0 ELSE danmaku_count END + $2::
     content_version = content_version + ($1::boolean OR $2::int > 0)::int,
     max_time_ms     = GREATEST(CASE WHEN $1::boolean THEN 0 ELSE max_time_ms END, $3::int)
 WHERE id = $4
-RETURNING id, episode_id, adapter, ref, "offset", status, content_version, danmaku_count, title, duration, last_fetched_at, created_at, season_binding_id, kind, file_count, fetch_attempted_at, max_time_ms, entry_id
+RETURNING id, episode_id, "offset", content_version, danmaku_count, title, created_at, season_binding_id, kind, max_time_ms
 `
 
 type RecordDanmakuParams struct {
-	Replace  bool  `json:"replace"`
-	Added    int32 `json:"added"`
-	LatestMs int32 `json:"latestMs"`
-	ID       int64 `json:"id"`
+	Replace  bool
+	Added    int32
+	LatestMs int32
+	ID       int64
 }
 
 // 写入弹幕之后更新绑定的计数（拉取、追加文件、重新解析共用）：
@@ -90,52 +92,14 @@ func (q *Queries) RecordDanmaku(ctx context.Context, arg RecordDanmakuParams) (B
 	err := row.Scan(
 		&i.ID,
 		&i.EpisodeID,
-		&i.Adapter,
-		&i.Ref,
 		&i.Offset,
-		&i.Status,
 		&i.ContentVersion,
 		&i.DanmakuCount,
 		&i.Title,
-		&i.Duration,
-		&i.LastFetchedAt,
 		&i.CreatedAt,
 		&i.SeasonBindingID,
 		&i.Kind,
-		&i.FileCount,
-		&i.FetchAttemptedAt,
 		&i.MaxTimeMs,
-		&i.EntryID,
 	)
 	return i, err
-}
-
-const recordFetch = `-- name: RecordFetch :exec
-UPDATE bindings
-SET title              = $1,
-    duration           = $2::int,
-    status             = 'active',
-    last_fetched_at    = $3::timestamptz,
-    fetch_attempted_at = $3::timestamptz
-WHERE id = $4
-`
-
-type RecordFetchParams struct {
-	Title     string    `json:"title"`
-	Duration  int32     `json:"duration"`
-	FetchedAt time.Time `json:"fetchedAt"`
-	ID        int64     `json:"id"`
-}
-
-// 一次拉取成功后更新弹幕源的信息：标题、时长用这次拉取的值覆盖，拉取成功即为 active。
-// 只更新拉取相关的列，不覆盖 offset；计数由 RecordDanmaku 维护。
-// 拉取时间由应用写入，同时也是上次尝试拉取的时间：定时拉取按它判断是否到期，与建出时间用同一个时钟。
-func (q *Queries) RecordFetch(ctx context.Context, arg RecordFetchParams) error {
-	_, err := q.db.Exec(ctx, recordFetch,
-		arg.Title,
-		arg.Duration,
-		arg.FetchedAt,
-		arg.ID,
-	)
-	return err
 }

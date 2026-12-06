@@ -8,7 +8,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/spf13/viper"
 )
+
+const dsn = "postgres://localhost/danfuse"
 
 // setEnv 设置一组环境变量（键不带 DANFUSE_ 前缀），测试结束后自动还原。
 func setEnv(t *testing.T, env map[string]string) {
@@ -18,9 +24,32 @@ func setEnv(t *testing.T, env map[string]string) {
 	}
 }
 
+func TestLoadFromEnv(t *testing.T) {
+	setEnv(t, map[string]string{
+		"DATABASE_DSN":             " " + dsn + "\n",
+		"SERVER_WRITE_TIMEOUT":     "30s",
+		"DATABASE_MAX_CONNS":       "0", // 用 pgx 的默认值
+		"DATABASE_CONNECT_TIMEOUT": "1m",
+	})
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 环境变量覆盖的项按覆盖后的值，dsn 去掉首尾空白；其余仍是默认值
+	want := Defaults()
+	want.Database.DSN = dsn
+	want.Server.WriteTimeout = 30 * time.Second
+	want.Database.MaxConns = 0
+	want.Database.ConnectTimeout = time.Minute
+	if diff := cmp.Diff(want, *cfg); diff != "" {
+		t.Errorf("Load (-want +got):\n%s", diff)
+	}
+}
+
 func TestLoadCatalogSourceFromEnv(t *testing.T) {
 	setEnv(t, map[string]string{
-		"DATABASE_DSN":                       "postgres://localhost/danfuse",
+		"DATABASE_DSN":                       dsn,
 		"CATALOG_SOURCE_KIND":                "jellyfin",
 		"CATALOG_SOURCE_JELLYFIN_URL":        "http://192.168.1.10:8096/jellyfin/",
 		"CATALOG_SOURCE_JELLYFIN_PUBLIC_URL": " https://media.example.com/jellyfin/ ",
@@ -74,7 +103,7 @@ catalog_source:
 		{"环境变量覆盖", "http://192.168.1.10:8096/", "http://192.168.1.10:8096"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_DSN": "postgres://localhost/danfuse"})
+			setEnv(t, map[string]string{"DATABASE_DSN": dsn})
 			if tt.override != "" {
 				setEnv(t, map[string]string{"CATALOG_SOURCE_JELLYFIN_PUBLIC_URL": tt.override})
 			}
@@ -91,7 +120,7 @@ catalog_source:
 
 func TestLoadCatalogSourceWithoutPublicURL(t *testing.T) {
 	setEnv(t, map[string]string{
-		"DATABASE_DSN":                      "postgres://localhost/danfuse",
+		"DATABASE_DSN":                      dsn,
 		"CATALOG_SOURCE_KIND":               "jellyfin",
 		"CATALOG_SOURCE_JELLYFIN_URL":       "http://jellyfin:8096",
 		"CATALOG_SOURCE_JELLYFIN_API_KEY":   "secret",
@@ -107,7 +136,7 @@ func TestLoadCatalogSourceWithoutPublicURL(t *testing.T) {
 }
 
 func TestLoadDefaultsWithoutCatalogSource(t *testing.T) {
-	setEnv(t, map[string]string{"DATABASE_DSN": "postgres://localhost/danfuse"})
+	setEnv(t, map[string]string{"DATABASE_DSN": dsn})
 
 	cfg, err := Load("")
 	if err != nil {
@@ -120,7 +149,7 @@ func TestLoadDefaultsWithoutCatalogSource(t *testing.T) {
 
 func TestLoadTunablesFromEnv(t *testing.T) {
 	setEnv(t, map[string]string{
-		"DATABASE_DSN":                           "postgres://localhost/danfuse",
+		"DATABASE_DSN":                           dsn,
 		"DATABASE_CONNECT_TIMEOUT":               "1m",
 		"CATALOG_SOURCE_JELLYFIN_LIST_TIMEOUT":   "10m",
 		"CATALOG_SOURCE_JELLYFIN_POSTER_TIMEOUT": "2m",
@@ -129,10 +158,10 @@ func TestLoadTunablesFromEnv(t *testing.T) {
 		"FOLLOW_CHECK_INTERVAL":                  "6h",
 		"SCHEDULED_FETCH_INTERVAL":               "1h",
 		"SCHEDULED_FETCH_WINDOW":                 "0", // 关闭定时拉取
-		"BILIBILI_REQUESTS_PER_SECOND":           "0.5",
-		"BILIBILI_BURST":                         "1",
-		"BILIBILI_FETCH_CONCURRENCY":             "2",
-		"BILIBILI_REQUEST_TIMEOUT":               "20s",
+		"SOURCES_BILIBILI_REQUESTS_PER_SECOND":   "0.5",
+		"SOURCES_BILIBILI_BURST":                 "1",
+		"SOURCES_BILIBILI_FETCH_CONCURRENCY":     "2",
+		"SOURCES_BILIBILI_REQUEST_TIMEOUT":       "20s",
 		"DANMAKU_FILE_MAX_FILES":                 "200",
 		"DANMAKU_FILE_MAX_FILE_MB":               "64",
 		"DANMAKU_FILE_MAX_UPLOAD_MB":             "256",
@@ -162,8 +191,8 @@ func TestLoadTunablesFromEnv(t *testing.T) {
 	if want := (ScheduledFetch{Interval: time.Hour}); cfg.ScheduledFetch != want {
 		t.Errorf("scheduled_fetch = %+v, want %+v", cfg.ScheduledFetch, want)
 	}
-	if want := (Bilibili{RequestsPerSecond: 0.5, Burst: 1, FetchConcurrency: 2, RequestTimeout: 20 * time.Second}); cfg.Bilibili != want {
-		t.Errorf("bilibili = %+v, want %+v", cfg.Bilibili, want)
+	if want := (Bilibili{RequestsPerSecond: 0.5, Burst: 1, FetchConcurrency: 2, RequestTimeout: 20 * time.Second}); cfg.Sources.Bilibili != want {
+		t.Errorf("sources.bilibili = %+v, want %+v", cfg.Sources.Bilibili, want)
 	}
 	if want := (DanmakuFile{MaxFiles: 200, MaxFileMB: 64, MaxUploadMB: 256, SeasonMaxFiles: 800, SeasonMaxUploadMB: 512}); cfg.DanmakuFile != want {
 		t.Errorf("danmaku_file = %+v, want %+v", cfg.DanmakuFile, want)
@@ -183,13 +212,13 @@ func TestLoadAccepts(t *testing.T) {
 		{"DANDANPLAY_TOKEN", "...", func(c *Config) any { return c.Dandanplay.Token }, "..."},
 		{"DATABASE_MAX_CONNS", "0", func(c *Config) any { return c.Database.MaxConns }, int32(0)}, // 0 表示用 pgx 的默认值
 		{"DATABASE_MAX_CONNS", "1", func(c *Config) any { return c.Database.MaxConns }, int32(1)},
-		{"BILIBILI_SESSDATA", "", func(c *Config) any { return c.Bilibili.Sessdata }, ""},
-		{"BILIBILI_SESSDATA", sessdata, func(c *Config) any { return c.Bilibili.Sessdata }, sessdata},
-		{"BILIBILI_SESSDATA", " " + sessdata + "\n", func(c *Config) any { return c.Bilibili.Sessdata }, sessdata},
+		{"SOURCES_BILIBILI_SESSDATA", "", func(c *Config) any { return c.Sources.Bilibili.Sessdata }, ""},
+		{"SOURCES_BILIBILI_SESSDATA", sessdata, func(c *Config) any { return c.Sources.Bilibili.Sessdata }, sessdata},
+		{"SOURCES_BILIBILI_SESSDATA", " " + sessdata + "\n", func(c *Config) any { return c.Sources.Bilibili.Sessdata }, sessdata},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_DSN": "postgres://localhost/danfuse", tt.key: tt.value})
+			setEnv(t, map[string]string{"DATABASE_DSN": dsn, tt.key: tt.value})
 			cfg, err := Load("")
 			if err != nil {
 				t.Fatal(err)
@@ -219,6 +248,24 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		env     map[string]string
 		wantErr string
 	}{
+		{"缺 addr", map[string]string{"SERVER_ADDR": " "}, "server.addr"},
+		{"graceful_timeout 为 0", map[string]string{"SERVER_GRACEFUL_TIMEOUT": "0"}, "server.graceful_timeout"},
+		{"read_timeout 为负", map[string]string{"SERVER_READ_TIMEOUT": "-1s"}, "server.read_timeout"},
+		{"read_header_timeout 为负", map[string]string{"SERVER_READ_HEADER_TIMEOUT": "-1s"}, "server.read_header_timeout"},
+		{"write_timeout 为负", map[string]string{"SERVER_WRITE_TIMEOUT": "-1s"}, "server.write_timeout"},
+		{"idle_timeout 为负", map[string]string{"SERVER_IDLE_TIMEOUT": "-1s"}, "server.idle_timeout"},
+		{"max_body_bytes 为负", map[string]string{"SERVER_MAX_BODY_BYTES": "-1"}, "server.max_body_bytes"},
+		{"log.level 非法", map[string]string{"LOG_LEVEL": "warning"}, "log.level"},
+		{"log.format 非法", map[string]string{"LOG_FORMAT": "jsn"}, "log.format"},
+		{"缺 dsn", map[string]string{"DATABASE_DSN": " "}, "database.dsn"},
+		{"max_conns 为负", map[string]string{"DATABASE_MAX_CONNS": "-1"}, "database.max_conns"},
+		{"min_conns 为负", map[string]string{"DATABASE_MIN_CONNS": "-1"}, "database.min_conns"},
+		{"min_conns 大于 max_conns", map[string]string{"DATABASE_MAX_CONNS": "2", "DATABASE_MIN_CONNS": "3"}, "min_conns"},
+		{"max_conn_lifetime 为负", map[string]string{"DATABASE_MAX_CONN_LIFETIME": "-1s"}, "database.max_conn_lifetime"},
+		{"max_conn_idle_time 为负", map[string]string{"DATABASE_MAX_CONN_IDLE_TIME": "-1s"}, "database.max_conn_idle_time"},
+		{"connect_timeout 为 0", map[string]string{"DATABASE_CONNECT_TIMEOUT": "0"}, "database.connect_timeout"},
+		{"migrate_timeout 为 0", map[string]string{"DATABASE_MIGRATE_TIMEOUT": "0"}, "database.migrate_timeout"},
+		{"慢 SQL 阈值为 0", map[string]string{"DATABASE_SLOW_SQL_HOLD_THRESHOLD": "0"}, "database.slow_sql"},
 		{"缺 url", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", ""), "jellyfin.url"},
 		{"url 不是 http(s)", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "ftp://jellyfin"), "jellyfin.url"},
 		{"url 没有主机", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "http://"), "jellyfin.url"},
@@ -244,8 +291,6 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"token 含中文", map[string]string{"DANDANPLAY_TOKEN": "令牌"}, "dandanplay.token"},
 		{"token 为 .", map[string]string{"DANDANPLAY_TOKEN": "."}, "dandanplay.token"},
 		{"token 为 ..", map[string]string{"DANDANPLAY_TOKEN": ".."}, "dandanplay.token"},
-		{"max_conns 为负", map[string]string{"DATABASE_MAX_CONNS": "-1"}, "database.max_conns"},
-		{"connect_timeout 为 0", map[string]string{"DATABASE_CONNECT_TIMEOUT": "0"}, "database.connect_timeout"},
 		{"list_timeout 为 0", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_LIST_TIMEOUT", "0"), "jellyfin.list_timeout"},
 		{"poster_timeout 为 0", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_POSTER_TIMEOUT", "0"), "jellyfin.poster_timeout"},
 		{"keep_runs 为 0", map[string]string{"SYNC_KEEP_RUNS": "0"}, "sync.keep_runs"},
@@ -253,11 +298,11 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"check_interval 为 0", map[string]string{"FOLLOW_CHECK_INTERVAL": "0"}, "follow.check_interval"},
 		{"scheduled_fetch.interval 为 0", map[string]string{"SCHEDULED_FETCH_INTERVAL": "0"}, "scheduled_fetch.interval"},
 		{"scheduled_fetch.window 为负", map[string]string{"SCHEDULED_FETCH_WINDOW": "-1h"}, "scheduled_fetch.window"},
-		{"requests_per_second 为 0", map[string]string{"BILIBILI_REQUESTS_PER_SECOND": "0"}, "bilibili.requests_per_second"},
-		{"requests_per_second 为负", map[string]string{"BILIBILI_REQUESTS_PER_SECOND": "-1"}, "bilibili.requests_per_second"},
-		{"burst 为 0", map[string]string{"BILIBILI_BURST": "0"}, "bilibili.burst"},
-		{"fetch_concurrency 为 0", map[string]string{"BILIBILI_FETCH_CONCURRENCY": "0"}, "bilibili.fetch_concurrency"},
-		{"request_timeout 为 0", map[string]string{"BILIBILI_REQUEST_TIMEOUT": "0"}, "bilibili.request_timeout"},
+		{"requests_per_second 为 0", map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "0"}, "sources.bilibili.requests_per_second"},
+		{"requests_per_second 为负", map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "-1"}, "sources.bilibili.requests_per_second"},
+		{"burst 为 0", map[string]string{"SOURCES_BILIBILI_BURST": "0"}, "sources.bilibili.burst"},
+		{"fetch_concurrency 为 0", map[string]string{"SOURCES_BILIBILI_FETCH_CONCURRENCY": "0"}, "sources.bilibili.fetch_concurrency"},
+		{"request_timeout 为 0", map[string]string{"SOURCES_BILIBILI_REQUEST_TIMEOUT": "0"}, "sources.bilibili.request_timeout"},
 		{"max_files 为 0", map[string]string{"DANMAKU_FILE_MAX_FILES": "0"}, "danmaku_file"},
 		{"max_file_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_FILE_MB": "0"}, "danmaku_file"},
 		{"max_upload_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_UPLOAD_MB": "0"}, "danmaku_file"},
@@ -266,7 +311,9 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			setEnv(t, with(tt.env, "DATABASE_DSN", "postgres://localhost/danfuse"))
+			env := map[string]string{"DATABASE_DSN": dsn}
+			maps.Copy(env, tt.env)
+			setEnv(t, env)
 
 			_, err := Load("")
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
@@ -276,11 +323,51 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsUnknownKey 配置文件里拼错键名时立刻报错，不静默忽略。
+func TestLoadRejectsUnknownKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "server:\n  unknown_option: 5s\ndatabase:\n  dsn: " + dsn + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "unknown_option") {
+		t.Errorf("err = %v, want containing unknown_option", err)
+	}
+}
+
+// TestExampleMatchesDefaults configs/config.example.yaml 列出全部配置项，取值与代码里的默认值一致。
+func TestExampleMatchesDefaults(t *testing.T) {
+	const path = "../../../configs/config.example.yaml"
+	// 模板里的 dsn 为空（没有默认值，是必填项），不设置的话 Load 校验失败
+	setEnv(t, map[string]string{"DATABASE_DSN": dsn})
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Defaults()
+	want.Database.DSN = dsn
+	if diff := cmp.Diff(want, *cfg); diff != "" {
+		t.Errorf("模板的取值与默认值不一致 (-默认值 +模板):\n%s", diff)
+	}
+
+	file := viper.New()
+	file.SetConfigFile(path)
+	if err := file.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	defaults := viper.New()
+	setDefaults(defaults)
+	if diff := cmp.Diff(defaults.AllKeys(), file.AllKeys(), cmpopts.SortSlices(strings.Compare)); diff != "" {
+		t.Errorf("模板没有列全配置项 (-默认值 +模板):\n%s", diff)
+	}
+}
+
 // TestLoadRejectsUnsupportedKind kind 不支持时拒绝启动，错误信息列出允许的取值，不带配置的值。
 func TestLoadRejectsUnsupportedKind(t *testing.T) {
 	for _, kind := range []string{"plex", "Jellyfin"} {
 		t.Run(kind, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_DSN": "postgres://localhost/danfuse", "CATALOG_SOURCE_KIND": kind})
+			setEnv(t, map[string]string{"DATABASE_DSN": dsn, "CATALOG_SOURCE_KIND": kind})
 			_, err := Load("")
 			if err == nil || !strings.Contains(err.Error(), `catalog_source.kind must be empty or "jellyfin"`) || strings.Contains(err.Error(), kind) {
 				t.Errorf("err = %v, want 列出允许的取值且不含配置的值", err)
@@ -293,11 +380,124 @@ func TestLoadRejectsUnsupportedKind(t *testing.T) {
 func TestLoadRejectsInvalidSessdata(t *testing.T) {
 	for _, sessdata := range []string{"abc,1790000000", "abc def", "abc;def", `"abc"`, `abc\def`, "令牌"} {
 		t.Run(sessdata, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_DSN": "postgres://localhost/danfuse", "BILIBILI_SESSDATA": sessdata})
+			setEnv(t, map[string]string{"DATABASE_DSN": dsn, "SOURCES_BILIBILI_SESSDATA": sessdata})
 			_, err := Load("")
-			if err == nil || !strings.Contains(err.Error(), "bilibili.sessdata") || strings.Contains(err.Error(), sessdata) {
-				t.Errorf("err = %v, want 提到 bilibili.sessdata 且不含它的值", err)
+			if err == nil || !strings.Contains(err.Error(), "sources.bilibili.sessdata") || strings.Contains(err.Error(), sessdata) {
+				t.Errorf("err = %v, want 提到 sources.bilibili.sessdata 且不含它的值", err)
 			}
 		})
 	}
+}
+
+func TestLoadSourcesBilibiliFromFileAndEnvOverride(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(`
+database:
+  dsn: `+dsn+`
+sources:
+  bilibili:
+    sessdata: " file_cookie%2C123 "
+    requests_per_second: 1.5
+    burst: 4
+    fetch_concurrency: 3
+    request_timeout: 15s
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Bilibili{
+		Sessdata:          "file_cookie%2C123",
+		RequestsPerSecond: 1.5,
+		Burst:             4,
+		FetchConcurrency:  3,
+		RequestTimeout:    15 * time.Second,
+	}
+	if cfg.Sources.Bilibili != want {
+		t.Errorf("sources.bilibili = %+v, want %+v", cfg.Sources.Bilibili, want)
+	}
+
+	setEnv(t, map[string]string{
+		"SOURCES_BILIBILI_SESSDATA":            "env_cookie%2C456",
+		"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "2.5",
+	})
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.Sessdata = "env_cookie%2C456"
+	want.RequestsPerSecond = 2.5
+	if cfg.Sources.Bilibili != want {
+		t.Errorf("override sources.bilibili = %+v, want %+v", cfg.Sources.Bilibili, want)
+	}
+}
+
+func TestLoadRejectsLegacyBilibiliYAMLKey(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+	}{
+		{"带子键", "bilibili:\n  sessdata: abc\n"},
+		{"空字符串子键", "bilibili:\n  sessdata: \"\"\n"},
+		{"空映射", "bilibili: {}\n"},
+		{"null 值", "bilibili:\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "database:\n  dsn: " + dsn + "\n" + tt.yaml
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), "bilibili") || !strings.Contains(err.Error(), "sources.bilibili") {
+				t.Errorf("err = %v, want rejecting legacy bilibili key and prompting migration to sources.bilibili", err)
+			}
+		})
+	}
+}
+
+func TestLoadLegacyBilibiliEnvGuard(t *testing.T) {
+	t.Run("非空旧环境变量直接报错且不泄露值", func(t *testing.T) {
+		const secret = "secret_sessdata_value"
+		for _, tt := range []struct {
+			key, val string
+		}{
+			{"BILIBILI_SESSDATA", secret},
+			{"BILIBILI_REQUESTS_PER_SECOND", "5"},
+			{"BILIBILI_BURST", "2"},
+		} {
+			t.Run(tt.key, func(t *testing.T) {
+				setEnv(t, map[string]string{
+					"DATABASE_DSN": dsn,
+					tt.key:         tt.val,
+				})
+				_, err := Load("")
+				wantKey := envPrefix + "_" + tt.key
+				if err == nil || !strings.Contains(err.Error(), wantKey) || !strings.Contains(err.Error(), "DANFUSE_SOURCES_BILIBILI_") {
+					t.Fatalf("err = %v, want naming %s and DANFUSE_SOURCES_BILIBILI_*", err, wantKey)
+				}
+				if strings.Contains(err.Error(), tt.val) {
+					t.Errorf("err = %v must not contain env value %q", err, tt.val)
+				}
+			})
+		}
+	})
+
+	t.Run("空字符串旧环境变量放行", func(t *testing.T) {
+		setEnv(t, map[string]string{
+			"DATABASE_DSN":      dsn,
+			"BILIBILI_SESSDATA": "",
+		})
+		cfg, err := Load("")
+		if err != nil {
+			t.Fatalf("Load() unexpected error = %v", err)
+		}
+		if cfg.Sources.Bilibili.Sessdata != "" {
+			t.Errorf("sessdata = %q, want empty", cfg.Sources.Bilibili.Sessdata)
+		}
+	})
 }

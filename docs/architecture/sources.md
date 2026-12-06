@@ -1,49 +1,72 @@
 # 弹幕源与绑定
 
-源适配器、合集与集号规则、弹幕文件，以及管理界面的绑定卡片。术语见 `GLOSSARY.md`，相关决策见 ADR 0004、0005。
+源适配器、合集与集号规则、弹幕文件、弹幕存储，以及管理界面的绑定卡片。术语见 `GLOSSARY.md`，相关决策见 ADR 0004、0005、0012、0013。
 
 ## 源适配器
 
-- 绑定存的是适配器 ID 加适配器自己的 ref（jsonb），ref 只交给适配器解析：绑定 JSON 里的 `sourceUrl`/`sourceLabel` 一律经适配器的 `Describe` 生成（`binding.Service` 的 `view`），原始 ref 不对外输出。
-- 源适配器只有 `source.Adapter` 一个接口，一个平台一个实现，方法都要实现，业务代码不做类型断言：
-  - 弹幕源：`ParseLink`（集面板贴链接得到弹幕源 ref）、`Describe`、`Fetch`。
-  - 合集：`ParseCollectionLink`（识别季面板的链接给出候选）、`ListCollection`（按合集 ref 列出条目）、`DescribeCollection`（生成展示的链接和标签）；没有合集的平台 `ParseCollectionLink` 一律返回 `source.ErrUnrecognized`。
-  - 它只适用于按 ref 能重新拉取的弹幕源，弹幕文件不实现它。
+- 绑定存的是适配器 ID 加适配器自己的 ref（jsonb），ref 只交给适配器解析：绑定 JSON 里的 `sourceUrl`/`sourceLabel` 一律经适配器的 `Describe` 生成（`binding.Service` 的 `describe`），原始 ref 不对外输出。
+- 源适配器拆分为最小核心接口与按需实现的可选能力接口（`internal/source`），所有能力探测与链接分发都收口在 `source.Registry`，业务代码不做裸类型断言：
+  - 核心接口 `source.Adapter`（4 个必选方法）：`ID()`、`Name()`、`Describe(ref)`（`Display.URL` 允许为空串，此时接口输出 `sourceUrl: null`）、`Fetch(ctx, ref)`（`Fetched.Duration` 为 `*int`，`nil` 表示无视频时长；每条 `danmaku.Danmaku` 自带 `Platform` 与字符串 `SourceID`）。没有 `Adapter.Platform()`。
+  - 可选能力接口（均嵌入 `Adapter`）：
+    - `source.LinkResolver`：`ParseLink(ctx, link)`（集面板贴链接得到弹幕源 ref）。
+    - `source.CollectionAdapter`：`ParseCollectionLink(ctx, link)`（识别季面板的链接给出候选）、`ListCollection(ctx, ref)`（按合集 ref 列出条目）、`DescribeCollection(ref)`（生成展示的链接和标签，允许 `Display.URL` 为空串）。
+    - `source.AuthReporter`：`AuthStatus() *AuthStatus`，三态表达凭据状态——返回 `nil` 表示无需凭据，否则返回 `Configured` 与可选 `Detail`。
+  - `source.Registry`：`Get(id)` 取适配器，`GetCollection(id)` 取支持合集的适配器，`ParseLink` / `ParseCollectionLink` 仅依次询问实现了对应能力接口的适配器（均不认识时返回 `InvalidLink``"无法识别的链接"`），`Descriptors()` 汇总所有已注册适配器的能力清单与凭据状态供设置接口使用。
+  - 源适配器只适用于按 ref 能重新拉取的远端弹幕源，弹幕文件不实现它。
 - 合集 ref（`source.CollectionRef`）与弹幕源 ref 是两种类型；合集条目的弹幕源 ref 与单集绑定同一套格式，所以手动绑过的同一个弹幕源能被认出来。
-- 集号对应（`source.Mapping`）、集号规则（`source.EpisodeRule`）、条目的整理（`source.NumberItems`）是 `source` 包里的纯计算，不在适配器里做：
+- 集号对应（`seasonbinding.Mapping`）、集号规则（`seasonbinding.EpisodeRule`）、条目的整理（`seasonbinding.NumberItems`）是 `internal/seasonbinding` 根包里的纯计算，不在适配器或 `source` 包里做：
   - 集号规则（ADR 0005）：投稿合集与多 P 投稿的适配器只给出展开到分 P 的条目和标签、标明 `Collection.NumberedByRule`，序号由季绑定上的规则从标签认出。规则是一组正则，取标签里结束得最靠后的集号、一样靠后时取排在前面的正则（`naming.Parse` 仍按表的优先级认，两者只共用正则），季绑定存它的副本；默认规则取自 `naming.EpisodePatterns`（`internal/naming`），即 `naming.Parse` 那张表里带 `episode` 组的写法，再加上认结尾 `/ N` 的一条和认 `/ N 标题`（下级标题以集号开头、隔着空白接标题）的一条，两条分开，便于只删其中一条：标签有两级标题时用 `source.LabelSeparator`（` / `）拼成"上级 / 下级"，越靠后越具体（见 `CollectionItem.Label`），新的源适配器拼标签也要照这个约定。
   - `NumberItems` 先按规范化的 ref 去重（`UniqueRefs`，保存合集的条目时也用它），按规则编号的合集再认出序号，最后标出重复序号（`markDuplicateNumbers`）；`NumberLabels` 只接收名称，认序号、标重复，不去重，结果与名称一一对应（文件夹的季绑定用它，名称为"季绑定标题 / 条目名称"）。
-- B 站适配器的链接解析（`bilibili/link.go`）只做字符串分类（短链先跳转一次再分类），集面板与季面板各自决定接受哪些（集面板遇到合集的链接时提示到季面板）。
-- 源适配器返回 `*source.Error`（带 Kind）：补建、定时拉取、标为失效都按 Kind 分支；管理 API 由 `binding.SourceAPIError`（季绑定的预览、创建、保存也用它）按 Kind 转成 400/422/502，只包装 Err，日志里提示不重复。
+- B 站适配器（`internal/source/bilibili`）实现 `source.LinkResolver`、`source.CollectionAdapter` 与 `source.AuthReporter`（`Name()` 返回 `"B 站"`；未配置 `sessdata` 时仍照常注册，以未登录身份拉取，并在 `AuthStatus` 给出提示）。链接解析（`bilibili/link.go`）只做字符串分类（短链先跳转一次再分类），集面板与季面板各自决定接受哪些（集面板遇到合集的链接时提示到季面板）。
+- 源适配器返回 `*source.Error`（带 Kind）：补建、定时拉取、标为失效都按 Kind 分支；管理 API 由各领域 service 内的 `sourceAPIError` 按 Kind 转成 400/422/502，只包装 Err，日志里提示不重复。
 
-## 弹幕文件（ADR 0004）
+## 弹幕存储、表结构与配置
 
-- 上传的 B 站 XML 弹幕文件建绑定，不实现 `source.Adapter`。`danmakufile` 领域包只做解析（XML 的解码与字段映射在 `danmaku/bilifmt`，B 站适配器共用）；业务在 `internal/binding/service/file.go`（在集上上传的创建、追加文件、重新解析、文件列表）。
-- 一条弹幕的字段映射与清洗是 `bilifmt.NewDanmaku`，B 站的 XML、protobuf 与上传的弹幕文件共用：正文去掉非法的 UTF-8 字节和 NUL（PostgreSQL 的 text 存不了），以及 XML 1.0 不允许的其他字符（`\x01`–`\x08`、`\x0B`、`\x0C`、`\x0E`–`\x1F`、U+FFFE、U+FFFF，导出的 XML 要能被严格的解析器打开，见 [`export.md`](export.md)），去掉之后正文只剩空白的丢弃。库里在加上这条之前存下的弹幕不清洗。
-- 绑定的 `kind` 区分 `link` / `file`：文件绑定的 `adapter`、`ref`、`duration` 为空（CHECK 约束守住，唯一约束因此只作用于链接绑定）。
-- 原文件存 `binding_files`（按 sha256 在绑定内去重），份数 `file_count` 与 `danmaku_count` 一样在事务里维护；弹幕不属于任何平台，原始 ID 直接用 dmid。
-- `binding.Service` 的 `view`、`platform` 按 kind 分支，只对一种绑定有效的操作用在另一种上时返回 400。
-- 上传的 handler 先调用 `request.ReadFiles`（`internal/infra/httpx/request`，单集上传和按季上传共用；文件可以省略的请求用 `request.ReadOptionalFiles`，上限经 `request.FileLimits` 传入），然后才 `request.Bind`：它给请求体套上 `http.MaxBytesReader`，用 `MultipartReader` 逐个 part 流式读取，边读边查份数、单份和合计大小，不落临时文件，也没有 `ParseMultipartForm` 的 1000 个 part 上限；文件以外的字段（合计最多 1 MB）读完后放回 `Request.Form`，所以之后的 `Bind` 照常可用。文件名取请求里原样的 filename，不像 `Part.FileName` 那样去掉目录（按季上传用它传相对路径）；单集上传自己再取 base name。
+- **绑定主表与形态子表（ADR 0012）**：
+  - `bindings` 只保留公共列（`id`、`episode_id`、`season_binding_id`、`kind`、`title`、`offset`、`danmaku_count`、`max_time_ms`、`content_version`、`created_at`），`kind` 区分 `'remote'` 与 `'file'`（不再有 `'link'` 或 `entry_id`），建有 `(id, kind)`、`(id, episode_id, kind)`、`(season_binding_id, episode_id)` 唯一约束与 `bindings_episode_id_idx`。
+  - `binding_remotes`（主键 `binding_id`）存放远端专属列：`episode_id`、`kind`（`CHECK (kind = 'remote')`）、`adapter`、`ref`、可空的 `duration`、`status`（`active` / `dead`）、`last_fetched_at`、`fetch_attempted_at`、`created_at`（建有 `binding_remotes_created_at_idx`）；通过复合外键 `(binding_id, episode_id, kind)` 指向 `bindings`（级联删除），并在本表建立同源唯一约束 `(episode_id, adapter, ref)`。两步插入时若第二步撞上同源约束返回 0 行，立即删除刚插入的 `bindings` 主表行再返回 `ErrSourceBound`，不留孤儿主表行。
+  - `binding_file_sources`（主键 `binding_id`）存放 `kind`（`CHECK (kind = 'file')`）与 `file_set_id`（外键指向 `file_sets`，`ON DELETE RESTRICT`，建有 `binding_file_sources_file_set_id_idx`），通过复合外键 `(binding_id, kind)` 指向 `bindings`（级联删除）。
+- **逐条平台与文本 ID（ADR 0013）**：
+  - `danmaku` 表含 `platform text NOT NULL DEFAULT ''` 与 `source_id text NOT NULL`，主键为 `(binding_id, platform, source_id)`。单平台适配器统一填入对应 `danmaku.Platform`（如 B 站为 `danmaku.PlatformBilibili`），多平台外部弹幕库按每条来源分别填写，上传的弹幕文件一律为 `danmaku.PlatformNone`（`""`）。
+  - 对于没有原生 ID 的平台或文件格式，使用 `danmaku.Fingerprint` / `danmaku.Fingerprinter` 按 `(timeMs, mode, color, text, 同批同位出现序号)` 计算 `"fp:" + hex` 确定性内容指纹，与正整数原生 ID 隔离（禁止使用行号）。
+- **配置与设置接口**：
+  - 远端源配置统一归组在 `sources` 命名空间下（如 `sources.bilibili.*`，环境变量 `DANFUSE_SOURCES_BILIBILI_*`），不保留旧顶层 `bilibili:` 别名；配置加载时 `UnmarshalExact` 拒绝 YAML 旧顶层 `bilibili` 键，且显式扫描环境变量拦截非空的旧 `DANFUSE_BILIBILI_*` 前缀。
+  - `GET /api/settings` 下发 `sources`（已注册源的 `id`、`name`、`capabilities` 与三态 `auth`）和 `danmakuFile.extensions`（来自 `danmakufile.Extensions()`）。
+
+## 弹幕文件（ADR 0004、0012、0013）
+
+- 上传的弹幕文件建绑定，不实现 `source.Adapter`。`danmakufile` 纯计算包以格式注册表（`Format` 接口与 `Registry`、`NewRegistry`）组织：每种格式声明名称、`Extensions()`（小写带前导点）与 `Parse(data)`，当前内置 `biliXMLFormat`（`"bilibili-xml"`，`.xml`，调用 `bilifmt.Decode(data, danmaku.PlatformNone)`）。
+  - `danmakufile.Extensions()` 返回去重并按首次出现顺序排列的支持扩展名清单（传给按季上传、`settings` 接口与前端）。
+  - `Parse` / `ParseAll` 按文件扩展名优先将匹配格式排在前面尝试，未命中时回退尝试其余已注册格式的内容探测；第一个成功者胜出，全部失败则返回 `*danmakufile.Error`（不返回部分弹幕）；无论何种格式，解析产出的弹幕一律为 `danmaku.PlatformNone`。
+  - 业务在 `internal/binding/service/file.go`（在集上上传的创建、追加文件、重新解析、文件列表）。
+- 一条弹幕的字段映射与清洗是 `bilifmt.NewDanmaku`，B 站的 XML、protobuf 与 B 站 XML 弹幕文件共用：正文去掉非法的 UTF-8 字节和 NUL（PostgreSQL 的 text 存不了），以及 XML 1.0 不允许的其他字符（`\x01`–`\x08`、`\x0B`、`\x0C`、`\x0E`–`\x1F`、U+FFFE、U+FFFF，导出的 XML 要能被严格的解析器打开，见 [`export.md`](export.md)），去掉之后正文只剩空白的丢弃。库里在加上这条之前存下的弹幕不清洗。
+- **统一文件集（`file_sets` / `file_set_files`）**：
+  - 所有上传的原始文件统一存在 `file_sets`（`id`、`file_count`、`created_at`）与 `file_set_files`（`id`、`file_set_id`、`name`、`sha256`、`size`、`content`、`uploaded_at` 可空；同一文件集内按 `(file_set_id, sha256)` 去重；删除 `file_sets` 级联删除 `file_set_files`）。`file_sets` 与 `file_set_files` 的写入和删除全部归 `binding` 领域所有（`CreateFileSetInTx`、`DeleteFileSetsInTx`）。
+  - 单集上传的文件绑定独占一个 `file_set`（`uploaded_at` 写入上传时间），删除独立文件绑定时在事务里先 `FOR UPDATE` 锁绑定、校验非季绑定建出（409），删绑定后显式调用 `DeleteFileSetsInTx` 回收其 `file_set`。
+  - `file_set_files` 不持久化格式名；重新解析（`Reparse`）时按保存的 `file_set_id` 逐份读出文件并交由 `danmakufile.Parse` 动态探测解析。
+- `binding.Service` 的 `describe` 按 `kind` 组装视图：文件绑定的 `status` 恒为 `"active"`、`duration` 和 `sourceUrl` 为 `nil`，`sourceLabel` 写明 `file_sets.file_count`；只对一种绑定有效的操作用在另一种上时返回 400。
+- 上传的 handler 直接调用 `request.ReadFiles(w, r, limits)`（`internal/infra/httpx/request`，单集上传和按季上传共用；文件可以省略的请求用 `request.ReadOptionalFiles`，上限经 `request.FileLimits` 传入）：它给请求体套上 `http.MaxBytesReader`，用 `MultipartReader` 逐个 part 流式读取，边读边查份数、单份和合计大小（合计或请求体超限返回 413），不落临时文件，也没有 `ParseMultipartForm` 的 1000 个 part 上限；文件以外的普通表单字段（合计最多 1 MB）一并收集成 `url.Values` 直接返回给 handler 解析。文件名取请求里原样的 filename，不像 `Part.FileName` 那样去掉目录（按季上传用它传相对路径）；单集上传由 `danmakufile.ParseAll` 统一取 base name。
 
 ### 按季上传
 
-按季上传创建、保存的是文件夹的季绑定，流程、事务和预览见 [`season-binding.md`](season-binding.md#文件夹)（ADR 0010）。这里只说弹幕文件的部分：
+按季上传创建、保存的是文件夹的季绑定，流程、事务和预览见 [`season-binding.md`](season-binding.md#文件夹)（ADR 0010、0012）。这里只说弹幕文件的部分：
 
-- 文件存在季绑定名下，不在绑定上：上传的文件夹由 `seasonbinding`（`folder.go`）分成条目、逐份用 `danmakufile.Parse` 解析，写进 `season_binding_entry_files`（文件名取 base name，条目内按 sha256 去重）。与单集上传共用的只有文件类型 `danmakufile.File`（按季上传时 `Name` 是相对路径）。
-- 建出的文件绑定由 `binding.Service.CreateFileSlotInTx` 写入：带 `season_binding_id` 和 `entry_id`，标题是条目名称，弹幕是条目的各份文件合并后的；没有 `binding_files` 行，`file_count` 为 0。
-- `binding` 在自己的 `dao/file.sql` 里读条目的文件（`ListEntryFiles`、`GetEntryFileContent`、`CountEntryFiles`）：文件列表、重新解析读条目的文件，绑定 JSON 的 `sourceLabel` 里的份数是条目的文件份数。文件列表里条目的文件没有加入时间，`uploadedAt` 为 null。
+- 上传的文件夹由 `seasonbinding`（`folder.go`）按 `danmakufile.Extensions()`（不区分大小写）分组校验、经 `danmakufile.ParseAll` 统一解析并算哈希，在事务内通过 `binding.Service.CreateFileSetInTx(ctx, tx, files, nil)` 创建 `file_sets` 与 `file_set_files`（文件名取 base name，条目内按 sha256 去重，`uploaded_at` 为 NULL），再把 `file_set_id` 存入 `season_binding_folder_entries`。与单集上传共用 `danmakufile.File`、`danmakufile.ParsedFile` 与 `danmakufile.ParseAll`（按季上传时 `File.Name` 是相对路径）。
+- 建出的文件绑定由 `binding.Service.CreateFileSlotInTx` 写入：带 `season_binding_id` 并在 `binding_file_sources` 中直接关联条目的 `file_set_id`（彻底取消 `entry_id`），标题是条目名称，弹幕是条目的各份文件合并后的；`binding` 领域不再感知 `season_binding_folder_entries`。
+- 文件列表（`ListFiles`）、重新解析（`Reparse`）与卡片上的份数均统一按 `binding_file_sources.file_set_id` 读 `file_sets` / `file_set_files`（`ListFileSetFiles`、`GetFileSetFileContent`）。文件列表里条目的文件没有加入时间，`uploadedAt` 为 null。
 - 写入是同步的：带文件的请求前端不设超时（`uploadRequestTimeout`，单集上传、追加文件也是），不带文件的保存用 `slowRequestTimeout`；HTTP 服务也不限整个请求的读写时长，只限制读请求头和空闲连接（见 `server.go`）。
 
 ## 管理界面
 
 - 创建绑定、重新拉取由后端当场拉取（最长约 25 秒），`bindings.ts` 里用 `slowRequestTimeout` 放宽超时，界面上用 `useElapsed` 显示已用秒数。
-- 绑定卡片（`BindingCard`）按 `kind` 分出两组操作（`BindingSourceActions.tsx`：重新拉取 / 追加文件、重新解析），各自持有 mutation；一个绑定上改动弹幕的变更都带 `bindingKeys.write(id)` 前缀（`use-bindings.ts`），卡片用 `useIsMutating` 在任何一个进行中时禁用其他操作。
+- 集面板（`EpisodePanel`）与设置弹出层（`SettingsPopover`）由 `GET /api/settings` 驱动：设置弹出层动态渲染 `sources` 能力与三态凭据状态（`auth === null` 时不展示凭据行）；集面板按 `settings.sources.some(s => s.capabilities.link)` 控制"绑定链接"入口（加载期间默认保留以免闪烁）；单集上传与追加文件的 `accept` 取自 `settings.danmakuFile.extensions`。
+- 绑定卡片（`BindingCard`）按 `kind`（`remote` | `file`）分出两组操作（`BindingSourceActions.tsx`：`RemoteBindingActions` / `FileBindingActions`），各自持有 mutation；`sourceUrl` 为 `null` 时渲染纯文本，`duration` 为 `null` 时省略时长对比；一个绑定上改动弹幕的变更都带 `bindingKeys.write(id)` 前缀（`use-bindings.ts`），卡片用 `useIsMutating` 在任何一个进行中时禁用其他操作。
 - 季绑定建出的绑定（`seasonBindingId` 不为空）和手动的排在同一个列表里，归季绑定管（后端的限制见 [`season-binding.md`](season-binding.md#建出的绑定)）：
   - 卡片右上角是带锁的标签，只写季绑定的名称，点它跳到季面板。集面板把剧详情里这一季的 `seasonBindings` 交给 `BindingCard`，由 `seasonBindingTag`（`season-binding.ts`）按 ID 查出季绑定，给出文字、悬停提示（全名和来源）和季面板的路径；名称取法与季绑定卡片一致（`seasonBindingName`：文件夹的季绑定为文件夹名，合集的季绑定为合集标题、为空时用合集的标签），过长时截断；查不到时只写"季绑定"。
   - 删除按钮的位置换成"在季绑定里改 →"，同样跳到季面板，悬停时说明为什么不能单独删除。
-  - 偏移照常能改；链接绑定照常重新拉取、清空后重新拉取；文件绑定只能重新解析，没有追加文件（`FileBindingActions`），弹出层里的文件列表是条目的文件、只读，没有加入时间（`BindingFilesPopover`）。
+  - 偏移照常能改；远端槽位绑定照常重新拉取、清空后重新拉取；文件槽位绑定只能重新解析，没有追加文件（`FileBindingActions`），弹出层里的文件列表是文件集里的文件、只读，没有加入时间（`BindingFilesPopover`）。
 - 弹幕文件列表的键 `['binding-files', id]`，弹出层打开时才取。
-- 查看绑定的弹幕（`BindingDanmakuDialog`，点卡片上的弹幕条数打开）：`GET /api/bindings/:id/danmaku?fromMs=&after=` 按 `(time_ms, source_id)` 游标分页，每页 200 条，时间未校正，不输出原始 ID（可能超出 JS 的安全整数）；`fromMs` 用于跳转，翻页时照传。绑定 JSON 带着 `contentVersion`（插入了新弹幕或替换全部弹幕时加 1）和 `maxTimeMs`（最晚一条弹幕的时间，拖动条的长度），两者与 `danmaku_count` 一样在写入弹幕的事务里维护。前端的无限查询键是 `['binding-danmaku', id, contentVersion, fromMs]`：不论弹幕怎么变的，剧详情重新加载后版本一变就换一份数据，同一个键不会过时，不重新请求。
+- 查看绑定的弹幕（`BindingDanmakuDialog`，点卡片上的弹幕条数打开）：`GET /api/bindings/:id/danmaku?fromMs=&after=` 按 `(time_ms, platform, source_id)` 升序分页，每页 200 条，时间未校正，不输出原始 ID（可能超出 JS 的安全整数）；游标为 `{t, p, s}` JSON 三元组经 `base64.RawURLEncoding` 编码的结果，解码时严格校验字段、拒绝未知字段和空 `s`（非法游标返回 400）；`fromMs` 用于跳转，翻页时照传。绑定 JSON 带着 `contentVersion`（插入了新弹幕或替换全部弹幕时加 1）和 `maxTimeMs`（最晚一条弹幕的时间，拖动条的长度），两者与 `danmaku_count` 一样在写入弹幕的事务里维护。前端的无限查询键是 `['binding-danmaku', id, contentVersion, fromMs]`：不论弹幕怎么变的，剧详情重新加载后版本一变就换一份数据，同一个键不会过时，不重新请求。
 
 ## B 站适配器的测试
 

@@ -97,7 +97,7 @@ func decodeElem(b []byte) (d danmaku.Danmaku, ok bool, err error) {
 			color = f.value
 		}
 	}
-	d, ok = bilifmt.NewDanmaku(id, progress, mode, color, string(content))
+	d, ok = bilifmt.NewDanmaku(danmaku.PlatformBilibili, id, progress, mode, color, string(content))
 	return d, ok, nil
 }
 

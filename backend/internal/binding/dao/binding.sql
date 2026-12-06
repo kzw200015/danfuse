@@ -6,12 +6,6 @@ FROM episodes
 WHERE id = $1
 FOR KEY SHARE;
 
--- name: CountEntryFiles :one
--- 条目的弹幕文件份数：季绑定建出的文件绑定的标签里写明份数。
-SELECT count(*)::int
-FROM season_binding_entry_files
-WHERE entry_id = $1;
-
 -- name: GetSeasonBindingTitle :one
 -- 建出的绑定不能单独删除、追加文件，提示里写明建出它的季绑定。
 SELECT title
@@ -19,38 +13,69 @@ FROM season_bindings
 WHERE id = $1;
 
 -- name: GetBinding :one
--- 重新拉取之前取出适配器和 ref；追加文件、重新解析之前确认是用弹幕文件建的。
-SELECT *
-FROM bindings
-WHERE id = $1;
+-- 取出绑定连同其远端或文件集信息（LEFT JOIN 子表，一次读出，不查 season_binding_folder_entries）。
+SELECT sqlc.embed(b),
+       br.adapter,
+       br.ref,
+       br.duration,
+       br.status,
+       br.last_fetched_at,
+       br.fetch_attempted_at,
+       bfs.file_set_id,
+       fs.file_count
+FROM bindings b
+LEFT JOIN binding_remotes br ON br.binding_id = b.id
+LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
+LEFT JOIN file_sets fs ON fs.id = bfs.file_set_id
+WHERE b.id = $1;
 
 -- name: LockBinding :one
--- 重新拉取、标为失效、追加文件、重新解析的写入事务的第一句：锁住这个绑定到提交。同一个绑定的写入因此排队执行，
--- 计数的算术准确；删除绑定也要等它提交。绑定已被删除时没有行。
+-- 重新拉取、标为失效、追加文件、重新解析的写入事务的第一句：锁住这个绑定到提交。
+-- 同一个绑定的写入因此排队执行，计数的算术准确；绑定已被删除时没有行。
 SELECT id
 FROM bindings
 WHERE id = $1
 FOR UPDATE;
+
+-- name: LockBindingForDelete :one
+-- 删除绑定的写入事务第一句：锁住绑定并一步取出删除校验与 file_set 回收所需的列。绑定不存在时没有行。
+SELECT b.id,
+       b.kind,
+       b.season_binding_id,
+       bfs.file_set_id
+FROM bindings b
+LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
+WHERE b.id = $1
+FOR UPDATE OF b;
 
 -- name: UpdateBindingOffset :one
 -- 只改偏移，content_version 不变。
 UPDATE bindings
 SET "offset" = $2
 WHERE id = $1
-RETURNING *;
+RETURNING id;
 
--- name: DeleteBinding :execrows
--- 删除绑定，它的弹幕随外键级联删除。季绑定建出的绑定不删，没有行（随季绑定的表单增删）。
+-- name: DeleteBindingByID :exec
+-- 按 ID 删除绑定（由调用方先加锁并校验是否可删，或用于两步插入冲突时清理主表行）。
 DELETE FROM bindings
-WHERE id = $1
-  AND season_binding_id IS NULL;
+WHERE id = $1;
 
 -- name: ListBindingsBySeries :many
--- 剧详情用：一部剧所有集的绑定，按创建顺序排列；季绑定建出的文件绑定带上条目的文件份数（其余为 0）。
+-- 剧详情用：一部剧所有集的绑定，按创建顺序排列；连同远端信息或文件集份数。
 SELECT sqlc.embed(b),
-       (SELECT count(*) FROM season_binding_entry_files f WHERE f.entry_id = b.entry_id)::int AS entry_file_count
+       br.adapter,
+       br.ref,
+       br.duration,
+       br.status,
+       br.last_fetched_at,
+       br.fetch_attempted_at,
+       bfs.file_set_id,
+       fs.file_count
 FROM bindings b
 JOIN episodes e ON e.id = b.episode_id
 JOIN seasons se ON se.id = e.season_id
+LEFT JOIN binding_remotes br ON br.binding_id = b.id
+LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
+LEFT JOIN file_sets fs ON fs.id = bfs.file_set_id
 WHERE se.series_id = $1
 ORDER BY b.id;

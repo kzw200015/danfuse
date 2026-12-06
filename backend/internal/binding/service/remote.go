@@ -1,0 +1,266 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/danfuse/backend/internal/source"
+)
+
+// sourceAPIError 把适配器的 *source.Error 转成管理 API 的错误：InvalidLink 为 400，NotFound 为 422，其余为 502；
+// 提示用适配器写的 Message，底层原因 Err 只进日志（不再包一层 *source.Error，日志里提示不重复）。
+// 其他错误原样返回，按服务器内部错误处理。转换后取不出 Kind，要按 Kind 分支的调用方（定时拉取）用转换之前的错误。
+func sourceAPIError(err error) error {
+	srcErr, ok := errors.AsType[*source.Error](err)
+	if !ok {
+		return err
+	}
+	base := apierr.ErrBadGateway
+	switch srcErr.Kind {
+	case source.InvalidLink:
+		base = apierr.ErrBadRequest
+	case source.NotFound:
+		base = apierr.ErrUnprocessable
+	}
+	return base.WithMessage(srcErr.Message).Wrap(srcErr.Err)
+}
+
+// Create 贴链接创建绑定：解析链接 → 确认这一集存在（404）→ 查重（409）→ 拉取 → 写入。拉取失败就不创建。
+// 拉取期间这一集被删除时返回 404"这一集已被删除"；同时两次给同一集贴同一个弹幕源时，后提交的撞上唯一约束返回 409。
+func (s *Service) Create(ctx context.Context, episodeID int64, link string) (View, error) {
+	// 解析短链也要联网：解析链接与拉取共用 source.FetchTimeout，从解析开始计时；查库和写入事务仍用 ctx
+	netCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
+	defer cancel()
+	adapter, ref, err := s.sources.ParseLink(netCtx, link)
+	if err != nil {
+		return View{}, sourceAPIError(err)
+	}
+	switch exists, err := s.q.EpisodeExists(ctx, episodeID); {
+	case err != nil:
+		return View{}, fmt.Errorf("check episode %d: %w", episodeID, err)
+	case !exists:
+		return View{}, errEpisodeNotFound
+	}
+	// 只是省掉一次注定 409 的拉取；并发时以写入事务里的唯一约束为准
+	switch bound, err := s.q.RemoteBindingExists(ctx, dao.RemoteBindingExistsParams{EpisodeID: episodeID, Adapter: adapter.ID(), Ref: ref}); {
+	case err != nil:
+		return View{}, fmt.Errorf("check binding of episode %d: %w", episodeID, err)
+	case bound:
+		return View{}, errBindingExists
+	}
+
+	fetched, err := adapter.Fetch(netCtx, ref)
+	if err != nil {
+		return View{}, sourceAPIError(err)
+	}
+	fetchedAt := time.Now()
+
+	var saved Saved
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		saved, err = insertRemoteBinding(ctx, s.q.WithTx(tx), remoteInsertParams{
+			EpisodeID: episodeID,
+			Adapter:   adapter.ID(),
+			Ref:       ref,
+			CreatedAt: fetchedAt,
+		}, fetched, errEpisodeDeleted)
+		return err
+	})
+	if errors.Is(err, ErrSourceBound) {
+		return View{}, errBindingExists
+	}
+	if err != nil {
+		return View{}, err
+	}
+	s.logFetched(ctx, saved.binding, saved.adapter, fetched, saved.Added)
+	return s.view(ctx, saved.binding.ID)
+}
+
+// Saved 写入一次拉取的结果，事务提交之后交给 LogFetched 记日志。
+type Saved struct {
+	Added   int64 // 新增的弹幕条数
+	binding dao.Binding
+	adapter string
+	fetched source.Fetched
+}
+
+type remoteInsertParams struct {
+	EpisodeID       int64
+	Adapter         string
+	Ref             []byte
+	SeasonBindingID *int64
+	CreatedAt       time.Time
+}
+
+// insertRemoteBinding 在写入事务里两步建出远端绑定：锁住集到提交（集已被删除时返回 gone），
+// 插入 bindings 主表行再插入 binding_remotes（撞上同源唯一约束 (episode_id, adapter, ref) 时立刻删除刚插入的
+// bindings 主表行再返回 ErrSourceBound，不留孤儿主表行），最后写入拉取结果与弹幕。
+func insertRemoteBinding(ctx context.Context, q *dao.Queries, p remoteInsertParams, fetched source.Fetched, gone error) (Saved, error) {
+	if err := lockEpisode(ctx, q, p.EpisodeID, gone); err != nil {
+		return Saved{}, err
+	}
+	id, err := q.InsertBinding(ctx, dao.InsertBindingParams{
+		EpisodeID:       p.EpisodeID,
+		Title:           fetched.Title,
+		SeasonBindingID: p.SeasonBindingID,
+		CreatedAt:       p.CreatedAt,
+	})
+	if err != nil {
+		return Saved{}, fmt.Errorf("insert binding of episode %d: %w", p.EpisodeID, err)
+	}
+	n, err := q.InsertBindingRemote(ctx, dao.InsertBindingRemoteParams{
+		BindingID: id,
+		EpisodeID: p.EpisodeID,
+		Adapter:   p.Adapter,
+		Ref:       p.Ref,
+		Duration:  durationInt32(fetched.Duration),
+		CreatedAt: p.CreatedAt,
+	})
+	if err != nil {
+		return Saved{}, fmt.Errorf("insert binding remote of episode %d: %w", p.EpisodeID, err)
+	}
+	if n == 0 {
+		if delErr := q.DeleteBindingByID(ctx, id); delErr != nil {
+			return Saved{}, fmt.Errorf("cleanup orphan binding %d: %w", id, delErr)
+		}
+		return Saved{}, ErrSourceBound
+	}
+	binding, added, err := writeDanmaku(ctx, q, id, fetched.Danmaku, false)
+	if err != nil {
+		return Saved{}, err
+	}
+	return Saved{Added: added, binding: binding, adapter: p.Adapter, fetched: fetched}, nil
+}
+
+// LogFetched 季绑定建出的远端绑定写入提交之后记一条 "danmaku fetched"，与其他拉取的日志相同。
+func (s *Service) LogFetched(ctx context.Context, saved Saved) {
+	s.logFetched(ctx, saved.binding, saved.adapter, saved.fetched, saved.Added)
+}
+
+// Refetch 重新拉取一个绑定的全部弹幕，返回更新后的绑定和新增条数，见 refetch；适配器的错误转成管理 API 的错误。
+func (s *Service) Refetch(ctx context.Context, id int64, replace bool) (View, int64, error) {
+	view, added, err := s.refetch(ctx, id, replace)
+	return view, added, sourceAPIError(err)
+}
+
+// refetch Refetch 的实现，适配器的错误原样返回（*source.Error）。不依赖 HTTP 请求，
+// 定时拉取（ScheduledFetchService）也复用它，按 Kind 决定是否停下这一轮。
+//   - replace 为 false（重新拉取）：只插入新弹幕，从不删除，平台上已经删掉的弹幕继续保留。
+//   - replace 为 true（清空后重新拉取，即管理 API 的 clear）：拉取成功后，在同一个事务里删掉这个绑定的全部弹幕、
+//     写入这次的结果；新增条数为这次的总条数。
+//
+// 拉取失败时只记下尝试拉取的时间（定时拉取等满一个间隔再试）；弹幕源不存在（NotFound）时把绑定标为失效，已保存的弹幕保留；
+// 失效的绑定拉取成功后恢复正常。
+// 拉取期间绑定被删除时返回 404"绑定已被删除"，拉取结果丢弃。用弹幕文件建的绑定不能重新拉取（400）。
+func (s *Service) refetch(ctx context.Context, id int64, replace bool) (View, int64, error) {
+	b, err := s.getBinding(ctx, id)
+	if err != nil {
+		return View{}, 0, err
+	}
+	if b.Binding.Kind != KindRemote {
+		return View{}, 0, errNotRemoteBinding
+	}
+	adapter, err := s.remoteAdapter(b.Binding.ID, b.Adapter)
+	if err != nil {
+		return View{}, 0, err
+	}
+
+	fetchCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout) // 拉完才开写入事务
+	fetched, err := adapter.Fetch(fetchCtx, b.Ref)
+	cancel()
+	if err != nil {
+		switch srcErr, ok := errors.AsType[*source.Error](err); {
+		case !ok || ctx.Err() != nil: // 服务器内部错误、关闭服务：不算一次尝试
+		case srcErr.Kind == source.NotFound:
+			if err := s.markDead(ctx, b.Binding.ID, adapter.ID(), srcErr); err != nil {
+				return View{}, 0, err
+			}
+		default:
+			if err := s.recordFetchAttempt(ctx, b.Binding.ID); err != nil {
+				return View{}, 0, err
+			}
+		}
+		return View{}, 0, err
+	}
+	fetchedAt := time.Now()
+
+	var (
+		updated dao.Binding
+		added   int64
+	)
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if err := lockBinding(ctx, q, id); err != nil {
+			return err
+		}
+		var err error
+		updated, added, err = saveFetched(ctx, q, id, fetched, replace, fetchedAt)
+		return err
+	})
+	if err != nil {
+		return View{}, 0, err
+	}
+	s.logFetched(ctx, updated, adapter.ID(), fetched, added)
+	view, err := s.view(ctx, id)
+	return view, added, err
+}
+
+// markDead 重新拉取时弹幕源已不存在：把绑定标为失效，已保存的弹幕保留。
+// 成功后记一条 info 日志，连同适配器给的原因：422 不经过 errorHandler 的日志，定时拉取时也能看出绑定失效了。
+func (s *Service) markDead(ctx context.Context, bindingID int64, adapterID string, reason error) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if err := lockBinding(ctx, q, bindingID); err != nil {
+			return err
+		}
+		if err := q.MarkBindingRemoteDead(ctx, dao.MarkBindingRemoteDeadParams{BindingID: bindingID, FetchedAt: time.Now()}); err != nil {
+			return fmt.Errorf("mark binding %d dead: %w", bindingID, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	s.logger.LogAttrs(ctx, slog.LevelInfo, "binding marked dead",
+		slog.Int64("binding_id", bindingID), slog.String("adapter", adapterID), slog.String("reason", reason.Error()))
+	return nil
+}
+
+// recordFetchAttempt 拉取失败（弹幕源不存在之外）时记下尝试拉取的时间，单条语句；绑定已被删除时什么都不做。
+func (s *Service) recordFetchAttempt(ctx context.Context, id int64) error {
+	if err := s.q.RecordRemoteFetchAttempt(ctx, dao.RecordRemoteFetchAttemptParams{BindingID: id, AttemptedAt: time.Now()}); err != nil {
+		return fmt.Errorf("record fetch attempt of binding %d: %w", id, err)
+	}
+	return nil
+}
+
+// logFetched 每次拉取结束记一条 info 日志：适配器自己的统计加上新增条数和拉取后的总条数；
+// 季绑定建出的绑定另记 season_binding_id，能和 "backfill finished" 对上。
+func (s *Service) logFetched(ctx context.Context, b dao.Binding, adapterID string, f source.Fetched, added int64) {
+	attrs := []slog.Attr{slog.Int64("binding_id", b.ID), slog.Int64("episode_id", b.EpisodeID), slog.String("adapter", adapterID)}
+	if b.SeasonBindingID != nil {
+		attrs = append(attrs, slog.Int64("season_binding_id", *b.SeasonBindingID))
+	}
+	attrs = append(attrs, f.LogAttrs...)
+	attrs = append(attrs, slog.Int64("added", added), slog.Int("total", int(b.DanmakuCount)))
+	s.logger.LogAttrs(ctx, slog.LevelInfo, "danmaku fetched", attrs...)
+}
+
+// remoteAdapter 取远端绑定的适配器；适配器没有注册时返回错误，调用方按服务器内部错误处理。
+func (s *Service) remoteAdapter(bindingID int64, adapterID *string) (source.Adapter, error) {
+	if adapterID == nil {
+		return nil, fmt.Errorf("binding %d: remote binding has no adapter", bindingID)
+	}
+	adapter, err := s.sources.Get(*adapterID)
+	if err != nil {
+		return nil, fmt.Errorf("binding %d: %w", bindingID, err)
+	}
+	return adapter, nil
+}

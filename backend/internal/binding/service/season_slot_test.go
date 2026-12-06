@@ -17,17 +17,17 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
-// linkSlot 季绑定 sb 在集 episodeID 上建出弹幕源 name 的链接绑定，拉取结果为 video。
-func linkSlot(sb, episodeID int64, name string) service.LinkSlot {
-	return service.LinkSlot{
+// remoteSlot 季绑定 sb 在集 episodeID 上建出弹幕源 name 的远端绑定，拉取结果为 video。
+func remoteSlot(sb, episodeID int64, name string) service.RemoteSlot {
+	return service.RemoteSlot{
 		SeasonBindingID: sb, EpisodeID: episodeID, Adapter: "fake", Ref: source.Ref(`{"name": "` + name + `"}`),
 		Fetched: video, CreatedAt: time.Now(),
 	}
 }
 
-// TestLinkSlot 季绑定建出链接绑定：带着季绑定 ID；集上已有同一个弹幕源时 ErrSourceBound、集已被删除时 ErrEpisodeGone，
-// 都什么都不写；删除槽位连同弹幕删掉，别的槽位不动。建出的绑定不能单独删除（409），偏移照常能改。
-func TestLinkSlot(t *testing.T) {
+// TestRemoteSlot 季绑定建出远端绑定：带着季绑定 ID；集上已有同一个弹幕源时 ErrSourceBound（不留孤儿主表行）、
+// 集已被删除时 ErrEpisodeGone，都什么都不写；删除槽位连同弹幕删掉，别的槽位不动。建出的绑定不能单独删除（409），偏移照常能改。
+func TestRemoteSlot(t *testing.T) {
 	t.Parallel()
 	svc, pool := newBindingService(t, &fakeAdapter{sources: map[string]source.Fetched{"m": video}}, testenv.Logger(t))
 	sb := testenv.InsertCollectionSeasonBinding(t, pool, 1, "s", 1, 1)
@@ -36,18 +36,18 @@ func TestLinkSlot(t *testing.T) {
 	var saved service.Saved
 	err := testenv.InTx(t, pool, func(tx pgx.Tx) error {
 		var err error
-		saved, err = svc.CreateLinkSlotInTx(t.Context(), tx, linkSlot(sb, 1, "a"))
+		saved, err = svc.CreateRemoteSlotInTx(t.Context(), tx, remoteSlot(sb, 1, "a"))
 		return err
 	})
 	if err != nil {
-		t.Fatalf("CreateLinkSlotInTx: %v", err)
+		t.Fatalf("CreateRemoteSlotInTx: %v", err)
 	}
 	svc.LogFetched(t.Context(), saved)
 	if saved.Added != 3 {
 		t.Errorf("Added = %d, want 3", saved.Added)
 	}
 	b := getBinding(t, pool, 1)
-	if b.SeasonBindingID == nil || *b.SeasonBindingID != sb || b.Title != video.Title || b.EntryID != nil {
+	if b.Binding.SeasonBindingID == nil || *b.Binding.SeasonBindingID != sb || b.Binding.Title != video.Title || b.FileSetID != nil {
 		t.Errorf("建出的绑定 = %+v", b)
 	}
 
@@ -58,34 +58,46 @@ func TestLinkSlot(t *testing.T) {
 	}
 	for _, tt := range []struct {
 		name string
-		slot service.LinkSlot
+		slot service.RemoteSlot
 		want error
 	}{
-		{"别的季绑定建出的同源", linkSlot(other, 1, "a"), service.ErrSourceBound},
-		{"手动绑定的同源", linkSlot(sb, 2, "m"), service.ErrSourceBound},
-		{"集已被删除", linkSlot(sb, 9, "b"), service.ErrEpisodeGone},
+		{"别的季绑定建出的同源", remoteSlot(other, 1, "a"), service.ErrSourceBound},
+		{"手动绑定的同源", remoteSlot(sb, 2, "m"), service.ErrSourceBound},
+		{"集已被删除", remoteSlot(sb, 9, "b"), service.ErrEpisodeGone},
 	} {
 		err := testenv.InTx(t, pool, func(tx pgx.Tx) error {
-			_, err := svc.CreateLinkSlotInTx(t.Context(), tx, tt.slot)
+			_, err := svc.CreateRemoteSlotInTx(t.Context(), tx, tt.slot)
 			return err
 		})
 		if !errors.Is(err, tt.want) {
 			t.Errorf("%s：err = %v, want %v", tt.name, err, tt.want)
 		}
 	}
+
+	// 即使调用方在同一个事务里恢复了 ErrSourceBound（不回滚事务），也不能留下孤儿 bindings 主表行
+	err = testenv.InTx(t, pool, func(tx pgx.Tx) error {
+		_, slotErr := svc.CreateRemoteSlotInTx(t.Context(), tx, remoteSlot(other, 1, "a"))
+		if !errors.Is(slotErr, service.ErrSourceBound) {
+			return slotErr
+		}
+		return nil // 故意提交事务，验证两步插入冲突已清理主表行
+	})
+	if err != nil {
+		t.Fatalf("recover in tx: %v", err)
+	}
 	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings`); n != 2 {
-		t.Errorf("有 %d 个绑定，want 2", n)
+		t.Errorf("有 %d 个绑定，want 2（无孤儿主表行）", n)
 	}
 
-	testutil.AssertAppError(t, svc.Delete(t.Context(), b.ID), http.StatusConflict,
+	testutil.AssertAppError(t, svc.Delete(t.Context(), b.Binding.ID), http.StatusConflict,
 		"这个绑定由季绑定「合集 s」建出，不能单独删除或追加文件；要改，去季面板编辑季绑定")
-	if _, err := svc.UpdateOffset(t.Context(), b.ID, 2); err != nil {
+	if _, err := svc.UpdateOffset(t.Context(), b.Binding.ID, 2); err != nil {
 		t.Errorf("UpdateOffset: %v", err)
 	}
 
 	// 删除槽位：只删这个季绑定在这些集上的
 	err = testenv.InTx(t, pool, func(tx pgx.Tx) error {
-		if _, err := svc.CreateLinkSlotInTx(t.Context(), tx, linkSlot(other, 2, "c")); err != nil {
+		if _, err := svc.CreateRemoteSlotInTx(t.Context(), tx, remoteSlot(other, 2, "c")); err != nil {
 			return err
 		}
 		return svc.DeleteSlotsInTx(t.Context(), tx, sb, []int64{1, 2})
@@ -93,30 +105,30 @@ func TestLinkSlot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DeleteSlotsInTx: %v", err)
 	}
-	got := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE id = $1`, b.ID)
-	rows := testenv.QueryInt(t, pool, `SELECT count(*) FROM danmaku WHERE binding_id = $1`, b.ID)
+	got := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE id = $1`, b.Binding.ID)
+	rows := testenv.QueryInt(t, pool, `SELECT count(*) FROM danmaku WHERE binding_id = $1`, b.Binding.ID)
 	left := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE id = $1 OR season_binding_id = $2`, manual.ID, other)
 	if got != 0 || rows != 0 || left != 2 {
 		t.Errorf("删除槽位之后：绑定 %d 个、弹幕 %d 条、手动绑定和别的季绑定的槽位 %d 个，want 0、0、2", got, rows, left)
 	}
 }
 
-// TestFileSlot 文件夹的季绑定按条目建出文件绑定：标题是条目名称，弹幕文件是条目的（没有 binding_files），标签写条目的份数；
-// 查看文件、重新解析读条目的文件。不能单独删除、追加文件（409）。集已被删除时 ErrEpisodeGone。
+// TestFileSlot 文件夹的季绑定按条目的 file_set_id 建出文件绑定：标题是条目名称，标签写 file_set 的份数；
+// 查看文件、重新解析通过 file_set_id 读文件。不能单独删除、追加文件（409）。集已被删除时 ErrEpisodeGone。
 func TestFileSlot(t *testing.T) {
 	t.Parallel()
 	svc, pool := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
-	sb, entries := testenv.InsertFolderSeasonBinding(t, pool, 1, "星海旅人", 1, 1,
+	sb, fileSetIDs := testenv.InsertFolderSeasonBinding(t, pool, 1, "星海旅人", 1, 1,
 		testenv.FolderEntry{Label: "第1话", Files: []danmakufile.File{snapshot1, snapshot2}})
-	var items []danmaku.Danmaku
-	for _, f := range []danmakufile.File{snapshot1, snapshot2} {
-		parsed, err := danmakufile.Parse(f.Name, f.Data)
-		if err != nil {
-			t.Fatal(err)
-		}
-		items = append(items, parsed...)
+	parsed, err := danmakufile.ParseAll([]danmakufile.File{snapshot1, snapshot2})
+	if err != nil {
+		t.Fatal(err)
 	}
-	slot := service.FileSlot{SeasonBindingID: sb, EpisodeID: 1, EntryID: entries[0], Title: "第1话", Danmaku: items}
+	var items []danmaku.Danmaku
+	for _, p := range parsed {
+		items = append(items, p.Danmaku...)
+	}
+	slot := service.FileSlot{SeasonBindingID: sb, EpisodeID: 1, FileSetID: fileSetIDs[0], Title: "第1话", Danmaku: items}
 
 	if err := testenv.InTx(t, pool, func(tx pgx.Tx) error { return svc.CreateFileSlotInTx(t.Context(), tx, slot) }); err != nil {
 		t.Fatalf("CreateFileSlotInTx: %v", err)
@@ -126,17 +138,26 @@ func TestFileSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := views[1][0]
-	if v.Kind != "file" || v.Title != "第1话" || v.SourceLabel != "弹幕文件 · 2 份" || v.DanmakuCount != 3 || v.SeasonBindingID == nil || *v.SeasonBindingID != sb {
+	if v.Kind != service.KindFile || v.Status != "active" || v.Duration != nil || v.SourceURL != nil ||
+		v.Title != "第1话" || v.SourceLabel != "弹幕文件 · 2 份" || v.DanmakuCount != 3 ||
+		v.SeasonBindingID == nil || *v.SeasonBindingID != sb {
 		t.Errorf("建出的文件绑定 = %+v", v)
-	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM binding_files`); n != 0 {
-		t.Errorf("binding_files 有 %d 行，want 0", n)
 	}
 	if names := testenv.FileNames(t, svc, v.ID); !slices.Equal(names, []string{"20130709.xml", "20130711.xml"}) {
 		t.Errorf("弹幕文件 = %q", names)
 	}
+	// 文件夹条目的文件没有 uploaded_at
+	files, err := svc.ListFiles(t.Context(), v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.UploadedAt != nil {
+			t.Errorf("文件夹条目文件 %q 的 uploadedAt = %v, want nil", f.Name, f.UploadedAt)
+		}
+	}
 
-	if _, err := pool.Exec(t.Context(), `DELETE FROM danmaku WHERE source_id = 3`); err != nil {
+	if _, err := pool.Exec(t.Context(), `DELETE FROM danmaku WHERE source_id = '3'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `UPDATE bindings SET danmaku_count = 2`); err != nil {
@@ -162,5 +183,25 @@ func TestFileSlot(t *testing.T) {
 	err = testenv.InTx(t, pool, func(tx pgx.Tx) error { return svc.CreateFileSlotInTx(t.Context(), tx, slot) })
 	if !errors.Is(err, service.ErrEpisodeGone) {
 		t.Errorf("集已被删除：err = %v, want ErrEpisodeGone", err)
+	}
+}
+
+// TestFileSetInTx 校验 CreateFileSetInTx 拒绝空文件切片，以及 DeleteFileSetsInTx 对空切片幂等、对未引用文件集正确回收。
+func TestFileSetInTx(t *testing.T) {
+	t.Parallel()
+	svc, pool := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+
+	err := testenv.InTx(t, pool, func(tx pgx.Tx) error {
+		_, err := svc.CreateFileSetInTx(t.Context(), tx, nil, nil)
+		return err
+	})
+	if err == nil {
+		t.Fatal("CreateFileSetInTx(nil) 应报错")
+	}
+
+	if err := testenv.InTx(t, pool, func(tx pgx.Tx) error {
+		return svc.DeleteFileSetsInTx(t.Context(), tx, nil)
+	}); err != nil {
+		t.Fatalf("DeleteFileSetsInTx(nil): %v", err)
 	}
 }

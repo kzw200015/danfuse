@@ -19,7 +19,7 @@ import { cn } from '@/lib/utils'
 
 import BindingDanmakuDialog from './BindingDanmakuDialog'
 import BindingFilesPopover from './BindingFilesPopover'
-import { FileBindingActions, LinkBindingActions } from './BindingSourceActions'
+import { FileBindingActions, RemoteBindingActions } from './BindingSourceActions'
 import { durationMismatch, MAX_OFFSET, parseOffset } from './catalog'
 import ExportButton from './ExportButton'
 import { seasonBindingTag } from './season-binding'
@@ -33,7 +33,7 @@ const invalidOffset = `偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间�
 /**
  * 一个绑定的卡片：状态、弹幕源标题、来源标签、弹幕条数（点开是保存的弹幕）、上次拉取时间、与本集时长的对比；偏移输入框、
  * 导出 XML（浏览器直接下载，没有弹幕时是一份空的 XML，所以不禁用）、删除。
- * 按弹幕源的形态：贴链接建的，标题链接到原页面，可以重新拉取、清空后重新拉取；
+ * 远端弹幕源的绑定，有链接时标题链接到原页面，可以重新拉取、清空后重新拉取；
  * 用弹幕文件建的，标签点开是文件列表，可以追加文件、重新解析，没有时长与拉取时间。
  * 季绑定建出的绑定和手动的排在一起，带一个锁形的季绑定名称标签；不能单独删除，删除的位置换成"在季绑定里改 →"，
  * 两处都跳到季面板。
@@ -91,7 +91,7 @@ export default function BindingCard({
     }
   }
 
-  const actions = { binding, busy, onStart: clearError, onError: showError }
+  const actionBase = { busy, onStart: clearError, onError: showError }
   const dead = binding.status === 'dead'
   const tag = seasonBindingTag(binding.seasonBindingId, season, seriesId, path)
   return (
@@ -102,19 +102,18 @@ export default function BindingCard({
       <div className="flex flex-wrap items-start gap-2">
         <StatusBadge dead={dead} deadTitle="上次拉取时弹幕源已不存在；已保存的弹幕仍照常输出" />
         <div className="min-w-0 flex-1">
-          {binding.kind === 'file' ? (
-            <>
-              <span className="font-medium break-all">{binding.title}</span>
-              <div className="text-xs text-muted-foreground">
-                <BindingFilesPopover binding={binding} />
-              </div>
-            </>
+          {binding.sourceUrl ? (
+            <SourceLink href={binding.sourceUrl}>{binding.title}</SourceLink>
           ) : (
-            <>
-              <SourceLink href={binding.sourceUrl}>{binding.title}</SourceLink>
-              <div className="text-xs text-muted-foreground">{binding.sourceLabel}</div>
-            </>
+            <span className="font-medium break-all">{binding.title}</span>
           )}
+          <div className="text-xs text-muted-foreground">
+            {binding.kind === 'file' ? (
+              <BindingFilesPopover binding={binding} />
+            ) : (
+              binding.sourceLabel
+            )}
+          </div>
         </div>
         {tag && (
           <Badge
@@ -131,7 +130,7 @@ export default function BindingCard({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <BindingDanmakuDialog binding={binding} />
         {binding.lastFetchedAt && <FetchedTime at={binding.lastFetchedAt} />}
-        {binding.kind === 'link' && (
+        {binding.duration !== null && (
           <DurationCompare source={binding.duration} episode={episodeDuration} />
         )}
       </div>
@@ -145,9 +144,9 @@ export default function BindingCard({
         />
         <div className="ml-auto flex flex-wrap justify-end gap-1">
           {binding.kind === 'file' ? (
-            <FileBindingActions {...actions} />
+            <FileBindingActions binding={binding} {...actionBase} />
           ) : (
-            <LinkBindingActions {...actions} />
+            <RemoteBindingActions binding={binding} {...actionBase} />
           )}
           <ExportButton
             href={bindingExportUrl(binding.id)}

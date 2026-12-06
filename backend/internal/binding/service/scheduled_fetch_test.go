@@ -7,14 +7,22 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
+
+func assertFetched(t *testing.T, what string, src *testenv.FakeCollector, want ...string) {
+	t.Helper()
+	if diff := cmp.Diff(want, src.FetchedNames(), cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("%s (-want +got):\n%s", what, diff)
+	}
+}
 
 // testScheduledFetch 定时拉取的时间规则，取配置项的默认值。
 var testScheduledFetch = config.Defaults().ScheduledFetch
@@ -38,14 +46,21 @@ func newFetchEnv(t *testing.T, pool *pgxpool.Pool, src *testenv.FakeCollector) *
 	return e
 }
 
-// bind 在第 1 集上建出弹幕源 name 的绑定（还没有弹幕），建出时间为 createdAt，上次拉取与尝试拉取的时间为 attemptedAt，返回绑定 ID。
+// bind 在第 1 集上建出弹幕源 name 的远端绑定（还没有弹幕），建出时间为 createdAt，上次拉取与尝试拉取的时间为 attemptedAt，返回绑定 ID。
 func (e *fetchEnv) bind(name string, createdAt, attemptedAt time.Time) int64 {
 	e.t.Helper()
 	var id int64
 	err := e.pool.QueryRow(e.t.Context(), `
-		INSERT INTO bindings (episode_id, adapter, ref, title, duration, created_at, last_fetched_at, fetch_attempted_at)
-		VALUES (1, 'fake', jsonb_build_object('name', $1::text), '弹幕源 ' || $1, 1420, $2, $3, $3)
-		RETURNING id`, name, createdAt, attemptedAt).Scan(&id)
+		INSERT INTO bindings (episode_id, kind, title, created_at)
+		VALUES (1, 'remote', '弹幕源 ' || $1, $2)
+		RETURNING id`, name, createdAt).Scan(&id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	_, err = e.pool.Exec(e.t.Context(), `
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at, last_fetched_at, fetch_attempted_at)
+		VALUES ($1, 1, 'remote', 'fake', jsonb_build_object('name', $2::text), 1420, $3, $4, $4)`,
+		id, name, createdAt, attemptedAt)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -67,26 +82,26 @@ func TestScheduledFetch(t *testing.T) {
 		if _, _, err := env.bindings.Refetch(t.Context(), b, false); err != nil {
 			t.Fatalf("Refetch: %v", err)
 		}
-		testutil.AssertStrings(t, "6 小时后的拉取", src.FetchedNames(), []string{"b"})
+		assertFetched(t, "6 小时后的拉取", src, "b")
 
 		time.Sleep(testScheduledFetch.Interval / 2)
 		synctest.Wait()
-		testutil.AssertStrings(t, "12 小时后的拉取", src.FetchedNames(), []string{"b", "a"})
+		assertFetched(t, "12 小时后的拉取", src, "b", "a")
 		got := getBinding(t, pool, a)
 		if want := start.Add(testScheduledFetch.Interval); !got.LastFetchedAt.Equal(want) || !got.FetchAttemptedAt.Equal(want) {
 			t.Errorf("上次拉取 %v、尝试拉取 %v，want 都是 %v", got.LastFetchedAt, got.FetchAttemptedAt, want)
 		}
-		if got.DanmakuCount != 2 {
-			t.Errorf("弹幕 %d 条，want 2", got.DanmakuCount)
+		if got.Binding.DanmakuCount != 2 {
+			t.Errorf("弹幕 %d 条，want 2", got.Binding.DanmakuCount)
 		}
 
 		time.Sleep(testScheduledFetch.Interval / 2)
 		synctest.Wait()
-		testutil.AssertStrings(t, "18 小时后的拉取", src.FetchedNames(), []string{"b", "a", "b"})
+		assertFetched(t, "18 小时后的拉取", src, "b", "a", "b")
 
 		time.Sleep(testScheduledFetch.Interval / 2)
 		synctest.Wait()
-		testutil.AssertStrings(t, "24 小时后的拉取", src.FetchedNames(), []string{"b", "a", "b", "a"})
+		assertFetched(t, "24 小时后的拉取", src, "b", "a", "b", "a")
 	})
 }
 
@@ -102,16 +117,22 @@ func TestScheduledFetchWindow(t *testing.T) {
 		env.bind("b", days13, overdue)                                         // 到期
 		env.bind("c", days13, now.Add(-testScheduledFetch.Interval+time.Hour)) // 还差一小时满 12 小时
 		d := env.bind("d", days13, overdue)                                    // 到期，但弹幕源已不存在
-		// 用弹幕文件建的绑定不能重新拉取，没有尝试拉取的时间
-		if _, err := pool.Exec(t.Context(), `INSERT INTO bindings (episode_id, kind, title, created_at) VALUES (1, 'file', '弹幕文件', $1)`, days13); err != nil {
+		// 用弹幕文件建的绑定不能重新拉取，没有 binding_remotes 行
+		if _, err := pool.Exec(t.Context(), `
+			WITH fs AS (INSERT INTO file_sets (file_count, created_at) VALUES (1, $1) RETURNING id),
+			     fsf AS (INSERT INTO file_set_files (file_set_id, name, sha256, size, content, uploaded_at)
+			             SELECT id, 'f.xml', '\x01'::bytea, 1, 'x'::bytea, $1 FROM fs),
+			     b AS (INSERT INTO bindings (episode_id, kind, title, created_at) VALUES (1, 'file', '弹幕文件', $1) RETURNING id)
+			INSERT INTO binding_file_sources (binding_id, kind, file_set_id)
+			SELECT b.id, 'file', fs.id FROM b, fs`, days13); err != nil {
 			t.Fatal(err)
 		}
 
 		time.Sleep(service.ScheduledFetchScanInterval)
 		synctest.Wait()
-		testutil.AssertStrings(t, "拉取", src.FetchedNames(), []string{"b", "d"})
-		if b := getBinding(t, pool, d); b.Status != "dead" {
-			t.Errorf("d 的状态 = %s, want dead", b.Status)
+		assertFetched(t, "拉取", src, "b", "d")
+		if b := getBinding(t, pool, d); b.Status == nil || *b.Status != "dead" {
+			t.Errorf("d 的状态 = %v, want dead", b.Status)
 		}
 	})
 }
@@ -136,18 +157,18 @@ func TestScheduledFetchFailed(t *testing.T) {
 
 		time.Sleep(service.ScheduledFetchScanInterval)
 		synctest.Wait()
-		testutil.AssertStrings(t, "第一轮", src.FetchedNames(), []string{"a", "b"})
+		assertFetched(t, "第一轮", src, "a", "b")
 		if want := `level=WARN msg="scheduled fetch finished"`; !strings.Contains(env.logs.String(), want) {
 			t.Errorf("日志 = %s\nwant 含 %s", env.logs.String(), want)
 		}
 
 		time.Sleep(service.ScheduledFetchScanInterval)
 		synctest.Wait()
-		testutil.AssertStrings(t, "第二轮", src.FetchedNames(), []string{"a", "b", "c"})
+		assertFetched(t, "第二轮", src, "a", "b", "c")
 
 		src.FetchErrs = nil
 		time.Sleep(testScheduledFetch.Interval)
 		synctest.Wait()
-		testutil.AssertStrings(t, "12 小时后", src.FetchedNames(), []string{"a", "b", "c", "a", "b", "c"})
+		assertFetched(t, "12 小时后", src, "a", "b", "c", "a", "b", "c")
 	})
 }

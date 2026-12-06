@@ -99,7 +99,7 @@ func TestMergeBlocklist(t *testing.T) {
 			tracks := make([]Track, len(tt.texts))
 			for i, text := range tt.texts {
 				// 各条相隔 10 秒，不会被按文本去重
-				tracks[i] = track(int64(i+1), PlatformBilibili, 0, dm(int64(i+1), int32(i)*10000, text))
+				tracks[i] = track(int64(i+1), 0, dm(int64(i+1), int32(i)*10000, text))
 			}
 			var got []string
 			for _, it := range Merge(tracks, blocklist) {
@@ -119,10 +119,10 @@ func TestMergeBlocksBeforeDedup(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := Merge([]Track{
-		track(1, PlatformBilibili, 0, dm(1, 10000, "草 ")),
-		track(2, PlatformBilibili, 0, dm(2, 11000, "草")),
+		track(1, 0, dm(1, 10000, "草 ")),
+		track(2, 0, dm(2, 11000, "草")),
 	}, blocklist)
-	want := []Item{out(PlatformBilibili, dm(2, 11000, "草"), 11000)}
+	want := []Danmaku{out(dm(2, 11000, "草"), 11000)}
 	if !slices.Equal(got, want) {
 		t.Errorf("Merge() = %+v\nwant %+v", got, want)
 	}

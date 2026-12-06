@@ -19,6 +19,12 @@ func TestMain(m *testing.M) { dbtest.Main(m) }
 
 var discard = slog.New(slog.DiscardHandler)
 
+// 测试用的租约键。
+const (
+	keyA = "test_a"
+	keyB = "test_b"
+)
+
 func tryLease(t *testing.T, pool *pgxpool.Pool, key string) (*database.Lease, bool) {
 	t.Helper()
 	lease, ok, err := database.TryLease(t.Context(), pool, discard, key)
@@ -44,17 +50,17 @@ func TestTryLease(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 
-	first, ok := tryLease(t, pool, database.LeaseSync)
+	first, ok := tryLease(t, pool, keyA)
 	if !ok {
 		t.Fatal("第一次应拿到")
 	}
 	if got := pool.Stat().AcquiredConns(); got != 0 {
 		t.Errorf("持有租约时占用 %d 个连接，want 0", got)
 	}
-	if _, ok := tryLease(t, pool, database.LeaseSync); ok {
+	if _, ok := tryLease(t, pool, keyA); ok {
 		t.Error("租约被占用时不应拿到")
 	}
-	if _, ok := tryLease(t, pool, database.LeaseSeasonBackfill(1)); !ok {
+	if _, ok := tryLease(t, pool, keyB); !ok {
 		t.Error("不同的键互不影响")
 	}
 
@@ -63,7 +69,7 @@ func TestTryLease(t *testing.T) {
 		t.Error("释放后 Context 应已取消")
 	}
 	first.Release() // 可以重复调用
-	second, ok := tryLease(t, pool, database.LeaseSync)
+	second, ok := tryLease(t, pool, keyA)
 	if !ok {
 		t.Fatal("释放后应能再次拿到")
 	}
@@ -76,7 +82,7 @@ func TestTryLease(t *testing.T) {
 func TestLeaseRenews(t *testing.T) {
 	t.Parallel()
 	leaseTest(t, func(t *testing.T, pool *pgxpool.Pool) {
-		lease, _ := tryLease(t, pool, database.LeaseSync)
+		lease, _ := tryLease(t, pool, keyA)
 		exec(t, pool, `UPDATE leases SET expires_at = now() + interval '1 second'`)
 
 		time.Sleep(11 * time.Second) // 假时间越过 10 秒时续约已经做完
@@ -98,9 +104,9 @@ func TestLeaseRenews(t *testing.T) {
 func TestLeaseTakenOver(t *testing.T) {
 	t.Parallel()
 	leaseTest(t, func(t *testing.T, pool *pgxpool.Pool) {
-		old, _ := tryLease(t, pool, database.LeaseSync)
+		old, _ := tryLease(t, pool, keyA)
 		exec(t, pool, `UPDATE leases SET expires_at = now() - interval '1 second'`)
-		current, ok := tryLease(t, pool, database.LeaseSync)
+		current, ok := tryLease(t, pool, keyA)
 		if !ok {
 			t.Fatal("过期的租约应能被接管")
 		}
@@ -113,7 +119,7 @@ func TestLeaseTakenOver(t *testing.T) {
 			t.Errorf("Cause = %v，want 已被接管", cause)
 		}
 		old.Release()
-		if _, ok := tryLease(t, pool, database.LeaseSync); ok {
+		if _, ok := tryLease(t, pool, keyA); ok {
 			t.Error("原持有者释放后，接管者的租约不应被删掉")
 		}
 		if err := current.Context().Err(); err != nil {
@@ -126,7 +132,7 @@ func TestLeaseTakenOver(t *testing.T) {
 func TestLeaseRenewFails(t *testing.T) {
 	t.Parallel()
 	leaseTest(t, func(t *testing.T, pool *pgxpool.Pool) {
-		lease, _ := tryLease(t, pool, database.LeaseSync)
+		lease, _ := tryLease(t, pool, keyA)
 		exec(t, pool, `ALTER TABLE leases RENAME TO leases_gone`)
 
 		time.Sleep(25 * time.Second)
@@ -146,7 +152,7 @@ func TestLeaseParentCanceled(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	lease, ok, err := database.TryLease(ctx, pool, discard, database.LeaseSync)
+	lease, ok, err := database.TryLease(ctx, pool, discard, keyA)
 	if err != nil || !ok {
 		t.Fatalf("TryLease = %v, %v", ok, err)
 	}
@@ -154,11 +160,11 @@ func TestLeaseParentCanceled(t *testing.T) {
 	if lease.Context().Err() == nil {
 		t.Error("传入的 ctx 取消后 Context 应已取消")
 	}
-	if _, ok := tryLease(t, pool, database.LeaseSync); ok {
+	if _, ok := tryLease(t, pool, keyA); ok {
 		t.Error("Release 之前租约应仍被持有")
 	}
 	lease.Release()
-	if _, ok := tryLease(t, pool, database.LeaseSync); !ok {
+	if _, ok := tryLease(t, pool, keyA); !ok {
 		t.Error("Release 之后应能拿到")
 	}
 }

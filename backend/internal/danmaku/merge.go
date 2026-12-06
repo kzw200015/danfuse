@@ -15,10 +15,9 @@ const textDedupWindowMs = 5000
 
 // Track 一个绑定的弹幕连同它的校正参数，是 Merge 的输入。
 type Track struct {
-	BindingID int64 // 越小越早创建；去重时保留 id 小的
-	Platform  Platform
+	BindingID int64     // 越小越早创建；去重时保留 id 小的
 	Offset    float64   // 秒，正数表示弹幕延后
-	Items     []Danmaku // 时间相对弹幕源视频，未校正
+	Items     []Danmaku // 每条自带 Platform 与 SourceID；时间相对弹幕源视频，未校正
 }
 
 // Merge 读取一集弹幕时的全部处理，与弹幕是否落库无关：
@@ -30,11 +29,11 @@ type Track struct {
 //     时间相同时保留 BindingID 小的。只和已保留的比较，被去掉的不会让后面的再算作重复。
 //     同一绑定内部不去重：多人刷同一句话是真实的弹幕密度。
 //
-// 结果按校正后时间升序。
-func Merge(tracks []Track, blocklist Blocklist) []Item {
+// 结果按 (TimeMs, bindingID, Platform, SourceID) 升序。
+func Merge(tracks []Track, blocklist Blocklist) []Danmaku {
 	type idKey struct {
 		platform Platform
-		sourceID int64
+		sourceID string
 	}
 	total := 0
 	for _, tr := range tracks {
@@ -52,26 +51,31 @@ func Merge(tracks []Track, blocklist Blocklist) []Item {
 			if !ok {
 				continue
 			}
-			key := idKey{tr.Platform, d.SourceID}
+			key := idKey{d.Platform, d.SourceID}
 			if owner, ok := owners[key]; ok && owner != tr.BindingID {
 				continue
 			}
 			owners[key] = tr.BindingID
-			entries = append(entries, entry{Item{Danmaku: d, Platform: tr.Platform}, tr.BindingID, text})
+			entries = append(entries, entry{d, tr.BindingID, text})
 		}
 	}
 	slices.SortFunc(entries, func(a, b entry) int {
-		return cmp.Or(cmp.Compare(a.TimeMs, b.TimeMs), cmp.Compare(a.bindingID, b.bindingID), cmp.Compare(a.SourceID, b.SourceID))
+		return cmp.Or(
+			cmp.Compare(a.TimeMs, b.TimeMs),
+			cmp.Compare(a.bindingID, b.bindingID),
+			cmp.Compare(a.Platform, b.Platform),
+			cmp.Compare(a.SourceID, b.SourceID),
+		)
 	})
 
-	result := make([]Item, 0, len(entries))
+	result := make([]Danmaku, 0, len(entries))
 	kept := make(map[string][]entry) // 归一化后的正文 → 保留下来的这句话，按时间升序
 	for _, e := range entries {
 		if duplicated(kept[e.text], e) {
 			continue
 		}
 		kept[e.text] = append(kept[e.text], e)
-		result = append(result, e.Item)
+		result = append(result, e.Danmaku)
 	}
 	return result
 }
@@ -89,7 +93,7 @@ func Correct(d Danmaku, offset float64) (Danmaku, bool) {
 
 // entry 合并过程中的一条弹幕，记着它来自哪个绑定。
 type entry struct {
-	Item
+	Danmaku
 	bindingID int64
 	text      string // 归一化后的正文，屏蔽时算出，按文本去重时接着用
 }

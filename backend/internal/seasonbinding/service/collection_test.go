@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"testing/synctest"
@@ -9,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -31,8 +33,8 @@ func TestCreateCollection(t *testing.T) {
 
 		env.create()
 
-		testutil.AssertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b -", "3 other -", "3 c 1"})
-		testutil.AssertStrings(t, "拉取", src.FetchedNames(), []string{"a", "c"})
+		assertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b -", "3 other -", "3 c 1"})
+		assertStrings(t, "拉取", src.FetchedNames(), []string{"a", "c"})
 	})
 }
 
@@ -93,20 +95,20 @@ func TestCreateCollectionSameCollectionTwice(t *testing.T) {
 		first.Rule = parseRule(t, `第一季(\d+)`)
 		second := collectionForm("list/s")
 		second.Rule = parseRule(t, `第二季(\d+)`)
-		second.Mapping = source.Mapping{From: 1, To: 3}
+		second.Mapping = seasonbinding.Mapping{From: 1, To: 3}
 
 		env.createWith(first)
 		b := env.createWith(second).ID
 		want := []string{"1 a1 1", "2 a2 1", "3 b1 2", "4 b2 2"}
 
-		testutil.AssertStrings(t, "绑定", env.bindings(), want)
-		testutil.AssertStrings(t, "第二季的季绑定的条目", states(env.get(b)), []string{
+		assertStrings(t, "绑定", env.bindings(), want)
+		assertStrings(t, "第二季的季绑定的条目", states(env.get(b)), []string{
 			"第一季01 unmatched - 不符合集号规则", "第一季02 unmatched - 不符合集号规则", "第二季01 keep 3", "第二季02 keep 4",
 		})
 
 		overlap := env.createWith(first).ID
-		testutil.AssertStrings(t, "规则重叠之后的绑定", env.bindings(), want)
-		testutil.AssertStrings(t, "规则重叠的季绑定的条目", states(env.get(overlap)), []string{
+		assertStrings(t, "规则重叠之后的绑定", env.bindings(), want)
+		assertStrings(t, "规则重叠的季绑定的条目", states(env.get(overlap)), []string{
 			"第一季01 alreadyBound 1", "第一季02 alreadyBound 2", "第二季01 unmatched - 不符合集号规则", "第二季02 unmatched - 不符合集号规则",
 		})
 	})
@@ -123,8 +125,8 @@ func TestCreateCollectionChoosesKind(t *testing.T) {
 		f.CollectionKind = "list"
 		d := env.createWith(f)
 
-		if d.Link != "both/t" || d.SourceLabel != "假合集 t" {
-			t.Errorf("创建之后 link = %q、sourceLabel = %q, want both/t、假合集 t", d.Link, d.SourceLabel)
+		if d.Link == nil || *d.Link != "both/t" || d.SourceLabel != "假合集 t" {
+			t.Errorf("创建之后 link = %v、sourceLabel = %q, want both/t、假合集 t", d.Link, d.SourceLabel)
 		}
 	})
 }
@@ -182,7 +184,7 @@ func TestPreviewNewCollection(t *testing.T) {
 			if *c.CollectionKind != want.kind || *c.SourceLabel != want.label || c.Title != "某番剧" || !c.Finished || c.Current {
 				t.Errorf("候选 %d = %s %s %q finished=%v current=%v", i, *c.CollectionKind, *c.SourceLabel, c.Title, c.Finished, c.Current)
 			}
-			testutil.AssertStrings(t, "条目", candidateStates(c), []string{
+			assertStrings(t, "条目", candidateStates(c), []string{
 				"z beforeStart -", "a create 1", "b alreadyBound 2", "sp unmatched - 集号「SP」不是整数", "e noEpisode 5",
 			})
 			if want := (service.Summary{Create: 1}); c.Summary != want {
@@ -226,12 +228,12 @@ func TestPreviewCollectionEdit(t *testing.T) {
 			t.Fatalf("候选 = %+v，want 第二个（list）是保存的", p.Candidates)
 		}
 		c := p.Candidates[1]
-		testutil.AssertStrings(t, "条目", candidateStates(c), []string{"a keep 1", "x replace 2 替换 弹幕源 b"})
-		testutil.AssertStrings(t, "保存后删除", removedSlots(c), []string{"3 弹幕源 c"})
+		assertStrings(t, "条目", candidateStates(c), []string{"a keep 1", "x replace 2 替换 弹幕源 b"})
+		assertStrings(t, "保存后删除", removedSlots(c), []string{"3 弹幕源 c"})
 		if want := (service.Summary{Replace: 1, Remove: 1, Keep: 1}); c.Summary != want {
 			t.Errorf("汇总 = %+v, want %+v", c.Summary, want)
 		}
-		testutil.AssertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b 1", "3 c 1"})
+		assertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b 1", "3 c 1"})
 
 		_, err = env.svc.PreviewCollectionEdit(t.Context(), 99, collectionForm("list/s"))
 		testutil.AssertAppError(t, err, http.StatusNotFound, "季绑定不存在")
@@ -275,7 +277,7 @@ func TestSaveCollection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		testutil.AssertStrings(t, "预览里保存后删除的", removedSlots(p.Candidates[0]), nil)
+		assertStrings(t, "预览里保存后删除的", removedSlots(p.Candidates[0]), nil)
 
 		// 预览之后合集又变了：保存以这次列出的为准
 		src.Collections["s"] = source.Collection{Title: "某番剧（新）", Items: []source.CollectionItem{entry("a", 1), entry("x", 2)}}
@@ -288,14 +290,14 @@ func TestSaveCollection(t *testing.T) {
 		if d.Title != "某番剧（新）" {
 			t.Errorf("title = %q", d.Title)
 		}
-		testutil.AssertStrings(t, "保存之后、补建之前的绑定", env.bindings(), []string{"1 a 1", "2 b 1"})
-		testutil.AssertStrings(t, "保存返回的条目", states(d), []string{"a keep 1", "x replace 2 替换 弹幕源 b"})
-		testutil.AssertStrings(t, "没有条目的槽位", emptySlots(d), nil)
+		assertStrings(t, "保存之后、补建之前的绑定", env.bindings(), []string{"1 a 1", "2 b 1"})
+		assertStrings(t, "保存返回的条目", states(d), []string{"a keep 1", "x replace 2 替换 弹幕源 b"})
+		assertStrings(t, "没有条目的槽位", emptySlots(d), nil)
 		<-src.Started
 		src.Release <- struct{}{}
 		synctest.Wait()
 
-		testutil.AssertStrings(t, "补建之后的绑定", env.bindings(), []string{"1 a 1", "2 x 1"})
+		assertStrings(t, "补建之后的绑定", env.bindings(), []string{"1 a 1", "2 x 1"})
 		if got := env.bindingIDs(id); got[0] != before[0] {
 			t.Errorf("保留的绑定 = %s, want %s：不动", got[0], before[0])
 		}
@@ -320,7 +322,7 @@ func TestSaveCollectionSwitch(t *testing.T) {
 
 		f := collectionForm("both/t")
 		f.CollectionKind = "list"
-		f.Mapping = source.Mapping{From: 1, To: 2}
+		f.Mapping = seasonbinding.Mapping{From: 1, To: 2}
 		f.Rule = parseRule(t, `(\d+)`)
 		src.Gate()
 		d, err := env.svc.SaveCollection(t.Context(), id, f)
@@ -328,12 +330,12 @@ func TestSaveCollectionSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if d.Link != "both/t" || d.Title != "合集 t" || d.SourceLabel != "假合集 t" || d.LastCheckedAt != nil ||
+		if d.Link == nil || *d.Link != "both/t" || d.Title != "合集 t" || d.SourceLabel != "假合集 t" || d.LastCheckedAt != nil ||
 			d.MappingFrom != 1 || d.MappingTo != 2 || len(d.EpisodePatterns) != 1 {
 			t.Errorf("保存之后 = %+v %+v", d.View, d.CollectionView)
 		}
-		testutil.AssertStrings(t, "条目", states(d), []string{"b keep 2", "y create 3"})
-		testutil.AssertStrings(t, "保存之后的绑定", env.bindings(), []string{"2 b 1"})
+		assertStrings(t, "条目", states(d), []string{"b keep 2", "y create 3"})
+		assertStrings(t, "保存之后的绑定", env.bindings(), []string{"2 b 1"})
 		if got := env.bindingIDs(id); got[0] != before[1] {
 			t.Errorf("弹幕源相同的槽位 = %s, want %s", got[0], before[1])
 		}
@@ -341,7 +343,7 @@ func TestSaveCollectionSwitch(t *testing.T) {
 		src.Release <- struct{}{}
 		synctest.Wait()
 
-		testutil.AssertStrings(t, "补建之后的绑定", env.bindings(), []string{"2 b 1", "3 y 1"})
+		assertStrings(t, "补建之后的绑定", env.bindings(), []string{"2 b 1", "3 y 1"})
 		if d := env.get(id); d.LastCheckedAt == nil {
 			t.Error("补建之后应写上次检查时间")
 		}
@@ -370,8 +372,8 @@ func TestSaveCollectionFailed(t *testing.T) {
 		src.Release <- struct{}{}
 		synctest.Wait()
 		src.Started = nil
-		if d := env.get(tID); d.Link != "list/t" {
-			t.Errorf("link = %q, want 不变", d.Link)
+		if d := env.get(tID); d.Link == nil || *d.Link != "list/t" {
+			t.Errorf("link = %v, want 不变", d.Link)
 		}
 
 		_, err = env.svc.SaveCollection(t.Context(), 99, collectionForm("list/s"))
@@ -397,7 +399,80 @@ func TestSetFollowKeepsBindings(t *testing.T) {
 		env.setFollow(id, true)
 		synctest.Wait()
 
-		testutil.AssertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b 1"})
-		testutil.AssertStrings(t, "没有条目的槽位", emptySlots(env.get(id)), []string{"2 弹幕源 b"})
+		assertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b 1"})
+		assertStrings(t, "没有条目的槽位", emptySlots(env.get(id)), []string{"2 弹幕源 b"})
+	})
+}
+
+// noURLCollector 模拟只给出标签、不提供网页链接（Display.URL == ""）且支持空链接标识的合集适配器。
+type noURLCollector struct {
+	*testenv.FakeCollector
+}
+
+func (a *noURLCollector) ParseCollectionLink(ctx context.Context, link string) ([]source.CollectionCandidate, error) {
+	if link == "" {
+		return a.FakeCollector.ParseCollectionLink(ctx, "list/s")
+	}
+	return a.FakeCollector.ParseCollectionLink(ctx, link)
+}
+
+func (a *noURLCollector) DescribeCollection(ref source.CollectionRef) (source.Display, error) {
+	d, err := a.FakeCollector.DescribeCollection(ref)
+	if err != nil {
+		return source.Display{}, err
+	}
+	d.URL = ""
+	return d, nil
+}
+
+// TestCollectionNullableLinkAndSourceURL 合集季绑定视图与预览候选的 link / sourceUrl 可空：
+// 适配器 DescribeCollection 返回空 URL 时 sourceUrl 输出 null；link 为空串时入库规整为 NULL 并输出 null。
+func TestCollectionNullableLinkAndSourceURL(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &noURLCollector{FakeCollector: &testenv.FakeCollector{
+			Collections: map[string]source.Collection{"s": {Title: "无链合集", Items: []source.CollectionItem{entry("a", 1)}}},
+			Videos:      testenv.FakeVideos("a"),
+		}}
+		env := newSeasonEnv(t, pool, src, 1)
+
+		p, err := env.svc.PreviewNewCollection(t.Context(), 1, collectionForm(""))
+		if err != nil {
+			t.Fatalf("PreviewNewCollection: %v", err)
+		}
+		if p.Candidates[0].SourceURL != nil {
+			t.Errorf("Candidate.SourceURL = %v, want nil", p.Candidates[0].SourceURL)
+		}
+
+		// CreateCollection 传入 Link == ""，由 SQL 写入边界规整为 NULL
+		d := env.createWith(collectionForm(""))
+		if d.Link != nil || d.SourceURL != nil {
+			t.Errorf(`CreateCollection("") link=%v sourceUrl=%v, want nil, nil`, d.Link, d.SourceURL)
+		}
+
+		// SaveCollection 从非空保存回空串时同样规整为 NULL
+		if _, err := env.svc.SaveCollection(t.Context(), d.ID, collectionForm("list/s")); err != nil {
+			t.Fatalf("SaveCollection(list/s): %v", err)
+		}
+		synctest.Wait()
+		if got := env.get(d.ID); got.Link == nil || *got.Link != "list/s" {
+			t.Fatalf("SaveCollection(list/s) link = %v, want list/s", got.Link)
+		}
+		saved, err := env.svc.SaveCollection(t.Context(), d.ID, collectionForm(""))
+		if err != nil {
+			t.Fatalf("SaveCollection(\"\"): %v", err)
+		}
+		synctest.Wait()
+		if saved.Link != nil || saved.SourceURL != nil {
+			t.Errorf("SaveCollection(\"\") link=%v sourceUrl=%v, want nil, nil", saved.Link, saved.SourceURL)
+		}
+
+		bySeries, err := env.svc.ListBySeries(t.Context(), 1)
+		if err != nil {
+			t.Fatalf("ListBySeries: %v", err)
+		}
+		if v := bySeries[1][0]; v.Link != nil || v.SourceURL != nil {
+			t.Errorf("ListBySeries() link=%v sourceUrl=%v, want nil, nil", v.Link, v.SourceURL)
+		}
 	})
 }

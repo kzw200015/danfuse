@@ -7,6 +7,7 @@ package dao
 
 import (
 	"context"
+	"time"
 )
 
 const deleteSeasonBinding = `-- name: DeleteSeasonBinding :exec
@@ -14,68 +15,106 @@ DELETE FROM season_bindings
 WHERE id = $1
 `
 
-// 删除季绑定：它建出的绑定、条目表、条目和条目的文件随外键级联删除。
+// 删除季绑定：它建出的绑定、合集子表、合集条目表、文件夹条目随外键级联删除；file_sets 由调用方在同事务内显式回收。
 func (q *Queries) DeleteSeasonBinding(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, deleteSeasonBinding, id)
 	return err
 }
 
 const getSeasonBinding = `-- name: GetSeasonBinding :one
-SELECT id, season_id, adapter, ref, title, mapping_from, mapping_to, follow, status, last_error, last_checked_at, created_at, episode_patterns, numbered_by_rule, kind, link
-FROM season_bindings
-WHERE id = $1
+SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind,
+       sbc.adapter,
+       sbc.ref,
+       sbc.link,
+       sbc.numbered_by_rule,
+       sbc.follow,
+       sbc.status,
+       sbc.last_error,
+       sbc.last_checked_at
+FROM season_bindings sb
+LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
+WHERE sb.id = $1
 `
 
-// 季绑定本身。不存在时没有行。
-func (q *Queries) GetSeasonBinding(ctx context.Context, id int64) (SeasonBinding, error) {
+type GetSeasonBindingRow struct {
+	SeasonBinding  SeasonBinding
+	Adapter        *string
+	Ref            []byte
+	Link           *string
+	NumberedByRule *bool
+	Follow         *bool
+	Status         *string
+	LastError      *string
+	LastCheckedAt  *time.Time
+}
+
+// 季绑定连同合集子表信息（LEFT JOIN）。不存在时没有行。
+func (q *Queries) GetSeasonBinding(ctx context.Context, id int64) (GetSeasonBindingRow, error) {
 	row := q.db.QueryRow(ctx, getSeasonBinding, id)
-	var i SeasonBinding
+	var i GetSeasonBindingRow
 	err := row.Scan(
-		&i.ID,
-		&i.SeasonID,
+		&i.SeasonBinding.ID,
+		&i.SeasonBinding.SeasonID,
+		&i.SeasonBinding.Title,
+		&i.SeasonBinding.MappingFrom,
+		&i.SeasonBinding.MappingTo,
+		&i.SeasonBinding.CreatedAt,
+		&i.SeasonBinding.EpisodePatterns,
+		&i.SeasonBinding.Kind,
 		&i.Adapter,
 		&i.Ref,
-		&i.Title,
-		&i.MappingFrom,
-		&i.MappingTo,
+		&i.Link,
+		&i.NumberedByRule,
 		&i.Follow,
 		&i.Status,
 		&i.LastError,
 		&i.LastCheckedAt,
-		&i.CreatedAt,
-		&i.EpisodePatterns,
-		&i.NumberedByRule,
-		&i.Kind,
-		&i.Link,
 	)
 	return i, err
 }
 
 const getSeasonBindingSummary = `-- name: GetSeasonBindingSummary :one
-SELECT sb.id, sb.season_id, sb.adapter, sb.ref, sb.title, sb.mapping_from, sb.mapping_to, sb.follow, sb.status, sb.last_error, sb.last_checked_at, sb.created_at, sb.episode_patterns, sb.numbered_by_rule, sb.kind, sb.link,
-       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int              AS binding_count,
-       (SELECT count(*) FROM season_binding_entries en WHERE en.season_binding_id = sb.id)::int AS entry_count,
+SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind,
+       sbc.adapter,
+       sbc.ref,
+       sbc.link,
+       sbc.numbered_by_rule,
+       sbc.follow,
+       sbc.status,
+       sbc.last_error,
+       sbc.last_checked_at,
+       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                     AS binding_count,
+       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int AS entry_count,
        EXISTS (SELECT 1
                FROM leases l
                WHERE l.key = $1::text || sb.id
-                 AND l.expires_at > now())::boolean                                          AS running
+                 AND l.expires_at > now())::boolean                                                AS running
 FROM season_bindings sb
+LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
 WHERE sb.id = $2
 `
 
 type GetSeasonBindingSummaryParams struct {
-	LeasePrefix string `json:"leasePrefix"`
-	ID          int64  `json:"id"`
+	LeasePrefix string
+	ID          int64
 }
 
 type GetSeasonBindingSummaryRow struct {
-	SeasonBinding SeasonBinding `json:"seasonBinding"`
-	BindingCount  int32         `json:"bindingCount"`
-	EntryCount    int32         `json:"entryCount"`
-	Running       bool          `json:"running"`
+	SeasonBinding  SeasonBinding
+	Adapter        *string
+	Ref            []byte
+	Link           *string
+	NumberedByRule *bool
+	Follow         *bool
+	Status         *string
+	LastError      *string
+	LastCheckedAt  *time.Time
+	BindingCount   int32
+	EntryCount     int32
+	Running        bool
 }
 
-// 季绑定的 JSON：连同它建出的、现存的绑定数，文件夹的条目数（合集为 0），以及是否正在补建
+// 季绑定的 JSON：连同合集子表信息、它建出的绑定数、文件夹条目数（合集为 0），以及是否正在补建
 // （有没有没过期的、按季绑定的租约，见 database.LeaseSeasonBackfill，lease_prefix 为它的前缀）。不存在时没有行。
 func (q *Queries) GetSeasonBindingSummary(ctx context.Context, arg GetSeasonBindingSummaryParams) (GetSeasonBindingSummaryRow, error) {
 	row := q.db.QueryRow(ctx, getSeasonBindingSummary, arg.LeasePrefix, arg.ID)
@@ -83,20 +122,20 @@ func (q *Queries) GetSeasonBindingSummary(ctx context.Context, arg GetSeasonBind
 	err := row.Scan(
 		&i.SeasonBinding.ID,
 		&i.SeasonBinding.SeasonID,
-		&i.SeasonBinding.Adapter,
-		&i.SeasonBinding.Ref,
 		&i.SeasonBinding.Title,
 		&i.SeasonBinding.MappingFrom,
 		&i.SeasonBinding.MappingTo,
-		&i.SeasonBinding.Follow,
-		&i.SeasonBinding.Status,
-		&i.SeasonBinding.LastError,
-		&i.SeasonBinding.LastCheckedAt,
 		&i.SeasonBinding.CreatedAt,
 		&i.SeasonBinding.EpisodePatterns,
-		&i.SeasonBinding.NumberedByRule,
 		&i.SeasonBinding.Kind,
-		&i.SeasonBinding.Link,
+		&i.Adapter,
+		&i.Ref,
+		&i.Link,
+		&i.NumberedByRule,
+		&i.Follow,
+		&i.Status,
+		&i.LastError,
+		&i.LastCheckedAt,
 		&i.BindingCount,
 		&i.EntryCount,
 		&i.Running,
@@ -104,30 +143,75 @@ func (q *Queries) GetSeasonBindingSummary(ctx context.Context, arg GetSeasonBind
 	return i, err
 }
 
+const listFolderEntryFileSetIDs = `-- name: ListFolderEntryFileSetIDs :many
+SELECT file_set_id
+FROM season_binding_folder_entries
+WHERE season_binding_id = $1
+ORDER BY id
+`
+
+// 删除文件夹季绑定前在锁后收集全部条目的 file_set_id，删掉季绑定后交给 binding.Service.DeleteFileSetsInTx 回收。
+func (q *Queries) ListFolderEntryFileSetIDs(ctx context.Context, seasonBindingID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listFolderEntryFileSetIDs, seasonBindingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var file_set_id int64
+		if err := rows.Scan(&file_set_id); err != nil {
+			return nil, err
+		}
+		items = append(items, file_set_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSeasonBindingSummariesBySeries = `-- name: ListSeasonBindingSummariesBySeries :many
-SELECT sb.id, sb.season_id, sb.adapter, sb.ref, sb.title, sb.mapping_from, sb.mapping_to, sb.follow, sb.status, sb.last_error, sb.last_checked_at, sb.created_at, sb.episode_patterns, sb.numbered_by_rule, sb.kind, sb.link,
-       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int              AS binding_count,
-       (SELECT count(*) FROM season_binding_entries en WHERE en.season_binding_id = sb.id)::int AS entry_count,
+SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind,
+       sbc.adapter,
+       sbc.ref,
+       sbc.link,
+       sbc.numbered_by_rule,
+       sbc.follow,
+       sbc.status,
+       sbc.last_error,
+       sbc.last_checked_at,
+       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                     AS binding_count,
+       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int AS entry_count,
        EXISTS (SELECT 1
                FROM leases l
                WHERE l.key = $1::text || sb.id
-                 AND l.expires_at > now())::boolean                                          AS running
+                 AND l.expires_at > now())::boolean                                                AS running
 FROM season_bindings sb
 JOIN seasons se ON se.id = sb.season_id
+LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
 WHERE se.series_id = $2
 ORDER BY sb.id
 `
 
 type ListSeasonBindingSummariesBySeriesParams struct {
-	LeasePrefix string `json:"leasePrefix"`
-	SeriesID    int64  `json:"seriesId"`
+	LeasePrefix string
+	SeriesID    int64
 }
 
 type ListSeasonBindingSummariesBySeriesRow struct {
-	SeasonBinding SeasonBinding `json:"seasonBinding"`
-	BindingCount  int32         `json:"bindingCount"`
-	EntryCount    int32         `json:"entryCount"`
-	Running       bool          `json:"running"`
+	SeasonBinding  SeasonBinding
+	Adapter        *string
+	Ref            []byte
+	Link           *string
+	NumberedByRule *bool
+	Follow         *bool
+	Status         *string
+	LastError      *string
+	LastCheckedAt  *time.Time
+	BindingCount   int32
+	EntryCount     int32
+	Running        bool
 }
 
 // 剧详情用：一部剧所有季的季绑定，列与 GetSeasonBindingSummary 相同，按创建顺序排列。
@@ -137,26 +221,26 @@ func (q *Queries) ListSeasonBindingSummariesBySeries(ctx context.Context, arg Li
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonBindingSummariesBySeriesRow{}
+	var items []ListSeasonBindingSummariesBySeriesRow
 	for rows.Next() {
 		var i ListSeasonBindingSummariesBySeriesRow
 		if err := rows.Scan(
 			&i.SeasonBinding.ID,
 			&i.SeasonBinding.SeasonID,
-			&i.SeasonBinding.Adapter,
-			&i.SeasonBinding.Ref,
 			&i.SeasonBinding.Title,
 			&i.SeasonBinding.MappingFrom,
 			&i.SeasonBinding.MappingTo,
-			&i.SeasonBinding.Follow,
-			&i.SeasonBinding.Status,
-			&i.SeasonBinding.LastError,
-			&i.SeasonBinding.LastCheckedAt,
 			&i.SeasonBinding.CreatedAt,
 			&i.SeasonBinding.EpisodePatterns,
-			&i.SeasonBinding.NumberedByRule,
 			&i.SeasonBinding.Kind,
-			&i.SeasonBinding.Link,
+			&i.Adapter,
+			&i.Ref,
+			&i.Link,
+			&i.NumberedByRule,
+			&i.Follow,
+			&i.Status,
+			&i.LastError,
+			&i.LastCheckedAt,
 			&i.BindingCount,
 			&i.EntryCount,
 			&i.Running,
@@ -187,7 +271,7 @@ func (q *Queries) LockSeason(ctx context.Context, id int64) (int64, error) {
 }
 
 const lockSeasonBindingForUpdate = `-- name: LockSeasonBindingForUpdate :one
-SELECT id, season_id, adapter, ref, title, mapping_from, mapping_to, follow, status, last_error, last_checked_at, created_at, episode_patterns, numbered_by_rule, kind, link
+SELECT id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind
 FROM season_bindings
 WHERE id = $1
 FOR UPDATE
@@ -200,20 +284,12 @@ func (q *Queries) LockSeasonBindingForUpdate(ctx context.Context, id int64) (Sea
 	err := row.Scan(
 		&i.ID,
 		&i.SeasonID,
-		&i.Adapter,
-		&i.Ref,
 		&i.Title,
 		&i.MappingFrom,
 		&i.MappingTo,
-		&i.Follow,
-		&i.Status,
-		&i.LastError,
-		&i.LastCheckedAt,
 		&i.CreatedAt,
 		&i.EpisodePatterns,
-		&i.NumberedByRule,
 		&i.Kind,
-		&i.Link,
 	)
 	return i, err
 }
@@ -231,15 +307,14 @@ func (q *Queries) SeasonExists(ctx context.Context, id int64) (bool, error) {
 }
 
 const setSeasonBindingFollow = `-- name: SetSeasonBindingFollow :execrows
-UPDATE season_bindings
+UPDATE season_binding_collections
 SET follow = $1
-WHERE id = $2
-  AND kind = 'collection'
+WHERE season_binding_id = $2
 `
 
 type SetSeasonBindingFollowParams struct {
-	Follow bool  `json:"follow"`
-	ID     int64 `json:"id"`
+	Follow bool
+	ID     int64
 }
 
 // 开关追更（只有合集的季绑定有追更）。不存在、或不是合集的季绑定时没有行。

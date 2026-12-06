@@ -11,18 +11,18 @@ import (
 )
 
 const finishSeasonBindingCheck = `-- name: FinishSeasonBindingCheck :exec
-UPDATE season_bindings
+UPDATE season_binding_collections
 SET last_checked_at = $1::timestamptz,
     last_error      = $2,
     status          = CASE WHEN $3::boolean THEN 'dead' ELSE status END
-WHERE id = $4
+WHERE season_binding_id = $4
 `
 
 type FinishSeasonBindingCheckParams struct {
-	CheckedAt time.Time `json:"checkedAt"`
-	Error     *string   `json:"error"`
-	Dead      bool      `json:"dead"`
-	ID        int64     `json:"id"`
+	CheckedAt time.Time
+	Error     *string
+	Dead      bool
+	ID        int64
 }
 
 // 一次检查结束（正常结束，或因错误、限流结束）：上次检查时间写为这一轮的开始时间，记下结束时的错误（没有时为 null）。
@@ -40,35 +40,36 @@ func (q *Queries) FinishSeasonBindingCheck(ctx context.Context, arg FinishSeason
 const listDueSeasonBindings = `-- name: ListDueSeasonBindings :many
 SELECT id, never_checked, interval_due, new_episodes
 FROM (SELECT sb.id,
-             sb.last_checked_at,
-             (sb.last_checked_at IS NULL)::boolean AS never_checked,
-             COALESCE(sb.last_checked_at <= $1::timestamptz, false)::boolean AS interval_due,
-             EXISTS (SELECT 1 FROM episodes e WHERE e.season_id = sb.season_id AND e.created_at > sb.last_checked_at) AS new_episodes
+             sbc.last_checked_at,
+             (sbc.last_checked_at IS NULL)::boolean AS never_checked,
+             COALESCE(sbc.last_checked_at <= $1::timestamptz, false)::boolean AS interval_due,
+             EXISTS (SELECT 1 FROM episodes e WHERE e.season_id = sb.season_id AND e.created_at > sbc.last_checked_at) AS new_episodes
       FROM season_bindings sb
-      WHERE sb.follow
+      JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
+      WHERE sbc.follow
         AND ($2::bigint IS NULL OR sb.id = $2::bigint)) d
 WHERE never_checked OR interval_due OR new_episodes
 ORDER BY last_checked_at NULLS FIRST, id
 `
 
 type ListDueSeasonBindingsParams struct {
-	DueBefore time.Time `json:"dueBefore"`
-	ID        *int64    `json:"id"`
+	DueBefore time.Time
+	ID        *int64
 }
 
 type ListDueSeasonBindingsRow struct {
-	ID           int64 `json:"id"`
-	NeverChecked bool  `json:"neverChecked"`
-	IntervalDue  bool  `json:"intervalDue"`
-	NewEpisodes  bool  `json:"newEpisodes"`
+	ID           int64
+	NeverChecked bool
+	IntervalDue  bool
+	NewEpisodes  bool
 }
 
-// 追更的扫描：追更开着、并且满足以下任一条件的季绑定，按上次检查时间从早到晚，每个条件各是一列（到期的原因，记进日志）：
+// 追更的扫描：追更开着、并且满足以下任一条件的合集季绑定，按上次检查时间从早到晚，每个条件各是一列（到期的原因，记进日志）：
 //
 //	never_checked 从没检查过；interval_due 距上次检查已满一个检查周期（due_before = 现在 - 检查周期）；
 //	new_episodes 这一季里有集的建出时间晚于上次检查时间。
 //
-// 检查周期由调用方按配置传入，时间规则只写在 service 里。文件夹的季绑定追更恒为关。
+// 检查周期由调用方按配置传入，时间规则只写在 service 里。仅扫描合集子表（跳过文件夹季绑定）。
 // id 不为空时只看这一个季绑定：扫描拿到它的租约之后再确认一次仍然到期。
 func (q *Queries) ListDueSeasonBindings(ctx context.Context, arg ListDueSeasonBindingsParams) ([]ListDueSeasonBindingsRow, error) {
 	rows, err := q.db.Query(ctx, listDueSeasonBindings, arg.DueBefore, arg.ID)
@@ -76,7 +77,7 @@ func (q *Queries) ListDueSeasonBindings(ctx context.Context, arg ListDueSeasonBi
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListDueSeasonBindingsRow{}
+	var items []ListDueSeasonBindingsRow
 	for rows.Next() {
 		var i ListDueSeasonBindingsRow
 		if err := rows.Scan(
@@ -112,7 +113,7 @@ func (q *Queries) LockSeasonBindingShared(ctx context.Context, id int64) (int64,
 }
 
 const setSeasonBindingItemError = `-- name: SetSeasonBindingItemError :exec
-UPDATE season_binding_items
+UPDATE season_binding_collection_items
 SET last_error    = $1,
     last_error_at = $2
 WHERE season_binding_id = $3
@@ -120,10 +121,10 @@ WHERE season_binding_id = $3
 `
 
 type SetSeasonBindingItemErrorParams struct {
-	Error           *string    `json:"error"`
-	ErrorAt         *time.Time `json:"errorAt"`
-	SeasonBindingID int64      `json:"seasonBindingId"`
-	Ref             []byte     `json:"ref"`
+	Error           *string
+	ErrorAt         *time.Time
+	SeasonBindingID int64
+	Ref             []byte
 }
 
 // 条目补建失败：记下原因和时间，下次补建再试。error 为 null 时清掉（补建成功、按已有同源绑定跳过）。

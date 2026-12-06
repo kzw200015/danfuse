@@ -25,7 +25,7 @@ func (a *Adapter) xmlDanmaku(ctx context.Context, cid int64) ([]danmaku.Danmaku,
 		case r.isJSON:
 			return binaryError(target, r.body)
 		}
-		if items, err = bilifmt.Decode(r.body); err != nil {
+		if items, err = bilifmt.Decode(r.body, danmaku.PlatformBilibili); err != nil {
 			return sourceError(source.Upstream, fmt.Errorf("GET %s: decode XML: %w", target, err))
 		}
 		return nil
@@ -36,7 +36,7 @@ func (a *Adapter) xmlDanmaku(ctx context.Context, cid int64) ([]danmaku.Danmaku,
 // mergeXML 把 XML 的弹幕并入 protobuf 的：按原始 ID 去重，两边都有的保留 protobuf 那条，XML 独有的接在后面。
 // overlap 为 XML 里与 protobuf 重复的条数，即两者的交集。同一弹幕源内部的重复留给写入时的 ON CONFLICT DO NOTHING。
 func mergeXML(proto, xml []danmaku.Danmaku) (merged []danmaku.Danmaku, overlap int) {
-	inProto := make(map[int64]bool, len(proto))
+	inProto := make(map[string]bool, len(proto))
 	for _, d := range proto {
 		inProto[d.SourceID] = true
 	}

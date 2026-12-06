@@ -9,19 +9,18 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
-	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 )
 
-// View 绑定的 JSON。不对外暴露原始 ref。sourceUrl / sourceLabel：贴链接建的由适配器的
-// Describe 生成；用弹幕文件建的没有链接，标签写明文件的份数（季绑定建出的为条目的文件份数）。
+// View 绑定的 JSON。不对外暴露原始 ref。sourceUrl / sourceLabel：远端绑定由适配器的
+// Describe 生成（无网页链接时 sourceUrl 为 null）；文件绑定没有链接，标签写明文件集的份数。
 type View struct {
 	ID           int64   `json:"id"`
-	Kind         string  `json:"kind"`        // link | file
+	Kind         string  `json:"kind"`        // remote | file
 	Adapter      *string `json:"adapter"`     // 用弹幕文件建的为 null
-	SourceURL    *string `json:"sourceUrl"`   // 用弹幕文件建的为 null
+	SourceURL    *string `json:"sourceUrl"`   // 用弹幕文件建的、或源无网页链接时为 null
 	SourceLabel  string  `json:"sourceLabel"` // 例如"B 站投稿 BV1xx411c7XX P2"、"弹幕文件 · 5 份"
 	Title        string  `json:"title"`       // 弹幕源的标题；季绑定建出的文件绑定为条目名称
-	Duration     *int32  `json:"duration"`    // 弹幕源视频的时长，秒；用弹幕文件建的没有时长，为 null
+	Duration     *int32  `json:"duration"`    // 弹幕源视频的时长，秒；无时长或用弹幕文件建的为 null
 	Offset       float64 `json:"offset"`      // 秒，正数表示弹幕延后
 	Status       string  `json:"status"`      // active | dead
 	DanmakuCount int32   `json:"danmakuCount"`
@@ -42,7 +41,7 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 	}
 	views := make(map[int64][]View) // 集 ID → 这一集的绑定
 	for _, r := range rows {
-		v, err := s.describe(r.Binding, r.EntryFileCount)
+		v, err := s.describe(dao.GetBindingRow(r))
 		if err != nil {
 			return nil, err
 		}
@@ -51,92 +50,93 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 	return views, nil
 }
 
-// view 绑定的 JSON（见 describe）：季绑定建出的文件绑定另查条目的文件份数。
-func (s *Service) view(ctx context.Context, b dao.Binding) (View, error) {
-	var entryFiles int32
-	if b.EntryID != nil {
-		var err error
-		if entryFiles, err = s.q.CountEntryFiles(ctx, *b.EntryID); err != nil {
-			return View{}, fmt.Errorf("count entry files of binding %d: %w", b.ID, err)
-		}
-	}
-	return s.describe(b, entryFiles)
-}
-
-// describe 绑定的 JSON：贴链接建的，弹幕源的链接和标签交给它的适配器生成；用弹幕文件建的，标签写明文件的份数，
-// 季绑定建出的文件绑定的文件在条目上，份数为 entryFiles。
-func (s *Service) describe(b dao.Binding, entryFiles int32) (View, error) {
-	v := View{
-		ID:              b.ID,
-		Kind:            b.Kind,
-		Adapter:         b.Adapter,
-		Title:           b.Title,
-		Duration:        b.Duration,
-		Offset:          b.Offset,
-		Status:          b.Status,
-		DanmakuCount:    b.DanmakuCount,
-		ContentVersion:  b.ContentVersion,
-		MaxTimeMs:       b.MaxTimeMs,
-		LastFetchedAt:   b.LastFetchedAt,
-		SeasonBindingID: b.SeasonBindingID,
-	}
-	if b.Kind == kindFile {
-		files := b.FileCount
-		if b.EntryID != nil {
-			files = entryFiles
-		}
-		v.SourceLabel = fmt.Sprintf("弹幕文件 · %d 份", files)
-		return v, nil
-	}
-	adapter, err := s.linkAdapter(b)
+// view 读出绑定并组装 JSON 视图。
+func (s *Service) view(ctx context.Context, id int64) (View, error) {
+	b, err := s.getBinding(ctx, id)
 	if err != nil {
 		return View{}, err
 	}
-	d, err := adapter.Describe(b.Ref)
+	return s.describe(b)
+}
+
+// describe 绑定的 JSON：远端绑定的链接和标签交给适配器生成（d.URL 为空串时 sourceUrl 为 null）；
+// 文件绑定 status 恒为 "active"，duration/sourceUrl 为 null，标签写明文件集的份数。
+func (s *Service) describe(r dao.GetBindingRow) (View, error) {
+	b := r.Binding
+	v := View{
+		ID:              b.ID,
+		Kind:            b.Kind,
+		Title:           b.Title,
+		Offset:          b.Offset,
+		DanmakuCount:    b.DanmakuCount,
+		ContentVersion:  b.ContentVersion,
+		MaxTimeMs:       b.MaxTimeMs,
+		SeasonBindingID: b.SeasonBindingID,
+	}
+	if b.Kind == KindFile {
+		var files int32
+		if r.FileCount != nil {
+			files = *r.FileCount
+		}
+		v.Status = "active"
+		v.SourceLabel = fmt.Sprintf("弹幕文件 · %d 份", files)
+		return v, nil
+	}
+	if r.Status == nil {
+		return View{}, fmt.Errorf("binding %d: remote binding has no status", b.ID)
+	}
+	v.Adapter = r.Adapter
+	v.Duration = r.Duration
+	v.Status = *r.Status
+	v.LastFetchedAt = r.LastFetchedAt
+
+	adapter, err := s.remoteAdapter(b.ID, r.Adapter)
+	if err != nil {
+		return View{}, err
+	}
+	d, err := adapter.Describe(r.Ref)
 	if err != nil {
 		return View{}, fmt.Errorf("describe binding %d: %w", b.ID, err)
 	}
-	v.SourceURL, v.SourceLabel = &d.URL, d.Label
+	if d.URL != "" {
+		v.SourceURL = &d.URL
+	}
+	v.SourceLabel = d.Label
 	return v, nil
-}
-
-// platform 绑定的弹幕所在的平台：贴链接建的取自适配器；弹幕文件里的弹幕不属于任何平台（见 docs/adr/0004）。
-func (s *Service) platform(b dao.Binding) (danmaku.Platform, error) {
-	if b.Kind == kindFile {
-		return danmaku.PlatformNone, nil
-	}
-	adapter, err := s.linkAdapter(b)
-	if err != nil {
-		return "", err
-	}
-	return adapter.Platform(), nil
 }
 
 // UpdateOffset 改偏移（秒，正数表示弹幕延后），单条语句，content_version 不变。取值范围由调用方校验。
 func (s *Service) UpdateOffset(ctx context.Context, id int64, offset float64) (View, error) {
-	b, err := s.q.UpdateBindingOffset(ctx, dao.UpdateBindingOffsetParams{ID: id, Offset: offset})
-	if err != nil {
+	if _, err := s.q.UpdateBindingOffset(ctx, dao.UpdateBindingOffsetParams{ID: id, Offset: offset}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return View{}, errBindingNotFound
 		}
 		return View{}, fmt.Errorf("update offset of binding %d: %w", id, err)
 	}
-	return s.view(ctx, b)
+	return s.view(ctx, id)
 }
 
-// Delete 删除绑定，它的弹幕随外键级联删除。单条语句；进行中的拉取写回时会发现绑定已被删除。
-// 季绑定建出的绑定不删，返回 409（见 checkNotBuilt）。
+// Delete 删除绑定（弹幕随外键级联删除）：在事务内先 FOR UPDATE 锁住该绑定，校验非季绑定建出（409），
+// 删除绑定行后，若是独立文件绑定则显式删除其 file_set。
 func (s *Service) Delete(ctx context.Context, id int64) error {
-	n, err := s.q.DeleteBinding(ctx, id)
-	if err != nil {
-		return fmt.Errorf("delete binding %d: %w", id, err)
-	}
-	if n > 0 {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		b, err := q.LockBindingForDelete(ctx, id)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errBindingNotFound
+			}
+			return fmt.Errorf("lock binding %d: %w", id, err)
+		}
+		if err := checkNotBuilt(ctx, q, b.ID, b.SeasonBindingID); err != nil {
+			return err
+		}
+		if err := q.DeleteBindingByID(ctx, id); err != nil {
+			return fmt.Errorf("delete binding %d: %w", id, err)
+		}
+		if b.Kind == KindFile && b.FileSetID != nil {
+			return s.DeleteFileSetsInTx(ctx, tx, []int64{*b.FileSetID})
+		}
 		return nil
-	}
-	b, err := s.getBinding(ctx, id)
-	if err != nil {
-		return err
-	}
-	return s.checkNotBuilt(ctx, b)
+	})
 }

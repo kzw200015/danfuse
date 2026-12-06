@@ -23,20 +23,20 @@ func TestExportEpisode(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
 	insertBinding(t, pool, 1, "弹幕源 a", 1,
-		danmaku.Danmaku{SourceID: 2, TimeMs: 3000, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "顶部"},
-		danmaku.Danmaku{SourceID: 1, TimeMs: 0, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "前排"},
+		danmaku.Danmaku{SourceID: "2", TimeMs: 3000, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "顶部"},
+		danmaku.Danmaku{SourceID: "1", TimeMs: 0, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "前排"},
 	)
-	insertBinding(t, pool, 1, "20130709", -0.5, danmaku.Danmaku{SourceID: 7, TimeMs: 1500, Mode: danmaku.ModeBottom, Text: "<&>"})
-	insertBinding(t, pool, 2, "别的集", 0, danmaku.Danmaku{SourceID: 9, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "不在这集"})
+	insertBinding(t, pool, 1, "20130709", -0.5, danmaku.Danmaku{SourceID: "7", TimeMs: 1500, Mode: danmaku.ModeBottom, Text: "<&>"})
+	insertBinding(t, pool, 2, "别的集", 0, danmaku.Danmaku{SourceID: "9", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "不在这集"})
 
 	got := exportEpisode(t, svc, 1)
 
 	if got.Name != "星海旅人 S01E01.zip" {
 		t.Errorf("zip 文件名 = %q, want %q", got.Name, "星海旅人 S01E01.zip")
 	}
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{"弹幕源 a.xml", "20130709.xml"})
-	testutil.AssertStrings(t, "弹幕源 a.xml", got.Danmaku["弹幕源 a.xml"], []string{"1000 1 ffffff 1 前排", "4000 5 ff0000 2 顶部"})
-	testutil.AssertStrings(t, "20130709.xml", got.Danmaku["20130709.xml"], []string{"1000 4 000000 7 <&>"})
+	assertStrings(t, "zip 里的文件", got.Paths, []string{"弹幕源 a.xml", "20130709.xml"})
+	assertStrings(t, "弹幕源 a.xml", got.Danmaku["弹幕源 a.xml"], []string{"1000 1 ffffff 1 前排", "4000 5 ff0000 2 顶部"})
+	assertStrings(t, "20130709.xml", got.Danmaku["20130709.xml"], []string{"1000 4 000000 7 <&>"})
 }
 
 // TestExportEpisodeZipName zip 的文件名：季号、集号补到两位（特别篇为 S00），超过两位照常写；
@@ -68,7 +68,7 @@ func TestExportEpisodeZipName(t *testing.T) {
 		{7, "弹幕.zip"},
 	}
 	for _, tt := range tests {
-		insertBinding(t, pool, tt.episodeID, "弹幕源", 0, danmaku.Danmaku{SourceID: 1, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"})
+		insertBinding(t, pool, tt.episodeID, "弹幕源", 0, danmaku.Danmaku{SourceID: "1", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"})
 		if got := exportEpisode(t, svc, tt.episodeID); got.Name != tt.want {
 			t.Errorf("集 %d：zip 文件名 = %q, want %q", tt.episodeID, got.Name, tt.want)
 		}
@@ -80,14 +80,14 @@ func TestExportEpisodeZipName(t *testing.T) {
 func TestExportEpisodeDuplicateTitles(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
-	d := danmaku.Danmaku{SourceID: 1, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"}
+	d := danmaku.Danmaku{SourceID: "1", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"}
 	for _, title := range []string{"OP", "OP", "", "OP (2)", "弹幕", "OP"} {
 		insertBinding(t, pool, 1, title, 0, d)
 	}
 
 	got := exportEpisode(t, svc, 1)
 
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{
+	assertStrings(t, "zip 里的文件", got.Paths, []string{
 		"OP.xml", "OP (2).xml", "弹幕.xml", "OP (2) (2).xml", "弹幕 (2).xml", "OP (3).xml",
 	})
 }
@@ -98,16 +98,16 @@ func TestExportEpisodeSkipsEmpty(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
 	insertBinding(t, pool, 1, "OP", 0)
-	insertBinding(t, pool, 1, "太早", -5, danmaku.Danmaku{SourceID: 1, TimeMs: 4999, Mode: danmaku.ModeScroll, Text: "丢弃"})
-	dead := insertBinding(t, pool, 1, "OP", 0, danmaku.Danmaku{SourceID: 2, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "还在"})
-	if _, err := pool.Exec(t.Context(), `UPDATE bindings SET status = 'dead' WHERE id = $1`, dead); err != nil {
+	insertBinding(t, pool, 1, "太早", -5, danmaku.Danmaku{SourceID: "1", TimeMs: 4999, Mode: danmaku.ModeScroll, Text: "丢弃"})
+	dead := insertBinding(t, pool, 1, "OP", 0, danmaku.Danmaku{SourceID: "2", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "还在"})
+	if _, err := pool.Exec(t.Context(), `UPDATE binding_remotes SET status = 'dead' WHERE binding_id = $1`, dead); err != nil {
 		t.Fatal(err)
 	}
 
 	got := exportEpisode(t, svc, 1)
 
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{"OP.xml"})
-	testutil.AssertStrings(t, "OP.xml", got.Danmaku["OP.xml"], []string{"100 1 000000 2 还在"})
+	assertStrings(t, "zip 里的文件", got.Paths, []string{"OP.xml"})
+	assertStrings(t, "OP.xml", got.Danmaku["OP.xml"], []string{"100 1 000000 2 还在"})
 }
 
 // TestExportEpisodeFromSeasonBinding 季绑定建出的绑定和手动建的排在一起导出，按创建顺序：
@@ -115,13 +115,13 @@ func TestExportEpisodeSkipsEmpty(t *testing.T) {
 func TestExportEpisodeFromSeasonBinding(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
-	insertBinding(t, pool, 1, "手动", 0, danmaku.Danmaku{SourceID: 9, TimeMs: 100, Mode: danmaku.ModeScroll, Text: "手动的"})
+	insertBinding(t, pool, 1, "手动", 0, danmaku.Danmaku{SourceID: "9", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "手动的"})
 	createFolderSeasonBinding(t, pool, testenv.Snapshot1("星海旅人/01.xml"))
 
 	got := exportEpisode(t, svc, 1)
 
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{"手动.xml", "01.xml"})
-	testutil.AssertStrings(t, "01.xml", got.Danmaku["01.xml"], []string{"1500 1 ffffff 1 前排", "61250 1 ffffff 2 好看"})
+	assertStrings(t, "zip 里的文件", got.Paths, []string{"手动.xml", "01.xml"})
+	assertStrings(t, "01.xml", got.Danmaku["01.xml"], []string{"1500 1 ffffff 1 前排", "61250 1 ffffff 2 好看"})
 }
 
 // TestExportEpisodeNothingToExport 这一集没有可导出的弹幕时 404，不调用 open（不输出空的 zip）：
@@ -130,7 +130,7 @@ func TestExportEpisodeNothingToExport(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
 	insertBinding(t, pool, 1, "空的", 0)
-	insertBinding(t, pool, 1, "太早", -5, danmaku.Danmaku{SourceID: 1, TimeMs: 4999, Mode: danmaku.ModeScroll, Text: "丢弃"})
+	insertBinding(t, pool, 1, "太早", -5, danmaku.Danmaku{SourceID: "1", TimeMs: 4999, Mode: danmaku.ModeScroll, Text: "丢弃"})
 
 	tests := []struct {
 		id      int64

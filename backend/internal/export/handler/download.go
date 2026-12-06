@@ -6,21 +6,18 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/labstack/echo/v5"
-
 	"github.com/kzw200015/danfuse/backend/internal/export/service"
 )
 
 // open 一次导出的 service.Open：输出 200 与响应头（Content-Type、Content-Disposition），返回写响应体的 io.Writer。
 // 显式提交响应头：内容可能先进了编码器的缓冲区，不等第一次写出，之后出的错一律按"已经输出"处理——
 // 全局 errorHandler 遇到已提交的响应时记 5xx 日志、中止连接，浏览器把下载标为失败。
-func open(c *echo.Context, contentType string) service.Open {
+func open(w http.ResponseWriter, contentType string) service.Open {
 	return func(filename string) io.Writer {
-		resp := c.Response()
-		resp.Header().Set(echo.HeaderContentType, contentType)
-		resp.Header().Set(echo.HeaderContentDisposition, contentDisposition(filename))
-		resp.WriteHeader(http.StatusOK)
-		return resp
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Content-Disposition", contentDisposition(filename))
+		w.WriteHeader(http.StatusOK)
+		return w
 	}
 }
 

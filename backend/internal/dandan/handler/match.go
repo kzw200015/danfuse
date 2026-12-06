@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/labstack/echo/v5"
-
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
 )
 
@@ -44,19 +42,19 @@ type matchResult struct {
 //
 // 日志记下文件名、认出的标题、季号、集号（没有 episode 字段即文件名里没认出集号，没有搜索）、候选数和是否确定，
 // 确定时另记采用的季和集。
-func (h *Handler) Match(c *echo.Context) error {
+func (h *Handler) Match(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()
 	resp := matchResponse{responseBase: succeeded, Matches: []matchResult{}}
 	var req matchRequest
-	if err := json.NewDecoder(c.Request().Body).Decode(&req); err != nil || req.MatchMode == "hashOnly" {
-		logRequest(c, start, "dandanplay match", slog.String("file_name", req.FileName), slog.String("match_mode", req.MatchMode),
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.MatchMode == "hashOnly" {
+		logRequest(r, start, "dandanplay match", slog.String("file_name", req.FileName), slog.String("match_mode", req.MatchMode),
 			slog.Bool("invalid_body", err != nil), slog.Int("candidates", 0), slog.Bool("matched", false))
-		return c.JSON(http.StatusOK, resp)
+		return writeJSON(w, http.StatusOK, resp)
 	}
 
-	result, err := h.svc.Match(c.Request().Context(), req.FileName, maxSeasons)
+	result, err := h.svc.Match(r.Context(), req.FileName, maxSeasons)
 	if err != nil {
-		return serverError(c, err, matchResponse{responseBase: failed, Matches: []matchResult{}})
+		return serverError(w, r, err, matchResponse{responseBase: failed, Matches: []matchResult{}})
 	}
 	resp.IsMatched = result.Exact
 	for _, s := range result.Candidates {
@@ -73,8 +71,8 @@ func (h *Handler) Match(c *echo.Context) error {
 	if result.Exact {
 		attrs = append(attrs, slog.Int64("anime_id", resp.Matches[0].AnimeID), slog.Int64("episode_id", resp.Matches[0].EpisodeID))
 	}
-	logRequest(c, start, "dandanplay match", attrs...)
-	return c.JSON(http.StatusOK, resp)
+	logRequest(r, start, "dandanplay match", attrs...)
+	return writeJSON(w, http.StatusOK, resp)
 }
 
 // toMatchResult 一季里的一集转成 match 的候选：作品的名称、类型与搜索结果相同，集标题与 search/episodes 相同。

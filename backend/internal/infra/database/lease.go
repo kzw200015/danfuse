@@ -65,11 +65,11 @@ type Lease struct {
 	key    string
 	token  int64
 
-	ctx    context.Context
-	cancel context.CancelCauseFunc
-	stop   chan struct{} // Release 时关闭，续约随即停下
-	done   chan struct{} // 续约停下时关闭
-	once   sync.Once
+	ctx         context.Context
+	cancel      context.CancelCauseFunc
+	cancelRenew context.CancelFunc // Release 时取消续约循环与在途续约请求
+	wg          sync.WaitGroup     // 等续约协程退出后再删除租约
+	once        sync.Once
 }
 
 // TryLease 试拿 key 的租约，不等待：拿到时 ok 为 true，返回的 Lease 在后台续约，用完必须调用 Release；
@@ -85,16 +85,16 @@ func TryLease(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger, key 
 		return nil, false, fmt.Errorf("acquire lease %s: %w", key, err)
 	}
 
+	renewCtx, cancelRenew := context.WithCancel(context.Background())
 	lease = &Lease{
-		pool:   pool,
-		logger: logger,
-		key:    key,
-		token:  token,
-		stop:   make(chan struct{}),
-		done:   make(chan struct{}),
+		pool:        pool,
+		logger:      logger,
+		key:         key,
+		token:       token,
+		cancelRenew: cancelRenew,
 	}
 	lease.ctx, lease.cancel = context.WithCancelCause(ctx)
-	go lease.renew(start.Add(leaseTTL))
+	lease.wg.Go(func() { lease.renew(renewCtx, start.Add(leaseTTL)) })
 	return lease, true, nil
 }
 
@@ -109,8 +109,8 @@ func (l *Lease) Token() int64 { return l.token }
 // 释放失败只记日志，租约到时过期。可以重复调用。
 func (l *Lease) Release() {
 	l.once.Do(func() {
-		close(l.stop)
-		<-l.done
+		l.cancelRenew()
+		l.wg.Wait()
 		l.cancel(nil)
 
 		ctx, cancel := context.WithTimeout(context.Background(), leaseQueryTimeout)
@@ -124,8 +124,7 @@ func (l *Lease) Release() {
 // renew 每 leaseRenewInterval 续约一次，直到 Release。deadline 是本地估计的过期时间：上一次续约成功（或拿到锁）的
 // 那条语句发出时加上 leaseTTL，比数据库里记的过期时间早。续约出错时只记日志、下次再试；到了 deadline 还没续上，
 // 或者发现已被接管，取消 Context。
-func (l *Lease) renew(deadline time.Time) {
-	defer close(l.done)
+func (l *Lease) renew(ctx context.Context, deadline time.Time) {
 	ticker := time.NewTicker(leaseRenewInterval)
 	defer ticker.Stop()
 	expired := time.NewTimer(time.Until(deadline))
@@ -133,7 +132,7 @@ func (l *Lease) renew(deadline time.Time) {
 
 	for {
 		select {
-		case <-l.stop:
+		case <-ctx.Done():
 			return
 		case <-expired.C:
 			l.cancel(fmt.Errorf("%w: %s: not renewed before expiry", ErrLeaseLost, l.key))
@@ -142,8 +141,10 @@ func (l *Lease) renew(deadline time.Time) {
 		}
 
 		start := time.Now()
-		renewed, err := l.extend()
+		renewed, err := l.extend(ctx)
 		switch {
+		case ctx.Err() != nil:
+			return
 		case err != nil:
 			l.logger.Warn("renew lease failed", "key", l.key, "error", err)
 		case !renewed:
@@ -155,9 +156,9 @@ func (l *Lease) renew(deadline time.Time) {
 	}
 }
 
-// extend 续约一次，renewed 为 false 表示租约已被接管。
-func (l *Lease) extend() (renewed bool, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), leaseQueryTimeout)
+// extend 续约一次，renewed 为 false 表示租约已被接管。基于续约 ctx 派生超时，Release 时立即中止在途查询。
+func (l *Lease) extend(parent context.Context) (renewed bool, err error) {
+	ctx, cancel := context.WithTimeout(parent, leaseQueryTimeout)
 	defer cancel()
 	tag, err := l.pool.Exec(ctx, renewSQL, l.key, l.token, leaseTTL.Seconds())
 	if err != nil {

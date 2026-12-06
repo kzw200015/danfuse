@@ -1,22 +1,25 @@
 -- name: ListSeries :many
 -- 剧列表：全部剧连同季数、集数和绑定统计，一条 SQL 聚合。没有季、集、绑定的计为 0。
--- 一集有多个绑定时连接出多行，所以季数、集数、已绑定集数都按 DISTINCT 计。following 表示有开着追更的季绑定。
+-- 一集有多个绑定时连接出多行，所以季数、集数、已绑定集数都按 DISTINCT 计。following 表示有开着追更的合集季绑定。
+-- dead_binding_count 只统计远端绑定（binding_remotes.status = 'dead'）。
 -- tmdb_id 用来在列表上标出没有 TMDB ID、按标题和年份对应的剧。
 SELECT s.id, s.type, s.title, s.original_title, s.year, s.premiere_date, s.tmdb_id, s.poster_image_id,
-       count(DISTINCT se.id)::int                         AS season_count,
-       count(DISTINCT e.id)::int                          AS episode_count,
-       count(DISTINCT b.episode_id)::int                  AS bound_episode_count,
-       count(b.id)::int                                   AS binding_count,
-       count(b.id) FILTER (WHERE b.status = 'dead')::int AS dead_binding_count,
+       count(DISTINCT se.id)::int                                 AS season_count,
+       count(DISTINCT e.id)::int                                  AS episode_count,
+       count(DISTINCT b.episode_id)::int                          AS bound_episode_count,
+       count(b.id)::int                                           AS binding_count,
+       count(br.binding_id) FILTER (WHERE br.status = 'dead')::int AS dead_binding_count,
        EXISTS (SELECT 1
-               FROM season_bindings sb
+               FROM season_binding_collections sbc
+               JOIN season_bindings sb ON sb.id = sbc.season_binding_id
                JOIN seasons fse ON fse.id = sb.season_id
                WHERE fse.series_id = s.id
-                 AND sb.follow)                           AS following
+                 AND sbc.follow)                                  AS following
 FROM series s
 LEFT JOIN seasons se ON se.series_id = s.id
 LEFT JOIN episodes e ON e.season_id = se.id
 LEFT JOIN bindings b ON b.episode_id = e.id
+LEFT JOIN binding_remotes br ON br.binding_id = b.id
 GROUP BY s.id
 ORDER BY s.id;
 
@@ -40,20 +43,100 @@ JOIN seasons se ON se.id = e.season_id
 WHERE se.series_id = $1
 ORDER BY e.number;
 
+-- name: LockSeriesForUpdate :one
+SELECT id
+FROM series
+WHERE id = $1
+FOR UPDATE;
+
+-- name: LockSeasonsBySeriesForUpdate :many
+SELECT id
+FROM seasons
+WHERE series_id = $1
+ORDER BY id
+FOR UPDATE;
+
+-- name: LockEpisodesBySeriesForUpdate :many
+SELECT e.id
+FROM episodes e
+JOIN seasons se ON se.id = e.season_id
+WHERE se.series_id = $1
+ORDER BY e.id
+FOR UPDATE OF e;
+
+-- name: ListFileSetIDsBySeries :many
+-- 删剧前收集本剧全部独立文件绑定与文件夹条目的 file_set_id，删剧后由 binding.Service.DeleteFileSetsInTx 回收。
+SELECT bfs.file_set_id
+FROM binding_file_sources bfs
+JOIN bindings b ON b.id = bfs.binding_id
+JOIN episodes e ON e.id = b.episode_id
+JOIN seasons se ON se.id = e.season_id
+WHERE se.series_id = $1
+  AND b.season_binding_id IS NULL
+UNION
+SELECT fe.file_set_id
+FROM season_binding_folder_entries fe
+JOIN season_bindings sb ON sb.id = fe.season_binding_id
+JOIN seasons se ON se.id = sb.season_id
+WHERE se.series_id = $1
+ORDER BY file_set_id;
+
 -- name: DeleteSeries :one
--- 删除一部剧，季、集、绑定和弹幕随外键级联删除。带回它的海报 ID，由调用方在同一个事务里删掉这张图（先删剧、再删图）。
--- 用 RETURNING 取，不先 SELECT：同步正在写这部剧时，删除等它的事务提交，再按最新的一行删除，取到的是同步刚换上的海报。
--- 剧不存在时没有行。
+-- 删除一部剧，季、集、季绑定、绑定和弹幕随外键级联删除。带回它的海报 ID，由调用方在同一个事务里删掉这张图。
 DELETE FROM series
 WHERE id = $1
 RETURNING poster_image_id;
 
--- name: DeleteSeason :execrows
--- 删除一季，集、绑定和弹幕随外键级联删除。
+-- name: LockSeasonForUpdate :one
+SELECT id
+FROM seasons
+WHERE id = $1
+FOR UPDATE;
+
+-- name: LockEpisodesBySeasonForUpdate :many
+SELECT id
+FROM episodes
+WHERE season_id = $1
+ORDER BY id
+FOR UPDATE;
+
+-- name: ListFileSetIDsBySeason :many
+-- 删季前收集本季全部独立文件绑定与文件夹条目的 file_set_id，删季后由 binding.Service.DeleteFileSetsInTx 回收。
+SELECT bfs.file_set_id
+FROM binding_file_sources bfs
+JOIN bindings b ON b.id = bfs.binding_id
+JOIN episodes e ON e.id = b.episode_id
+WHERE e.season_id = $1
+  AND b.season_binding_id IS NULL
+UNION
+SELECT fe.file_set_id
+FROM season_binding_folder_entries fe
+JOIN season_bindings sb ON sb.id = fe.season_binding_id
+WHERE sb.season_id = $1
+ORDER BY file_set_id;
+
+-- name: DeleteSeason :exec
+-- 删除一季，集、季绑定、绑定和弹幕随外键级联删除。
 DELETE FROM seasons
 WHERE id = $1;
 
--- name: DeleteEpisode :execrows
+-- name: LockEpisodeForUpdate :one
+SELECT id
+FROM episodes
+WHERE id = $1
+FOR UPDATE;
+
+-- name: ListStandaloneFileSetIDsByEpisode :many
+-- 删集前只收集这一集的独立文件绑定（season_binding_id IS NULL）的 file_set_id；
+-- 绝不收集季绑定槽位引用的文件夹条目 file_set。
+SELECT bfs.file_set_id
+FROM binding_file_sources bfs
+JOIN bindings b ON b.id = bfs.binding_id
+WHERE b.episode_id = $1
+  AND b.season_binding_id IS NULL
+ORDER BY bfs.file_set_id;
+
+-- name: DeleteEpisode :exec
 -- 删除一集，绑定和弹幕随外键级联删除。
 DELETE FROM episodes
 WHERE id = $1;

@@ -1,9 +1,8 @@
 // Package service 目录的业务层。
 //   - service.go：Service 与错误；series.go：剧、季、集的浏览（剧列表、剧详情）、删除与海报；
-//   - search.go：季的搜索列；
 //   - sync.go：同步的调度（后台循环、手动触发、租约、同步记录）；sync_write.go：按剧把目录源给的数据写进目录。
 //
-// 目录源适配的接口与交换的类型在根包 catalog；季的名称、名称里的季号集号在 naming 包。
+// 目录源适配的接口与交换的类型在根包 catalog；搜索列计算在 fulltext 包。
 package service
 
 import (

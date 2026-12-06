@@ -17,8 +17,8 @@ WHERE s.id = $1
 `
 
 type GetSeasonRow struct {
-	SeriesTitle  string `json:"seriesTitle"`
-	SeasonNumber int32  `json:"seasonNumber"`
+	SeriesTitle  string
+	SeasonNumber int32
 }
 
 // 导出一季：zip 文件名与根目录用的剧名、季号。季不存在时没有行。
@@ -37,8 +37,8 @@ ORDER BY number
 `
 
 type ListEpisodesBySeasonRow struct {
-	ID     int64 `json:"id"`
-	Number int32 `json:"number"`
+	ID     int64
+	Number int32
 }
 
 // 一季的全部集，按集号：zip 里的子目录按这个顺序写入。
@@ -48,7 +48,7 @@ func (q *Queries) ListEpisodesBySeason(ctx context.Context, seasonID int64) ([]L
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListEpisodesBySeasonRow{}
+	var items []ListEpisodesBySeasonRow
 	for rows.Next() {
 		var i ListEpisodesBySeasonRow
 		if err := rows.Scan(&i.ID, &i.Number); err != nil {

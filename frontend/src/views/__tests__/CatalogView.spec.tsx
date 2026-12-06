@@ -11,6 +11,7 @@ import {
   mockRootLayout,
   renderRoutes,
   seasonBinding,
+  settings,
 } from '@/__tests__/utils'
 import {
   appendBindingFiles,
@@ -31,6 +32,7 @@ import {
   getSeries,
   type SeriesDetail,
 } from '@/api/series'
+import { getSettings } from '@/api/settings'
 import { seriesKeys } from '@/hooks/use-series'
 
 vi.mock('@/api/bindings')
@@ -375,6 +377,58 @@ describe('绑定', () => {
     expect(second.getByText(/^弹幕源 23:38/)).toHaveTextContent('弹幕源 23:38 / 本集 23:40')
   })
 
+  it('远端绑定 sourceUrl 和 duration 为 null 时：标题降级为纯文本，省略时长对比', async () => {
+    all[0]!.seasons[1]!.episodes[0]!.bindings = [
+      binding(10, { title: '无外链源', sourceUrl: null, duration: null }),
+    ]
+    renderRoutes('/catalog/1/11/110')
+
+    const card10 = await card('无外链源')
+    expect(card10.queryByRole('link', { name: '无外链源' })).not.toBeInTheDocument()
+    expect(card10.getByText('无外链源')).toBeInTheDocument()
+    expect(card10.queryByText(/弹幕源 .* \/ 本集/)).not.toBeInTheDocument()
+  })
+
+  it('无源支持 link 能力时隐藏"绑定链接"入口，但保留剧头 B 站快捷搜索与文件上传', async () => {
+    vi.mocked(getSettings).mockResolvedValue(
+      settings({
+        sources: [
+          {
+            id: 'only-col',
+            name: '仅合集',
+            capabilities: { link: false, collectionLink: true },
+            auth: null,
+          },
+        ],
+      }),
+    )
+    renderRoutes('/catalog/1/11/111')
+
+    expect(await screen.findByRole('button', { name: '上传弹幕文件' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: '绑定链接' })).not.toBeInTheDocument(),
+    )
+    expect(
+      screen.getByText('还没有绑定。点右上角"上传弹幕文件"，弹幕会立即保存。'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'B 站' })).toHaveAttribute(
+      'href',
+      'https://search.bilibili.com/all?keyword=%E6%98%9F%E6%B5%B7%E6%97%85%E4%BA%BA',
+    )
+  })
+
+  it('设置加载中默认显示"绑定链接"入口，有 link 能力时展示通用空状态提示', async () => {
+    vi.mocked(getSettings).mockReturnValue(new Promise(() => {}))
+    renderRoutes('/catalog/1/11/111')
+
+    expect(await screen.findByRole('button', { name: '绑定链接' })).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        '还没有绑定。点右上角"绑定链接"贴一条弹幕源链接，或"上传弹幕文件"，弹幕会立即保存。',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('每张卡片有"导出 XML"：链接到导出接口由浏览器直接下载，失效、没有弹幕的也照常可点', async () => {
     renderRoutes('/catalog/1/11/110')
 
@@ -656,9 +710,7 @@ describe('维护绑定', () => {
 
     const dialog = within(await screen.findByRole('alertdialog'))
     expect(dialog.getByText('先完整拉取一遍，成功后替换现有弹幕。')).toBeInTheDocument()
-    expect(
-      dialog.getByText('B 站上已经删除、或已经滑出滚动窗口的弹幕会永久丢失。'),
-    ).toBeInTheDocument()
+    expect(dialog.getByText('源上已经删除或不可用的弹幕可能会丢失。')).toBeInTheDocument()
     expect(dialog.getByText('拉取失败时不做任何改动。')).toBeInTheDocument()
     expect(refetchBinding).not.toHaveBeenCalled()
 
@@ -886,6 +938,22 @@ describe('弹幕文件', () => {
     ).toBeInTheDocument()
     expect(await file.findByRole('button', { name: '弹幕文件 · 3 份' })).toBeInTheDocument()
     expect(file.getByText('弹幕 3,120 条')).toBeInTheDocument()
+  })
+
+  it('文件上传与追加文件按 settings.danmakuFile.extensions 生成 accept 属性', async () => {
+    vi.mocked(getSettings).mockResolvedValue(
+      settings({ danmakuFile: { extensions: ['.xml', '.ass'] } }),
+    )
+    bindingsOf110().push(fileBinding(3))
+    renderRoutes('/catalog/1/11/110')
+
+    const fileCard = await card('20130709')
+    await waitFor(() =>
+      expect(fileCard.getByLabelText('追加文件')).toHaveAttribute('accept', '.xml,.ass'),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '上传弹幕文件' }))
+    expect(await screen.findByLabelText('选择弹幕文件')).toHaveAttribute('accept', '.xml,.ass')
   })
 
   it('重新解析：不用确认，成功后提示前后的条数；失败的提示显示在卡片下方', async () => {

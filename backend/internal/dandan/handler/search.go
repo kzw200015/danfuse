@@ -9,8 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/labstack/echo/v5"
-
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
 )
 
@@ -41,30 +39,30 @@ type episode struct {
 // 只保留这一集，优先于 anime 里写明的集号；其他值（包括 C1、S1、O1 这样的格式）忽略。没有给 episode 时，
 // 协议把 anime 里空格后面的数字当作集号，这里不这样做：没有标注的数字分不出是标题的一部分、季号还是集号。
 // 最多返回 50 季，被截断时 hasMore 为 true。tmdbId 忽略。插件自动匹配时取 animes[0]，再按数组下标取集。
-func (h *Handler) SearchEpisodes(c *echo.Context) error {
+func (h *Handler) SearchEpisodes(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()
 	resp := searchEpisodesResponse{responseBase: succeeded, Animes: []anime{}}
-	query := formQuery(c)
+	query := formQuery(r)
 	keyword, ok := searchKeyword(query, "anime")
 	var episode *int
 	if n, err := strconv.Atoi(query.Get("episode")); err == nil && n > 0 {
 		episode = &n
 	}
 	if !ok {
-		logSearch(c, start, "search/episodes", keyword, episode, 0, false)
-		return c.JSON(http.StatusOK, resp)
+		logSearch(r, start, "search/episodes", keyword, episode, 0, false)
+		return writeJSON(w, http.StatusOK, resp)
 	}
 
-	result, err := h.svc.Search(c.Request().Context(), service.SearchQuery{Keyword: keyword, MaxSeasons: maxSeasons, Episode: episode})
+	result, err := h.svc.Search(r.Context(), service.SearchQuery{Keyword: keyword, MaxSeasons: maxSeasons, Episode: episode})
 	if err != nil {
-		return serverError(c, err, searchEpisodesResponse{responseBase: failed, Animes: []anime{}})
+		return serverError(w, r, err, searchEpisodesResponse{responseBase: failed, Animes: []anime{}})
 	}
 	resp.HasMore = result.HasMore
 	for _, s := range result.Seasons {
 		resp.Animes = append(resp.Animes, toAnime(s))
 	}
-	logSearch(c, start, "search/episodes", keyword, episode, len(result.Seasons), result.HasMore)
-	return c.JSON(http.StatusOK, resp)
+	logSearch(r, start, "search/episodes", keyword, episode, len(result.Seasons), result.HasMore)
+	return writeJSON(w, http.StatusOK, resp)
 }
 
 // searchAnimeResponse 官方的 SearchAnimeResponse：没有 hasMore。
@@ -92,39 +90,39 @@ type searchAnime struct {
 // 与 search/episodes 是同一个搜索，keyword 的规则也相同（见 searchKeyword）；空格分开的词都要命中，与协议的说明一致。
 // 结果是季，不带集，只给总集数，客户端再用 bangumiId 取作品详情。协议的响应没有 hasMore，最多返回 50 季，多出的截掉。
 // type、v2 忽略。
-func (h *Handler) SearchAnime(c *echo.Context) error {
+func (h *Handler) SearchAnime(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()
 	resp := searchAnimeResponse{responseBase: succeeded, Animes: []searchAnime{}}
-	keyword, ok := searchKeyword(formQuery(c), "keyword")
+	keyword, ok := searchKeyword(formQuery(r), "keyword")
 	if !ok {
-		logSearch(c, start, "search/anime", keyword, nil, 0, false)
-		return c.JSON(http.StatusOK, resp)
+		logSearch(r, start, "search/anime", keyword, nil, 0, false)
+		return writeJSON(w, http.StatusOK, resp)
 	}
 
-	result, err := h.svc.Search(c.Request().Context(), service.SearchQuery{Keyword: keyword, MaxSeasons: maxSeasons})
+	result, err := h.svc.Search(r.Context(), service.SearchQuery{Keyword: keyword, MaxSeasons: maxSeasons})
 	if err != nil {
-		return serverError(c, err, searchAnimeResponse{responseBase: failed, Animes: []searchAnime{}})
+		return serverError(w, r, err, searchAnimeResponse{responseBase: failed, Animes: []searchAnime{}})
 	}
 	for _, s := range result.Seasons {
 		resp.Animes = append(resp.Animes, toSearchAnime(s))
 	}
-	logSearch(c, start, "search/anime", keyword, nil, len(result.Seasons), result.HasMore)
-	return c.JSON(http.StatusOK, resp)
+	logSearch(r, start, "search/anime", keyword, nil, len(result.Seasons), result.HasMore)
+	return writeJSON(w, http.StatusOK, resp)
 }
 
 // formQuery 按表单编码的规则解析查询串：有的客户端（例如 jellyfin-danmaku 插件）不对关键词做 URL 编码，
 // 标题里的 & # + 会把它截断或变形，不做补救。
-func formQuery(c *echo.Context) url.Values {
+func formQuery(r *http.Request) url.Values {
 	// 表单编码里只有 & 是分隔符，; 是普通字符（例如 Steins;Gate）；Go 的 url.ParseQuery 出于自己的安全取舍
 	// 会丢掉含 ; 的整个参数，所以先把它转义。解析出错的参数照样丢掉，与 URL.Query 一致
-	query, _ := url.ParseQuery(strings.ReplaceAll(c.Request().URL.RawQuery, ";", "%3B"))
+	query, _ := url.ParseQuery(strings.ReplaceAll(r.URL.RawQuery, ";", "%3B"))
 	return query
 }
 
 // logSearch 搜索的日志：关键词原文、episode 参数，返回的季数和后面还有没有（search/anime 截掉的部分也算）。
 // 关键词不足 2 个字符时照样记，季数为 0。
-func logSearch(c *echo.Context, start time.Time, api, keyword string, episode *int, seasons int, hasMore bool) {
-	logRequest(c, start, "dandanplay search",
+func logSearch(r *http.Request, start time.Time, api, keyword string, episode *int, seasons int, hasMore bool) {
+	logRequest(r, start, "dandanplay search",
 		slog.String("api", api), slog.String("keyword", keyword), optionalInt("episode", episode),
 		slog.Int("seasons", seasons), slog.Bool("has_more", hasMore))
 }
