@@ -21,6 +21,51 @@
                 "clear": true
             },
             "problemMatcher": []
+        },
+        {
+            "label": "Frontend: Dev",
+            "detail": "启动 Vite 前端开发服务（代理 /api 与 /dandanplay 到 :8080）",
+            "type": "shell",
+            "command": "pnpm",
+            "args": [
+                "dev"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}/frontend"
+            },
+            "isBackground": true,
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Dev: Fullstack",
+            "detail": "同时启动后端开发服务与 Vite 前端开发服务",
+            "dependsOn": [
+                "Backend: Run",
+                "Frontend: Dev"
+            ],
+            "dependsOrder": "parallel",
+            "problemMatcher": []
+        },
+        {
+            "label": "Build & Run",
+            "detail": "打包前端并编译启动后端单二进制服务（端口 8080 托管前后端）",
+            "type": "shell",
+            "command": "pnpm --dir frontend build && cd backend && go run ./cmd/dev run",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "isBackground": true,
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
         }
     ]
 }
