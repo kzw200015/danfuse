@@ -27,11 +27,11 @@ RETURNING id, season_id, adapter, ref, title, mapping_from, mapping_to, follow, 
 `
 
 type InsertFolderSeasonBindingParams struct {
-	SeasonID        int64    `json:"seasonId"`
-	Title           string   `json:"title"`
-	MappingFrom     int32    `json:"mappingFrom"`
-	MappingTo       int32    `json:"mappingTo"`
-	EpisodePatterns []string `json:"episodePatterns"`
+	SeasonID        int64
+	Title           string
+	MappingFrom     int32
+	MappingTo       int32
+	EpisodePatterns []string
 }
 
 // 文件夹的季绑定，标题为文件夹名。只属于合集的列为空，追更恒为关。
@@ -74,14 +74,14 @@ RETURNING id, label
 `
 
 type InsertSeasonBindingEntriesParams struct {
-	SeasonBindingID int64    `json:"seasonBindingId"`
-	Labels          []string `json:"labels"`
-	Positions       []int32  `json:"positions"`
+	SeasonBindingID int64
+	Labels          []string
+	Positions       []int32
 }
 
 type InsertSeasonBindingEntriesRow struct {
-	ID    int64  `json:"id"`
-	Label string `json:"label"`
+	ID    int64
+	Label string
 }
 
 // 文件夹的条目，名称不带文件夹名，各数组按下标一一对应。带回 ID 与名称（一个季绑定里名称不重复），由调用方按名称对回。
@@ -92,7 +92,7 @@ func (q *Queries) InsertSeasonBindingEntries(ctx context.Context, arg InsertSeas
 		return nil, err
 	}
 	defer rows.Close()
-	items := []InsertSeasonBindingEntriesRow{}
+	var items []InsertSeasonBindingEntriesRow
 	for rows.Next() {
 		var i InsertSeasonBindingEntriesRow
 		if err := rows.Scan(&i.ID, &i.Label); err != nil {
@@ -117,11 +117,11 @@ ON CONFLICT (entry_id, sha256) DO NOTHING
 `
 
 type InsertSeasonBindingEntryFilesParams struct {
-	EntryIds []int64  `json:"entryIds"`
-	Names    []string `json:"names"`
-	Sha256s  [][]byte `json:"sha256s"`
-	Sizes    []int32  `json:"sizes"`
-	Contents [][]byte `json:"contents"`
+	EntryIds []int64
+	Names    []string
+	Sha256s  [][]byte
+	Sizes    []int32
+	Contents [][]byte
 }
 
 // 条目的弹幕文件，各数组按下标一一对应，按加入的顺序。条目里内容相同的文件只存一份。
@@ -145,9 +145,9 @@ ORDER BY position
 `
 
 type ListSeasonBindingEntriesRow struct {
-	ID       int64  `json:"id"`
-	Label    string `json:"label"`
-	Position int32  `json:"position"`
+	ID       int64
+	Label    string
+	Position int32
 }
 
 // 文件夹的季绑定保存的条目（不含文件），按位置排列。
@@ -157,7 +157,7 @@ func (q *Queries) ListSeasonBindingEntries(ctx context.Context, seasonBindingID 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonBindingEntriesRow{}
+	var items []ListSeasonBindingEntriesRow
 	for rows.Next() {
 		var i ListSeasonBindingEntriesRow
 		if err := rows.Scan(&i.ID, &i.Label, &i.Position); err != nil {
@@ -179,9 +179,9 @@ ORDER BY entry_id, id
 `
 
 type ListSeasonBindingEntryFilesRow struct {
-	EntryID int64  `json:"entryId"`
-	Name    string `json:"name"`
-	Content []byte `json:"content"`
+	EntryID int64
+	Name    string
+	Content []byte
 }
 
 // 一组条目的弹幕文件连同内容，按条目、加入的顺序，建出文件绑定时解析。
@@ -191,7 +191,7 @@ func (q *Queries) ListSeasonBindingEntryFiles(ctx context.Context, entryIds []in
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonBindingEntryFilesRow{}
+	var items []ListSeasonBindingEntryFilesRow
 	for rows.Next() {
 		var i ListSeasonBindingEntryFilesRow
 		if err := rows.Scan(&i.EntryID, &i.Name, &i.Content); err != nil {
@@ -213,8 +213,8 @@ WHERE en.season_binding_id = $1
 `
 
 type ListSeasonBindingEntryHashesRow struct {
-	EntryID int64  `json:"entryId"`
-	Sha256  []byte `json:"sha256"`
+	EntryID int64
+	Sha256  []byte
 }
 
 // 文件夹的季绑定的各条目的文件哈希，换文件夹时按"名称 + 文件哈希的集合"对上保存的条目。
@@ -224,7 +224,7 @@ func (q *Queries) ListSeasonBindingEntryHashes(ctx context.Context, seasonBindin
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonBindingEntryHashesRow{}
+	var items []ListSeasonBindingEntryHashesRow
 	for rows.Next() {
 		var i ListSeasonBindingEntryHashesRow
 		if err := rows.Scan(&i.EntryID, &i.Sha256); err != nil {
@@ -246,8 +246,8 @@ WHERE e.id = p.id
 `
 
 type SetSeasonBindingEntryPositionsParams struct {
-	Ids       []int64 `json:"ids"`
-	Positions []int32 `json:"positions"`
+	Ids       []int64
+	Positions []int32
 }
 
 // 换文件夹时沿用的条目，位置改为在新文件夹里的，两个数组按下标一一对应（同 InsertDanmaku，两个 unnest 同步展开）。
@@ -267,11 +267,11 @@ RETURNING id, season_id, adapter, ref, title, mapping_from, mapping_to, follow, 
 `
 
 type UpdateFolderSeasonBindingParams struct {
-	Title           string   `json:"title"`
-	MappingFrom     int32    `json:"mappingFrom"`
-	MappingTo       int32    `json:"mappingTo"`
-	EpisodePatterns []string `json:"episodePatterns"`
-	ID              int64    `json:"id"`
+	Title           string
+	MappingFrom     int32
+	MappingTo       int32
+	EpisodePatterns []string
+	ID              int64
 }
 
 // 保存文件夹的季绑定的表单：标题（换文件夹时为新的文件夹名）、集号规则、集号对应。返回更新后的季绑定。

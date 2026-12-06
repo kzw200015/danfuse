@@ -2,7 +2,6 @@ package service_test
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"slices"
 	"testing"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -20,12 +18,11 @@ import (
 // TestSourceLinkWithoutCatalogSource 未配置目录源时，存着目录源 ID 的剧也没有链接。
 func TestSourceLinkWithoutCatalogSource(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
-	if _, err := pool.Exec(t.Context(), `INSERT INTO series (type, title, catalog_source_id) VALUES ('tv', '星海旅人', 'jf-1')`); err != nil {
+	env := testenv.New(t)
+	if _, err := env.Pool.Exec(t.Context(), `INSERT INTO series (type, title, catalog_source_id) VALUES ('tv', '星海旅人', 'jf-1')`); err != nil {
 		t.Fatal(err)
 	}
-	env := testenv.New(pool, slog.New(slog.DiscardHandler))
-	svc := service.NewService(pool, nil, env.Bindings, env.SeasonBindings)
+	svc := service.NewService(env.Pool, nil, env.Bindings, env.SeasonBindings)
 
 	detail, err := svc.GetSeries(t.Context(), 1)
 	if err != nil {
@@ -73,8 +70,9 @@ func readImages(t *testing.T, pool *pgxpool.Pool) []string {
 	return images
 }
 
-func newCatalogService(pool *pgxpool.Pool) *service.Service {
-	return testenv.New(pool, slog.New(slog.DiscardHandler)).Catalog
+func newCatalogService(t *testing.T, pool *pgxpool.Pool) *service.Service {
+	t.Helper()
+	return testenv.NewWithPool(t, pool).Catalog
 }
 
 // TestDeleteCatalog 删除剧、季、集：下级的季、集、绑定和弹幕随之删除，别的剧、季、集不受影响；删除剧时它的海报一并删除。
@@ -120,7 +118,7 @@ func TestDeleteCatalog(t *testing.T) {
 			testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 				testenv.SyncOnce(t, testenv.StartSync(t, pool, &testenv.FakeCatalog{Items: catalogItems()}))
 				seedBindings(t, pool)
-				svc := newCatalogService(pool)
+				svc := newCatalogService(t, pool)
 
 				if err := tt.del(svc, t.Context(), tt.id); err != nil {
 					t.Fatalf("删除：%v", err)
@@ -171,7 +169,7 @@ func TestDeleteDuringSync(t *testing.T) {
 
 				src.Gate = make(chan struct{})
 				runID := testenv.TriggerSync(t, svc) // 同步已经开始，停在第一部剧「星海旅人」之前
-				if err := tt.del(newCatalogService(pool), t.Context(), tt.id); err != nil {
+				if err := tt.del(newCatalogService(t, pool), t.Context(), tt.id); err != nil {
 					t.Fatalf("删除：%v", err)
 				}
 				for range src.Items {

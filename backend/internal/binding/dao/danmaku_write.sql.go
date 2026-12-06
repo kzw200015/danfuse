@@ -33,12 +33,12 @@ ON CONFLICT DO NOTHING
 `
 
 type InsertDanmakuParams struct {
-	BindingID int64    `json:"bindingId"`
-	SourceIds []int64  `json:"sourceIds"`
-	TimeMs    []int32  `json:"timeMs"`
-	Modes     []int16  `json:"modes"`
-	Colors    []int32  `json:"colors"`
-	Texts     []string `json:"texts"`
+	BindingID int64
+	SourceIds []int64
+	TimeMs    []int32
+	Modes     []int16
+	Colors    []int32
+	Texts     []string
 }
 
 // 写入一次拉取的弹幕，五个等长的数组按下标一一对应（SELECT 列表里的多个 unnest 同步展开）。
@@ -68,10 +68,10 @@ RETURNING id, episode_id, adapter, ref, "offset", status, content_version, danma
 `
 
 type RecordDanmakuParams struct {
-	Replace  bool  `json:"replace"`
-	Added    int32 `json:"added"`
-	LatestMs int32 `json:"latestMs"`
-	ID       int64 `json:"id"`
+	Replace  bool
+	Added    int32
+	LatestMs int32
+	ID       int64
 }
 
 // 写入弹幕之后更新绑定的计数（拉取、追加文件、重新解析共用）：
@@ -121,10 +121,10 @@ WHERE id = $4
 `
 
 type RecordFetchParams struct {
-	Title     string    `json:"title"`
-	Duration  int32     `json:"duration"`
-	FetchedAt time.Time `json:"fetchedAt"`
-	ID        int64     `json:"id"`
+	Title     string
+	Duration  int32
+	FetchedAt time.Time
+	ID        int64
 }
 
 // 一次拉取成功后更新弹幕源的信息：标题、时长用这次拉取的值覆盖，拉取成功即为 active。

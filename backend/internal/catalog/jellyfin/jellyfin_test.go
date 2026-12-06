@@ -11,11 +11,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	gocmp "github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
@@ -55,7 +57,7 @@ func collect(t *testing.T, items iter.Seq2[catalog.Item, error]) []catalog.Item 
 
 func assertItems(t *testing.T, got, want []catalog.Item) {
 	t.Helper()
-	if reflect.DeepEqual(got, want) {
+	if gocmp.Equal(got, want, cmpopts.EquateErrors()) {
 		return
 	}
 	g, _ := json.MarshalIndent(summarize(got), "", "  ")
@@ -285,8 +287,8 @@ func TestItemsEndsAfterError(t *testing.T) {
 	for item, err := range listing.Items {
 		switch {
 		case err != nil:
-			if !reflect.DeepEqual(item, catalog.Item{}) {
-				t.Errorf("出错时应产出零值 Item，实际 %+v", item)
+			if diff := gocmp.Diff(catalog.Item{}, item, cmpopts.EquateErrors()); diff != "" {
+				t.Errorf("出错时应产出零值 Item (-want +got):\n%s", diff)
 			}
 			got = append(got, "error: "+err.Error())
 		default:
@@ -844,8 +846,8 @@ func TestPoster(t *testing.T) {
 			case s1 == nil:
 				t.Fatalf("s1 被跳过：%q", items[0].Warnings)
 			default:
-				if !reflect.DeepEqual(s1.Poster, tt.wantPoster) {
-					t.Errorf("Poster = %+v, want %+v", s1.Poster, tt.wantPoster)
+				if diff := gocmp.Diff(tt.wantPoster, s1.Poster); diff != "" {
+					t.Errorf("Poster (-want +got):\n%s", diff)
 				}
 				var gotErr string
 				if s1.PosterErr != nil {
@@ -858,7 +860,7 @@ func TestPoster(t *testing.T) {
 					t.Errorf("海报的状态不放进 Warnings，实际 %q", items[0].Warnings)
 				}
 			}
-			if s2 := items[1].Series; s2 == nil || !reflect.DeepEqual(s2.Poster, pngImage) || s2.PosterErr != nil {
+			if s2 := items[1].Series; s2 == nil || !gocmp.Equal(s2.Poster, pngImage) || s2.PosterErr != nil {
 				t.Errorf("s1 的海报不应影响 s2：%+v", s2)
 			}
 			if requested := slices.Contains(fake.requested(), "image-s1"); requested != (tt.image != "" || tt.failImage) {

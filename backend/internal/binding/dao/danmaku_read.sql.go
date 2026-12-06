@@ -21,19 +21,19 @@ LIMIT $5
 `
 
 type ListBindingDanmakuPageParams struct {
-	BindingID     int64  `json:"bindingId"`
-	FromMs        *int32 `json:"fromMs"`
-	AfterTimeMs   *int32 `json:"afterTimeMs"`
-	AfterSourceID *int64 `json:"afterSourceId"`
-	PageLimit     int32  `json:"pageLimit"`
+	BindingID     int64
+	FromMs        *int32
+	AfterTimeMs   *int32
+	AfterSourceID *int64
+	PageLimit     int32
 }
 
 type ListBindingDanmakuPageRow struct {
-	SourceID int64  `json:"sourceId"`
-	TimeMs   int32  `json:"timeMs"`
-	Mode     int16  `json:"mode"`
-	Color    int32  `json:"color"`
-	Text     string `json:"text"`
+	SourceID int64
+	TimeMs   int32
+	Mode     int16
+	Color    int32
+	Text     string
 }
 
 // 管理界面查看一个绑定的弹幕：时间未校正，按 (time_ms, source_id) 升序，从游标之后取一页。
@@ -51,7 +51,7 @@ func (q *Queries) ListBindingDanmakuPage(ctx context.Context, arg ListBindingDan
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListBindingDanmakuPageRow{}
+	var items []ListBindingDanmakuPageRow
 	for rows.Next() {
 		var i ListBindingDanmakuPageRow
 		if err := rows.Scan(
@@ -85,7 +85,7 @@ func (q *Queries) ListBindingsByEpisode(ctx context.Context, episodeID int64) ([
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Binding{}
+	var items []Binding
 	for rows.Next() {
 		var i Binding
 		if err := rows.Scan(
@@ -132,7 +132,7 @@ func (q *Queries) ListDanmakuByBindings(ctx context.Context, bindingIds []int64)
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Danmaku{}
+	var items []Danmaku
 	for rows.Next() {
 		var i Danmaku
 		if err := rows.Scan(

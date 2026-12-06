@@ -9,6 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -39,9 +42,9 @@ func labeled(name, label string) source.CollectionItem {
 }
 
 // parseRule 由一组正则得到集号规则。
-func parseRule(t *testing.T, patterns ...string) source.EpisodeRule {
+func parseRule(t *testing.T, patterns ...string) seasonbinding.EpisodeRule {
 	t.Helper()
-	r, err := source.ParseEpisodeRule(patterns)
+	r, err := seasonbinding.ParseEpisodeRule(patterns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +115,7 @@ func (e *seasonEnv) exec(sql string, args ...any) {
 
 // collectionForm 合集的表单：链接 link，合集第 1 集为本地第 1 集，默认的集号规则。
 func collectionForm(link string) service.CollectionForm {
-	return service.CollectionForm{Link: link, Mapping: source.Mapping{From: 1, To: 1}, Rule: source.DefaultEpisodeRule()}
+	return service.CollectionForm{Link: link, Mapping: seasonbinding.Mapping{From: 1, To: 1}, Rule: seasonbinding.DefaultEpisodeRule()}
 }
 
 // create 用链接 list/s 给第 1 季创建合集的季绑定（合集第 1 集为第 1 集），等后台的补建结束，返回创建时的详情。
@@ -284,6 +287,13 @@ func (e *seasonEnv) waitLockWaiters(n int64) {
 		}
 	}
 	e.t.Fatalf("等不到 %d 个连接在等锁", n)
+}
+
+func assertStrings(t *testing.T, what string, got, want []string) {
+	t.Helper()
+	if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("%s (-want +got):\n%s", what, diff)
+	}
 }
 
 // emptyIfNull null 读作空串。

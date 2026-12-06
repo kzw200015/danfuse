@@ -15,9 +15,9 @@ SELECT EXISTS (SELECT 1 FROM bindings WHERE episode_id = $1 AND adapter = $2::te
 `
 
 type BindingExistsParams struct {
-	EpisodeID int64  `json:"episodeId"`
-	Adapter   string `json:"adapter"`
-	Ref       []byte `json:"ref"`
+	EpisodeID int64
+	Adapter   string
+	Ref       []byte
 }
 
 // 这一集是否已经绑定过这个弹幕源。只用于在拉取前省掉一次注定 409 的拉取，并发时以唯一约束为准。
@@ -48,13 +48,13 @@ RETURNING id
 `
 
 type InsertLinkBindingParams struct {
-	EpisodeID       int64     `json:"episodeId"`
-	Adapter         string    `json:"adapter"`
-	Ref             []byte    `json:"ref"`
-	Title           string    `json:"title"`
-	Duration        int32     `json:"duration"`
-	SeasonBindingID *int64    `json:"seasonBindingId"`
-	CreatedAt       time.Time `json:"createdAt"`
+	EpisodeID       int64
+	Adapter         string
+	Ref             []byte
+	Title           string
+	Duration        int32
+	SeasonBindingID *int64
+	CreatedAt       time.Time
 }
 
 // 贴链接建的、或季绑定建出的链接绑定，建出的带上它的季绑定；建出时间由应用写入（定时拉取按它算窗口）。
@@ -86,9 +86,9 @@ ORDER BY fetch_attempted_at NULLS FIRST, id
 `
 
 type ListDueScheduledFetchesParams struct {
-	CreatedAfter time.Time `json:"createdAfter"`
-	DueBefore    time.Time `json:"dueBefore"`
-	ID           *int64    `json:"id"`
+	CreatedAfter time.Time
+	DueBefore    time.Time
+	ID           *int64
 }
 
 // 定时拉取到期的绑定：能重新拉取的、建出时间晚于 created_after（现在 - 窗口）、上次尝试拉取不晚于 due_before（现在 - 间隔）的，
@@ -100,7 +100,7 @@ func (q *Queries) ListDueScheduledFetches(ctx context.Context, arg ListDueSchedu
 		return nil, err
 	}
 	defer rows.Close()
-	items := []int64{}
+	var items []int64
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
@@ -123,8 +123,8 @@ WHERE id = $2
 `
 
 type MarkBindingDeadParams struct {
-	FetchedAt time.Time `json:"fetchedAt"`
-	ID        int64     `json:"id"`
+	FetchedAt time.Time
+	ID        int64
 }
 
 // 重新拉取时弹幕源已不存在：标为失效。已保存的弹幕、计数、标题和时长都不动；
@@ -141,8 +141,8 @@ WHERE id = $2
 `
 
 type RecordFetchAttemptParams struct {
-	AttemptedAt time.Time `json:"attemptedAt"`
-	ID          int64     `json:"id"`
+	AttemptedAt time.Time
+	ID          int64
 }
 
 // 拉取失败（弹幕源不存在之外的上游错误、限流）：只记下尝试拉取的时间，定时拉取等满一个间隔再试。

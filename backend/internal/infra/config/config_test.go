@@ -8,7 +8,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/spf13/viper"
 )
+
+const dsn = "postgres://localhost/danfuse"
 
 // setEnv 设置一组环境变量（键不带 DANFUSE_ 前缀），测试结束后自动还原。
 func setEnv(t *testing.T, env map[string]string) {
@@ -18,9 +24,32 @@ func setEnv(t *testing.T, env map[string]string) {
 	}
 }
 
+func TestLoadFromEnv(t *testing.T) {
+	setEnv(t, map[string]string{
+		"DATABASE_DSN":             " " + dsn + "\n",
+		"SERVER_WRITE_TIMEOUT":     "30s",
+		"DATABASE_MAX_CONNS":       "0", // 用 pgx 的默认值
+		"DATABASE_CONNECT_TIMEOUT": "1m",
+	})
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 环境变量覆盖的项按覆盖后的值，dsn 去掉首尾空白；其余仍是默认值
+	want := Defaults()
+	want.Database.DSN = dsn
+	want.Server.WriteTimeout = 30 * time.Second
+	want.Database.MaxConns = 0
+	want.Database.ConnectTimeout = time.Minute
+	if diff := cmp.Diff(want, *cfg); diff != "" {
+		t.Errorf("Load (-want +got):\n%s", diff)
+	}
+}
+
 func TestLoadCatalogSourceFromEnv(t *testing.T) {
 	setEnv(t, map[string]string{
-		"DATABASE_DSN":                       "postgres://localhost/danfuse",
+		"DATABASE_DSN":                       dsn,
 		"CATALOG_SOURCE_KIND":                "jellyfin",
 		"CATALOG_SOURCE_JELLYFIN_URL":        "http://192.168.1.10:8096/jellyfin/",
 		"CATALOG_SOURCE_JELLYFIN_PUBLIC_URL": " https://media.example.com/jellyfin/ ",
@@ -74,7 +103,7 @@ catalog_source:
 		{"环境变量覆盖", "http://192.168.1.10:8096/", "http://192.168.1.10:8096"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_DSN": "postgres://localhost/danfuse"})
+			setEnv(t, map[string]string{"DATABASE_DSN": dsn})
 			if tt.override != "" {
 				setEnv(t, map[string]string{"CATALOG_SOURCE_JELLYFIN_PUBLIC_URL": tt.override})
 			}
@@ -91,7 +120,7 @@ catalog_source:
 
 func TestLoadCatalogSourceWithoutPublicURL(t *testing.T) {
 	setEnv(t, map[string]string{
-		"DATABASE_DSN":                      "postgres://localhost/danfuse",
+		"DATABASE_DSN":                      dsn,
 		"CATALOG_SOURCE_KIND":               "jellyfin",
 		"CATALOG_SOURCE_JELLYFIN_URL":       "http://jellyfin:8096",
 		"CATALOG_SOURCE_JELLYFIN_API_KEY":   "secret",
@@ -107,7 +136,7 @@ func TestLoadCatalogSourceWithoutPublicURL(t *testing.T) {
 }
 
 func TestLoadDefaultsWithoutCatalogSource(t *testing.T) {
-	setEnv(t, map[string]string{"DATABASE_DSN": "postgres://localhost/danfuse"})
+	setEnv(t, map[string]string{"DATABASE_DSN": dsn})
 
 	cfg, err := Load("")
 	if err != nil {
@@ -120,7 +149,7 @@ func TestLoadDefaultsWithoutCatalogSource(t *testing.T) {
 
 func TestLoadTunablesFromEnv(t *testing.T) {
 	setEnv(t, map[string]string{
-		"DATABASE_DSN":                           "postgres://localhost/danfuse",
+		"DATABASE_DSN":                           dsn,
 		"DATABASE_CONNECT_TIMEOUT":               "1m",
 		"CATALOG_SOURCE_JELLYFIN_LIST_TIMEOUT":   "10m",
 		"CATALOG_SOURCE_JELLYFIN_POSTER_TIMEOUT": "2m",
@@ -189,7 +218,7 @@ func TestLoadAccepts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_DSN": "postgres://localhost/danfuse", tt.key: tt.value})
+			setEnv(t, map[string]string{"DATABASE_DSN": dsn, tt.key: tt.value})
 			cfg, err := Load("")
 			if err != nil {
 				t.Fatal(err)
@@ -219,6 +248,24 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		env     map[string]string
 		wantErr string
 	}{
+		{"缺 addr", map[string]string{"SERVER_ADDR": " "}, "server.addr"},
+		{"graceful_timeout 为 0", map[string]string{"SERVER_GRACEFUL_TIMEOUT": "0"}, "server.graceful_timeout"},
+		{"read_timeout 为负", map[string]string{"SERVER_READ_TIMEOUT": "-1s"}, "server.read_timeout"},
+		{"read_header_timeout 为负", map[string]string{"SERVER_READ_HEADER_TIMEOUT": "-1s"}, "server.read_header_timeout"},
+		{"write_timeout 为负", map[string]string{"SERVER_WRITE_TIMEOUT": "-1s"}, "server.write_timeout"},
+		{"idle_timeout 为负", map[string]string{"SERVER_IDLE_TIMEOUT": "-1s"}, "server.idle_timeout"},
+		{"max_body_bytes 为负", map[string]string{"SERVER_MAX_BODY_BYTES": "-1"}, "server.max_body_bytes"},
+		{"log.level 非法", map[string]string{"LOG_LEVEL": "warning"}, "log.level"},
+		{"log.format 非法", map[string]string{"LOG_FORMAT": "jsn"}, "log.format"},
+		{"缺 dsn", map[string]string{"DATABASE_DSN": " "}, "database.dsn"},
+		{"max_conns 为负", map[string]string{"DATABASE_MAX_CONNS": "-1"}, "database.max_conns"},
+		{"min_conns 为负", map[string]string{"DATABASE_MIN_CONNS": "-1"}, "database.min_conns"},
+		{"min_conns 大于 max_conns", map[string]string{"DATABASE_MAX_CONNS": "2", "DATABASE_MIN_CONNS": "3"}, "min_conns"},
+		{"max_conn_lifetime 为负", map[string]string{"DATABASE_MAX_CONN_LIFETIME": "-1s"}, "database.max_conn_lifetime"},
+		{"max_conn_idle_time 为负", map[string]string{"DATABASE_MAX_CONN_IDLE_TIME": "-1s"}, "database.max_conn_idle_time"},
+		{"connect_timeout 为 0", map[string]string{"DATABASE_CONNECT_TIMEOUT": "0"}, "database.connect_timeout"},
+		{"migrate_timeout 为 0", map[string]string{"DATABASE_MIGRATE_TIMEOUT": "0"}, "database.migrate_timeout"},
+		{"慢 SQL 阈值为 0", map[string]string{"DATABASE_SLOW_SQL_HOLD_THRESHOLD": "0"}, "database.slow_sql"},
 		{"缺 url", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", ""), "jellyfin.url"},
 		{"url 不是 http(s)", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "ftp://jellyfin"), "jellyfin.url"},
 		{"url 没有主机", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "http://"), "jellyfin.url"},
@@ -244,8 +291,6 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"token 含中文", map[string]string{"DANDANPLAY_TOKEN": "令牌"}, "dandanplay.token"},
 		{"token 为 .", map[string]string{"DANDANPLAY_TOKEN": "."}, "dandanplay.token"},
 		{"token 为 ..", map[string]string{"DANDANPLAY_TOKEN": ".."}, "dandanplay.token"},
-		{"max_conns 为负", map[string]string{"DATABASE_MAX_CONNS": "-1"}, "database.max_conns"},
-		{"connect_timeout 为 0", map[string]string{"DATABASE_CONNECT_TIMEOUT": "0"}, "database.connect_timeout"},
 		{"list_timeout 为 0", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_LIST_TIMEOUT", "0"), "jellyfin.list_timeout"},
 		{"poster_timeout 为 0", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_POSTER_TIMEOUT", "0"), "jellyfin.poster_timeout"},
 		{"keep_runs 为 0", map[string]string{"SYNC_KEEP_RUNS": "0"}, "sync.keep_runs"},
@@ -266,7 +311,9 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			setEnv(t, with(tt.env, "DATABASE_DSN", "postgres://localhost/danfuse"))
+			env := map[string]string{"DATABASE_DSN": dsn}
+			maps.Copy(env, tt.env)
+			setEnv(t, env)
 
 			_, err := Load("")
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
@@ -276,11 +323,51 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsUnknownKey 配置文件里拼错键名时立刻报错，不静默忽略。
+func TestLoadRejectsUnknownKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "server:\n  unknown_option: 5s\ndatabase:\n  dsn: " + dsn + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "unknown_option") {
+		t.Errorf("err = %v, want containing unknown_option", err)
+	}
+}
+
+// TestExampleMatchesDefaults configs/config.example.yaml 列出全部配置项，取值与代码里的默认值一致。
+func TestExampleMatchesDefaults(t *testing.T) {
+	const path = "../../../configs/config.example.yaml"
+	// 模板里的 dsn 为空（没有默认值，是必填项），不设置的话 Load 校验失败
+	setEnv(t, map[string]string{"DATABASE_DSN": dsn})
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Defaults()
+	want.Database.DSN = dsn
+	if diff := cmp.Diff(want, *cfg); diff != "" {
+		t.Errorf("模板的取值与默认值不一致 (-默认值 +模板):\n%s", diff)
+	}
+
+	file := viper.New()
+	file.SetConfigFile(path)
+	if err := file.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	defaults := viper.New()
+	setDefaults(defaults)
+	if diff := cmp.Diff(defaults.AllKeys(), file.AllKeys(), cmpopts.SortSlices(strings.Compare)); diff != "" {
+		t.Errorf("模板没有列全配置项 (-默认值 +模板):\n%s", diff)
+	}
+}
+
 // TestLoadRejectsUnsupportedKind kind 不支持时拒绝启动，错误信息列出允许的取值，不带配置的值。
 func TestLoadRejectsUnsupportedKind(t *testing.T) {
 	for _, kind := range []string{"plex", "Jellyfin"} {
 		t.Run(kind, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_DSN": "postgres://localhost/danfuse", "CATALOG_SOURCE_KIND": kind})
+			setEnv(t, map[string]string{"DATABASE_DSN": dsn, "CATALOG_SOURCE_KIND": kind})
 			_, err := Load("")
 			if err == nil || !strings.Contains(err.Error(), `catalog_source.kind must be empty or "jellyfin"`) || strings.Contains(err.Error(), kind) {
 				t.Errorf("err = %v, want 列出允许的取值且不含配置的值", err)
@@ -293,7 +380,7 @@ func TestLoadRejectsUnsupportedKind(t *testing.T) {
 func TestLoadRejectsInvalidSessdata(t *testing.T) {
 	for _, sessdata := range []string{"abc,1790000000", "abc def", "abc;def", `"abc"`, `abc\def`, "令牌"} {
 		t.Run(sessdata, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_DSN": "postgres://localhost/danfuse", "BILIBILI_SESSDATA": sessdata})
+			setEnv(t, map[string]string{"DATABASE_DSN": dsn, "BILIBILI_SESSDATA": sessdata})
 			_, err := Load("")
 			if err == nil || !strings.Contains(err.Error(), "bilibili.sessdata") || strings.Contains(err.Error(), sessdata) {
 				t.Errorf("err = %v, want 提到 bilibili.sessdata 且不含它的值", err)

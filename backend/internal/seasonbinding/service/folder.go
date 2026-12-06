@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path"
 	"slices"
 	"strings"
 
@@ -16,11 +15,19 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
-	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 var errNotFolder = apierr.ErrBadRequest.WithMessage("这不是文件夹的季绑定")
+
+// fileAPIError 把 *danmakufile.Error 转成管理 API 的 422 错误，提示用 Message，底层原因只进日志。
+func fileAPIError(err error) error {
+	if fileErr, ok := errors.AsType[*danmakufile.Error](err); ok {
+		return apierr.ErrUnprocessable.WithMessage(fileErr.Message).Wrap(fileErr.Err)
+	}
+	return err
+}
 
 // 文件夹的季绑定：条目和条目的文件存在库里，四种写入（创建、保存表单、换文件夹、立即补建）都在一个事务里当场完成：
 // 锁季、锁季绑定（FOR UPDATE，与另一次写入排队，不拿租约），写表单，派生，删掉要删的槽位，再按条目建出文件绑定。
@@ -28,8 +35,8 @@ var errNotFolder = apierr.ErrBadRequest.WithMessage("这不是文件夹的季绑
 
 // FolderForm 文件夹的表单里条目以外的部分：集号对应、集号规则。
 type FolderForm struct {
-	Mapping source.Mapping
-	Rule    source.EpisodeRule
+	Mapping seasonbinding.Mapping
+	Rule    seasonbinding.EpisodeRule
 }
 
 // PickedFolder 预览时选的文件夹：文件夹名，与各条目的名称和文件哈希（代替文件本身）。
@@ -315,7 +322,7 @@ func (e formEntry) source() string {
 	return entrySource(e.id)
 }
 
-// danmaku 条目的弹幕：各份文件经 binding.ParseFile 解析、合起来（重复的由写入时按原始 ID 去重）。
+// danmaku 条目的弹幕：各份文件经 danmakufile.Parse 解析、合起来（重复的由写入时按原始 ID 去重）。
 // 这次上传的已经解析过；保存的解析 stored（storedEntryFiles 读出的这个条目的文件），解析不了时 422。
 func (e formEntry) danmaku(stored []dao.ListSeasonBindingEntryFilesRow) ([]danmaku.Danmaku, error) {
 	var items []danmaku.Danmaku
@@ -326,9 +333,9 @@ func (e formEntry) danmaku(stored []dao.ListSeasonBindingEntryFilesRow) ([]danma
 		return items, nil
 	}
 	for _, f := range stored {
-		parsed, err := bindingsvc.ParseFile(f.Name, f.Content)
+		parsed, err := danmakufile.Parse(f.Name, f.Content)
 		if err != nil {
-			return nil, err
+			return nil, fileAPIError(err)
 		}
 		items = append(items, parsed...)
 	}
@@ -454,7 +461,7 @@ func writeEntries(ctx context.Context, q *dao.Queries, id int64, saved, entries 
 		e.id = inserted[e.label]
 		for _, f := range e.upload.files {
 			files.EntryIds = append(files.EntryIds, e.id)
-			files.Names = append(files.Names, path.Base(f.Name))
+			files.Names = append(files.Names, f.Name)
 			files.Sha256s = append(files.Sha256s, f.Sum[:])
 			files.Sizes = append(files.Sizes, int32(len(f.Data)))
 			files.Contents = append(files.Contents, f.Data)
@@ -475,7 +482,7 @@ type uploadedFolder struct {
 // uploadedEntry 上传的文件夹里的一个条目，文件都已解析。
 type uploadedEntry struct {
 	label string
-	files []bindingsvc.ParsedFile
+	files []danmakufile.ParsedFile
 }
 
 // hashes 各条目的名称和文件哈希，按名称和哈希对上保存的条目用。
@@ -498,9 +505,9 @@ func readFolder(files []danmakufile.File) (uploadedFolder, error) {
 	}
 	u := uploadedFolder{name: name, entries: make([]uploadedEntry, len(groups))}
 	for i, g := range groups {
-		parsed, err := bindingsvc.ParseFiles(g.files)
+		parsed, err := danmakufile.ParseAll(g.files)
 		if err != nil {
-			return uploadedFolder{}, err
+			return uploadedFolder{}, fileAPIError(err)
 		}
 		u.entries[i] = uploadedEntry{label: g.label, files: parsed}
 	}
@@ -544,10 +551,7 @@ func groupFolder(files []danmakufile.File) (string, []folderGroup, error) {
 		dir := len(parts) == 3
 		label := parts[1]
 		if !dir {
-			// 与前端一样去掉最后一个点及其后面的部分；文件名只有扩展名时保留原样
-			if dot := strings.LastIndexByte(label, '.'); dot > 0 {
-				label = label[:dot]
-			}
+			label = stripExtension(label)
 		}
 		g, ok := index[label]
 		switch {
@@ -564,4 +568,12 @@ func groupFolder(files []danmakufile.File) (string, []folderGroup, error) {
 		return "", nil, apierr.ErrBadRequest.WithMessage("请选择要上传的文件")
 	}
 	return name, groups, nil
+}
+
+// stripExtension 去掉最后一个扩展名（保留开头的点），与前端 frontend/src/views/catalog/season-upload.ts 保持一致，不做 TrimSpace。
+func stripExtension(name string) string {
+	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
+		return name[:dot]
+	}
+	return name
 }

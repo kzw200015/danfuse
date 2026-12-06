@@ -1,10 +1,9 @@
-// Package testenv 测试用的环境：在 dbtest 的独立库上按 app.New 的依赖关系组装各领域的 service（New），
+// Package testenv 测试用的环境：在 dbtest 的独立库上按 app.New 的依赖关系组装各领域的 service（New / NewWithPool），
 // 以及各领域的测试共用的辅助函数和假适配器：假目录源 FakeCatalog（catalog.go）、有合集的假源适配器 FakeCollector（source.go）。
-// 用到数据库的测试包仍要在 TestMain 里调用 dbtest.Main(m)：
+// 与业务无关的断言在 testutil。用到数据库的测试包仍要在 TestMain 里调用 dbtest.Main(m)：
 //
-//	pool := dbtest.Pool(t)
-//	testenv.SeedEpisodes(t, pool)
-//	env := testenv.New(pool, testenv.Logger(t), adapter)
+//	env := testenv.New(t, adapter)
+//	testenv.SeedEpisodes(t, env.Pool)
 package testenv
 
 import (
@@ -33,6 +32,7 @@ import (
 // Env 按 app.New 的依赖关系组装好的各领域 service。后台循环（同步、补建、定时拉取）都不运行，
 // 要它们时测试自己构造、用 RunInBackground 运行。
 type Env struct {
+	Pool           *pgxpool.Pool
 	Bindings       *bindingsvc.Service
 	SeasonBindings *seasonbindingsvc.Service // 追更的时间规则取配置项的默认值
 	Catalog        *catalogsvc.Service
@@ -41,13 +41,23 @@ type Env struct {
 	Export         *exportsvc.Service
 }
 
-// New 在 pool 上组装各领域的 service，源适配器只注册 adapters；目录源是空的 FakeCatalog，只用来生成剧详情里的链接。
-func New(pool *pgxpool.Pool, logger *slog.Logger, adapters ...source.Adapter) *Env {
+// New 在独立的库上组装各领域的 service，-short 时跳过当前测试。
+// 源适配器只注册 adapters；目录源是空的 FakeCatalog，只用来生成剧详情里的链接。
+func New(t testing.TB, adapters ...source.Adapter) *Env {
+	t.Helper()
+	return NewWithPool(t, dbtest.Pool(t), adapters...)
+}
+
+// NewWithPool 用给定的连接池组装，例如在 testing/synctest 的气泡里新建的连接池。
+func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *Env {
+	t.Helper()
+	logger := Logger(t)
 	sources := source.NewRegistry(adapters...)
 	bindings := bindingsvc.NewService(pool, sources, logger)
 	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, config.Defaults().Follow, logger)
 	blockedWords := blockwordsvc.NewService(pool)
 	return &Env{
+		Pool:           pool,
 		Bindings:       bindings,
 		SeasonBindings: seasonBindings,
 		Catalog:        catalogsvc.NewService(pool, &FakeCatalog{}, bindings, seasonBindings),

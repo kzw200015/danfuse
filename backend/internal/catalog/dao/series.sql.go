@@ -95,7 +95,7 @@ func (q *Queries) ListEpisodesBySeries(ctx context.Context, seriesID int64) ([]E
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Episode{}
+	var items []Episode
 	for rows.Next() {
 		var i Episode
 		if err := rows.Scan(
@@ -125,9 +125,9 @@ ORDER BY number
 `
 
 type ListSeasonsBySeriesRow struct {
-	ID     int64   `json:"id"`
-	Number int32   `json:"number"`
-	Title  *string `json:"title"`
+	ID     int64
+	Number int32
+	Title  *string
 }
 
 // 剧详情、同步重算搜索列用：只选这几列，不取搜索列本身。
@@ -137,7 +137,7 @@ func (q *Queries) ListSeasonsBySeries(ctx context.Context, seriesID int64) ([]Li
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonsBySeriesRow{}
+	var items []ListSeasonsBySeriesRow
 	for rows.Next() {
 		var i ListSeasonsBySeriesRow
 		if err := rows.Scan(&i.ID, &i.Number, &i.Title); err != nil {
@@ -172,20 +172,20 @@ ORDER BY s.id
 `
 
 type ListSeriesRow struct {
-	ID                int64       `json:"id"`
-	Type              string      `json:"type"`
-	Title             string      `json:"title"`
-	OriginalTitle     *string     `json:"originalTitle"`
-	Year              *int32      `json:"year"`
-	PremiereDate      pgtype.Date `json:"premiereDate"`
-	TmdbID            *int64      `json:"tmdbId"`
-	PosterImageID     *int64      `json:"posterImageId"`
-	SeasonCount       int32       `json:"seasonCount"`
-	EpisodeCount      int32       `json:"episodeCount"`
-	BoundEpisodeCount int32       `json:"boundEpisodeCount"`
-	BindingCount      int32       `json:"bindingCount"`
-	DeadBindingCount  int32       `json:"deadBindingCount"`
-	Following         bool        `json:"following"`
+	ID                int64
+	Type              string
+	Title             string
+	OriginalTitle     *string
+	Year              *int32
+	PremiereDate      pgtype.Date
+	TmdbID            *int64
+	PosterImageID     *int64
+	SeasonCount       int32
+	EpisodeCount      int32
+	BoundEpisodeCount int32
+	BindingCount      int32
+	DeadBindingCount  int32
+	Following         bool
 }
 
 // 剧列表：全部剧连同季数、集数和绑定统计，一条 SQL 聚合。没有季、集、绑定的计为 0。
@@ -197,7 +197,7 @@ func (q *Queries) ListSeries(ctx context.Context) ([]ListSeriesRow, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeriesRow{}
+	var items []ListSeriesRow
 	for rows.Next() {
 		var i ListSeriesRow
 		if err := rows.Scan(

@@ -18,10 +18,10 @@ WHERE e.id = $1
 `
 
 type GetEpisodeRow struct {
-	SeriesTitle   string `json:"seriesTitle"`
-	SeriesType    string `json:"seriesType"`
-	SeasonNumber  int32  `json:"seasonNumber"`
-	EpisodeNumber int32  `json:"episodeNumber"`
+	SeriesTitle   string
+	SeriesType    string
+	SeasonNumber  int32
+	EpisodeNumber int32
 }
 
 // 导出一集：zip 文件名用的剧名、剧的类型、季号与集号。集不存在时没有行。
@@ -45,9 +45,9 @@ ORDER BY id
 `
 
 type ListBindingsByEpisodeRow struct {
-	ID     int64   `json:"id"`
-	Title  string  `json:"title"`
-	Offset float64 `json:"offset"`
+	ID     int64
+	Title  string
+	Offset float64
 }
 
 // 一集有弹幕的绑定（失效的、季绑定建出的都在），按创建顺序：重名后缀按这个顺序编号。
@@ -58,7 +58,7 @@ func (q *Queries) ListBindingsByEpisode(ctx context.Context, episodeID int64) ([
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListBindingsByEpisodeRow{}
+	var items []ListBindingsByEpisodeRow
 	for rows.Next() {
 		var i ListBindingsByEpisodeRow
 		if err := rows.Scan(&i.ID, &i.Title, &i.Offset); err != nil {

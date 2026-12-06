@@ -23,17 +23,17 @@
 ## 搜索列
 
 - `fulltext` 包在 Go 里生成 tsvector、tsquery 的文本（NFKC + 小写，中日韩字符串二元切分），不经过 PostgreSQL 的分词器。
-- `catalog.SearchVector` 拼出一季的搜索列，同步写入一部剧时在同一个事务里重算它所有季的搜索列。搜索列里季号只以数字出现在最后，不挪动剧名、原名的位置。
+- `fulltext.SearchVector` 拼出一季的搜索列，同步写入一部剧时在同一个事务里重算它所有季的搜索列。搜索列里季号只以数字出现在最后，不挪动剧名、原名的位置。
 - 分词规则或搜索列的组成改变时，已有的搜索列靠 goose 的 Go 迁移重算，不设版本列。目前还没有 Go 迁移，第一次需要时：
   1. 在 `backend/db/migrations` 下按序号新增 `000NN_xxx.go`（`package migrations`），goose 从注册它的文件名取版本号。
-  2. 在 `init` 里用 `goose.AddMigrationContext` 注册一个函数，在迁移的事务里读出所有季和所属的剧，用 `catalog.SearchVector` 算出搜索列写回。
+  2. 在 `init` 里用 `goose.AddMigrationContext` 注册一个函数，在迁移的事务里读出所有季和所属的剧，用 `fulltext.SearchVector` 算出搜索列写回。
   3. 在 `database` 包（`migrate.go`）空导入 `db/migrations`，Go 迁移与 SQL 迁移按版本号一起执行。
 
 ## 名称里的季号、集号
 
 - 搜索关键词和弹弹 API `match` 的文件名都用 `naming.Parse`（`internal/naming`）按一张按优先级排列的正则表（`namePatterns`，命名捕获组 `season`、`episode`）认出写明了的季号、集号（`S01E11`、`S01`、`第2季`、`特别篇`、`第11话`、`EP11`），按季号、集号在 SQL 里精确过滤。
 - 没有标注的数字（"剧名2"、"Mob Psycho 100"）分不出是标题的一部分还是季号，不拆，交给全文搜索。
-- `SeasonName` 输出的名称（"剧名 第2季""剧名 特别篇"）能被 `naming.Parse` 拆回剧名和季号。
+- `dandan/service` 的 `SeasonName` 输出的名称（"剧名 第2季""剧名 特别篇"）能被 `naming.Parse` 拆回剧名和季号。
 
 ## Jellyfin 适配器的测试
 

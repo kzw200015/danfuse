@@ -1,10 +1,10 @@
 package bilibili
 
 import (
-	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
@@ -143,8 +143,8 @@ func TestDecodeSegment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(got.Danmaku, tt.want) {
-				t.Errorf("Danmaku = %+v\nwant %+v", got.Danmaku, tt.want)
+			if diff := cmp.Diff(tt.want, got.Danmaku); diff != "" {
+				t.Errorf("Danmaku (-want +got):\n%s", diff)
 			}
 		})
 	}

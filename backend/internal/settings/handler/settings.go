@@ -1,7 +1,7 @@
 package handler
 
 import (
-	"github.com/labstack/echo/v5"
+	"net/http"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
@@ -44,7 +44,7 @@ type catalogSourceSettings struct {
 }
 
 // Get GET /api/settings
-func (h *Handler) Get(c *echo.Context) error {
+func (h *Handler) Get(w http.ResponseWriter, _ *http.Request) error {
 	cfg := h.cfg
 	resp := settingsResponse{
 		SyncInterval:               cfg.Sync.Interval.Seconds(),
@@ -68,5 +68,5 @@ func (h *Handler) Get(c *echo.Context) error {
 			Kind: cfg.CatalogSource.Kind, URL: jf.URL, PublicURL: jf.PublicURL, Libraries: jf.Libraries,
 		}
 	}
-	return response.OK(c, resp)
+	return response.OK(w, resp)
 }

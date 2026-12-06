@@ -1,5 +1,6 @@
-# 配置模板：复制为 configs/config.yaml 后按需修改（config.yaml 已被 git 忽略）。
-# 服务只在传入 -config 时读取配置文件（make run 会传入 configs/config.yaml），不传时只用默认值和环境变量。
+# 配置模板：列出全部配置项，取值与代码里的默认值一致（config_test 检查两者同步）。
+# 本地开发时复制为 configs/config.yaml（已被 git 忽略），至少填上 database.dsn，其余按需修改。
+# 服务只在传入 -config 时读取配置文件（go run ./cmd/dev run 会传入 configs/config.yaml），不传时只用默认值和环境变量。
 #
 # 所有配置项都可以用环境变量覆盖：前缀 DANFUSE_，层级用下划线连接。
 # 例如 DANFUSE_DATABASE_DSN 覆盖 database.dsn，DANFUSE_SERVER_ADDR 覆盖 server.addr。
@@ -7,18 +8,29 @@
 server:
   addr: ":8080"
   graceful_timeout: 10s
+  read_timeout: 0 # 0 表示不限（上传整季弹幕文件可能耗时较长）
+  read_header_timeout: 5s
+  write_timeout: 0 # 0 表示不限（当场拉取或流式导出弹幕可能耗时较长）
+  idle_timeout: 2m
+  max_body_bytes: 1048576 # 1MiB，0 表示不限
 
 log:
-  level: debug # debug | info | warn | error
-  format: text # text | json
+  level: info # debug | info | warn | error
+  format: json # text | json，本地开发用 text 更好读
 
 database:
-  dsn: "postgres://postgres:postgres@localhost:5432/danfuse?sslmode=disable"
+  dsn: "" # 必填，例如 postgres://postgres:postgres@localhost:5432/danfuse?sslmode=disable
   max_conns: 10 # 0 表示用 pgx 的默认值
   min_conns: 1
   max_conn_lifetime: 1h
   max_conn_idle_time: 30m
   connect_timeout: 10s # 启动时连接数据库的超时
+  auto_migrate: true # 启动时是否自动执行未应用的迁移
+  migrate_timeout: 2m # 执行数据库迁移的超时上限
+  slow_sql: # 超过阈值时记 warn 日志
+    query_threshold: 1s # SQL 执行耗时
+    acquire_threshold: 100ms # 从连接池取连接的等待时间
+    hold_threshold: 5s # 一次借出到归还的时间
 
 # 弹弹 API：jellyfin-danmaku 插件里填的地址是 http(s)://<host>[:<port>]/dandanplay[/<token>]，插件会在后面拼 /api/v2。
 dandanplay:

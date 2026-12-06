@@ -36,7 +36,7 @@ func TestExportBinding(t *testing.T) {
 	if name != "第 1 话.xml" {
 		t.Errorf("文件名 = %q, want %q", name, "第 1 话.xml")
 	}
-	testutil.AssertStrings(t, "弹幕", got, []string{
+	assertStrings(t, "弹幕", got, []string{
 		"1235 4 000000 3 <&>",
 		"1235 1 ffffff 5 前排",
 		"4235 5 ff0000 9 顶部",
@@ -55,7 +55,7 @@ func TestExportBindingNegativeOffset(t *testing.T) {
 
 	_, got := exportBinding(t, svc, id)
 
-	testutil.AssertStrings(t, "弹幕", got, []string{"0 1 000000 2 开头", "60500 1 000000 3 一分钟"})
+	assertStrings(t, "弹幕", got, []string{"0 1 000000 2 开头", "60500 1 000000 3 一分钟"})
 }
 
 // TestExportBindingDead 失效的绑定照常导出它保存的弹幕。
@@ -69,7 +69,7 @@ func TestExportBindingDead(t *testing.T) {
 
 	_, got := exportBinding(t, svc, id)
 
-	testutil.AssertStrings(t, "弹幕", got, []string{"500 1 000000 1 还在"})
+	assertStrings(t, "弹幕", got, []string{"500 1 000000 1 还在"})
 }
 
 // TestExportBindingFromSeasonBinding 季绑定建出的绑定和手动建的一样导出：文件夹的季绑定按子目录建出的文件绑定，标题为条目名称。
@@ -84,7 +84,7 @@ func TestExportBindingFromSeasonBinding(t *testing.T) {
 	if name != "01.xml" {
 		t.Errorf("文件名 = %q, want 01.xml", name)
 	}
-	testutil.AssertStrings(t, "弹幕", got, []string{"1500 1 ffffff 1 前排", "61250 1 ffffff 2 好看"})
+	assertStrings(t, "弹幕", got, []string{"1500 1 ffffff 1 前排", "61250 1 ffffff 2 好看"})
 }
 
 // TestExportBindingNotFound 绑定不存在时 404，不给出文件名。

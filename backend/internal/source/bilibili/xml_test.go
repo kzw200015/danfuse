@@ -3,8 +3,9 @@ package bilibili
 import (
 	"log/slog"
 	"net/http"
-	"reflect"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 )
@@ -56,12 +57,12 @@ func TestFetchMergesXML(t *testing.T) {
 		{SourceID: 4, TimeMs: 5000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "只在 XML"},
 		{SourceID: 5, TimeMs: 6000, Mode: danmaku.ModeTop, Color: 0x0000FF, Text: "也只在 XML"},
 	}
-	if !reflect.DeepEqual(got.Danmaku, want) {
-		t.Errorf("Danmaku = %+v\nwant %+v", got.Danmaku, want)
+	if diff := cmp.Diff(want, got.Danmaku); diff != "" {
+		t.Errorf("Danmaku (-want +got):\n%s", diff)
 	}
 	wantAttrs := []slog.Attr{slog.Int64("cid", 101), slog.Int("protobuf", 3), slog.Int("xml", 4), slog.Int("overlap", 2)}
-	if !reflect.DeepEqual(got.LogAttrs, wantAttrs) {
-		t.Errorf("LogAttrs = %v, want %v", got.LogAttrs, wantAttrs)
+	if diff := cmp.Diff(wantAttrs, got.LogAttrs, cmp.Comparer(slog.Attr.Equal)); diff != "" {
+		t.Errorf("LogAttrs (-want +got):\n%s", diff)
 	}
 }
 

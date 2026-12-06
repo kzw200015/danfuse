@@ -96,8 +96,8 @@ ORDER BY b.id
 `
 
 type ListBindingsBySeriesRow struct {
-	Binding        Binding `json:"binding"`
-	EntryFileCount int32   `json:"entryFileCount"`
+	Binding        Binding
+	EntryFileCount int32
 }
 
 // 剧详情用：一部剧所有集的绑定，按创建顺序排列；季绑定建出的文件绑定带上条目的文件份数（其余为 0）。
@@ -107,7 +107,7 @@ func (q *Queries) ListBindingsBySeries(ctx context.Context, seriesID int64) ([]L
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListBindingsBySeriesRow{}
+	var items []ListBindingsBySeriesRow
 	for rows.Next() {
 		var i ListBindingsBySeriesRow
 		if err := rows.Scan(
@@ -181,8 +181,8 @@ RETURNING id, episode_id, adapter, ref, "offset", status, content_version, danma
 `
 
 type UpdateBindingOffsetParams struct {
-	ID     int64   `json:"id"`
-	Offset float64 `json:"offset"`
+	ID     int64
+	Offset float64
 }
 
 // 只改偏移，content_version 不变。

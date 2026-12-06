@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 // 派生（Derive）的输入从哪里来：
-//   - 条目：合集为 source.NumberItems 的输出（collectionEntries），预览、保存、补建用这次列出的合集，
+//   - 条目：合集为 seasonbinding.NumberItems 的输出（collectionEntries），预览、保存、补建用这次列出的合集，
 //     详情用上次列出的结果（storedCollection）；文件夹为 folderEntries。
 //   - 集与槽位：episodeSlots。预览和详情在读取时查（q 为池上的），保存和补建在写入事务里查（q 为事务里的）。
 //   - 集号对应与集号规则：表单里的（formRule、formMapping），预览时取请求里的。
@@ -18,7 +19,7 @@ import (
 // derivedInput 一次派生的全部输入，连同合集的条目上次补建失败的原因（按 Entry.Source，详情用）。
 type derivedInput struct {
 	entries  []Entry
-	mapping  source.Mapping
+	mapping  seasonbinding.Mapping
 	episodes map[int]Episode
 	errors   map[string]ItemError
 }
@@ -38,7 +39,7 @@ func storedInput(ctx context.Context, q *dao.Queries, sb dao.SeasonBinding) (der
 		if err != nil {
 			return derivedInput{}, fmt.Errorf("list items of season binding %d: %w", sb.ID, err)
 		}
-		in.entries = collectionEntries(source.NumberItems(storedCollection(sb, rows), rule))
+		in.entries = collectionEntries(seasonbinding.NumberItems(storedCollection(sb, rows), rule))
 		in.errors = make(map[string]ItemError, len(rows))
 		for _, r := range rows {
 			in.errors[source.CanonicalRef(r.Ref)] = ItemError{LastError: r.LastError, LastErrorAt: r.LastErrorAt}
@@ -55,20 +56,20 @@ func storedInput(ctx context.Context, q *dao.Queries, sb dao.SeasonBinding) (der
 }
 
 // formRule 季绑定保存的集号规则。存进去之前校验过，解析失败是服务器内部错误。
-func formRule(sb dao.SeasonBinding) (source.EpisodeRule, error) {
-	rule, err := source.ParseEpisodeRule(sb.EpisodePatterns)
+func formRule(sb dao.SeasonBinding) (seasonbinding.EpisodeRule, error) {
+	rule, err := seasonbinding.ParseEpisodeRule(sb.EpisodePatterns)
 	if err != nil {
-		return source.EpisodeRule{}, fmt.Errorf("parse episode patterns of season binding %d: %w", sb.ID, err)
+		return seasonbinding.EpisodeRule{}, fmt.Errorf("parse episode patterns of season binding %d: %w", sb.ID, err)
 	}
 	return rule, nil
 }
 
 // formMapping 季绑定保存的集号对应。
-func formMapping(sb dao.SeasonBinding) source.Mapping {
-	return source.Mapping{From: int(sb.MappingFrom), To: int(sb.MappingTo)}
+func formMapping(sb dao.SeasonBinding) seasonbinding.Mapping {
+	return seasonbinding.Mapping{From: int(sb.MappingFrom), To: int(sb.MappingTo)}
 }
 
-// collectionEntries 合集的条目（source.NumberItems 的输出）转为派生的输入：弹幕源的身份为规范化的 ref
+// collectionEntries 合集的条目（seasonbinding.NumberItems 的输出）转为派生的输入：弹幕源的身份为规范化的 ref
 // （source.CanonicalRef，也能原样交给适配器 Fetch）。
 func collectionEntries(items []source.CollectionItem) []Entry {
 	entries := make([]Entry, len(items))
@@ -81,7 +82,7 @@ func collectionEntries(items []source.CollectionItem) []Entry {
 // noPlatformNumber 不按规则编号的合集（番剧），上次列出时平台没有给出整数集号的条目对不上的原因。
 const noPlatformNumber = "平台没有给出整数集号"
 
-// storedCollection 合集上次列出的结果（season_binding_items，按位置排列）拼回 source.Collection，再交给 source.NumberItems 编号：
+// storedCollection 合集上次列出的结果（season_binding_items，按位置排列）拼回 source.Collection，再交给 seasonbinding.NumberItems 编号：
 // 按规则编号的合集由集号规则从标签认出，其余用保存的平台集号（为空时对不上）。
 func storedCollection(sb dao.SeasonBinding, rows []dao.SeasonBindingItem) source.Collection {
 	col := source.Collection{NumberedByRule: sb.NumberedByRule != nil && *sb.NumberedByRule, Items: make([]source.CollectionItem, len(rows))}
@@ -100,14 +101,14 @@ func storedCollection(sb dao.SeasonBinding, rows []dao.SeasonBindingItem) source
 }
 
 // folderEntries 文件夹的条目转为派生的输入：按"季绑定标题 / 条目名称"（source.LabelSeparator，和多 P 投稿的"稿件标题 / 分 P 标题"一致）
-// 用集号规则认集号（source.NumberLabels），派生的条目名称也是拼好的；弹幕源的身份见 formEntry.source。
+// 用集号规则认集号（seasonbinding.NumberLabels），派生的条目名称也是拼好的；弹幕源的身份见 formEntry.source。
 // title 为季绑定的标题：新建、换文件夹时为这次的文件夹名。
-func folderEntries(title string, entries []formEntry, rule source.EpisodeRule) []Entry {
+func folderEntries(title string, entries []formEntry, rule seasonbinding.EpisodeRule) []Entry {
 	labels := make([]string, len(entries))
 	for i, e := range entries {
 		labels[i] = title + source.LabelSeparator + e.label
 	}
-	numbered := source.NumberLabels(labels, rule)
+	numbered := seasonbinding.NumberLabels(labels, rule)
 	out := make([]Entry, len(entries))
 	for i, it := range numbered {
 		out[i] = Entry{Source: entries[i].source(), Label: it.Label, Number: it.Number, Unmatched: it.Unmatched}

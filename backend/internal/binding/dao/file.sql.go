@@ -17,8 +17,8 @@ WHERE id = $2
 `
 
 type AddBindingFileCountParams struct {
-	Files int32 `json:"files"`
-	ID    int64 `json:"id"`
+	Files int32
+	ID    int64
 }
 
 // 追加文件后把新加入的份数计入 file_count，与文件在同一个事务里。
@@ -62,11 +62,11 @@ ON CONFLICT (binding_id, sha256) DO NOTHING
 `
 
 type InsertBindingFileParams struct {
-	BindingID int64  `json:"bindingId"`
-	Name      string `json:"name"`
-	Sha256    []byte `json:"sha256"`
-	Size      int32  `json:"size"`
-	Content   []byte `json:"content"`
+	BindingID int64
+	Name      string
+	Sha256    []byte
+	Size      int32
+	Content   []byte
 }
 
 // 往绑定里加入一份弹幕文件。同一个绑定里已有内容相同的文件时什么都不做，返回 0。
@@ -91,8 +91,8 @@ RETURNING id
 `
 
 type InsertFileBindingParams struct {
-	EpisodeID int64  `json:"episodeId"`
-	Title     string `json:"title"`
+	EpisodeID int64
+	Title     string
 }
 
 // 在集上用弹幕文件建出的绑定：没有适配器、ref 和时长，弹幕文件随后在同一个事务里加入。
@@ -111,10 +111,10 @@ ORDER BY id
 `
 
 type ListBindingFilesRow struct {
-	ID         int64     `json:"id"`
-	Name       string    `json:"name"`
-	Size       int32     `json:"size"`
-	UploadedAt time.Time `json:"uploadedAt"`
+	ID         int64
+	Name       string
+	Size       int32
+	UploadedAt time.Time
 }
 
 // 绑定的弹幕文件，不含内容，按加入的顺序排列。
@@ -124,7 +124,7 @@ func (q *Queries) ListBindingFiles(ctx context.Context, bindingID int64) ([]List
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListBindingFilesRow{}
+	var items []ListBindingFilesRow
 	for rows.Next() {
 		var i ListBindingFilesRow
 		if err := rows.Scan(
@@ -152,9 +152,9 @@ ORDER BY f.id
 `
 
 type ListEntryFilesRow struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Size int32  `json:"size"`
+	ID   int64
+	Name string
+	Size int32
 }
 
 // 季绑定建出的文件绑定的弹幕文件：它的条目的文件，不含内容，按存入的顺序排列。
@@ -164,7 +164,7 @@ func (q *Queries) ListEntryFiles(ctx context.Context, id int64) ([]ListEntryFile
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListEntryFilesRow{}
+	var items []ListEntryFilesRow
 	for rows.Next() {
 		var i ListEntryFilesRow
 		if err := rows.Scan(&i.ID, &i.Name, &i.Size); err != nil {

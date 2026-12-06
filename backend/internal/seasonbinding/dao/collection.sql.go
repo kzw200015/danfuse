@@ -16,8 +16,8 @@ WHERE i.season_binding_id = $1
 `
 
 type DeleteStaleSeasonBindingItemsParams struct {
-	SeasonBindingID int64    `json:"seasonBindingId"`
-	Refs            []string `json:"refs"`
+	SeasonBindingID int64
+	Refs            []string
 }
 
 // 删掉合集里已经没有的条目。refs 是这次列出的全部 ref（JSON 文本），按 jsonb 比较。
@@ -35,15 +35,15 @@ RETURNING id
 `
 
 type InsertSeasonBindingParams struct {
-	SeasonID        int64    `json:"seasonId"`
-	Adapter         string   `json:"adapter"`
-	Ref             []byte   `json:"ref"`
-	Link            string   `json:"link"`
-	Title           string   `json:"title"`
-	MappingFrom     int32    `json:"mappingFrom"`
-	MappingTo       int32    `json:"mappingTo"`
-	EpisodePatterns []string `json:"episodePatterns"`
-	NumberedByRule  bool     `json:"numberedByRule"`
+	SeasonID        int64
+	Adapter         string
+	Ref             []byte
+	Link            string
+	Title           string
+	MappingFrom     int32
+	MappingTo       int32
+	EpisodePatterns []string
+	NumberedByRule  bool
 }
 
 // 合集的季绑定。同一季可以多次绑定同一个合集。
@@ -75,9 +75,9 @@ RETURNING id, season_id, adapter, ref, title, mapping_from, mapping_to, follow, 
 `
 
 type RecordSeasonBindingListedParams struct {
-	Title          string `json:"title"`
-	NumberedByRule bool   `json:"numberedByRule"`
-	ID             int64  `json:"id"`
+	Title          string
+	NumberedByRule bool
+	ID             int64
 }
 
 // 一次列出成功：季绑定恢复为正常、清掉错误，更新合集标题与是否按集号规则编号；返回更新后的季绑定（表单），
@@ -119,13 +119,13 @@ WHERE id = $7
 `
 
 type SaveCollectionFormParams struct {
-	Adapter         string   `json:"adapter"`
-	Ref             []byte   `json:"ref"`
-	Link            string   `json:"link"`
-	MappingFrom     int32    `json:"mappingFrom"`
-	MappingTo       int32    `json:"mappingTo"`
-	EpisodePatterns []string `json:"episodePatterns"`
-	ID              int64    `json:"id"`
+	Adapter         string
+	Ref             []byte
+	Link            string
+	MappingFrom     int32
+	MappingTo       int32
+	EpisodePatterns []string
+	ID              int64
 }
 
 // 保存合集的表单（调用方已锁住季绑定）：链接、选的合集、集号对应、集号规则。换成另一个合集（适配器或 ref 变了）时
@@ -158,11 +158,11 @@ SET position = excluded.position,
 `
 
 type UpsertSeasonBindingItemsParams struct {
-	SeasonBindingID int64    `json:"seasonBindingId"`
-	Refs            []string `json:"refs"`
-	Positions       []int32  `json:"positions"`
-	Numbers         []int32  `json:"numbers"`
-	Labels          []string `json:"labels"`
+	SeasonBindingID int64
+	Refs            []string
+	Positions       []int32
+	Numbers         []int32
+	Labels          []string
 }
 
 // 写入一次列出的结果，各数组按下标一一对应，ref 是 JSON 文本。number 是平台给的集号，为 -1 时存为 null

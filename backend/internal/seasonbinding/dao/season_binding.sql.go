@@ -64,15 +64,15 @@ WHERE sb.id = $2
 `
 
 type GetSeasonBindingSummaryParams struct {
-	LeasePrefix string `json:"leasePrefix"`
-	ID          int64  `json:"id"`
+	LeasePrefix string
+	ID          int64
 }
 
 type GetSeasonBindingSummaryRow struct {
-	SeasonBinding SeasonBinding `json:"seasonBinding"`
-	BindingCount  int32         `json:"bindingCount"`
-	EntryCount    int32         `json:"entryCount"`
-	Running       bool          `json:"running"`
+	SeasonBinding SeasonBinding
+	BindingCount  int32
+	EntryCount    int32
+	Running       bool
 }
 
 // 季绑定的 JSON：连同它建出的、现存的绑定数，文件夹的条目数（合集为 0），以及是否正在补建
@@ -119,15 +119,15 @@ ORDER BY sb.id
 `
 
 type ListSeasonBindingSummariesBySeriesParams struct {
-	LeasePrefix string `json:"leasePrefix"`
-	SeriesID    int64  `json:"seriesId"`
+	LeasePrefix string
+	SeriesID    int64
 }
 
 type ListSeasonBindingSummariesBySeriesRow struct {
-	SeasonBinding SeasonBinding `json:"seasonBinding"`
-	BindingCount  int32         `json:"bindingCount"`
-	EntryCount    int32         `json:"entryCount"`
-	Running       bool          `json:"running"`
+	SeasonBinding SeasonBinding
+	BindingCount  int32
+	EntryCount    int32
+	Running       bool
 }
 
 // 剧详情用：一部剧所有季的季绑定，列与 GetSeasonBindingSummary 相同，按创建顺序排列。
@@ -137,7 +137,7 @@ func (q *Queries) ListSeasonBindingSummariesBySeries(ctx context.Context, arg Li
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonBindingSummariesBySeriesRow{}
+	var items []ListSeasonBindingSummariesBySeriesRow
 	for rows.Next() {
 		var i ListSeasonBindingSummariesBySeriesRow
 		if err := rows.Scan(
@@ -238,8 +238,8 @@ WHERE id = $2
 `
 
 type SetSeasonBindingFollowParams struct {
-	Follow bool  `json:"follow"`
-	ID     int64 `json:"id"`
+	Follow bool
+	ID     int64
 }
 
 // 开关追更（只有合集的季绑定有追更）。不存在、或不是合集的季绑定时没有行。

@@ -74,9 +74,9 @@ func TestCreateListDelete(t *testing.T) {
 // TestCommentsBlocked 弹弹 API 取一集的弹幕时去掉命中屏蔽词的；屏蔽词改了（包括在别的实例上改的）下次取弹幕就生效，保存的弹幕不受影响。
 func TestCommentsBlocked(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
-	testenv.SeedEpisodes(t, pool)
-	_, err := pool.Exec(t.Context(), `
+	env := testenv.New(t)
+	testenv.SeedEpisodes(t, env.Pool)
+	_, err := env.Pool.Exec(t.Context(), `
 		INSERT INTO bindings (episode_id, kind, title, danmaku_count, max_time_ms) VALUES (1, 'file', '弹幕文件', 3, 3000);
 		INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text) VALUES
 			(1, 1, 1000, 1, 0, '前排'),
@@ -85,7 +85,6 @@ func TestCommentsBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := testenv.New(pool, testenv.Logger(t))
 	comments := func() []string {
 		t.Helper()
 		items, err := env.Dandan.Comments(t.Context(), 1)
@@ -118,11 +117,11 @@ func TestCommentsBlocked(t *testing.T) {
 	}
 
 	// 别的实例加的屏蔽词（这里直接写表）下次取弹幕也生效：编译好的屏蔽词只在表里的内容没变时复用
-	if _, err := pool.Exec(t.Context(), `INSERT INTO blocked_words (kind, pattern, dedup_key) VALUES ('keyword', '前排', '前排')`); err != nil {
+	if _, err := env.Pool.Exec(t.Context(), `INSERT INTO blocked_words (kind, pattern, dedup_key) VALUES ('keyword', '前排', '前排')`); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := comments(), []string{"前方剧透"}; !slices.Equal(got, want) {
 		t.Errorf("别的实例加了屏蔽词后 Comments() = %q, want %q", got, want)
 	}
-	testenv.AssertInvariants(t, pool)
+	testenv.AssertInvariants(t, env.Pool)
 }

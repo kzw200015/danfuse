@@ -16,8 +16,8 @@ WHERE season_binding_id = $1::bigint
 `
 
 type DeleteSlotsParams struct {
-	SeasonBindingID int64   `json:"seasonBindingId"`
-	EpisodeIds      []int64 `json:"episodeIds"`
+	SeasonBindingID int64
+	EpisodeIds      []int64
 }
 
 // 删掉季绑定在这些集上的槽位（它建出的绑定），弹幕随外键级联删除。
@@ -33,10 +33,10 @@ RETURNING id
 `
 
 type InsertEntryBindingParams struct {
-	EpisodeID       int64  `json:"episodeId"`
-	Title           string `json:"title"`
-	SeasonBindingID int64  `json:"seasonBindingId"`
-	EntryID         int64  `json:"entryId"`
+	EpisodeID       int64
+	Title           string
+	SeasonBindingID int64
+	EntryID         int64
 }
 
 // 文件夹的季绑定按条目建出的文件绑定：弹幕文件存在条目上（season_binding_entry_files），这里没有 binding_files，file_count 为 0。
@@ -68,7 +68,7 @@ func (q *Queries) LockEpisodes(ctx context.Context, ids []int64) ([]int64, error
 		return nil, err
 	}
 	defer rows.Close()
-	items := []int64{}
+	var items []int64
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {

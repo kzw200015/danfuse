@@ -34,9 +34,9 @@ func TestExportEpisode(t *testing.T) {
 	if got.Name != "星海旅人 S01E01.zip" {
 		t.Errorf("zip 文件名 = %q, want %q", got.Name, "星海旅人 S01E01.zip")
 	}
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{"弹幕源 a.xml", "20130709.xml"})
-	testutil.AssertStrings(t, "弹幕源 a.xml", got.Danmaku["弹幕源 a.xml"], []string{"1000 1 ffffff 1 前排", "4000 5 ff0000 2 顶部"})
-	testutil.AssertStrings(t, "20130709.xml", got.Danmaku["20130709.xml"], []string{"1000 4 000000 7 <&>"})
+	assertStrings(t, "zip 里的文件", got.Paths, []string{"弹幕源 a.xml", "20130709.xml"})
+	assertStrings(t, "弹幕源 a.xml", got.Danmaku["弹幕源 a.xml"], []string{"1000 1 ffffff 1 前排", "4000 5 ff0000 2 顶部"})
+	assertStrings(t, "20130709.xml", got.Danmaku["20130709.xml"], []string{"1000 4 000000 7 <&>"})
 }
 
 // TestExportEpisodeZipName zip 的文件名：季号、集号补到两位（特别篇为 S00），超过两位照常写；
@@ -87,7 +87,7 @@ func TestExportEpisodeDuplicateTitles(t *testing.T) {
 
 	got := exportEpisode(t, svc, 1)
 
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{
+	assertStrings(t, "zip 里的文件", got.Paths, []string{
 		"OP.xml", "OP (2).xml", "弹幕.xml", "OP (2) (2).xml", "弹幕 (2).xml", "OP (3).xml",
 	})
 }
@@ -106,8 +106,8 @@ func TestExportEpisodeSkipsEmpty(t *testing.T) {
 
 	got := exportEpisode(t, svc, 1)
 
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{"OP.xml"})
-	testutil.AssertStrings(t, "OP.xml", got.Danmaku["OP.xml"], []string{"100 1 000000 2 还在"})
+	assertStrings(t, "zip 里的文件", got.Paths, []string{"OP.xml"})
+	assertStrings(t, "OP.xml", got.Danmaku["OP.xml"], []string{"100 1 000000 2 还在"})
 }
 
 // TestExportEpisodeFromSeasonBinding 季绑定建出的绑定和手动建的排在一起导出，按创建顺序：
@@ -120,8 +120,8 @@ func TestExportEpisodeFromSeasonBinding(t *testing.T) {
 
 	got := exportEpisode(t, svc, 1)
 
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{"手动.xml", "01.xml"})
-	testutil.AssertStrings(t, "01.xml", got.Danmaku["01.xml"], []string{"1500 1 ffffff 1 前排", "61250 1 ffffff 2 好看"})
+	assertStrings(t, "zip 里的文件", got.Paths, []string{"手动.xml", "01.xml"})
+	assertStrings(t, "01.xml", got.Danmaku["01.xml"], []string{"1500 1 ffffff 1 前排", "61250 1 ffffff 2 好看"})
 }
 
 // TestExportEpisodeNothingToExport 这一集没有可导出的弹幕时 404，不调用 open（不输出空的 zip）：

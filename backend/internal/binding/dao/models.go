@@ -9,31 +9,31 @@ import (
 )
 
 type Binding struct {
-	ID               int64      `json:"id"`
-	EpisodeID        int64      `json:"episodeId"`
-	Adapter          *string    `json:"adapter"`
-	Ref              []byte     `json:"ref"`
-	Offset           float64    `json:"offset"`
-	Status           string     `json:"status"`
-	ContentVersion   int32      `json:"contentVersion"`
-	DanmakuCount     int32      `json:"danmakuCount"`
-	Title            string     `json:"title"`
-	Duration         *int32     `json:"duration"`
-	LastFetchedAt    *time.Time `json:"lastFetchedAt"`
-	CreatedAt        time.Time  `json:"createdAt"`
-	SeasonBindingID  *int64     `json:"seasonBindingId"`
-	Kind             string     `json:"kind"`
-	FileCount        int32      `json:"fileCount"`
-	FetchAttemptedAt *time.Time `json:"fetchAttemptedAt"`
-	MaxTimeMs        int32      `json:"maxTimeMs"`
-	EntryID          *int64     `json:"entryId"`
+	ID               int64
+	EpisodeID        int64
+	Adapter          *string
+	Ref              []byte
+	Offset           float64
+	Status           string
+	ContentVersion   int32
+	DanmakuCount     int32
+	Title            string
+	Duration         *int32
+	LastFetchedAt    *time.Time
+	CreatedAt        time.Time
+	SeasonBindingID  *int64
+	Kind             string
+	FileCount        int32
+	FetchAttemptedAt *time.Time
+	MaxTimeMs        int32
+	EntryID          *int64
 }
 
 type Danmaku struct {
-	BindingID int64  `json:"bindingId"`
-	SourceID  int64  `json:"sourceId"`
-	TimeMs    int32  `json:"timeMs"`
-	Mode      int16  `json:"mode"`
-	Color     int32  `json:"color"`
-	Text      string `json:"text"`
+	BindingID int64
+	SourceID  int64
+	TimeMs    int32
+	Mode      int16
+	Color     int32
+	Text      string
 }

@@ -16,15 +16,19 @@ import (
 
 func main() {
 	configPath := flag.String("config", "", "配置文件路径，不传时只用默认值和环境变量")
+	migrateOnly := flag.Bool("migrate-only", false, "只执行数据库迁移并退出，不启动 HTTP 服务")
 	flag.Parse()
 
-	if err := run(*configPath); err != nil {
+	// 先按默认配置初始化全局 logger（stdout + json），保证配置加载失败时的日志流和格式与运行期一致
+	logger.New(config.Defaults().Log)
+
+	if err := run(*configPath, *migrateOnly); err != nil {
 		slog.Error("server exited with error", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(configPath string) error {
+func run(configPath string, migrateOnly bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -34,15 +38,24 @@ func run(configPath string) error {
 	}
 	log := logger.New(cfg.Log)
 
-	// 启动时连接数据库并执行未应用的迁移，不连目录源和 B 站
+	// 启动时连接数据库并按配置执行未应用的迁移，不连目录源和 B 站
 	pool, err := database.Connect(ctx, cfg.Database, log)
 	if err != nil {
 		return err
 	}
 	// Run 返回时同步已写完最终状态、补建已停下，这之后才关闭连接池
 	defer pool.Close()
-	if err := database.Migrate(ctx, pool, log); err != nil {
-		return err
+
+	if migrateOnly || cfg.Database.AutoMigrate {
+		migrateCtx, cancel := context.WithTimeout(ctx, cfg.Database.MigrateTimeout)
+		err := database.Migrate(migrateCtx, pool, log)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+	if migrateOnly {
+		return nil
 	}
 
 	return app.New(cfg, log, pool).Run(ctx)

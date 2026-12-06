@@ -19,7 +19,7 @@ type CollectionCandidate struct {
 type Collection struct {
 	Title    string
 	Finished bool // 平台上已完结；取不到时为否
-	// NumberedByRule 条目的序号由季绑定的集号规则从标签认出（见 NumberItems），适配器不填 Number、Unmatched；
+	// NumberedByRule 条目的序号由季绑定的集号规则从标签认出（见 seasonbinding.NumberItems），适配器不填 Number、Unmatched；
 	// 为否时序号由适配器给出（例如番剧的集号）
 	NumberedByRule bool
 	Items          []CollectionItem

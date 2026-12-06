@@ -39,7 +39,7 @@
 
 ## 派生
 
-`Derive(entries, mapping, episodes)` 是纯函数，只管集号对应和槽位。编号、认不出集号、集号重复、按 ref 去重都由 `source.NumberItems` / `NumberLabels` 事先做好，所以对到同一集的条目至多一个。
+`Derive(entries, mapping, episodes)` 是纯函数，只管集号对应和槽位。编号、认不出集号、集号重复、按 ref 去重都由 `seasonbinding.NumberItems` / `NumberLabels` 事先做好，所以对到同一集的条目至多一个。
 
 - 输入：
   - `Entry.Source` 是弹幕源的身份：合集为 `source.CanonicalRef(ref)`，文件夹为条目 ID。
@@ -54,8 +54,8 @@
 - 汇总（新建、替换、删除、保留各几个）由 `newCandidate` 从 `Items` 和 `Empty` 数出。
 - 进入派生的 ref 都经过 `source.CanonicalRef`（键排序、紧凑、数字原样）：适配器列出的条目、`season_binding_items.ref`、`bindings.ref`。否则从 jsonb 读出的文本带空格、键会重排，所有槽位都会被判成替换。规范化的 ref 是合法的 JSON，补建时原样交给适配器的 `Fetch`。
 - 输入从哪里来（`derive_input.go`）：
-  - 合集的预览、保存、补建用这次列出的合集 `source.NumberItems(col, 规则)`；详情用 `storedCollection` 把条目表拼回 `source.Collection` 再编号，番剧条目的 `number` 为空时原因写"平台没有给出整数集号"。
-  - 文件夹的条目按"季绑定标题 / 条目名称"（`source.LabelSeparator`，和多 P 投稿的"稿件标题 / 分 P 标题"一致）用 `source.NumberLabels` 认集号（`folderEntries`）。API 里文件夹条目的 `label` 也是拼好的名称；库里只存条目名称。新建、换文件夹时标题取这次的文件夹名。
+  - 合集的预览、保存、补建用这次列出的合集 `seasonbinding.NumberItems(col, 规则)`；详情用 `storedCollection` 把条目表拼回 `source.Collection` 再编号，番剧条目的 `number` 为空时原因写"平台没有给出整数集号"。
+  - 文件夹的条目按"季绑定标题 / 条目名称"（`source.LabelSeparator`，和多 P 投稿的"稿件标题 / 分 P 标题"一致）用 `seasonbinding.NumberLabels` 认集号（`folderEntries`）。API 里文件夹条目的 `label` 也是拼好的名称；库里只存条目名称。新建、换文件夹时标题取这次的文件夹名。
   - `episodeSlots` 查一季的集和槽位（`ListSeasonEpisodeSlots`），合集另查 `ListSeasonOccupiedSources`。预览和详情在读取时查，保存和补建在写入事务里查。
 
 ## 写入
@@ -100,7 +100,7 @@
   - 不看 `collectionKind`，不写库，不缓存，每次都请求平台。
   - 新建的预览没有槽位；编辑的预览按季绑定现在的槽位派生，`current` 标出 ref 与保存的合集相同的候选。
 - **开关追更**（`SetFollow`，`PATCH {follow}`）：不拿租约，不删绑定，打开时触发一次补建。
-- 适配器的错误经 `binding.SourceAPIError` 转成 400/422/502，选不出候选为 400。
+- 适配器的错误经本包 `sourceAPIError` 转成 400/422/502，选不出候选为 400。
 
 ### 后台补建与追更
 
@@ -135,7 +135,7 @@
   - 创建 `CreateFolder`；
   - 保存表单 `SaveFolder`，不带文件时只改集号规则、集号对应，带文件时换文件夹；
   - 立即补建 `backfillFolder`，由 `Service.Backfill` 按种类分派，返回 200 和详情。
-- 有上传的文件时，先在事务之外由 `readFolder` 分成条目（`groupFolder`）、逐份解析（`binding.ParseFiles`，与在集上上传弹幕文件同一套）。结构不对为 400，有一份解析失败为 422（提示带着它的相对路径），什么都不保存。分组规则与前端的 `groupFolderFiles` 相同：
+- 有上传的文件时，先在事务之外由 `readFolder` 分成条目（`groupFolder`）、逐份解析并算哈希（`danmakufile.ParseAll`，与在集上上传弹幕文件同一套）。结构不对为 400，有一份解析失败为 422（提示带着它的相对路径），什么都不保存。分组规则与前端的 `groupFolderFiles` 相同：
   - 路径是"文件夹/x.xml"或"文件夹/子目录/x.xml"，最多两层，文件夹名都相同；
   - 只认 `.xml`，不分大小写；
   - 子目录合成一个条目，顶层的文件各自一个条目；

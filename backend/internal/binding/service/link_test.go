@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
@@ -72,8 +72,8 @@ func TestCreateBinding(t *testing.T) {
 				ContentVersion: tt.wantVersion,
 				MaxTimeMs:      tt.wantMaxTime,
 			}
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("Create() = %+v\nwant %+v", got, want)
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("Create() (-want +got):\n%s", diff)
 			}
 			if items := readDanmaku(t, pool, got.ID); !slices.Equal(items, tt.wantDanmaku) {
 				t.Errorf("落库的弹幕 = %+v\nwant %+v", items, tt.wantDanmaku)
@@ -303,8 +303,8 @@ func TestRefetch(t *testing.T) {
 				ContentVersion: step.wantVersion,
 				MaxTimeMs:      step.wantMaxTime,
 			}
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("Refetch() = %+v\nwant %+v", got, want)
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("Refetch() (-want +got):\n%s", diff)
 			}
 			if ids := sourceIDs(t, pool, id); !slices.Equal(ids, step.wantIDs) {
 				t.Errorf("落库的弹幕 = %v, want %v", ids, step.wantIDs)
@@ -380,8 +380,8 @@ func TestRefetchFailed(t *testing.T) {
 				}
 				want.Status, want.LastFetchedAt = "dead", after.LastFetchedAt
 			}
-			if !reflect.DeepEqual(after, want) {
-				t.Errorf("绑定 = %+v\nwant %+v", after, want)
+			if diff := cmp.Diff(want, after); diff != "" {
+				t.Errorf("绑定 (-want +got):\n%s", diff)
 			}
 			if ids := sourceIDs(t, pool, id); !slices.Equal(ids, []int64{10, 20, 30}) {
 				t.Errorf("落库的弹幕 = %v, want 不变", ids)
@@ -455,8 +455,8 @@ func TestRefetchTimeout(t *testing.T) {
 		}
 		want := before
 		want.FetchAttemptedAt = after.FetchAttemptedAt
-		if !reflect.DeepEqual(after, want) {
-			t.Errorf("绑定 = %+v\nwant %+v", after, want)
+		if diff := cmp.Diff(want, after); diff != "" {
+			t.Errorf("绑定 (-want +got):\n%s", diff)
 		}
 	})
 }

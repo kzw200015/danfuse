@@ -1,16 +1,15 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
-	"github.com/labstack/echo/v5"
-
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
-	"github.com/kzw200015/danfuse/backend/internal/naming"
+	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
 )
 
 const (
@@ -33,13 +32,11 @@ var (
 	animeNotFound = responseBase{ErrorCode: 404, ErrorMessage: new("作品不存在")}
 )
 
-// logRequest 弹弹 API 一次成功应答的 info 日志：request_id（与 5xx 日志的字段相同）、处理耗时，加上各接口自己的字段。
-func logRequest(c *echo.Context, start time.Time, msg string, attrs ...slog.Attr) {
-	attrs = append([]slog.Attr{
-		slog.String("request_id", c.Response().Header().Get(echo.HeaderXRequestID)),
-		slog.Duration("duration", time.Since(start)),
-	}, attrs...)
-	c.Logger().LogAttrs(c.Request().Context(), slog.LevelInfo, msg, attrs...)
+// logRequest 弹弹 API 一次成功应答的 info 日志：处理耗时加上各接口自己的字段；request_id 由日志 handler 从 ctx 自动写入。
+func logRequest(r *http.Request, start time.Time, msg string, attrs ...slog.Attr) {
+	attrs = append([]slog.Attr{slog.Duration("duration", time.Since(start))}, attrs...)
+	ctx := r.Context()
+	logger.FromContext(ctx).LogAttrs(ctx, slog.LevelInfo, msg, attrs...)
 }
 
 // optionalInt v 为 nil 时返回空的 Attr，日志里不出现这个字段。
@@ -50,18 +47,30 @@ func optionalInt(key string, v *int) slog.Attr {
 	return slog.Int(key, *v)
 }
 
+// writeJSON 按弹弹play 官方协议结构写出 JSON 响应，不包管理 API 的统一响应信封。
+func writeJSON(w http.ResponseWriter, status int, payload any) error {
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, err = w.Write(append(b, '\n'))
+	return err
+}
+
 // serverError 服务端故障：HTTP 500 加弹弹play 结构的响应体（列表为空）。错误不交给全局 errorHandler，
 // 所以在这里按它的字段记日志。
-func serverError(c *echo.Context, err error, body any) error {
-	response.LogServerError(c, err)
-	return c.JSON(http.StatusInternalServerError, body)
+func serverError(w http.ResponseWriter, r *http.Request, err error, body any) error {
+	response.LogServerError(r, err)
+	return writeJSON(w, http.StatusInternalServerError, body)
 }
 
 // kinds 季的类别在协议里的 type（AnimeType 枚举）和 typeDescription 里的类型名。
-var kinds = map[naming.SeasonKind]struct{ animeType, name string }{
-	naming.KindSeries:  {"tvseries", "剧集"},
-	naming.KindSpecial: {"tvspecial", "特别篇"},
-	naming.KindMovie:   {"movie", "电影"},
+var kinds = map[service.SeasonKind]struct{ animeType, name string }{
+	service.KindSeries:  {"tvseries", "剧集"},
+	service.KindSpecial: {"tvspecial", "特别篇"},
+	service.KindMovie:   {"movie", "电影"},
 }
 
 // typeOf 季在协议里的 type 和 typeDescription：typeDescription 是类型名，有年份时加上年份，如"剧集 · 2011"。

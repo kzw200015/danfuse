@@ -50,13 +50,13 @@ func TestExportSeason(t *testing.T) {
 	if got.Name != "星海旅人 S01.zip" {
 		t.Errorf("zip 文件名 = %q, want %q", got.Name, "星海旅人 S01.zip")
 	}
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{
+	assertStrings(t, "zip 里的文件", got.Paths, []string{
 		"星海旅人 S01/S01E01/弹幕源 b.xml",
 		"星海旅人 S01/S01E01/弹幕源 a.xml",
 		"星海旅人 S01/S01E100/OP.xml",
 	})
-	testutil.AssertStrings(t, "弹幕源 a.xml", got.Danmaku["星海旅人 S01/S01E01/弹幕源 a.xml"], []string{"1300 1 000000 3 a"})
-	testutil.AssertStrings(t, "OP.xml", got.Danmaku["星海旅人 S01/S01E100/OP.xml"], []string{"100 1 000000 1 第一百集"})
+	assertStrings(t, "弹幕源 a.xml", got.Danmaku["星海旅人 S01/S01E01/弹幕源 a.xml"], []string{"1300 1 000000 3 a"})
+	assertStrings(t, "OP.xml", got.Danmaku["星海旅人 S01/S01E100/OP.xml"], []string{"100 1 000000 1 第一百集"})
 }
 
 // TestExportSeasonSpecials 特别篇（第 0 季）导出为 <剧名> S00.zip，子目录为 S00E01；剧名里的非法字符换成 _。
@@ -77,7 +77,7 @@ func TestExportSeasonSpecials(t *testing.T) {
 	if got.Name != "A_B_ 前传 S00.zip" {
 		t.Errorf("zip 文件名 = %q, want %q", got.Name, "A_B_ 前传 S00.zip")
 	}
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{"A_B_ 前传 S00/S00E01/OVA.xml"})
+	assertStrings(t, "zip 里的文件", got.Paths, []string{"A_B_ 前传 S00/S00E01/OVA.xml"})
 }
 
 // TestExportSeasonFromSeasonBinding 季绑定建出的绑定和手动建的一样出现在各集的子目录里。
@@ -89,12 +89,12 @@ func TestExportSeasonFromSeasonBinding(t *testing.T) {
 
 	got := exportSeason(t, svc, 1)
 
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{
+	assertStrings(t, "zip 里的文件", got.Paths, []string{
 		"星海旅人 S01/S01E01/手动.xml",
 		"星海旅人 S01/S01E01/01.xml",
 		"星海旅人 S01/S01E02/02.xml",
 	})
-	testutil.AssertStrings(t, "02.xml", got.Danmaku["星海旅人 S01/S01E02/02.xml"], []string{"61250 1 ffffff 2 好看", "120000 5 ff0000 3 顶部"})
+	assertStrings(t, "02.xml", got.Danmaku["星海旅人 S01/S01E02/02.xml"], []string{"61250 1 ffffff 2 好看", "120000 5 ff0000 3 顶部"})
 }
 
 // TestExportSeasonEmptyTitle 剧名为空（或只有空白）时 zip 名与根目录只写季号：S01.zip、S01/。
@@ -111,7 +111,7 @@ func TestExportSeasonEmptyTitle(t *testing.T) {
 	if got.Name != "S01.zip" {
 		t.Errorf("zip 文件名 = %q, want S01.zip", got.Name)
 	}
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{"S01/S01E01/OP.xml"})
+	assertStrings(t, "zip 里的文件", got.Paths, []string{"S01/S01E01/OP.xml"})
 }
 
 // insertLargeBinding 给集 episodeID 写入一个有 n 条弹幕的链接绑定，返回绑定 ID。弹幕的时间为 1..n 毫秒、ID 为 1..n，
@@ -189,8 +189,8 @@ func TestExportSeasonSnapshot(t *testing.T) {
 	}
 
 	got := readZip(t, name, w.Bytes())
-	testutil.AssertStrings(t, "zip 里的文件", got.Paths, []string{"星海旅人 S01/S01E01/第一集.xml", "星海旅人 S01/S01E02/第二集.xml"})
-	testutil.AssertStrings(t, "第二集.xml", got.Danmaku["星海旅人 S01/S01E02/第二集.xml"], []string{"100 1 000000 1 删除前"})
+	assertStrings(t, "zip 里的文件", got.Paths, []string{"星海旅人 S01/S01E01/第一集.xml", "星海旅人 S01/S01E02/第二集.xml"})
+	assertStrings(t, "第二集.xml", got.Danmaku["星海旅人 S01/S01E02/第二集.xml"], []string{"100 1 000000 1 删除前"})
 	if n := len(got.Danmaku["星海旅人 S01/S01E01/第一集.xml"]); n != 3000 {
 		t.Errorf("第一集.xml 有 %d 条弹幕, want 3000", n)
 	}

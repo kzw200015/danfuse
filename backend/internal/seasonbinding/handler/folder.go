@@ -5,9 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
-
-	"github.com/labstack/echo/v5"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
@@ -71,63 +70,63 @@ func (f *pickedFolderForm) parse(required bool) error {
 }
 
 type previewNewFolderRequest struct {
-	SeasonID int64 `param:"id"`
 	pickedFolderForm
 	ruleForm
 }
 
 func (r *previewNewFolderRequest) Validate() error {
-	if r.SeasonID < 1 {
-		return request.InvalidParam("季 ID 不合法")
-	}
 	if err := r.pickedFolderForm.parse(true); err != nil {
 		return err
 	}
 	return r.ruleForm.parse()
 }
 
-// PreviewNewFolder POST /api/seasons/:id/season-bindings/folder/preview {folder, entries:[{label, sha256s}], episodePatterns, mappingFrom, mappingTo}
+// PreviewNewFolder POST /api/seasons/{id}/season-bindings/folder/preview {folder, entries:[{label, sha256s}], episodePatterns, mappingFrom, mappingTo}
 // 预览新建文件夹的季绑定：不上传文件，返回只有一组的预览。不保存任何东西。
-func (h *Handler) PreviewNewFolder(c *echo.Context) error {
-	req, err := request.Bind[previewNewFolderRequest](c)
+func (h *Handler) PreviewNewFolder(w http.ResponseWriter, r *http.Request) error {
+	seasonID, err := request.PathID(r, "id", "季 ID 不合法")
 	if err != nil {
 		return err
 	}
-	preview, err := h.svc.PreviewNewFolder(c.Request().Context(), req.SeasonID, *req.picked, service.FolderForm{Mapping: req.mapping, Rule: req.rule})
+	req, err := request.BindJSON[previewNewFolderRequest](r)
 	if err != nil {
 		return err
 	}
-	return response.OK(c, preview)
+	preview, err := h.svc.PreviewNewFolder(r.Context(), seasonID, *req.picked, service.FolderForm{Mapping: req.mapping, Rule: req.rule})
+	if err != nil {
+		return err
+	}
+	return response.OK(w, preview)
 }
 
 type previewFolderEditRequest struct {
-	ID int64 `param:"id"`
 	pickedFolderForm
 	ruleForm
 }
 
 func (r *previewFolderEditRequest) Validate() error {
-	if r.ID < 1 {
-		return request.InvalidParam("季绑定 ID 不合法")
-	}
 	if err := r.pickedFolderForm.parse(false); err != nil {
 		return err
 	}
 	return r.ruleForm.parse()
 }
 
-// PreviewFolderEdit POST /api/season-bindings/:id/folder/preview {folder?, entries?, episodePatterns, mappingFrom, mappingTo}
+// PreviewFolderEdit POST /api/season-bindings/{id}/folder/preview {folder?, entries?, episodePatterns, mappingFrom, mappingTo}
 // 预览保存文件夹的季绑定：不换文件夹时省略 folder 和 entries，按保存的条目算；current 为 true，removed 是保存后删除的槽位。
-func (h *Handler) PreviewFolderEdit(c *echo.Context) error {
-	req, err := request.Bind[previewFolderEditRequest](c)
+func (h *Handler) PreviewFolderEdit(w http.ResponseWriter, r *http.Request) error {
+	id, err := request.PathID(r, "id", "季绑定 ID 不合法")
 	if err != nil {
 		return err
 	}
-	preview, err := h.svc.PreviewFolderEdit(c.Request().Context(), req.ID, req.picked, service.FolderForm{Mapping: req.mapping, Rule: req.rule})
+	req, err := request.BindJSON[previewFolderEditRequest](r)
 	if err != nil {
 		return err
 	}
-	return response.OK(c, preview)
+	preview, err := h.svc.PreviewFolderEdit(r.Context(), id, req.picked, service.FolderForm{Mapping: req.mapping, Rule: req.rule})
+	if err != nil {
+		return err
+	}
+	return response.OK(w, preview)
 }
 
 // parseFolderForm 文件夹的 multipart 里的 form 字段：集号规则与集号对应的 JSON {episodePatterns, mappingFrom, mappingTo}。
@@ -142,75 +141,49 @@ func parseFolderForm(form string) (service.FolderForm, error) {
 	return service.FolderForm{Mapping: rules.mapping, Rule: rules.rule}, nil
 }
 
-// createFolderRequest multipart 里除文件以外的字段。
-type createFolderRequest struct {
-	SeasonID int64  `param:"id"`
-	Form     string `form:"form"` // 见 parseFolderForm
-
-	form service.FolderForm
-}
-
-func (r *createFolderRequest) Validate() error {
-	if r.SeasonID < 1 {
-		return request.InvalidParam("季 ID 不合法")
-	}
-	var err error
-	r.form, err = parseFolderForm(r.Form)
-	return err
-}
-
-// CreateFolder POST /api/seasons/:id/season-bindings/folder（multipart：files 的文件名是以文件夹名开头的相对路径，form 见 parseFolderForm）
-// 创建文件夹的季绑定，当场建出各集的绑定，返回 201 和详情。上限（config.DanmakuFile 里按季的那组）、文件夹的结构、
-// 表单有一项不对就 400，有一份文件解析失败就 422，什么都不保存。
-func (h *Handler) CreateFolder(c *echo.Context) error {
-	files, err := request.ReadFiles(c, h.folderLimits())
+// CreateFolder POST /api/seasons/{id}/season-bindings/folder（multipart：files 的文件名是以文件夹名开头的相对路径，form 见 parseFolderForm）
+// 创建文件夹的季绑定，当场建出各集的绑定，返回 201 和详情。份数/单份上限、文件夹的结构、表单有一项不对就 400，
+// 合计大小超限返回 413，有一份文件解析失败就 422，什么都不保存。
+func (h *Handler) CreateFolder(w http.ResponseWriter, r *http.Request) error {
+	seasonID, err := request.PathID(r, "id", "季 ID 不合法")
 	if err != nil {
 		return err
 	}
-	req, err := request.Bind[createFolderRequest](c)
+	files, fields, err := request.ReadFiles(w, r, h.folderLimits())
 	if err != nil {
 		return err
 	}
-	detail, err := h.svc.CreateFolder(c.Request().Context(), req.SeasonID, uploadedFiles(files), req.form)
+	form, err := parseFolderForm(fields.Get("form"))
 	if err != nil {
 		return err
 	}
-	return response.Created(c, detail)
-}
-
-// saveFolderRequest multipart 里除文件以外的字段。
-type saveFolderRequest struct {
-	ID   int64  `param:"id"`
-	Form string `form:"form"` // 见 parseFolderForm
-
-	form service.FolderForm
-}
-
-func (r *saveFolderRequest) Validate() error {
-	if r.ID < 1 {
-		return request.InvalidParam("季绑定 ID 不合法")
+	detail, err := h.svc.CreateFolder(r.Context(), seasonID, uploadedFiles(files), form)
+	if err != nil {
+		return err
 	}
-	var err error
-	r.form, err = parseFolderForm(r.Form)
-	return err
+	return response.Created(w, detail)
 }
 
-// SaveFolder PUT /api/season-bindings/:id/folder（multipart：files 可以省略，form 见 parseFolderForm）
+// SaveFolder PUT /api/season-bindings/{id}/folder（multipart：files 可以省略，form 见 parseFolderForm）
 // 保存文件夹的季绑定的表单，当场完成，返回 200 和详情：不带文件时只改集号规则、集号对应，带文件时换文件夹。错误同 CreateFolder。
-func (h *Handler) SaveFolder(c *echo.Context) error {
-	files, err := request.ReadOptionalFiles(c, h.folderLimits())
+func (h *Handler) SaveFolder(w http.ResponseWriter, r *http.Request) error {
+	id, err := request.PathID(r, "id", "季绑定 ID 不合法")
 	if err != nil {
 		return err
 	}
-	req, err := request.Bind[saveFolderRequest](c)
+	files, fields, err := request.ReadOptionalFiles(w, r, h.folderLimits())
 	if err != nil {
 		return err
 	}
-	detail, err := h.svc.SaveFolder(c.Request().Context(), req.ID, uploadedFiles(files), req.form)
+	form, err := parseFolderForm(fields.Get("form"))
 	if err != nil {
 		return err
 	}
-	return response.OK(c, detail)
+	detail, err := h.svc.SaveFolder(r.Context(), id, uploadedFiles(files), form)
+	if err != nil {
+		return err
+	}
+	return response.OK(w, detail)
 }
 
 // folderLimits 上传文件夹的上限：份数与合计大小用按季的那组，单份大小与单集上传的相同。

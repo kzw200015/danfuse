@@ -17,12 +17,12 @@ WHERE se.id = $1
 `
 
 type GetSeasonRow struct {
-	ID            int64   `json:"id"`
-	Number        int32   `json:"number"`
-	Type          string  `json:"type"`
-	Title         string  `json:"title"`
-	OriginalTitle *string `json:"originalTitle"`
-	Year          *int32  `json:"year"`
+	ID            int64
+	Number        int32
+	Type          string
+	Title         string
+	OriginalTitle *string
+	Year          *int32
 }
 
 // 弹弹 API 的作品详情：一季连同所属剧的类型、剧名、原名和年份，列与 SearchSeasons 相同。季不存在时没有行。
@@ -50,16 +50,16 @@ ORDER BY season_id, number
 `
 
 type ListEpisodesBySeasonsParams struct {
-	SeasonIds []int64 `json:"seasonIds"`
-	Number    *int32  `json:"number"`
+	SeasonIds []int64
+	Number    *int32
 }
 
 type ListEpisodesBySeasonsRow struct {
-	ID           int64   `json:"id"`
-	SeasonID     int64   `json:"seasonId"`
-	Number       int32   `json:"number"`
-	Title        *string `json:"title"`
-	EpisodeCount int64   `json:"episodeCount"`
+	ID           int64
+	SeasonID     int64
+	Number       int32
+	Title        *string
+	EpisodeCount int64
 }
 
 // 搜索结果、作品详情里各季的集，按季、集号排序，每行带着这一季的总集数。
@@ -70,7 +70,7 @@ func (q *Queries) ListEpisodesBySeasons(ctx context.Context, arg ListEpisodesByS
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListEpisodesBySeasonsRow{}
+	var items []ListEpisodesBySeasonsRow
 	for rows.Next() {
 		var i ListEpisodesBySeasonsRow
 		if err := rows.Scan(
@@ -108,19 +108,19 @@ LIMIT $4
 `
 
 type SearchSeasonsParams struct {
-	Query   string `json:"query"`
-	Season  *int32 `json:"season"`
-	Episode *int32 `json:"episode"`
-	MaxRows int32  `json:"maxRows"`
+	Query   string
+	Season  *int32
+	Episode *int32
+	MaxRows int32
 }
 
 type SearchSeasonsRow struct {
-	ID            int64   `json:"id"`
-	Number        int32   `json:"number"`
-	Type          string  `json:"type"`
-	Title         string  `json:"title"`
-	OriginalTitle *string `json:"originalTitle"`
-	Year          *int32  `json:"year"`
+	ID            int64
+	Number        int32
+	Type          string
+	Title         string
+	OriginalTitle *string
+	Year          *int32
 }
 
 // 目录搜索，query 是 Go 拼好的 tsquery 文本（fulltext.Query）。排序全在这里：
@@ -138,7 +138,7 @@ func (q *Queries) SearchSeasons(ctx context.Context, arg SearchSeasonsParams) ([
 		return nil, err
 	}
 	defer rows.Close()
-	items := []SearchSeasonsRow{}
+	var items []SearchSeasonsRow
 	for rows.Next() {
 		var i SearchSeasonsRow
 		if err := rows.Scan(

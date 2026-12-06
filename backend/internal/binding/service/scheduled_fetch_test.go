@@ -7,14 +7,22 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
+
+func assertFetched(t *testing.T, what string, src *testenv.FakeCollector, want ...string) {
+	t.Helper()
+	if diff := cmp.Diff(want, src.FetchedNames(), cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("%s (-want +got):\n%s", what, diff)
+	}
+}
 
 // testScheduledFetch 定时拉取的时间规则，取配置项的默认值。
 var testScheduledFetch = config.Defaults().ScheduledFetch
@@ -67,11 +75,11 @@ func TestScheduledFetch(t *testing.T) {
 		if _, _, err := env.bindings.Refetch(t.Context(), b, false); err != nil {
 			t.Fatalf("Refetch: %v", err)
 		}
-		testutil.AssertStrings(t, "6 小时后的拉取", src.FetchedNames(), []string{"b"})
+		assertFetched(t, "6 小时后的拉取", src, "b")
 
 		time.Sleep(testScheduledFetch.Interval / 2)
 		synctest.Wait()
-		testutil.AssertStrings(t, "12 小时后的拉取", src.FetchedNames(), []string{"b", "a"})
+		assertFetched(t, "12 小时后的拉取", src, "b", "a")
 		got := getBinding(t, pool, a)
 		if want := start.Add(testScheduledFetch.Interval); !got.LastFetchedAt.Equal(want) || !got.FetchAttemptedAt.Equal(want) {
 			t.Errorf("上次拉取 %v、尝试拉取 %v，want 都是 %v", got.LastFetchedAt, got.FetchAttemptedAt, want)
@@ -82,11 +90,11 @@ func TestScheduledFetch(t *testing.T) {
 
 		time.Sleep(testScheduledFetch.Interval / 2)
 		synctest.Wait()
-		testutil.AssertStrings(t, "18 小时后的拉取", src.FetchedNames(), []string{"b", "a", "b"})
+		assertFetched(t, "18 小时后的拉取", src, "b", "a", "b")
 
 		time.Sleep(testScheduledFetch.Interval / 2)
 		synctest.Wait()
-		testutil.AssertStrings(t, "24 小时后的拉取", src.FetchedNames(), []string{"b", "a", "b", "a"})
+		assertFetched(t, "24 小时后的拉取", src, "b", "a", "b", "a")
 	})
 }
 
@@ -109,7 +117,7 @@ func TestScheduledFetchWindow(t *testing.T) {
 
 		time.Sleep(service.ScheduledFetchScanInterval)
 		synctest.Wait()
-		testutil.AssertStrings(t, "拉取", src.FetchedNames(), []string{"b", "d"})
+		assertFetched(t, "拉取", src, "b", "d")
 		if b := getBinding(t, pool, d); b.Status != "dead" {
 			t.Errorf("d 的状态 = %s, want dead", b.Status)
 		}
@@ -136,18 +144,18 @@ func TestScheduledFetchFailed(t *testing.T) {
 
 		time.Sleep(service.ScheduledFetchScanInterval)
 		synctest.Wait()
-		testutil.AssertStrings(t, "第一轮", src.FetchedNames(), []string{"a", "b"})
+		assertFetched(t, "第一轮", src, "a", "b")
 		if want := `level=WARN msg="scheduled fetch finished"`; !strings.Contains(env.logs.String(), want) {
 			t.Errorf("日志 = %s\nwant 含 %s", env.logs.String(), want)
 		}
 
 		time.Sleep(service.ScheduledFetchScanInterval)
 		synctest.Wait()
-		testutil.AssertStrings(t, "第二轮", src.FetchedNames(), []string{"a", "b", "c"})
+		assertFetched(t, "第二轮", src, "a", "b", "c")
 
 		src.FetchErrs = nil
 		time.Sleep(testScheduledFetch.Interval)
 		synctest.Wait()
-		testutil.AssertStrings(t, "12 小时后", src.FetchedNames(), []string{"a", "b", "c", "a", "b", "c"})
+		assertFetched(t, "12 小时后", src, "a", "b", "c", "a", "b", "c")
 	})
 }

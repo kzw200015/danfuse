@@ -155,34 +155,3 @@ func TestMergeNormalizesText(t *testing.T) {
 		})
 	}
 }
-
-func TestCID(t *testing.T) {
-	// 算法一经发布不能再改：固定几个已知值，改了实现这里就会失败
-	tests := []struct {
-		platform Platform
-		sourceID int64
-		want     int64
-	}{
-		{PlatformBilibili, 1, 5639575707988448},
-		{PlatformBilibili, 1983745621937266688, 1881586332506557},
-		{PlatformNone, 1, 494350949496718},
-		{PlatformNone, 1983745621937266688, 6662812546087605},
-	}
-	for _, tt := range tests {
-		if got := CID(tt.platform, tt.sourceID); got != tt.want {
-			t.Errorf("CID(%q, %d) = %d, want %d", tt.platform, tt.sourceID, got, tt.want)
-		}
-	}
-
-	// 弹弹play 的 cid 在 JavaScript 里按 number 读，不能超过 2^53−1；也不能为 0
-	const maxSafeInteger = 1<<53 - 1
-	for _, p := range []Platform{PlatformBilibili, PlatformNone} {
-		for id := range int64(10000) {
-			for _, sourceID := range []int64{id + 1, 1<<62 + id} {
-				if got := CID(p, sourceID); got <= 0 || got > maxSafeInteger {
-					t.Fatalf("CID(%q, %d) = %d, want 1～2^53−1", p, sourceID, got)
-				}
-			}
-		}
-	}
-}

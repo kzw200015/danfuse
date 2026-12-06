@@ -16,8 +16,8 @@ WHERE id = $1
 `
 
 type GetBindingRow struct {
-	Title  string  `json:"title"`
-	Offset float64 `json:"offset"`
+	Title  string
+	Offset float64
 }
 
 // 导出一个绑定：文件名用的标题与校正用的偏移。绑定不存在时没有行。
@@ -36,11 +36,11 @@ ORDER BY time_ms, source_id
 `
 
 type ListDanmakuByBindingRow struct {
-	SourceID int64  `json:"sourceId"`
-	TimeMs   int32  `json:"timeMs"`
-	Mode     int16  `json:"mode"`
-	Color    int32  `json:"color"`
-	Text     string `json:"text"`
+	SourceID int64
+	TimeMs   int32
+	Mode     int16
+	Color    int32
+	Text     string
 }
 
 // 一个绑定保存的全部弹幕，按时间、同一时间按原始 ID。同一个绑定的弹幕校正时平移同一个偏移再四舍五入到毫秒，
@@ -51,7 +51,7 @@ func (q *Queries) ListDanmakuByBinding(ctx context.Context, bindingID int64) ([]
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListDanmakuByBindingRow{}
+	var items []ListDanmakuByBindingRow
 	for rows.Next() {
 		var i ListDanmakuByBindingRow
 		if err := rows.Scan(

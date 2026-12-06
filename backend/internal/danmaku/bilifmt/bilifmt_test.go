@@ -1,10 +1,11 @@
 package bilifmt
 
 import (
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 )
@@ -125,8 +126,8 @@ func TestDecode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("Decode() = %+v\nwant %+v", got, tt.want)
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("Decode() (-want +got):\n%s", diff)
 			}
 		})
 	}
@@ -189,8 +190,8 @@ func TestEncode(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Decode(%s): %v", b.String(), err)
 			}
-			if !reflect.DeepEqual(got, tt.items) {
-				t.Errorf("Decode(Encode()) = %+v\nwant %+v\nXML: %s", got, tt.items, b.String())
+			if diff := cmp.Diff(tt.items, got); diff != "" {
+				t.Errorf("Decode(Encode()) (-want +got):\n%s\nXML: %s", diff, b.String())
 			}
 		})
 	}

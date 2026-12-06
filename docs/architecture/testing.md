@@ -6,15 +6,15 @@
 
 ### 数据库
 
-- 数据库测试用真实的 PostgreSQL，基座是 `internal/infra/database/dbtest`：测试包的 `TestMain` 里调用 `dbtest.Main(m)`（testcontainers 起一个 `postgres:18` 容器，跑一次迁移作为模板库），测试里 `pool := dbtest.Pool(t)` 拿到从模板复制出的独立库，测试之间互不干扰，可以 `t.Parallel()`。
+- 数据库测试用真实的 PostgreSQL，基座是 `internal/infra/database/dbtest`：测试包的 `TestMain` 里调用 `dbtest.Main(m)`；推荐用 `go run ./cmd/dev test -race ./...` 起一个共享的 `postgres:18` 容器（经 `DANFUSE_TEST_PG_DSN` 传给测试进程并预先迁好模板库），单独跑 `go test` 时则由 `dbtest` 首次用到数据库才懒启动容器。测试里 `pool := dbtest.Pool(t)` 拿到从模板复制出的独立库，测试之间互不干扰，可以 `t.Parallel()`。
 - `-short` 时 `dbtest.Pool` 跳过当前测试。要在别处创建连接池时（例如 synctest 的气泡里），先在外面用 `dbtest.Config(t)` 建好库、登记删库，拿到连接配置，再用 `dbtest.Open(t, cfg)` 新建连接池。
-- `internal/testenv` 是各领域的测试共用的环境：`testenv.New(pool, logger, adapters...)` 按 `app.New` 的依赖关系组装各领域的 service（后台循环不运行；目录源是一个空的 `FakeCatalog`，剧详情的链接是 `https://catalog.test/<目录源 ID>`），另有准备数据的辅助函数（`SeedEpisodes`、`QueryInt` 等，弹幕文件的 `XMLFile`、两份快照 `Snapshot1`/`Snapshot2` 和 `FileNames`）、假目录源 `FakeCatalog`（连同 `StartSync`、`SyncOnce`）和有合集的假源适配器 `FakeCollector`。
-- 与业务无关的断言在 `internal/infra/testutil`（`AssertJSON` 按语义比较 JSON、`AssertStrings`、`AssertAppError`），infra 自己的测试也用它，不经过 testenv。
+- `internal/testenv` 是各领域的测试共用的环境：`testenv.New(t, adapters...)`（自动取 `dbtest.Pool(t)`）与 `testenv.NewWithPool(t, pool, adapters...)`（用于 synctest 气泡等自定义连接池）按 `app.New` 的依赖关系组装各领域的 service（后台循环不运行；目录源是一个空的 `FakeCatalog`，剧详情的链接是 `https://catalog.test/<目录源 ID>`），另有准备数据的辅助函数（`SeedEpisodes`、`QueryInt` 等，弹幕文件的 `XMLFile`、两份快照 `Snapshot1`/`Snapshot2` 和 `FileNames`）、假目录源 `FakeCatalog`（连同 `StartSync`、`SyncOnce`）和有合集的假源适配器 `FakeCollector`。
+- 与业务无关的断言在 `internal/infra/testutil`（基于 `go-cmp` 的 `AssertJSON`、`AssertAppError`），结构体、切片和 map 比较直接使用 `cmp.Diff`（不引入 `testify`）。
 
 ### HTTP
 
-- 在 `server` 包内用 `New(...)` 组装完整的 Echo，经 `httptest` 发请求；要换掉托管的前端文件时用 `newServer(..., fstest.MapFS{...})`。
-- 共用的辅助函数在 `server_test.go`：`call` 发请求并解出统一响应，`assertAPIErrors` 逐条检查失败请求的状态码和提示，`popTime` 取走取决于当前时间的字段，`decodeLogEntry` 解出 5xx 日志；handler 连的 service 用 `testenv.New` 组装，按语义比较 JSON 用 `testutil.AssertJSON`；`complete` 把测试没用到的 handler 补成 service 为 nil 的（只为注册路由，不请求它们），所以每个测试只组装自己要请求的 handler。
+- 业务 HTTP 契约测试放在 `internal/apitest/`，通过 `helpers_test.go` 的 `newServer(app.Handlers{...}, log)` 经 `internal/infra/server.New` 装配完整的 HTTP 管道（`h.Mounts(cfg.MaxBodyBytes)` 与 `h.ServerOptions()`），再经 `httptest.NewRequestWithContext` + `srv.ServeHTTP` 发请求；`Handlers` 中未提供的字段为 nil 时自动跳过对应路由，每个测试只需组装自己要请求的 handler。HTTP 管道自身与前端托管测试留在 `internal/infra/server/*_test.go`（替换前端文件直接传 `fstest.MapFS{...}`），不依赖业务包。
+- `internal/apitest/helpers_test.go` 提供共用辅助函数：`serve`、`call` 发请求并解出统一响应，`assertAPIErrors` 逐条检查失败请求的状态码和提示，`popTime` 取走取决于当前时间的字段，`newJSONLogger` 与 `decodeLogEntry` 检查 5xx 日志；handler 连的 service 用 `testenv.New(t, ...)` 组装，按语义比较 JSON 用 `testutil.AssertJSON`。
 - HTTP 测试只管路由、参数绑定与校验、状态码、响应结构和错误映射；业务规则（级联删除、计数、状态变化、进度）由 service 的测试覆盖，不在这里重复。
 
 ### service

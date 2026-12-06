@@ -5,9 +5,9 @@ package app
 import (
 	"context"
 	"log/slog"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/sync/errgroup"
 
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
@@ -24,24 +24,28 @@ import (
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
 	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
-	"github.com/kzw200015/danfuse/backend/internal/server"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/source/bilibili"
+	"github.com/kzw200015/danfuse/backend/web"
 )
 
-// backgroundRunner 后台循环：实现 Run(ctx) 的 service，阻塞到 ctx 取消。
-type backgroundRunner interface {
-	Run(ctx context.Context)
+// httpServer HTTP 服务：处理请求并阻塞到 ctx 取消后优雅退出。
+type httpServer interface {
+	Start(ctx context.Context) error
 }
 
+// App 装配完成的应用：HTTP 服务、启动前的准备工作与后台循环。
 type App struct {
-	server *server.Server
+	server httpServer
+	// startup 在 HTTP 服务和后台循环启动之前依次执行的准备工作（例如把数据加载到内存），任一出错时 Run 直接返回。
+	startup []func(ctx context.Context) error
 	// background 与 HTTP 服务一起运行的后台循环：同步、季绑定的补建（追更的扫描）、定时拉取。
-	// Run 在 ctx 取消后收尾完才返回。
-	background []backgroundRunner
+	// Run 在 HTTP 排空后再取消它们，并等它们收尾完才返回。
+	background []func(context.Context)
 }
 
 // New 组装各领域的 service 和 handler。pool 已连通、已迁移，由调用方在 Run 返回之后关闭。
@@ -60,20 +64,20 @@ func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool) *App {
 	blockedWords := blockwordsvc.NewService(pool)
 	dandans := dandansvc.NewService(pool, bindings, blockedWords)
 
-	handlers := &server.Handlers{
+	handlers := Handlers{
 		Health:        healthhandler.NewHandler(healthsvc.NewService(pool)),
 		Settings:      settingshandler.NewHandler(cfg),
 		Catalog:       cataloghandler.NewHandler(catalogs),
 		Sync:          cataloghandler.NewSyncHandler(syncs),
-		Binding:       bindinghandler.NewHandler(bindings, cfg.DanmakuFile),
+		BlockWord:     blockwordhandler.NewHandler(blockedWords),
 		SeasonBinding: seasonbindinghandler.NewHandler(seasonBindings, cfg.DanmakuFile),
-		BlockedWord:   blockwordhandler.NewHandler(blockedWords),
+		Binding:       bindinghandler.NewHandler(bindings, cfg.DanmakuFile),
 		Export:        exporthandler.NewHandler(exportsvc.NewService(pool)),
 		Dandan:        dandanhandler.NewHandler(dandans, cfg.Dandanplay),
 	}
 	return &App{
-		server:     server.New(cfg.Server, logger, handlers),
-		background: []backgroundRunner{syncs, seasonBindings, scheduledFetch},
+		server:     server.New(cfg.Server, logger, handlers.Mounts(cfg.Server.MaxBodyBytes), web.FS(), handlers.ServerOptions()),
+		background: []func(context.Context){syncs.Run, seasonBindings.Run, scheduledFetch.Run},
 	}
 }
 
@@ -87,18 +91,28 @@ func newCatalogSource(cfg config.CatalogSource) catalog.Source {
 	}
 }
 
-// Run 同时运行 HTTP 服务、后台同步、季绑定的补建（追更的扫描）与定时拉取并阻塞。ctx 取消时都退出：HTTP 服务优雅关闭，
-// 进行中的同步记为 interrupted，进行中的补建停下（不写上次检查时间，重启后接着做），进行中的定时拉取停下；
-// HTTP 服务出错（例如端口被占用）时后台任务也随之退出。
-// Run 等同步写完最终状态、补建与定时拉取停下才返回，调用方之后才能关闭连接池。
+// Run 先执行准备工作，再同时运行 HTTP 服务、后台同步、季绑定的补建（追更的扫描）与定时拉取并阻塞。
+// 关闭顺序：ctx 取消时先让 HTTP 服务优雅排空在途请求（期间后台循环仍存活，响应在途请求的 Start），
+// HTTP 服务停止（或启动出错返回）后再取消后台循环并等它们收尾（进行中的同步记为 interrupted，进行中的补建与定时拉取停下）。
+// Run 等后台循环都停下才返回，调用方之后才能关闭连接池。
 func (a *App) Run(ctx context.Context) error {
-	g, ctx := errgroup.WithContext(ctx)
-	g.Go(func() error { return a.server.Start(ctx) })
+	for _, fn := range a.startup {
+		if err := fn(ctx); err != nil {
+			return err
+		}
+	}
+
+	// 后台循环使用独立 ctx：不随外部信号立刻取消，等 HTTP 排空后再由 cancelBg 停止。
+	bgCtx, cancelBg := context.WithCancel(context.Background())
+	var bgWg sync.WaitGroup
 	for _, bg := range a.background {
-		g.Go(func() error {
-			bg.Run(ctx)
-			return nil
+		bgWg.Go(func() {
+			bg(bgCtx)
 		})
 	}
-	return g.Wait()
+
+	err := a.server.Start(ctx)
+	cancelBg()
+	bgWg.Wait()
+	return err
 }

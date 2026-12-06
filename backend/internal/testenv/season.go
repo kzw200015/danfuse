@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/source"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 )
 
 // InsertCollectionSeasonBinding 直接写入一个合集的季绑定（不列出合集、不补建）：适配器 fake，合集 ref 为 {"list":"<name>"}，
@@ -20,7 +20,7 @@ func InsertCollectionSeasonBinding(t testing.TB, pool *pgxpool.Pool, seasonID in
 	err := pool.QueryRow(t.Context(), `
 		INSERT INTO season_bindings (season_id, kind, adapter, ref, link, title, mapping_from, mapping_to, episode_patterns, numbered_by_rule)
 		VALUES ($1, 'collection', 'fake', jsonb_build_object('list', $2::text), 'list/' || $2, '合集 ' || $2, $3, $4, $5, false)
-		RETURNING id`, seasonID, name, from, to, source.DefaultEpisodeRule().Patterns()).Scan(&id)
+		RETURNING id`, seasonID, name, from, to, seasonbinding.DefaultEpisodeRule().Patterns()).Scan(&id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func InsertFolderSeasonBinding(t testing.TB, pool *pgxpool.Pool, seasonID int64,
 	err := pool.QueryRow(t.Context(), `
 		INSERT INTO season_bindings (season_id, kind, title, follow, mapping_from, mapping_to, episode_patterns)
 		VALUES ($1, 'folder', $2, false, $3, $4, $5)
-		RETURNING id`, seasonID, title, from, to, source.DefaultEpisodeRule().Patterns()).Scan(&id)
+		RETURNING id`, seasonID, title, from, to, seasonbinding.DefaultEpisodeRule().Patterns()).Scan(&id)
 	if err != nil {
 		t.Fatal(err)
 	}

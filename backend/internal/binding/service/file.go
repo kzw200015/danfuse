@@ -2,11 +2,9 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
-	"path"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,43 +33,21 @@ type FileView struct {
 	UploadedAt *time.Time `json:"uploadedAt"`
 }
 
-// ParsedFile 解析好的一份弹幕文件，连同内容的哈希。
-type ParsedFile struct {
-	danmakufile.File
-	Sum     [sha256.Size]byte
-	Danmaku []danmaku.Danmaku
-}
-
-// ParseFiles 解析上传的全部弹幕文件、算出内容的哈希，在写入事务之前做完。
-// 有一份认不出就整次返回 422，提示里用文件的 Name 写明是哪一份。
-func ParseFiles(files []danmakufile.File) ([]ParsedFile, error) {
-	parsed := make([]ParsedFile, len(files))
-	for i, f := range files {
-		items, err := ParseFile(f.Name, f.Data)
-		if err != nil {
-			return nil, err
-		}
-		parsed[i] = ParsedFile{File: f, Sum: sha256.Sum256(f.Data), Danmaku: items}
-	}
-	return parsed, nil
-}
-
-// ParseFile 解析一份弹幕文件：认不出时 422，提示用 *danmakufile.Error 的 Message（带着 name），底层原因只进日志。
-func ParseFile(name string, data []byte) ([]danmaku.Danmaku, error) {
-	items, err := danmakufile.Parse(name, data)
+// fileAPIError 把 *danmakufile.Error 转成管理 API 的 422 错误，提示用 Message，底层原因只进日志。
+func fileAPIError(err error) error {
 	if fileErr, ok := errors.AsType[*danmakufile.Error](err); ok {
-		return nil, apierr.ErrUnprocessable.WithMessage(fileErr.Message).Wrap(fileErr.Err)
+		return apierr.ErrUnprocessable.WithMessage(fileErr.Message).Wrap(fileErr.Err)
 	}
-	return items, err
+	return err
 }
 
 // CreateFromFiles 用一组弹幕文件给一集创建绑定：一次上传的几份文件合起来是一个弹幕源。
 // 先解析（有一份认不出就不创建），再在一个事务里锁住这一集、建出绑定、存下原文件、写入弹幕。
 // 标题取第一份文件的文件名（去掉扩展名）。同一集可以有多个用弹幕文件建的绑定，不查重。
 func (s *Service) CreateFromFiles(ctx context.Context, episodeID int64, files []danmakufile.File) (View, error) {
-	parsed, err := ParseFiles(files)
+	parsed, err := danmakufile.ParseAll(files)
 	if err != nil {
-		return View{}, err
+		return View{}, fileAPIError(err)
 	}
 	var (
 		binding  dao.Binding
@@ -85,7 +61,7 @@ func (s *Service) CreateFromFiles(ctx context.Context, episodeID int64, files []
 		}
 		id, err := q.InsertFileBinding(ctx, dao.InsertFileBindingParams{
 			EpisodeID: episodeID,
-			Title:     danmakufile.Title(files[0].Name),
+			Title:     danmakufile.Title(parsed[0].Name),
 		})
 		if err != nil {
 			return fmt.Errorf("insert file binding of episode %d: %w", episodeID, err)
@@ -111,9 +87,9 @@ func (s *Service) AppendFiles(ctx context.Context, id int64, files []danmakufile
 	if err := s.checkNotBuilt(ctx, b); err != nil {
 		return FilesAdded{}, err
 	}
-	parsed, err := ParseFiles(files)
+	parsed, err := danmakufile.ParseAll(files)
 	if err != nil {
-		return FilesAdded{}, err
+		return FilesAdded{}, fileAPIError(err)
 	}
 	var (
 		newFiles int
@@ -139,9 +115,9 @@ func (s *Service) AppendFiles(ctx context.Context, id int64, files []danmakufile
 	return FilesAdded{Binding: view, Files: newFiles, Skipped: len(files) - newFiles, Added: added}, nil
 }
 
-// addFiles 在写入事务里把解析好的文件加入绑定：存下原文件，文件名取 base name（绑定里已有内容相同的跳过），
+// addFiles 在写入事务里把解析好的文件加入绑定：存下原文件（绑定里已有内容相同的跳过），
 // 写入新加入的文件的弹幕，再更新绑定的文件份数与弹幕计数。调用方已在同一个事务里锁住或刚插入这个绑定。
-func addFiles(ctx context.Context, q *dao.Queries, bindingID int64, files []ParsedFile) (dao.Binding, int, int64, error) {
+func addFiles(ctx context.Context, q *dao.Queries, bindingID int64, files []danmakufile.ParsedFile) (dao.Binding, int, int64, error) {
 	var (
 		items    []danmaku.Danmaku
 		newFiles int
@@ -149,7 +125,7 @@ func addFiles(ctx context.Context, q *dao.Queries, bindingID int64, files []Pars
 	for _, f := range files {
 		n, err := q.InsertBindingFile(ctx, dao.InsertBindingFileParams{
 			BindingID: bindingID,
-			Name:      path.Base(f.Name),
+			Name:      f.Name,
 			Sha256:    f.Sum[:],
 			Size:      int32(len(f.Data)),
 			Content:   f.Data,
@@ -199,9 +175,9 @@ func (s *Service) Reparse(ctx context.Context, id int64) (View, error) {
 			if err != nil {
 				return fmt.Errorf("get file %d of binding %d: %w", f.id, id, err)
 			}
-			items, err := ParseFile(f.Name, content)
+			items, err := danmakufile.Parse(f.Name, content)
 			if err != nil {
-				return err
+				return fileAPIError(err)
 			}
 			n, err := insertDanmaku(ctx, q, id, items)
 			if err != nil {

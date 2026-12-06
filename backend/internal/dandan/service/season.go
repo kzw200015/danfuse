@@ -11,11 +11,46 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 )
 
+// SeasonKind 季的类别。
+type SeasonKind int
+
+const (
+	KindSeries  SeasonKind = iota + 1 // 剧集的第 1 季及以后
+	KindSpecial                       // 剧集的第 0 季
+	KindMovie
+)
+
+// SeasonName 季对外的名称（弹弹play 的 animeTitle）：第 1 季和电影为"剧名"，第 N 季为"剧名 第N季"，
+// 第 0 季为"剧名 特别篇"，都不带年份。naming.Parse 认得"第N季""特别篇"这两种写法，能从它拆回剧名和季号，
+// 拿它搜索能找回这一季。
+func SeasonName(t naming.SeriesType, seriesTitle string, number int) string {
+	switch {
+	case t == naming.TypeMovie || number == 1:
+		return seriesTitle
+	case number == 0:
+		return seriesTitle + " 特别篇"
+	default:
+		return fmt.Sprintf("%s 第%d季", seriesTitle, number)
+	}
+}
+
+// kindOf 季的类别：电影的季为电影，剧集的第 0 季为特别篇，其余为剧集。
+func kindOf(t naming.SeriesType, number int) SeasonKind {
+	switch {
+	case t == naming.TypeMovie:
+		return KindMovie
+	case number == 0:
+		return KindSpecial
+	default:
+		return KindSeries
+	}
+}
+
 type Season struct {
 	ID           int64
-	Name         string   // 按 naming.SeasonName 拼
+	Name         string   // 按 SeasonName 拼
 	Titles       []string // 所属剧的标题，有原名时加上原名；识别时用来判断文件名里的标题是不是这部剧
-	Kind         naming.SeasonKind
+	Kind         SeasonKind
 	Year         *int32
 	Episodes     []Episode // 按集号升序
 	EpisodeCount int       // 这一季的总集数；按集号过滤时 Episodes 只有那一集，总集数不变
@@ -75,9 +110,9 @@ func seasonOf(r dao.SearchSeasonsRow, episodes seasonEpisodes) Season {
 	}
 	return Season{
 		ID:           r.ID,
-		Name:         naming.SeasonName(typ, r.Title, n),
+		Name:         SeasonName(typ, r.Title, n),
 		Titles:       titles,
-		Kind:         naming.KindOf(typ, n),
+		Kind:         kindOf(typ, n),
 		Year:         r.Year,
 		Episodes:     episodes.list,
 		EpisodeCount: episodes.count,

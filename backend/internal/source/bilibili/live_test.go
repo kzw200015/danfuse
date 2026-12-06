@@ -46,6 +46,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku/bilifmt"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -356,7 +357,7 @@ func checkCollectionCases(t *testing.T, a *Adapter) {
 				}
 			}
 			// 按内置的集号规则认出序号之后再看第一个条目，与季绑定预览看到的相同
-			if items := source.NumberItems(got, source.DefaultEpisodeRule()); len(items) > 0 {
+			if items := seasonbinding.NumberItems(got, seasonbinding.DefaultEpisodeRule()); len(items) > 0 {
 				first := items[0]
 				if s := fmt.Sprintf("%d|%s|%s", first.Number, first.Label, first.Unmatched); s != tc.first {
 					t.Errorf("第一个条目 = %s, want %s", s, tc.first)

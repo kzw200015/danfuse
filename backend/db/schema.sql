@@ -1,4 +1,4 @@
--- 由 make schema 根据 db/migrations 生成，不要手改。表结构以迁移为准，这里只用来查看。
+-- 由 go run ./cmd/dev schema 根据 db/migrations 生成，不要手改。表结构以迁移为准，这里只用来查看。
 
 CREATE SEQUENCE lease_tokens;
 

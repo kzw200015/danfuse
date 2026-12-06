@@ -6,9 +6,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/labstack/echo/v5"
-
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 )
 
 // bangumiResponse 官方的 BangumiDetailsResponse：作品不存在时 bangumi 为 null。
@@ -61,27 +60,28 @@ type bangumiEpisode struct {
 	AirDate       *time.Time `json:"airDate"`
 }
 
-// Bangumi GET bangumi/:bangumiId
+// Bangumi GET bangumi/{bangumiId}
 // 作品详情：bangumiId 按季 ID 解析（search/anime 给出的 bangumiId、animeId 都可以），返回这一季和它的全部集。
 // 不是整数或季不存在时，按协议的"资源未找到"返回：HTTP 200、success 为 false、bangumi 为 null。
-func (h *Handler) Bangumi(c *echo.Context) error {
+func (h *Handler) Bangumi(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()
 	notFound := bangumiResponse{responseBase: animeNotFound}
-	id, err := strconv.ParseInt(c.Param("bangumiId"), 10, 64)
+	rawID := request.PathParam(r, "bangumiId")
+	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil {
-		logRequest(c, start, "dandanplay bangumi", slog.String("bangumi_id", c.Param("bangumiId")), slog.Bool("found", false))
-		return c.JSON(http.StatusOK, notFound)
+		logRequest(r, start, "dandanplay bangumi", slog.String("bangumi_id", rawID), slog.Bool("found", false))
+		return writeJSON(w, http.StatusOK, notFound)
 	}
 
-	season, found, err := h.svc.Season(c.Request().Context(), id)
+	season, found, err := h.svc.Season(r.Context(), id)
 	if err != nil {
-		return serverError(c, err, bangumiResponse{responseBase: failed})
+		return serverError(w, r, err, bangumiResponse{responseBase: failed})
 	}
-	logRequest(c, start, "dandanplay bangumi", slog.Int64("bangumi_id", id), slog.Bool("found", found), slog.Int("episodes", len(season.Episodes)))
+	logRequest(r, start, "dandanplay bangumi", slog.Int64("bangumi_id", id), slog.Bool("found", found), slog.Int("episodes", len(season.Episodes)))
 	if !found {
-		return c.JSON(http.StatusOK, notFound)
+		return writeJSON(w, http.StatusOK, notFound)
 	}
-	return c.JSON(http.StatusOK, bangumiResponse{responseBase: succeeded, Bangumi: toBangumi(season)})
+	return writeJSON(w, http.StatusOK, bangumiResponse{responseBase: succeeded, Bangumi: toBangumi(season)})
 }
 
 // toBangumi 一季转成作品详情。集的顺序和标题与 search/episodes 相同，episodeNumber 是集号；

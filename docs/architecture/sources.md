@@ -10,26 +10,26 @@
   - 合集：`ParseCollectionLink`（识别季面板的链接给出候选）、`ListCollection`（按合集 ref 列出条目）、`DescribeCollection`（生成展示的链接和标签）；没有合集的平台 `ParseCollectionLink` 一律返回 `source.ErrUnrecognized`。
   - 它只适用于按 ref 能重新拉取的弹幕源，弹幕文件不实现它。
 - 合集 ref（`source.CollectionRef`）与弹幕源 ref 是两种类型；合集条目的弹幕源 ref 与单集绑定同一套格式，所以手动绑过的同一个弹幕源能被认出来。
-- 集号对应（`source.Mapping`）、集号规则（`source.EpisodeRule`）、条目的整理（`source.NumberItems`）是 `source` 包里的纯计算，不在适配器里做：
+- 集号对应（`seasonbinding.Mapping`）、集号规则（`seasonbinding.EpisodeRule`）、条目的整理（`seasonbinding.NumberItems`）是 `internal/seasonbinding` 根包里的纯计算，不在适配器或 `source` 包里做：
   - 集号规则（ADR 0005）：投稿合集与多 P 投稿的适配器只给出展开到分 P 的条目和标签、标明 `Collection.NumberedByRule`，序号由季绑定上的规则从标签认出。规则是一组正则，取标签里结束得最靠后的集号、一样靠后时取排在前面的正则（`naming.Parse` 仍按表的优先级认，两者只共用正则），季绑定存它的副本；默认规则取自 `naming.EpisodePatterns`（`internal/naming`），即 `naming.Parse` 那张表里带 `episode` 组的写法，再加上认结尾 `/ N` 的一条和认 `/ N 标题`（下级标题以集号开头、隔着空白接标题）的一条，两条分开，便于只删其中一条：标签有两级标题时用 `source.LabelSeparator`（` / `）拼成"上级 / 下级"，越靠后越具体（见 `CollectionItem.Label`），新的源适配器拼标签也要照这个约定。
   - `NumberItems` 先按规范化的 ref 去重（`UniqueRefs`，保存合集的条目时也用它），按规则编号的合集再认出序号，最后标出重复序号（`markDuplicateNumbers`）；`NumberLabels` 只接收名称，认序号、标重复，不去重，结果与名称一一对应（文件夹的季绑定用它，名称为"季绑定标题 / 条目名称"）。
 - B 站适配器的链接解析（`bilibili/link.go`）只做字符串分类（短链先跳转一次再分类），集面板与季面板各自决定接受哪些（集面板遇到合集的链接时提示到季面板）。
-- 源适配器返回 `*source.Error`（带 Kind）：补建、定时拉取、标为失效都按 Kind 分支；管理 API 由 `binding.SourceAPIError`（季绑定的预览、创建、保存也用它）按 Kind 转成 400/422/502，只包装 Err，日志里提示不重复。
+- 源适配器返回 `*source.Error`（带 Kind）：补建、定时拉取、标为失效都按 Kind 分支；管理 API 由各领域 service 内的 `sourceAPIError` 按 Kind 转成 400/422/502，只包装 Err，日志里提示不重复。
 
 ## 弹幕文件（ADR 0004）
 
-- 上传的 B 站 XML 弹幕文件建绑定，不实现 `source.Adapter`。`danmakufile` 领域包只做解析（XML 的解码与字段映射在 `danmaku/bilifmt`，B 站适配器共用）；业务在 `internal/binding/service/file.go`（在集上上传的创建、追加文件、重新解析、文件列表）。
+- 上传的 B 站 XML 弹幕文件建绑定，不实现 `source.Adapter`。`danmakufile` 纯计算包负责解析、文件名规范化与 SHA-256 校验（`Parse`、`ParseAll`、`Title`；XML 的解码与字段映射在 `danmaku/bilifmt`，B 站适配器共用）；业务在 `internal/binding/service/file.go`（在集上上传的创建、追加文件、重新解析、文件列表）。
 - 一条弹幕的字段映射与清洗是 `bilifmt.NewDanmaku`，B 站的 XML、protobuf 与上传的弹幕文件共用：正文去掉非法的 UTF-8 字节和 NUL（PostgreSQL 的 text 存不了），以及 XML 1.0 不允许的其他字符（`\x01`–`\x08`、`\x0B`、`\x0C`、`\x0E`–`\x1F`、U+FFFE、U+FFFF，导出的 XML 要能被严格的解析器打开，见 [`export.md`](export.md)），去掉之后正文只剩空白的丢弃。库里在加上这条之前存下的弹幕不清洗。
 - 绑定的 `kind` 区分 `link` / `file`：文件绑定的 `adapter`、`ref`、`duration` 为空（CHECK 约束守住，唯一约束因此只作用于链接绑定）。
 - 原文件存 `binding_files`（按 sha256 在绑定内去重），份数 `file_count` 与 `danmaku_count` 一样在事务里维护；弹幕不属于任何平台，原始 ID 直接用 dmid。
 - `binding.Service` 的 `view`、`platform` 按 kind 分支，只对一种绑定有效的操作用在另一种上时返回 400。
-- 上传的 handler 先调用 `request.ReadFiles`（`internal/infra/httpx/request`，单集上传和按季上传共用；文件可以省略的请求用 `request.ReadOptionalFiles`，上限经 `request.FileLimits` 传入），然后才 `request.Bind`：它给请求体套上 `http.MaxBytesReader`，用 `MultipartReader` 逐个 part 流式读取，边读边查份数、单份和合计大小，不落临时文件，也没有 `ParseMultipartForm` 的 1000 个 part 上限；文件以外的字段（合计最多 1 MB）读完后放回 `Request.Form`，所以之后的 `Bind` 照常可用。文件名取请求里原样的 filename，不像 `Part.FileName` 那样去掉目录（按季上传用它传相对路径）；单集上传自己再取 base name。
+- 上传的 handler 直接调用 `request.ReadFiles(w, r, limits)`（`internal/infra/httpx/request`，单集上传和按季上传共用；文件可以省略的请求用 `request.ReadOptionalFiles`，上限经 `request.FileLimits` 传入）：它给请求体套上 `http.MaxBytesReader`，用 `MultipartReader` 逐个 part 流式读取，边读边查份数、单份和合计大小（合计或请求体超限返回 413），不落临时文件，也没有 `ParseMultipartForm` 的 1000 个 part 上限；文件以外的普通表单字段（合计最多 1 MB）一并收集成 `url.Values` 直接返回给 handler 解析。文件名取请求里原样的 filename，不像 `Part.FileName` 那样去掉目录（按季上传用它传相对路径）；单集上传由 `danmakufile.ParseAll` 统一取 base name。
 
 ### 按季上传
 
 按季上传创建、保存的是文件夹的季绑定，流程、事务和预览见 [`season-binding.md`](season-binding.md#文件夹)（ADR 0010）。这里只说弹幕文件的部分：
 
-- 文件存在季绑定名下，不在绑定上：上传的文件夹由 `seasonbinding`（`folder.go`）分成条目、逐份用 `danmakufile.Parse` 解析，写进 `season_binding_entry_files`（文件名取 base name，条目内按 sha256 去重）。与单集上传共用的只有文件类型 `danmakufile.File`（按季上传时 `Name` 是相对路径）。
+- 文件存在季绑定名下，不在绑定上：上传的文件夹由 `seasonbinding`（`folder.go`）分成条目、经 `danmakufile.ParseAll` 统一解析并算哈希，写进 `season_binding_entry_files`（文件名取 base name，条目内按 sha256 去重）。与单集上传共用 `danmakufile.File`、`danmakufile.ParsedFile` 与 `danmakufile.ParseAll`（按季上传时 `File.Name` 是相对路径）。
 - 建出的文件绑定由 `binding.Service.CreateFileSlotInTx` 写入：带 `season_binding_id` 和 `entry_id`，标题是条目名称，弹幕是条目的各份文件合并后的；没有 `binding_files` 行，`file_count` 为 0。
 - `binding` 在自己的 `dao/file.sql` 里读条目的文件（`ListEntryFiles`、`GetEntryFileContent`、`CountEntryFiles`）：文件列表、重新解析读条目的文件，绑定 JSON 的 `sourceLabel` 里的份数是条目的文件份数。文件列表里条目的文件没有加入时间，`uploadedAt` 为 null。
 - 写入是同步的：带文件的请求前端不设超时（`uploadRequestTimeout`，单集上传、追加文件也是），不带文件的保存用 `slowRequestTimeout`；HTTP 服务也不限整个请求的读写时长，只限制读请求头和空闲连接（见 `server.go`）。

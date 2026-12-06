@@ -4,7 +4,7 @@
 
 ## 接口与分工
 
-- 三个接口在 `internal/export/handler/routes.go` 注册，挂在 `/api` 下，成功时直接返回文件：
+- 三个接口实现在 `internal/export/handler/handler.go`，在 `internal/app/routes.go` 挂在 `/api` 下，成功时直接返回文件：
   - `GET /api/bindings/:id/export` → `application/xml`，`<绑定标题>.xml`
   - `GET /api/episodes/:id/export` → `application/zip`，`<剧名> S01E03.zip`（电影为 `<片名>.zip`），里面平铺各绑定的 `<绑定标题>.xml`
   - `GET /api/seasons/:id/export` → `application/zip`，`<剧名> S01.zip`，里面是 `<剧名> S01/S01E03/<绑定标题>.xml`
@@ -50,6 +50,6 @@
 
 - service 的测试（`internal/export/service/*_test.go`）是主切入点：真实数据库加 `testenv`，绑定与弹幕用 SQL 写入（`helpers_test.go` 的 `insertBinding`，弹幕多到超过 zip 写缓冲的用 `season_test.go` 的 `insertLargeBinding`），季绑定建出的绑定经 `seasonbinding.Service.CreateFolder` 建（`createFolderSeasonBinding`），把产出的 zip、XML 读回来（`archive/zip` 加 `bilifmt.Decode`，`capture`、`exportZip`、`readZip`、`decodeXML`）再比较，不断言内部的函数；`capture` 同时检查文件名恰好给出一次、内容写在给出文件名之后，`exportZip` 检查 zip 里每份文件的修改时间都相同、在导出期间。命名、校正等规则都在这一层测，不另写纯函数的测试，`danmaku.Correct` 也由这里和 `Merge` 的测试覆盖。
 - 快照的并发用例 `TestExportSeasonSnapshot`：第一集的弹幕多到超过 zip 的写缓冲，写这一集时就开始写出，`gatedWriter` 在第一次 `Write` 时停住，期间另一个事务删掉第二集的绑定，放行后断言 zip 里仍是删除前的内容（同 `binding/service/helpers_test.go` 让假适配器停在 channel 上的写法）。
-- HTTP 测试在 `internal/server/danmaku_export_test.go`（不叫 `export_test.go`：那个名字约定给测试导出内部符号用）：`Content-Type`、带 `filename*` 的 `Content-Disposition`（用 `mime.ParseMediaType` 解回文件名）、400、404 的统一错误。`TestExportSeasonAbort` 用 `httptest.NewServer` 起真实的服务，连接池上挂 `breakingTracer`（第 n 次执行某条 sqlc 查询前关掉数据库连接），断言拿到 200 和一部分 zip、读响应体时 `io.ErrUnexpectedEOF`、zip 解不开，且记了一条 5xx 日志。
+- HTTP 测试在 `internal/apitest/danmaku_export_test.go`（不叫 `export_test.go`：那个名字约定给测试导出内部符号用）：`Content-Type`、带 `filename*` 的 `Content-Disposition`（用 `mime.ParseMediaType` 解回文件名）、400、404 的统一错误。`TestExportSeasonAbort` 用 `httptest.NewServer` 起真实的服务，连接池上挂 `breakingTracer`（第 n 次执行某条 sqlc 查询前关掉数据库连接），断言拿到 200 和一部分 zip、读响应体时 `io.ErrUnexpectedEOF`、zip 解不开，且记了一条 5xx 日志。
 - `bilifmt_test.go` 的 `TestEncode` 覆盖 `Encode` → `Decode` 的往返（转义的正文、各模式、颜色、毫秒时间），`TestDecode` 覆盖入库时去掉 XML 不允许的字符、去掉后为空的丢弃。
 - 前端的组件测试在 `views/__tests__/CatalogView.spec.tsx`（绑定卡片、集面板）和 `SeasonBindings.spec.tsx`（季面板、电影没有季的按钮）：断言 `href` 指向导出接口和禁用条件。

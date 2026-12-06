@@ -17,7 +17,7 @@ overrides:
         go_type:
           type: string
           slice: true
-      # 搜索列是 Go 生成的 tsvector 文本（catalog.SearchVector）
+      # 搜索列是 Go 生成的 tsvector 文本（fulltext.SearchVector）
       - column: seasons.search_vector
         go_type: string
 sql:
@@ -29,9 +29,6 @@ sql:
         package: dao
         out: internal/catalog/dao
         sql_package: pgx/v5
-        emit_json_tags: true
-        json_tags_case_style: camel
-        emit_empty_slices: true
         emit_pointers_for_null_types: true
         omit_unused_structs: true
   - engine: postgresql

@@ -1,4 +1,4 @@
-// Package database 负责 PostgreSQL 的连接池与自动迁移（goose 的表锁保证多实例只有一个执行迁移），
+// Package database 负责 PostgreSQL 的连接池（含慢 SQL 日志，见 TraceSlowSQL）与自动迁移（goose 的表锁保证多实例只有一个执行迁移），
 // 应用自己的锁（leases 表里的租约，见 TryLease 与登记在 lease.go 的键），以及数据库错误的判断（IsUniqueViolation）。
 // 测试用的数据库在子包 dbtest。
 package database
@@ -7,17 +7,39 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 )
+
+// ScanTimesInUTC 让连接池把 timestamptz 一律解码成 UTC 的 time.Time。
+//
+// pgx 默认按 time.Local 解码：诸如 9999-12-31T23:59:59Z 在东时区会变成 10000 年，
+// 而 time.Time 的 JSON 只能表示 0..9999 年，直接导致序列化 500。统一按 UTC 解码后由前端按本地时区展示。
+func ScanTimesInUTC(cfg *pgxpool.Config) {
+	cfg.AfterConnect = func(_ context.Context, conn *pgx.Conn) error {
+		conn.TypeMap().RegisterType(&pgtype.Type{
+			Name:  "timestamptz",
+			OID:   pgtype.TimestamptzOID,
+			Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC},
+		})
+		return nil
+	}
+}
 
 // Connect 创建连接池并检查连通性，总时限 cfg.ConnectTimeout（0 表示不限），不执行迁移（见 Migrate）。用完由调用方关闭。
 func Connect(ctx context.Context, cfg config.Database, logger *slog.Logger) (*pgxpool.Pool, error) {
 	poolCfg, err := pgxpool.ParseConfig(cfg.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("parse database dsn: %w", err)
+	}
+	ScanTimesInUTC(poolCfg)
+	if cfg.SlowSQL != (config.SlowSQL{}) {
+		TraceSlowSQL(poolCfg, cfg.SlowSQL, logger)
 	}
 	if cfg.MaxConns > 0 {
 		poolCfg.MaxConns = cfg.MaxConns
@@ -48,6 +70,6 @@ func Connect(ctx context.Context, cfg config.Database, logger *slog.Logger) (*pg
 	}
 
 	connCfg := pool.Config().ConnConfig
-	logger.Info("database connected", "host", connCfg.Host, "port", connCfg.Port, "database", connCfg.Database)
+	logger.InfoContext(ctx, "database connected", "host", connCfg.Host, "port", connCfg.Port, "database", connCfg.Database)
 	return pool, nil
 }

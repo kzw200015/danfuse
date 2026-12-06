@@ -8,12 +8,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	gocmp "github.com/google/go-cmp/cmp"
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
@@ -292,8 +293,8 @@ func TestFetch(t *testing.T) {
 		},
 		LogAttrs: []slog.Attr{slog.Int64("cid", 102), slog.Int("protobuf", 3), slog.Int("xml", 0), slog.Int("overlap", 0)},
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Fetch() = %+v\nwant %+v", got, want)
+	if diff := gocmp.Diff(want, got, gocmp.Comparer(slog.Attr.Equal)); diff != "" {
+		t.Errorf("Fetch() (-want +got):\n%s", diff)
 	}
 	if req := fake.requested(); len(req) != 5 || req[0] != testView {
 		t.Errorf("请求 = %q, want 先取元数据，再取 XML 和 3 段", req)
@@ -475,8 +476,8 @@ func TestFetchErrors(t *testing.T) {
 			got, err := fetch(t, fake.adapter(), "av170001")
 
 			assertError(t, err, tt.kind)
-			if !reflect.DeepEqual(got, source.Fetched{}) {
-				t.Errorf("出错时应返回零值，实际 %+v", got)
+			if diff := gocmp.Diff(source.Fetched{}, got, gocmp.Comparer(slog.Attr.Equal)); diff != "" {
+				t.Errorf("出错时应返回零值 (-want +got):\n%s", diff)
 			}
 			if n := countOf(fake.requested(), failing); n != tt.attempts {
 				t.Errorf("%s 被请求 %d 次，want %d", failing, n, tt.attempts)
@@ -551,57 +552,61 @@ func TestFetchAllOrNothing(t *testing.T) {
 	got, err := fetch(t, fake.adapter(), "av170001")
 
 	assertError(t, err, source.Upstream)
-	if !reflect.DeepEqual(got, source.Fetched{}) {
-		t.Errorf("出错时应返回零值，实际 %+v", got)
+	if diff := gocmp.Diff(source.Fetched{}, got, gocmp.Comparer(slog.Attr.Equal)); diff != "" {
+		t.Errorf("出错时应返回零值 (-want +got):\n%s", diff)
 	}
 }
 
 // TestFetchSegmentConcurrency 单个绑定内的分段与 XML 并发请求，同时进行的请求数恰好达到上限 bilibili.fetch_concurrency。
 func TestFetchSegmentConcurrency(t *testing.T) {
-	samples := map[string][]response{
-		testView:  {viewResponse(t, "视频", viewPage{Page: 1, CID: 101, Duration: 7200})},
-		"xml-101": {emptyXML(t)},
-	}
-	for n := 1; n <= 20; n++ {
-		samples[fmt.Sprintf("seg-101-%d", n)] = []response{segResponse()}
-	}
-	fake := newFake(t, samples)
-	fake.hold = 20 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		samples := map[string][]response{
+			testView:  {viewResponse(t, "视频", viewPage{Page: 1, CID: 101, Duration: 7200})},
+			"xml-101": {emptyXML(t)},
+		}
+		for n := 1; n <= 20; n++ {
+			samples[fmt.Sprintf("seg-101-%d", n)] = []response{segResponse()}
+		}
+		fake := newFake(t, samples)
+		fake.hold = 20 * time.Millisecond
 
-	if _, err := fetch(t, fake.adapter(), "av170001"); err != nil {
-		t.Fatal(err)
-	}
+		if _, err := fetch(t, fake.adapter(), "av170001"); err != nil {
+			t.Fatal(err)
+		}
 
-	if len(fake.requested()) != 22 {
-		t.Errorf("请求 = %q, want 元数据、XML 加 20 段", fake.requested())
-	}
-	if want := config.Defaults().Bilibili.FetchConcurrency; fake.maxInflight != want {
-		t.Errorf("最多同时请求了 %d 个，want %d", fake.maxInflight, want)
-	}
+		if len(fake.requested()) != 22 {
+			t.Errorf("请求 = %q, want 元数据、XML 加 20 段", fake.requested())
+		}
+		if want := config.Defaults().Bilibili.FetchConcurrency; fake.maxInflight != want {
+			t.Errorf("最多同时请求了 %d 个，want %d", fake.maxInflight, want)
+		}
+	})
 }
 
 // TestFetchTimeout 调用方的 ctx 超时按 Upstream 处理，不再重试。
 func TestFetchTimeout(t *testing.T) {
-	fake := startFake(t, func(_ string, r *http.Request) (response, bool) {
-		<-r.Context().Done() // 一直不响应
-		return statusResponse(http.StatusGatewayTimeout), true
+	synctest.Test(t, func(t *testing.T) {
+		fake := startFake(t, func(_ string, r *http.Request) (response, bool) {
+			<-r.Context().Done() // 一直不响应
+			return statusResponse(http.StatusGatewayTimeout), true
+		})
+		ref, err := fake.adapter().ParseLink(t.Context(), "av170001")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+
+		_, err = fake.adapter().Fetch(ctx, ref)
+
+		assertError(t, err, source.Upstream)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("error = %v, want 底层原因为 context.DeadlineExceeded", err)
+		}
+		if n := len(fake.requested()); n != 1 {
+			t.Errorf("超时后不应重试，共请求 %d 次", n)
+		}
 	})
-	ref, err := fake.adapter().ParseLink(t.Context(), "av170001")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-
-	_, err = fake.adapter().Fetch(ctx, ref)
-
-	assertError(t, err, source.Upstream)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("error = %v, want 底层原因为 context.DeadlineExceeded", err)
-	}
-	if n := len(fake.requested()); n != 1 {
-		t.Errorf("超时后不应重试，共请求 %d 次", n)
-	}
 }
 
 // TestSessdata 配置了 SESSDATA 时只作为 Cookie 发给 bilibili.com 的子域名（view、seg.so、XML），短链不带；XML 照样合并。

@@ -26,8 +26,8 @@ WHERE id = $1
 `
 
 type GetImageRow struct {
-	ContentType string `json:"contentType"`
-	Data        []byte `json:"data"`
+	ContentType string
+	Data        []byte
 }
 
 // 图片接口用：原始字节与 content-type。
@@ -59,9 +59,9 @@ RETURNING id
 `
 
 type InsertImageParams struct {
-	ContentType string `json:"contentType"`
-	Data        []byte `json:"data"`
-	Sha256      []byte `json:"sha256"`
+	ContentType string
+	Data        []byte
+	Sha256      []byte
 }
 
 func (q *Queries) InsertImage(ctx context.Context, arg InsertImageParams) (int64, error) {

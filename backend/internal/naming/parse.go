@@ -1,5 +1,5 @@
-// Package naming 季的名称：季对外的名称和类别（season.go），以及认名称（搜索关键词、弹弹 API match 的文件名）里
-// 写明的季号、集号（本文件）。纯计算，目录的同步、弹弹 API 的搜索和识别、季绑定集号规则的默认值（source.DefaultEpisodeRule）都用它。
+// Package naming 剧的类型，以及认名称（搜索关键词、弹弹 API match 的文件名）里写明的季号、集号。
+// 纯计算，目录的同步、弹弹 API 的搜索和识别、季绑定集号规则的默认值都用它。
 package naming
 
 import (
@@ -8,6 +8,14 @@ import (
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
+)
+
+// SeriesType 剧的类型，与 series.type 列的取值一致。
+type SeriesType string
+
+const (
+	TypeTV    SeriesType = "tv"
+	TypeMovie SeriesType = "movie"
 )
 
 // Parsed 从一段名称（搜索关键词、match 的文件名）里认出的季号、集号和其余部分。
@@ -54,11 +62,11 @@ func EpisodePatterns() []string {
 
 // Parse 认出名称里写明了的季号和集号，其余部分作为标题。搜索关键词和 match 的文件名都用它，规则相同：
 //   - 季号和集号：S01E11；
-//   - 季号：S01、第1季，"特别篇"为第 0 季，与 SeasonName 输出的写法一致；
+//   - 季号：S01、第1季，"特别篇"为第 0 季，与弹弹 API 输出的季名称写法一致；
 //   - 集号：第11话（第11話、第11集）、EP11。
 //
 // 按 namePatterns 的顺序认，季号、集号各取第一个认出的，认出的部分从标题里去掉。先清洗为 NFKC，全角的数字、字母也能认出。
-// 没有标注的数字（"剧名2"、"Mob Psycho 100"）不拆，分不出是标题的一部分还是季号，留给全文搜索（见 catalog.SearchVector）。
+// 没有标注的数字（"剧名2"、"Mob Psycho 100"）不拆，分不出是标题的一部分还是季号，留给全文搜索（见 fulltext.SearchVector）。
 // 其他内容（字幕组、分辨率、编码）不清理。
 func Parse(name string) Parsed {
 	name = norm.NFKC.String(name)

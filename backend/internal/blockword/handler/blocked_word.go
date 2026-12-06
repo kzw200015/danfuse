@@ -1,7 +1,7 @@
 package handler
 
 import (
-	"github.com/labstack/echo/v5"
+	"net/http"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
@@ -10,12 +10,12 @@ import (
 
 // List GET /api/blocked-words
 // 全部屏蔽词，新加的在前。
-func (h *Handler) List(c *echo.Context) error {
-	words, err := h.svc.List(c.Request().Context())
+func (h *Handler) List(w http.ResponseWriter, r *http.Request) error {
+	words, err := h.svc.List(r.Context())
 	if err != nil {
 		return err
 	}
-	return response.OK(c, words)
+	return response.OK(w, words)
 }
 
 type createBlockedWordRequest struct {
@@ -36,37 +36,26 @@ func (r *createBlockedWordRequest) Validate() error {
 
 // Create POST /api/blocked-words {kind, pattern}
 // 新增一条屏蔽词，返回 201 和这条屏蔽词；已有相同的时 409。
-func (h *Handler) Create(c *echo.Context) error {
-	req, err := request.Bind[createBlockedWordRequest](c)
+func (h *Handler) Create(w http.ResponseWriter, r *http.Request) error {
+	req, err := request.BindJSON[createBlockedWordRequest](r)
 	if err != nil {
 		return err
 	}
-	word, err := h.svc.Create(c.Request().Context(), req.word)
+	word, err := h.svc.Create(r.Context(), req.word)
 	if err != nil {
 		return err
 	}
-	return response.Created(c, word)
+	return response.Created(w, word)
 }
 
-type blockedWordRequest struct {
-	ID int64 `param:"id"`
-}
-
-func (r *blockedWordRequest) Validate() error {
-	if r.ID < 1 {
-		return request.InvalidParam("屏蔽词 ID 不合法")
-	}
-	return nil
-}
-
-// Delete DELETE /api/blocked-words/:id
-func (h *Handler) Delete(c *echo.Context) error {
-	req, err := request.Bind[blockedWordRequest](c)
+// Delete DELETE /api/blocked-words/{id}
+func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) error {
+	id, err := request.PathID(r, "id", "屏蔽词 ID 不合法")
 	if err != nil {
 		return err
 	}
-	if err := h.svc.Delete(c.Request().Context(), req.ID); err != nil {
+	if err := h.svc.Delete(r.Context(), id); err != nil {
 		return err
 	}
-	return response.OK(c, nil)
+	return response.OK(w, nil)
 }

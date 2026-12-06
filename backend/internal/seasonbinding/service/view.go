@@ -14,7 +14,7 @@ type View struct {
 	SeasonID int64  `json:"seasonId"`
 	Kind     string `json:"kind"`  // collection | folder
 	Title    string `json:"title"` // 合集的季绑定为合集标题，每次列出时更新；文件夹的季绑定为上传的文件夹名
-	// EpisodePatterns 集号规则：一组正则，取法见 source.EpisodeRule
+	// EpisodePatterns 集号规则：一组正则，取法见 seasonbinding.EpisodeRule
 	EpisodePatterns []string `json:"episodePatterns"`
 	MappingFrom     int32    `json:"mappingFrom"` // 集号对应：条目第 mappingFrom 集为本地第 mappingTo 集
 	MappingTo       int32    `json:"mappingTo"`

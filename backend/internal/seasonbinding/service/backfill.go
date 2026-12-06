@@ -13,6 +13,7 @@ import (
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
@@ -37,15 +38,15 @@ const internalErrorMessage = "服务器内部错误，详见日志"
 func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(s.follow.ScanInterval)
 	defer ticker.Stop()
-	s.loop.Run(ctx, ticker.C, func(ctx context.Context) {
-		s.loop.Spawn(func() { s.scan(ctx) })
-	})
+	s.loop.Run(ctx, ticker.C, s.scan)
 }
 
 // trigger 请 Run 的循环立即在后台补建一次。正在补建时返回 errBackfillRunning；
-// Run 已经返回（服务正在关闭）时返回 errShuttingDown（503），它包着 background.ErrStopped。
+// Run 停止接收（服务正在关闭）时返回 errShuttingDown（503），它包着 background.ErrStopped。
 func (s *Service) trigger(ctx context.Context, id int64) error {
-	err := s.loop.Call(ctx, func(ctx context.Context) error { return s.start(ctx, id) })
+	err := s.loop.Start(ctx, func(ctx context.Context) (background.Task, error) {
+		return s.prepareBackfill(ctx, id)
+	})
 	if errors.Is(err, background.ErrStopped) {
 		return errShuttingDown.Wrap(err)
 	}
@@ -61,17 +62,16 @@ func (s *Service) startBackfill(ctx context.Context, id int64) {
 	}
 }
 
-// start 拿到按季绑定的租约就在后台补建一轮，租约由补建的 goroutine 持有到结束；拿不到时返回 errBackfillRunning。
-func (s *Service) start(ctx context.Context, id int64) error {
+// prepareBackfill 拿到按季绑定的租约并返回在后台补建一轮的任务，租约由任务持有到结束；拿不到时返回 errBackfillRunning。
+func (s *Service) prepareBackfill(ctx context.Context, id int64) (background.Task, error) {
 	lease, err := s.tryBackfillLease(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	s.loop.Spawn(func() {
+	return func(context.Context) {
 		defer lease.Release()
 		s.backfill(lease.Context(), id, triggerManual, nil)
-	})
-	return nil
+	}, nil
 }
 
 // tryBackfillLease 拿按季绑定的补建租约：补建与保存表单都要持有它；拿不到（正在补建）时返回 errBackfillRunning。
@@ -283,7 +283,7 @@ func (s *Service) runBackfill(ctx context.Context, r *backfillRound) error {
 		if err != nil {
 			return err
 		}
-		plan = Derive(collectionEntries(source.NumberItems(col, rule)), formMapping(form), episodes)
+		plan = Derive(collectionEntries(seasonbinding.NumberItems(col, rule)), formMapping(form), episodes)
 		return nil
 	})
 	if err != nil {

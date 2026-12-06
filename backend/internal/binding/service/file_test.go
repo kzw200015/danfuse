@@ -3,10 +3,11 @@ package service_test
 import (
 	"bytes"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
@@ -48,8 +49,8 @@ func TestCreateFromFiles(t *testing.T) {
 		ContentVersion: 1,
 		MaxTimeMs:      120000,
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("CreateFromFiles() = %+v\nwant %+v", got, want)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("CreateFromFiles() (-want +got):\n%s", diff)
 	}
 	if items := readDanmaku(t, pool, got.ID); !slices.Equal(items, snapshotDanmaku) {
 		t.Errorf("落库的弹幕 = %+v\nwant %+v", items, snapshotDanmaku)

@@ -5,16 +5,18 @@ import (
 	"errors"
 	"maps"
 	"net/http"
-	"reflect"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -42,12 +44,12 @@ func TestCollectionDetail(t *testing.T) {
 		if created.CollectionView == nil || !created.Running || !created.Follow || created.FolderView != nil {
 			t.Errorf("创建时的详情 = %+v, want 合集的季绑定、正在补建、追更开着", created.View)
 		}
-		testutil.AssertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b -", "3 other -", "3 c 1"})
+		assertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b -", "3 other -", "3 c 1"})
 
 		got := env.get(created.ID)
 		want := service.View{
 			ID: 1, SeasonID: 1, Kind: "collection", Title: "某番剧",
-			EpisodePatterns: source.DefaultEpisodeRule().Patterns(), MappingFrom: 1, MappingTo: 1, BindingCount: 2,
+			EpisodePatterns: seasonbinding.DefaultEpisodeRule().Patterns(), MappingFrom: 1, MappingTo: 1, BindingCount: 2,
 			CollectionView: &service.CollectionView{
 				Adapter: "fake", Link: "list/s", SourceURL: "https://fake.test/list/s", SourceLabel: "假合集 s",
 				Follow: true, Status: "active", LastCheckedAt: &start,
@@ -57,15 +59,14 @@ func TestCollectionDetail(t *testing.T) {
 			t.Errorf("lastCheckedAt = %v, want 这一轮的开始时间 %v", got.LastCheckedAt, start)
 		}
 		got.LastCheckedAt = &start
-		want.CreatedAt = got.CreatedAt // 由数据库写入，不是气泡里的假时间
-		if !reflect.DeepEqual(got.View, want) {
-			t.Errorf("Get() = %+v %+v\nwant %+v %+v", got.View, got.CollectionView, want, want.CollectionView)
+		if diff := cmp.Diff(want, got.View, cmpopts.IgnoreFields(service.View{}, "CreatedAt")); diff != "" {
+			t.Errorf("Get() (-want +got):\n%s", diff)
 		}
-		testutil.AssertStrings(t, "条目", states(got), []string{
+		assertStrings(t, "条目", states(got), []string{
 			"z beforeStart -", "a keep 1", "b alreadyBound 2", "c keep 3", "sp unmatched - 平台没有给出整数集号",
 			"d1 unmatched - 集号重复", "d2 unmatched - 集号重复", "e noEpisode 5",
 		})
-		testutil.AssertStrings(t, "没有条目的槽位", emptySlots(got), nil)
+		assertStrings(t, "没有条目的槽位", emptySlots(got), nil)
 	})
 }
 
@@ -85,10 +86,10 @@ func TestDetailEmptySlotAndReplace(t *testing.T) {
 		src.Collections["s"] = source.Collection{Items: []source.CollectionItem{entry("b2", 2)}}
 		env.backfill(id)
 
-		testutil.AssertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b 1"})
+		assertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b 1"})
 		d := env.get(id)
-		testutil.AssertStrings(t, "条目", states(d), []string{"b2 replace 2 替换 弹幕源 b"})
-		testutil.AssertStrings(t, "没有条目的槽位", emptySlots(d), []string{"1 弹幕源 a"})
+		assertStrings(t, "条目", states(d), []string{"b2 replace 2 替换 弹幕源 b"})
+		assertStrings(t, "没有条目的槽位", emptySlots(d), []string{"1 弹幕源 a"})
 		if it := d.Items[0]; emptyIfNull(it.LastError) != "B 站接口异常" || it.LastErrorAt == nil {
 			t.Errorf("条目的失败原因 = %v、%v", it.LastError, it.LastErrorAt)
 		}
@@ -107,7 +108,7 @@ func TestFolderDetail(t *testing.T) {
 		if d.Kind != "folder" || d.FolderView == nil || d.EntryCount != 3 || d.BindingCount != 1 || d.CollectionView != nil {
 			t.Errorf("Get() = %+v, want 文件夹的季绑定、3 个条目、1 个绑定", d.View)
 		}
-		testutil.AssertStrings(t, "条目", states(d), []string{
+		assertStrings(t, "条目", states(d), []string{
 			"星海旅人 / 01 keep 1", "星海旅人 / 02 create 2", "星海旅人 / 花絮 unmatched - 不符合集号规则",
 		})
 		testutil.AssertJSON(t, d.Items[0], `{
@@ -160,7 +161,7 @@ func TestListBySeries(t *testing.T) {
 			if err := json.Unmarshal(b, &m); err != nil {
 				t.Fatal(err)
 			}
-			testutil.AssertStrings(t, want.kind+"的字段", slices.Sorted(maps.Keys(m)), slices.Sorted(slices.Values(append(want.fields, common...))))
+			assertStrings(t, want.kind+"的字段", slices.Sorted(maps.Keys(m)), slices.Sorted(slices.Values(append(want.fields, common...))))
 		}
 		if views[1][0].EntryCount != 2 {
 			t.Errorf("entryCount = %d, want 2", views[1][0].EntryCount)
@@ -216,7 +217,7 @@ func TestDeleteSeasonBinding(t *testing.T) {
 		if err := env.svc.Delete(t.Context(), folder); err != nil {
 			t.Fatalf("Delete(folder): %v", err)
 		}
-		testutil.AssertStrings(t, "删掉文件夹的季绑定之后的绑定", env.bindings(), []string{"1 m -", "1 手动上传 -", "1 a 1", "2 b 1"})
+		assertStrings(t, "删掉文件夹的季绑定之后的绑定", env.bindings(), []string{"1 m -", "1 手动上传 -", "1 a 1", "2 b 1"})
 		for _, table := range []string{"season_binding_entries", "season_binding_entry_files"} {
 			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM `+table); n != 0 {
 				t.Errorf("%s 还有 %d 行", table, n)
@@ -226,7 +227,7 @@ func TestDeleteSeasonBinding(t *testing.T) {
 		if err := env.svc.Delete(t.Context(), collection); err != nil {
 			t.Fatalf("Delete(collection): %v", err)
 		}
-		testutil.AssertStrings(t, "删掉合集的季绑定之后的绑定", env.bindings(), []string{"1 m -", "1 手动上传 -"})
+		assertStrings(t, "删掉合集的季绑定之后的绑定", env.bindings(), []string{"1 m -", "1 手动上传 -"})
 		for _, table := range []string{"season_bindings", "season_binding_items"} {
 			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM `+table); n != 0 {
 				t.Errorf("%s 还有 %d 行", table, n)
@@ -260,8 +261,8 @@ func TestDeleteSeasonBindingDuringBackfill(t *testing.T) {
 		src.Release <- struct{}{}
 		synctest.Wait()
 
-		testutil.AssertStrings(t, "绑定", env.bindings(), nil)
-		testutil.AssertStrings(t, "拉取", src.FetchedNames(), []string{"a", "b"})
+		assertStrings(t, "绑定", env.bindings(), nil)
+		assertStrings(t, "拉取", src.FetchedNames(), []string{"a", "b"})
 	})
 }
 
@@ -286,7 +287,7 @@ func TestDeleteSeasonBindingQueuesBehindDeleteSeason(t *testing.T) {
 			t.Fatalf("删季: %v", err)
 		}
 		testutil.AssertAppError(t, <-deletedBinding, http.StatusNotFound, "季绑定不存在")
-		testutil.AssertStrings(t, "绑定", env.bindings(), nil)
+		assertStrings(t, "绑定", env.bindings(), nil)
 	})
 }
 
@@ -312,6 +313,6 @@ func TestDeleteSeasonBindingDuringDeleteSeason(t *testing.T) {
 			t.Fatalf("删季: %v", err)
 		}
 		testutil.AssertAppError(t, <-deletedBinding, http.StatusNotFound, "季绑定不存在")
-		testutil.AssertStrings(t, "绑定", env.bindings(), nil)
+		assertStrings(t, "绑定", env.bindings(), nil)
 	})
 }

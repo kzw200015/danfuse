@@ -23,7 +23,7 @@ func (q *Queries) ListSeasonBindingItems(ctx context.Context, seasonBindingID in
 		return nil, err
 	}
 	defer rows.Close()
-	items := []SeasonBindingItem{}
+	var items []SeasonBindingItem
 	for rows.Next() {
 		var i SeasonBindingItem
 		if err := rows.Scan(
@@ -60,18 +60,18 @@ ORDER BY e.number
 `
 
 type ListSeasonEpisodeSlotsParams struct {
-	SeasonBindingID *int64 `json:"seasonBindingId"`
-	SeasonID        int64  `json:"seasonId"`
+	SeasonBindingID *int64
+	SeasonID        int64
 }
 
 type ListSeasonEpisodeSlotsRow struct {
-	ID             int64   `json:"id"`
-	Number         int32   `json:"number"`
-	BindingID      *int64  `json:"bindingId"`
-	BindingRef     []byte  `json:"bindingRef"`
-	BindingEntryID *int64  `json:"bindingEntryId"`
-	BindingTitle   *string `json:"bindingTitle"`
-	BindingStatus  *string `json:"bindingStatus"`
+	ID             int64
+	Number         int32
+	BindingID      *int64
+	BindingRef     []byte
+	BindingEntryID *int64
+	BindingTitle   *string
+	BindingStatus  *string
 }
 
 // 派生的输入：一季的全部集，连同季绑定 season_binding_id 在各集的槽位（它建出的绑定，没有时各列为 null）。
@@ -82,7 +82,7 @@ func (q *Queries) ListSeasonEpisodeSlots(ctx context.Context, arg ListSeasonEpis
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonEpisodeSlotsRow{}
+	var items []ListSeasonEpisodeSlotsRow
 	for rows.Next() {
 		var i ListSeasonEpisodeSlotsRow
 		if err := rows.Scan(
@@ -115,14 +115,14 @@ WHERE e.season_id = $1
 `
 
 type ListSeasonOccupiedSourcesParams struct {
-	SeasonID        int64  `json:"seasonId"`
-	Adapter         string `json:"adapter"`
-	SeasonBindingID *int64 `json:"seasonBindingId"`
+	SeasonID        int64
+	Adapter         string
+	SeasonBindingID *int64
 }
 
 type ListSeasonOccupiedSourcesRow struct {
-	Number int32  `json:"number"`
-	Ref    []byte `json:"ref"`
+	Number int32
+	Ref    []byte
 }
 
 // 派生的输入（只对合集）：一季各集上、不是季绑定 season_binding_id 建出的、适配器为 adapter 的绑定的弹幕源。
@@ -133,7 +133,7 @@ func (q *Queries) ListSeasonOccupiedSources(ctx context.Context, arg ListSeasonO
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSeasonOccupiedSourcesRow{}
+	var items []ListSeasonOccupiedSourcesRow
 	for rows.Next() {
 		var i ListSeasonOccupiedSourcesRow
 		if err := rows.Scan(&i.Number, &i.Ref); err != nil {

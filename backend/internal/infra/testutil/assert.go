@@ -1,12 +1,13 @@
-// Package testutil 测试用的断言，与业务无关；组装各领域的 service、假适配器在 testenv。
+// Package testutil 测试用的断言，与业务无关；组装各领域的 service、假适配器在 testenv。基础设施的测试也用它，不经过 testenv。
+// 比较结构体、切片和 map 直接用 cmp.Diff（github.com/google/go-cmp），这里只放它覆盖不到的。
 package testutil
 
 import (
 	"encoding/json"
 	"errors"
-	"reflect"
-	"slices"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
@@ -20,15 +21,7 @@ func AssertAppError(t testing.TB, err error, status int, message string) {
 	}
 }
 
-// AssertStrings 逐项比较两组字符串，what 写进失败信息。
-func AssertStrings(t testing.TB, what string, got, want []string) {
-	t.Helper()
-	if !slices.Equal(got, want) {
-		t.Errorf("%s = %q\nwant %q", what, got, want)
-	}
-}
-
-// AssertJSON 把 got 编码成 JSON，与 want 按语义比较：字段名与值都要一致，不管字段顺序与空白。
+// AssertJSON 把 got 编码成 JSON，与 want 按语义比较：字段名与值都要一致，不管字段顺序与空白；不一致时输出逐字段的差异。
 // got 是 []byte 或 json.RawMessage 时当作已经编码好的 JSON（例如响应体）。
 func AssertJSON(t testing.TB, got any, want string) {
 	t.Helper()
@@ -51,10 +44,7 @@ func AssertJSON(t testing.TB, got any, want string) {
 	if err := json.Unmarshal([]byte(want), &w); err != nil {
 		t.Fatalf("期望值不是 JSON：%v", err)
 	}
-	if !reflect.DeepEqual(g, w) {
-		// 两边都重新编码，字段按名称排序，方便对照
-		gb, _ := json.Marshal(g)
-		wb, _ := json.Marshal(w)
-		t.Errorf("got  %s\nwant %s", gb, wb)
+	if diff := cmp.Diff(w, g); diff != "" {
+		t.Errorf("JSON 不一致 (-want +got):\n%s", diff)
 	}
 }

@@ -19,10 +19,10 @@ WHERE id = $4
 `
 
 type FinishSeasonBindingCheckParams struct {
-	CheckedAt time.Time `json:"checkedAt"`
-	Error     *string   `json:"error"`
-	Dead      bool      `json:"dead"`
-	ID        int64     `json:"id"`
+	CheckedAt time.Time
+	Error     *string
+	Dead      bool
+	ID        int64
 }
 
 // 一次检查结束（正常结束，或因错误、限流结束）：上次检查时间写为这一轮的开始时间，记下结束时的错误（没有时为 null）。
@@ -52,15 +52,15 @@ ORDER BY last_checked_at NULLS FIRST, id
 `
 
 type ListDueSeasonBindingsParams struct {
-	DueBefore time.Time `json:"dueBefore"`
-	ID        *int64    `json:"id"`
+	DueBefore time.Time
+	ID        *int64
 }
 
 type ListDueSeasonBindingsRow struct {
-	ID           int64 `json:"id"`
-	NeverChecked bool  `json:"neverChecked"`
-	IntervalDue  bool  `json:"intervalDue"`
-	NewEpisodes  bool  `json:"newEpisodes"`
+	ID           int64
+	NeverChecked bool
+	IntervalDue  bool
+	NewEpisodes  bool
 }
 
 // 追更的扫描：追更开着、并且满足以下任一条件的季绑定，按上次检查时间从早到晚，每个条件各是一列（到期的原因，记进日志）：
@@ -76,7 +76,7 @@ func (q *Queries) ListDueSeasonBindings(ctx context.Context, arg ListDueSeasonBi
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListDueSeasonBindingsRow{}
+	var items []ListDueSeasonBindingsRow
 	for rows.Next() {
 		var i ListDueSeasonBindingsRow
 		if err := rows.Scan(
@@ -120,10 +120,10 @@ WHERE season_binding_id = $3
 `
 
 type SetSeasonBindingItemErrorParams struct {
-	Error           *string    `json:"error"`
-	ErrorAt         *time.Time `json:"errorAt"`
-	SeasonBindingID int64      `json:"seasonBindingId"`
-	Ref             []byte     `json:"ref"`
+	Error           *string
+	ErrorAt         *time.Time
+	SeasonBindingID int64
+	Ref             []byte
 }
 
 // 条目补建失败：记下原因和时间，下次补建再试。error 为 null 时清掉（补建成功、按已有同源绑定跳过）。

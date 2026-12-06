@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
@@ -15,8 +17,8 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/export/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
-	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
@@ -25,9 +27,16 @@ func TestMain(m *testing.M) { dbtest.Main(m) }
 // newService 新库里写入 testenv.SeedEpisodes 的剧（第 1 季，集 1、2），返回导出的 service。
 func newService(t *testing.T) (*service.Service, *pgxpool.Pool) {
 	t.Helper()
-	pool := dbtest.Pool(t)
-	testenv.SeedEpisodes(t, pool)
-	return testenv.New(pool, testenv.Logger(t)).Export, pool
+	env := testenv.New(t)
+	testenv.SeedEpisodes(t, env.Pool)
+	return env.Export, env.Pool
+}
+
+func assertStrings(t *testing.T, what string, got, want []string) {
+	t.Helper()
+	if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("%s (-want +got):\n%s", what, diff)
+	}
 }
 
 // insertBinding 给集 episodeID 写入一个链接绑定和它的弹幕（danmaku_count、max_time_ms 与弹幕一致），返回绑定 ID。
@@ -60,8 +69,8 @@ func insertBinding(t *testing.T, pool *pgxpool.Pool, episodeID int64, title stri
 // 当场为对得上的各集建出文件绑定，标题为条目名称。
 func createFolderSeasonBinding(t *testing.T, pool *pgxpool.Pool, files ...danmakufile.File) {
 	t.Helper()
-	form := seasonbindingsvc.FolderForm{Mapping: source.Mapping{From: 1, To: 1}, Rule: source.DefaultEpisodeRule()}
-	if _, err := testenv.New(pool, testenv.Logger(t)).SeasonBindings.CreateFolder(t.Context(), 1, files, form); err != nil {
+	form := seasonbindingsvc.FolderForm{Mapping: seasonbinding.Mapping{From: 1, To: 1}, Rule: seasonbinding.DefaultEpisodeRule()}
+	if _, err := testenv.NewWithPool(t, pool).SeasonBindings.CreateFolder(t.Context(), 1, files, form); err != nil {
 		t.Fatal(err)
 	}
 }

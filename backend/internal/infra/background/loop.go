@@ -1,9 +1,5 @@
-// Package background 后台循环：给 service 的 Run 用，定时触发和手动触发都在同一个循环里处理，
-// 后台任务用循环的 ctx（应用级），循环返回前等它们结束。
-//
-// 手动触发经 Call 交给循环执行，不在 HTTP 请求的 goroutine 里直接起任务：起任务（Spawn）和等任务都在循环的 goroutine 里，
-// 循环返回之后不会再有新任务；任务用的也因此是循环的 ctx，不是请求的 ctx。
-// 用它的是同步（catalog.SyncService）和季绑定的补建（seasonbinding.Service）。
+// Package background 管理进程内后台任务的启动与退出，不负责持久化、重试或业务互斥。
+// 定时任务和手动准备出的任务都由 Loop 启动，使用应用级 ctx；循环停止接收后，等任务收尾才返回。
 package background
 
 import (
@@ -13,57 +9,87 @@ import (
 	"time"
 )
 
-// ErrStopped 循环已经返回、服务正在关闭时，Call 返回它；给用户看的错误（例如 503）由调用方转换。
+// ErrStopped 循环停止接收新任务时，Start 返回它；给用户看的错误（例如 503）由调用方的 service 转换。
 var ErrStopped = errors.New("background loop stopped")
 
+// Task 后台执行的工作，使用 Run 的 ctx；应用关闭时应响应取消并收尾。
+type Task func(context.Context)
+
+// Prepare 在循环中串行执行的短准备工作，使用 Run 的 ctx。
+// 返回 nil Task 表示不启动任务；返回错误时也不启动。耗时工作放在返回的 Task 中。
+type Prepare func(context.Context) (Task, error)
+
+// Loop 后台任务的交接点：Run 在应用 ctx 下串行接收定时触发与 Start 交来的准备函数，
+// 任务本身并发执行。零值不可用，由 NewLoop 构造。
 type Loop struct {
-	calls   chan call
-	stopped chan struct{}  // Run 返回时关闭，之后的 Call 不再等它
+	starts  chan startRequest
+	stopped chan struct{}  // 停止接收时关闭，不等后台任务收尾
 	wg      sync.WaitGroup // 进行中的后台任务
 }
 
-type call struct {
-	fn    func(ctx context.Context) error
-	reply chan error
+type startRequest struct {
+	prepare Prepare
+	reply   chan error
 }
 
+// NewLoop 创建一个还没运行的循环，需要调用 Run 才会接收任务。
 func NewLoop() *Loop {
-	return &Loop{calls: make(chan call), stopped: make(chan struct{})}
+	return &Loop{starts: make(chan startRequest), stopped: make(chan struct{})}
 }
 
-// Run 阻塞到 ctx 取消，返回前等 Spawn 起的任务都结束。只能调用一次。
-// tick 每来一次调用 onTick，tick 为 nil 时没有定时触发。onTick 和 Call 的 fn 在循环里依次执行，拿到的是循环的 ctx；
-// 耗时的事用 Spawn 放到后台。
-func (l *Loop) Run(ctx context.Context, tick <-chan time.Time, onTick func(ctx context.Context)) {
+// RunPeriodic 首轮等待 initial，之后每轮任务结束再等待 interval；取消后等当前任务收尾。
+func RunPeriodic(ctx context.Context, initial, interval time.Duration, task Task) {
+	timer := time.NewTimer(initial)
+	defer timer.Stop()
+	NewLoop().Run(ctx, timer.C, func(ctx context.Context) {
+		task(ctx)
+		timer.Reset(interval)
+	})
+}
+
+// Run 阻塞到 ctx 取消，停止接收后等所有任务收尾。只能调用一次。
+// tick 每来一次启动一个 periodicTask，tick 为 nil 时没有定时触发。定时任务可以重叠：需要串行执行时，
+// 调用方用单次定时器在任务结束后安排下一轮；跨实例的互斥由业务负责。
+func (l *Loop) Run(ctx context.Context, tick <-chan time.Time, periodicTask Task) {
+	defer l.wg.Wait()
 	defer close(l.stopped)
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		select {
 		case <-ctx.Done():
-			l.wg.Wait()
 			return
 		case <-tick:
-			onTick(ctx)
-		case c := <-l.calls:
-			c.reply <- c.fn(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			l.wg.Go(func() { periodicTask(ctx) })
+		case s := <-l.starts:
+			if ctx.Err() != nil {
+				s.reply <- ErrStopped
+				return
+			}
+			preparedTask, err := s.prepare(ctx)
+			if err == nil && preparedTask != nil {
+				l.wg.Go(func() { preparedTask(ctx) })
+			}
+			s.reply <- err
 		}
 	}
 }
 
-// Call 请循环执行 fn 并等它返回，fn 拿到的是循环的 ctx。循环已经返回（服务正在关闭）时返回 ErrStopped，
-// 不拖住优雅关闭；ctx（请求的）先取消时返回它的错误。
-func (l *Loop) Call(ctx context.Context, fn func(ctx context.Context) error) error {
-	c := call{fn: fn, reply: make(chan error, 1)}
+// Start 把准备工作交给循环，等准备完成和任务启动登记后返回，不等 Task 完成。
+// ctx（请求的）只控制交接前的等待；已接收后总是等待准备结果，取消请求不会取消准备或任务。
+// 循环停止接收时返回 ErrStopped，不等待进行中的任务收尾。
+func (l *Loop) Start(ctx context.Context, prepare Prepare) error {
+	s := startRequest{prepare: prepare, reply: make(chan error, 1)}
 	select {
-	case l.calls <- c:
+	case l.starts <- s:
 	case <-l.stopped:
 		return ErrStopped
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	return <-c.reply
-}
-
-// Spawn 起一个后台任务，Run 返回前等它结束。只在 onTick 和 Call 的 fn 里调用。
-func (l *Loop) Spawn(fn func()) {
-	l.wg.Go(fn)
+	return <-s.reply
 }

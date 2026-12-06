@@ -9,30 +9,30 @@ import (
 )
 
 type SeasonBinding struct {
-	ID              int64      `json:"id"`
-	SeasonID        int64      `json:"seasonId"`
-	Adapter         *string    `json:"adapter"`
-	Ref             []byte     `json:"ref"`
-	Title           string     `json:"title"`
-	MappingFrom     int32      `json:"mappingFrom"`
-	MappingTo       int32      `json:"mappingTo"`
-	Follow          bool       `json:"follow"`
-	Status          string     `json:"status"`
-	LastError       *string    `json:"lastError"`
-	LastCheckedAt   *time.Time `json:"lastCheckedAt"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	EpisodePatterns []string   `json:"episodePatterns"`
-	NumberedByRule  *bool      `json:"numberedByRule"`
-	Kind            string     `json:"kind"`
-	Link            *string    `json:"link"`
+	ID              int64
+	SeasonID        int64
+	Adapter         *string
+	Ref             []byte
+	Title           string
+	MappingFrom     int32
+	MappingTo       int32
+	Follow          bool
+	Status          string
+	LastError       *string
+	LastCheckedAt   *time.Time
+	CreatedAt       time.Time
+	EpisodePatterns []string
+	NumberedByRule  *bool
+	Kind            string
+	Link            *string
 }
 
 type SeasonBindingItem struct {
-	SeasonBindingID int64      `json:"seasonBindingId"`
-	Ref             []byte     `json:"ref"`
-	Position        int32      `json:"position"`
-	Number          *int32     `json:"number"`
-	Label           string     `json:"label"`
-	LastError       *string    `json:"lastError"`
-	LastErrorAt     *time.Time `json:"lastErrorAt"`
+	SeasonBindingID int64
+	Ref             []byte
+	Position        int32
+	Number          *int32
+	Label           string
+	LastError       *string
+	LastErrorAt     *time.Time
 }

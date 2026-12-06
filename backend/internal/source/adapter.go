@@ -2,8 +2,7 @@
 // 适配器只负责请求、限速、重试、解析，不含匹配、缓存和存储决策，不访问数据库。
 // 各平台的适配器在子包里（bilibili），由 app 注册进 Registry；业务代码只依赖这里的接口。
 //   - adapter.go：适配器的接口与交换的类型（Ref、Fetched）；collection.go：合集的类型；
-//   - error.go：适配器的错误；registry.go：按链接选出适配器的注册表；
-//   - episode_rule.go：集号规则（从合集条目的标签认出集号）；episode_mapping.go：集号对应（条目的集号落到哪一集）。
+//   - error.go：适配器的错误；registry.go：按链接选出适配器的注册表。
 package source
 
 import (
@@ -72,7 +71,7 @@ type Adapter interface {
 	// 是本平台的但不能作为合集绑定的，返回 Kind 为 InvalidLink 的 *Error，提示由适配器写。可能联网。
 	ParseCollectionLink(ctx context.Context, link string) ([]CollectionCandidate, error)
 	// ListCollection 按合集 ref 列出合集的标题、是否完结（取不到时为否）和全部条目，条目按合集里的顺序排列。
-	// 合集不存在时返回 Kind 为 NotFound 的 *Error。重复的 ref 和序号不在这里处理，见 NumberItems。
+	// 合集不存在时返回 Kind 为 NotFound 的 *Error。重复的 ref 和序号不在这里处理，见 seasonbinding.NumberItems。
 	ListCollection(ctx context.Context, ref CollectionRef) (Collection, error)
 	// DescribeCollection 由合集 ref 生成展示用的链接和标签，纯计算，不联网。
 	DescribeCollection(ref CollectionRef) (Display, error)

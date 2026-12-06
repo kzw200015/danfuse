@@ -44,7 +44,6 @@ type respondFunc func(name string, r *http.Request) (response, bool)
 // 并记下请求顺序与同时处理的请求数。
 type fakeBilibili struct {
 	t        *testing.T
-	url      string
 	respond  respondFunc
 	hold     time.Duration // 每个请求处理前停这么久，用来观察并发
 	sessdata string        // 适配器配置的 SESSDATA；发往 bilibili.com 的请求应带上它，其他请求不带 Cookie
@@ -57,11 +56,7 @@ type fakeBilibili struct {
 
 func startFake(t *testing.T, respond respondFunc) *fakeBilibili {
 	t.Helper()
-	f := &fakeBilibili{t: t, respond: respond}
-	srv := httptest.NewServer(f)
-	t.Cleanup(srv.Close)
-	f.url = srv.URL
-	return f
+	return &fakeBilibili{t: t, respond: respond}
 }
 
 func (f *fakeBilibili) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -94,16 +89,22 @@ func (f *fakeBilibili) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(resp.body)
 }
 
-// transport 把适配器发往各个域名的请求都转给这个假 B 站：只换掉连接的地址，Host 仍是原来的域名，假 B 站据此区分接口。
+// transport 把适配器发往各个域名的请求在进程内直接交给假 B 站处理：保留原始 Host 区分接口，
+// 不占用本地端口，也可在 testing/synctest 气泡里用假时间测试超时与并发。
 func (f *fakeBilibili) transport() http.RoundTripper {
-	target, err := url.Parse(f.url)
-	if err != nil {
-		f.t.Fatal(err)
-	}
 	return roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		r = r.Clone(r.Context())
-		r.URL.Scheme, r.URL.Host = target.Scheme, target.Host
-		return http.DefaultTransport.RoundTrip(r)
+		if r.Host == "" {
+			r.Host = r.URL.Host
+		}
+		rec := httptest.NewRecorder()
+		f.ServeHTTP(rec, r)
+		if err := r.Context().Err(); err != nil {
+			return nil, err
+		}
+		resp := rec.Result()
+		resp.Request = r
+		return resp, nil
 	})
 }
 

@@ -92,13 +92,17 @@ func (s *SyncService) Run(ctx context.Context) {
 		// 到点时再算一次：定时器设下之后可能有过手动触发的同步。开始了的话距下一次正好一个间隔，
 		// 没开始（其他实例或手动触发的同步在跑）时从那次同步算；仍然到期（开始失败）时等一个间隔再试，不连续重试
 		d := s.untilDue(ctx)
+		var task background.Task
 		if d <= 0 {
-			s.startScheduled(ctx)
+			task = s.startScheduled(ctx)
 			if d = s.untilDue(ctx); d <= 0 {
 				d = s.interval
 			}
 		}
 		timer.Reset(d)
+		if task != nil {
+			task(ctx)
+		}
 	})
 }
 
@@ -126,13 +130,14 @@ func (s *SyncService) Trigger(ctx context.Context) (int64, error) {
 		return 0, errNoCatalogSource
 	}
 	var runID int64
-	err := s.loop.Call(ctx, func(ctx context.Context) error {
+	err := s.loop.Start(ctx, func(ctx context.Context) (background.Task, error) {
 		lease, err := s.acquire(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		runID, err = s.start(lease, triggerManual)
-		return err
+		var task background.Task
+		runID, task, err = s.prepareStart(lease, triggerManual)
+		return task, err
 	})
 	if errors.Is(err, background.ErrStopped) {
 		return 0, errShuttingDown.Wrap(err)
@@ -240,17 +245,18 @@ func (s *SyncService) interruptStale(ctx context.Context) error {
 	return nil
 }
 
-// startScheduled 开始一次定时同步，出错（包括已有同步在跑）只记日志。
+// startScheduled 准备一次定时同步，出错（包括已有同步在跑）只记日志并返回 nil。
 // 拿到租约之后再确认一次仍然到期（判定到期之后、拿到租约之前，其他实例可能刚做完一次同步），不到期时什么都不做，
 // 多实例同时到点时不会接连同步两次。
-func (s *SyncService) startScheduled(ctx context.Context) {
+func (s *SyncService) startScheduled(ctx context.Context) background.Task {
 	lease, err := s.acquire(ctx)
+	var task background.Task
 	if err == nil {
 		if s.untilDue(lease.Context()) > 0 {
 			lease.Release()
-			return
+			return nil
 		}
-		_, err = s.start(lease, triggerSchedule)
+		_, task, err = s.prepareStart(lease, triggerSchedule)
 	}
 	switch {
 	case errors.Is(err, errSyncRunning):
@@ -258,6 +264,7 @@ func (s *SyncService) startScheduled(ctx context.Context) {
 	case err != nil && ctx.Err() == nil:
 		s.logger.Error("start sync failed", "trigger", triggerSchedule, "error", err)
 	}
+	return task
 }
 
 // acquire 拿同步的租约；拿不到时返回 errSyncRunning。
@@ -272,19 +279,18 @@ func (s *SyncService) acquire(ctx context.Context) (*database.Lease, error) {
 	return lease, nil
 }
 
-// start 持有同步的租约时开始一次同步：清理残留的 running → 删掉最近 sync.keep_runs 次以前的记录 → 插入 running 记录 →
-// 在后台执行，返回这次同步的 ID。租约交给执行同步的 goroutine 持有到结束，开始失败时释放。
-func (s *SyncService) start(lease *database.Lease, trigger string) (int64, error) {
+// prepareStart 持有同步的租约时准备一次同步：清理残留的 running → 删掉最近 sync.keep_runs 次以前的记录 → 插入 running 记录 →
+// 返回这次同步的 ID 与后台执行任务。租约交给任务持有到结束，开始失败时释放。
+func (s *SyncService) prepareStart(lease *database.Lease, trigger string) (int64, background.Task, error) {
 	runID, err := s.createRun(lease.Context(), trigger)
 	if err != nil {
 		lease.Release()
-		return 0, err
+		return 0, nil, err
 	}
-	s.loop.Spawn(func() {
+	return runID, func(context.Context) {
 		defer lease.Release()
 		s.execute(lease.Context(), runID)
-	})
-	return runID, nil
+	}, nil
 }
 
 func (s *SyncService) createRun(ctx context.Context, trigger string) (int64, error) {
@@ -319,9 +325,10 @@ func (s *SyncService) execute(ctx context.Context, runID int64) {
 		status = statusFailed
 		reason = new(failureReason(err))
 	}
+	finishedAt := time.Now()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveResultTimeout)
 	defer cancel()
-	if err := s.q.UpdateSyncRun(ctx, run.params(status, reason)); err != nil {
+	if err := s.q.UpdateSyncRun(ctx, run.params(status, reason, &finishedAt)); err != nil {
 		logger.Error("save sync result failed", "status", status, "error", err)
 	}
 
@@ -374,7 +381,7 @@ func (r *syncRun) warn(msg string) {
 	}
 }
 
-func (r *syncRun) params(status string, reason *string) dao.UpdateSyncRunParams {
+func (r *syncRun) params(status string, reason *string, finishedAt *time.Time) dao.UpdateSyncRunParams {
 	return dao.UpdateSyncRunParams{
 		ID:              r.id,
 		Status:          status,
@@ -386,5 +393,6 @@ func (r *syncRun) params(status string, reason *string) dao.UpdateSyncRunParams 
 		Warnings:        r.warnings,
 		WarningCount:    r.warningCount,
 		Error:           reason,
+		FinishedAt:      finishedAt,
 	}
 }

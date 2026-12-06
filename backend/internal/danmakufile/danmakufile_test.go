@@ -2,10 +2,12 @@ package danmakufile
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
-	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 )
@@ -55,20 +57,45 @@ func TestParse(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("Parse() = %+v\nwant %+v", got, tt.want)
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("Parse() (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestParseAll(t *testing.T) {
+	raw := xmlFile(`<d p="1.5,1,25,16777215,0,0,x,7">hi</d>`)
+	got, err := ParseAll([]File{{Name: "星海旅人/01/a.xml", Data: raw}})
+	if err != nil {
+		t.Fatalf("ParseAll: %v", err)
+	}
+	want := []ParsedFile{{
+		Name:    "a.xml",
+		Data:    raw,
+		Sum:     sha256.Sum256(raw),
+		Danmaku: []danmaku.Danmaku{{SourceID: 7, TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "hi"}},
+	}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("ParseAll() (-want +got):\n%s", diff)
+	}
+
+	_, err = ParseAll([]File{{Name: "星海旅人/02/坏.xml", Data: []byte("<i><d")}})
+	fileErr, ok := errors.AsType[*Error](err)
+	if !ok || !strings.Contains(fileErr.Message, "「星海旅人/02/坏.xml」") {
+		t.Errorf("ParseAll(bad) err = %v, want *Error 保留相对路径", err)
 	}
 }
 
 func TestTitle(t *testing.T) {
 	tests := []struct{ name, want string }{
 		{"20130709.xml", "20130709"},
+		{"dir/20130709.xml", "20130709"},
 		{"1-「最棒的也是最烂的律师，爱和法律都说谎？！」.xml", "1-「最棒的也是最烂的律师，爱和法律都说谎？！」"},
 		{"av339145-  01.xml", "av339145-  01"},
 		{"没有扩展名", "没有扩展名"},
 		{".xml", ".xml"},
+		{" .xml", " .xml"},
 	}
 	for _, tt := range tests {
 		if got := Title(tt.name); got != tt.want {

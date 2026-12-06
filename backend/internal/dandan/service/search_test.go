@@ -13,7 +13,7 @@ import (
 
 func searchSeasons(t *testing.T, pool *pgxpool.Pool, q service.SearchQuery) (seasons []string, hasMore bool) {
 	t.Helper()
-	result, err := testenv.New(pool, testenv.Logger(t)).Dandan.Search(t.Context(), q)
+	result, err := testenv.NewWithPool(t, pool).Dandan.Search(t.Context(), q)
 	if err != nil {
 		t.Fatalf("Search(%+v): %v", q, err)
 	}
@@ -154,7 +154,7 @@ func TestSearchSeasonEpisode(t *testing.T) {
 		}
 
 		// 按集号过滤时总集数不变
-		svc := testenv.New(pool, testenv.Logger(t)).Dandan
+		svc := testenv.NewWithPool(t, pool).Dandan
 		result, err := svc.Search(t.Context(), service.SearchQuery{Keyword: "星海旅人 S02E13", MaxSeasons: 50})
 		if err != nil {
 			t.Fatal(err)

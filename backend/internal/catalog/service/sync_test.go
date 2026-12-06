@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
@@ -54,8 +55,8 @@ func TestSyncTwiceKeepsIDs(t *testing.T) {
 		if got, want := runCounts(second), "succeeded 2/2 新增剧 0 季 0 集 0"; got != want {
 			t.Errorf("第二次同步：%s, want %s", got, want)
 		}
-		if after := readCatalog(t, pool); !reflect.DeepEqual(after, before) {
-			t.Errorf("重复同步后目录变了\nbefore %v\nafter  %v", before, after)
+		if diff := cmp.Diff(before, readCatalog(t, pool), cmp.AllowUnexported(catalogRow{})); diff != "" {
+			t.Errorf("重复同步后目录变了 (-before +after):\n%s", diff)
 		}
 	})
 }
@@ -146,7 +147,9 @@ func TestSyncMatchesTMDBID(t *testing.T) {
 			testenv.Item(withSourceID(testenv.TV("雾港谜案", new(2021), ep1()), "b")),
 		}
 		testenv.SyncOnce(t, svc)
-		testutil.AssertStrings(t, "第一次同步：剧", readSeries(t, pool), []string{"1|tv|星海旅人|2019|2019-04-06|1|a", "2|tv|雾港谜案|2021|-|-|b"})
+		if diff := cmp.Diff([]string{"1|tv|星海旅人|2019|2019-04-06|1|a", "2|tv|雾港谜案|2021|-|-|b"}, readSeries(t, pool), cmpopts.EquateEmpty()); diff != "" {
+			t.Errorf("第一次同步：剧 (-want +got):\n%s", diff)
+		}
 
 		// 星海旅人改了标题和年份（换元数据语言、重新识别成同一个条目）仍是同一部；雾港谜案刮上了 TMDB，按自然键对上并补上 TMDB ID。
 		// 两部在目录源里都换了 ID（例如移到了另一个媒体库），目录源 ID 跟着换；首播日期也都换成目录源新给的
@@ -158,7 +161,9 @@ func TestSyncMatchesTMDBID(t *testing.T) {
 		if got, want := runCounts(run), "succeeded 2/2 新增剧 0 季 0 集 0"; got != want {
 			t.Errorf("标题年份变化、补上 TMDB ID：%s, want %s", got, want)
 		}
-		testutil.AssertStrings(t, "标题年份变化、补上 TMDB ID：剧", readSeries(t, pool), []string{"1|tv|Star Sea|2020|2020-01-10|1|c", "2|tv|雾港谜案|2021|2021-07-01|2|d"})
+		if diff := cmp.Diff([]string{"1|tv|Star Sea|2020|2020-01-10|1|c", "2|tv|雾港谜案|2021|2021-07-01|2|d"}, readSeries(t, pool), cmpopts.EquateEmpty()); diff != "" {
+			t.Errorf("标题年份变化、补上 TMDB ID：剧 (-want +got):\n%s", diff)
+		}
 
 		// 雾港谜案重新识别成了另一个条目（TMDB 3，标题年份没变）：新剧，旧的保留；
 		// 另一个媒体库里没刮上 TMDB 的「Star Sea (2020)」与有 TMDB ID 的那部标题年份相同，也是另一部；
@@ -172,9 +177,12 @@ func TestSyncMatchesTMDBID(t *testing.T) {
 		if got, want := runCounts(run), "succeeded 3/3 新增剧 3 季 3 集 3"; got != want {
 			t.Errorf("重新识别、同名无 TMDB ID、电影同号：%s, want %s", got, want)
 		}
-		testutil.AssertStrings(t, "重新识别、同名无 TMDB ID、电影同号：剧", readSeries(t, pool), []string{
+		wantSeries := []string{
 			"1|tv|Star Sea|2020|2020-01-10|1|c", "2|tv|雾港谜案|2021|2021-07-01|2|d", "3|tv|雾港谜案|2021|-|3|-", "4|tv|Star Sea|2020|-|-|-", "5|movie|长夜灯塔|2020|-|1|-",
-		})
+		}
+		if diff := cmp.Diff(wantSeries, readSeries(t, pool), cmpopts.EquateEmpty()); diff != "" {
+			t.Errorf("重新识别、同名无 TMDB ID、电影同号：剧 (-want +got):\n%s", diff)
+		}
 	})
 }
 
@@ -206,7 +214,9 @@ func TestSyncDuplicateKeysLastWins(t *testing.T) {
 			if got := texts(readCatalog(t, pool)); !slices.Equal(got, want) {
 				t.Errorf("第 %d 次同步后目录 = %q\nwant %q", i+1, got, want)
 			}
-			testutil.AssertStrings(t, fmt.Sprintf("第 %d 次同步后剧", i+1), readSeries(t, pool), []string{"1|tv|星海旅人|2019|-|-|c"})
+			if diff := cmp.Diff([]string{"1|tv|星海旅人|2019|-|-|c"}, readSeries(t, pool), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("第 %d 次同步后剧 (-want +got):\n%s", i+1, diff)
+			}
 		}
 	})
 }
