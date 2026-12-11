@@ -3,13 +3,11 @@
 
 # Node 版本满足 frontend/package.json 的 engines；pnpm 由 corepack 按 packageManager 安装
 FROM --platform=$BUILDPLATFORM node:24-slim AS frontend
-# pnpm 的 store 放进缓存挂载（pnpm 12 只认 pnpm_config_ 前缀的环境变量），依赖变了也不必重新下载全部包
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm_config_store_dir=/pnpm/store
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
-RUN --mount=type=cache,target=/pnpm/store \
-    pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 # 产物输出到 /src/backend/web/static/dist（见 vite.config.ts）
 RUN pnpm build
@@ -22,8 +20,7 @@ RUN go mod download
 COPY backend/ ./
 COPY --from=frontend /src/backend/web/static/dist ./web/static/dist
 ARG TARGETOS TARGETARCH
-RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags='-s -w' -o /out/danfuse ./cmd/server
 
 # 只有静态二进制，带 CA 证书与时区数据，以 nonroot（65532）运行
