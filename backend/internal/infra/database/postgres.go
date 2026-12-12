@@ -1,4 +1,4 @@
-// Package database 负责 PostgreSQL 的连接池（含慢 SQL 日志，见 TraceSlowSQL）与自动迁移（goose 的表锁保证多实例只有一个执行迁移），
+// Package database 负责 PostgreSQL 的连接池与自动迁移（goose 的表锁保证多实例只有一个执行迁移），
 // 应用自己的锁（leases 表里的租约，见 TryLease 与登记在 lease.go 的键），以及数据库错误的判断（IsUniqueViolation）。
 // 测试用的数据库在子包 dbtest。
 package database
@@ -38,9 +38,6 @@ func Connect(ctx context.Context, cfg config.Database, logger *slog.Logger) (*pg
 		return nil, fmt.Errorf("parse database dsn: %w", err)
 	}
 	ScanTimesInUTC(poolCfg)
-	if cfg.SlowSQL != (config.SlowSQL{}) {
-		TraceSlowSQL(poolCfg, cfg.SlowSQL, logger)
-	}
 	if cfg.MaxConns > 0 {
 		poolCfg.MaxConns = cfg.MaxConns
 	}

@@ -41,11 +41,9 @@ type httpServer interface {
 	Start(ctx context.Context) error
 }
 
-// App 装配完成的应用：HTTP 服务、启动前的准备工作与后台循环。
+// App 装配完成的应用：HTTP 服务与后台循环。
 type App struct {
 	server httpServer
-	// startup 在 HTTP 服务和后台循环启动之前依次执行的准备工作（例如把数据加载到内存），任一出错时 Run 直接返回。
-	startup []func(ctx context.Context) error
 	// background 与 HTTP 服务一起运行的后台循环：同步、季绑定的补建（追更的扫描）、定时拉取。
 	// Run 在 HTTP 排空后再取消它们，并等它们收尾完才返回。
 	background []func(context.Context)
@@ -99,17 +97,11 @@ func newCatalogSource(cfg config.CatalogSource) catalog.Source {
 	}
 }
 
-// Run 先执行准备工作，再同时运行 HTTP 服务、后台同步、季绑定的补建（追更的扫描）与定时拉取并阻塞。
+// Run 同时运行 HTTP 服务、后台同步、季绑定的补建（追更的扫描）与定时拉取并阻塞。
 // 关闭顺序：ctx 取消时先让 HTTP 服务优雅排空在途请求（期间后台循环仍存活，响应在途请求的 Start），
 // HTTP 服务停止（或启动出错返回）后再取消后台循环并等它们收尾（进行中的同步记为 interrupted，进行中的补建与定时拉取停下）。
 // Run 等后台循环都停下才返回，调用方之后才能关闭连接池。
 func (a *App) Run(ctx context.Context) error {
-	for _, fn := range a.startup {
-		if err := fn(ctx); err != nil {
-			return err
-		}
-	}
-
 	// 后台循环使用独立 ctx：不随外部信号立刻取消，等 HTTP 排空后再由 cancelBg 停止。
 	bgCtx, cancelBg := context.WithCancel(context.Background())
 	var bgWg sync.WaitGroup

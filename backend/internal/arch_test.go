@@ -13,7 +13,6 @@ import (
 )
 
 // TestArchitectureBoundaries 统一守护包依赖方向，新增或删除业务领域无需手工维护规则：
-//   - 全仓库 internal/ 禁止导入 github.com/labstack/echo
 //   - infra 不依赖任何业务包；infra/background 不碰 httpx；infra/httpx/apierr 不碰 chi；infra/server 不碰数据库
 //   - 领域 dao 只允许本领域 service（及测试文件）引用，跨领域不引用对方 dao，不碰 chi
 //   - 领域 handler（非测试）不访问数据库、不碰任何 dao 和 chi、只调用本领域 service
@@ -64,11 +63,6 @@ func checkImport(t *testing.T, file, relDir string, isTest bool, internalPrefix,
 
 	fail := func(reason string) {
 		t.Errorf("%s 禁止导入 %s：%s", file, imp, reason)
-	}
-
-	// 0. 全局禁止遗留路由框架 Echo
-	if hasPkgPrefix(imp, "github.com/labstack/echo") {
-		fail("已迁移至 net/http + chi，禁止依赖 echo")
 	}
 
 	// 1. infra 内部规则（含测试文件）

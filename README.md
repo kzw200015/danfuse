@@ -141,9 +141,6 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 | `database.connect_timeout` | `DANFUSE_DATABASE_CONNECT_TIMEOUT` | `10s` | 启动时连接数据库的超时，超时后服务退出 |
 | `database.auto_migrate` | `DANFUSE_DATABASE_AUTO_MIGRATE` | `true` | 启动时是否自动执行未应用的数据库迁移 |
 | `database.migrate_timeout` | `DANFUSE_DATABASE_MIGRATE_TIMEOUT` | `2m` | 执行数据库迁移的超时上限 |
-| `database.slow_sql.query_threshold` | `DANFUSE_DATABASE_SLOW_SQL_QUERY_THRESHOLD` | `1s` | SQL 执行耗时超过阈值时记 warn 日志；`0` 表示关闭 |
-| `database.slow_sql.acquire_threshold` | `DANFUSE_DATABASE_SLOW_SQL_ACQUIRE_THRESHOLD` | `100ms` | 从连接池取连接等待超过阈值时记 warn 日志；`0` 表示关闭 |
-| `database.slow_sql.hold_threshold` | `DANFUSE_DATABASE_SLOW_SQL_HOLD_THRESHOLD` | `5s` | 单次借出到归还连接超过阈值时记 warn 日志；`0` 表示关闭 |
 | `dandanplay.token` | `DANFUSE_DANDANPLAY_TOKEN` | 空 | 可选。设置后弹弹 API 挂在 `/dandanplay/<token>/api/v2`，否则为 `/dandanplay/api/v2`。只能含字母、数字和 `-` `.` `_` `~`，不能是 `.` 或 `..` |
 | `catalog_source.kind` | `DANFUSE_CATALOG_SOURCE_KIND` | 空 | 目录源的种类。为空表示不启用同步；目前只支持 `jellyfin` |
 | `catalog_source.jellyfin.url` | `DANFUSE_CATALOG_SOURCE_JELLYFIN_URL` | 空 | Jellyfin 的接口地址，供 danfuse 同步目录和下载海报。`http://` 或 `https://` 开头，可以带子路径，不能带查询串或片段；首尾空白和末尾的 `/` 会被去掉 |
@@ -175,7 +172,7 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 
 - `catalog_source.kind` 为 `jellyfin` 时，`url`、`api_key`、`libraries` 都必须填写；`sync.interval` 大于 0 时必须配置目录源。
 - 例如，`url` 填 `http://jellyfin:8096`，`public_url` 填 `https://media.example.com/jellyfin`。
-- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池与慢 SQL 阈值非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout`、`sources.bahamut.requests_per_second`、`sources.bahamut.request_timeout` 不大于 0，`sources.bilibili.burst`、`sources.bilibili.fetch_concurrency`、`sources.bahamut.burst` 小于 1，`sources.bahamut.proxy` 不是合法的 `http(s)`/`socks5` 代理地址；上传弹幕文件的五个上限有小于 1 的。
+- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池参数非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout`、`sources.bahamut.requests_per_second`、`sources.bahamut.request_timeout` 不大于 0，`sources.bilibili.burst`、`sources.bilibili.fetch_concurrency`、`sources.bahamut.burst` 小于 1，`sources.bahamut.proxy` 不是合法的 `http(s)`/`socks5` 代理地址；上传弹幕文件的五个上限有小于 1 的。
 - 启动时不连接 Jellyfin，两个服务的启动顺序互不影响；媒体库存不存在、类型对不对在每次同步时检查，有问题的会出现在同步记录的警告里。
 - **SESSDATA**：在浏览器里登录 B 站，从开发者工具的 Cookie 里找到 `SESSDATA`，原样复制它的值（里面的逗号显示为 `%2C`，不要还原），不能含空格、逗号、分号、引号和反斜杠。它会过期，过期后悄悄退化成未登录的效果，需要换上新的值后重启。没有配置时以未登录的身份拉取，弹幕可能不全。
 - Jellyfin 的 API key、SESSDATA 和 token 都不会写进日志；API key 和 SESSDATA 不入库，管理界面设置里仅显示凭据是否已配置。

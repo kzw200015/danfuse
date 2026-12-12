@@ -29,7 +29,7 @@
 - 写回时只更新自己负责的列（例如拉取不覆盖 offset）。
 - 批量写/删使用数组参数（`ANY(@ids::bigint[])` 或 `unnest`）在单条 SQL 内完成，需要去重时用 `ON CONFLICT DO NOTHING`、`:execrows` 返回实际插入条数；`danmaku_count`、`file_count` 这类计数在同一个事务里按插入条数维护，读取时不 COUNT。
 - 业务时间戳（含 `updated_at`、追更、定时拉取等）一律由应用侧 `time.Now()` 作为参数传入 SQL，便于 `testing/synctest` 控制时间；分布式租约（`leases`）例外，按数据库 `now()` 判断过期以统一多实例时钟。
-- 从数据库读出的 `timestamptz` 统一经 `database.ScanTimesInUTC` 按 UTC 解码输出，前端按本地时区展示；慢 SQL、取连接排队与长持连接由 `database.TraceSlowSQL` 监控并记录 warn 日志。
+- 从数据库读出的 `timestamptz` 统一经 `database.ScanTimesInUTC` 按 UTC 解码输出，前端按本地时区展示。
 - 列名是 SQL 保留字时加双引号（如 `"offset"`、`"position"`）。
 
 ## 错误与日志

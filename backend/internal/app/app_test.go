@@ -30,10 +30,6 @@ func TestRunDrainsHTTPBeforeStoppingBackground(t *testing.T) {
 		var order []string
 
 		a := &App{
-			startup: []func(context.Context) error{func(context.Context) error {
-				order = append(order, "startup")
-				return nil
-			}},
 			server: fakeServer{start: func(ctx context.Context) error {
 				<-ctx.Done()
 				// 模拟优雅关闭期间仍在处理的 HTTP 请求调用后台循环
@@ -65,36 +61,9 @@ func TestRunDrainsHTTPBeforeStoppingBackground(t *testing.T) {
 			t.Fatalf("Run = %v, want nil", err)
 		}
 
-		want := []string{"startup", "inflight-start", "http-stopped", "bg-stopped"}
+		want := []string{"inflight-start", "http-stopped", "bg-stopped"}
 		if diff := cmp.Diff(want, order); diff != "" {
 			t.Errorf("lifecycle order (-want +got):\n%s", diff)
-		}
-	})
-}
-
-// TestRunAbortsOnStartupError 准备工作失败时直接返回错误，不启动 HTTP 服务与后台循环。
-func TestRunAbortsOnStartupError(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		wantErr := errors.New("startup failed")
-		serverStarted := false
-		bgStarted := false
-
-		a := &App{
-			startup: []func(context.Context) error{func(context.Context) error { return wantErr }},
-			server: fakeServer{start: func(context.Context) error {
-				serverStarted = true
-				return nil
-			}},
-			background: []func(context.Context){func(context.Context) {
-				bgStarted = true
-			}},
-		}
-
-		if err := a.Run(t.Context()); !errors.Is(err, wantErr) {
-			t.Fatalf("Run = %v, want %v", err, wantErr)
-		}
-		if serverStarted || bgStarted {
-			t.Errorf("serverStarted=%v bgStarted=%v, want both false", serverStarted, bgStarted)
 		}
 	})
 }
