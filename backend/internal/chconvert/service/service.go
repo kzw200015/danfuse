@@ -1,4 +1,4 @@
-// Package service 弹弹 API 默认简繁转换策略的业务层。
+// Package service 弹弹 API 简繁转换策略的业务层。
 // 策略存在 ch_convert_settings 单行表中，多实例改完即生效，无需重启。
 package service
 
@@ -16,10 +16,10 @@ import (
 
 // Settings 管理界面读写的简繁转换设置视图。
 type Settings struct {
-	Default chconvert.Mode `json:"default"`
+	Mode chconvert.Policy `json:"mode"`
 }
 
-// Service 管理弹弹 API 默认简繁转换策略的读写。
+// Service 管理弹弹 API 简繁转换策略的读写。
 type Service struct {
 	q *dao.Queries
 }
@@ -28,39 +28,39 @@ func NewService(pool *pgxpool.Pool) *Service {
 	return &Service{q: dao.New(pool)}
 }
 
-// Default 读取当前默认的简繁转换模式（每次直查单行表，多实例立即生效）。
-func (s *Service) Default(ctx context.Context) (chconvert.Mode, error) {
-	v, err := s.q.GetDefaultChConvert(ctx)
+// Policy 读取当前简繁转换策略（每次直查单行表，多实例立即生效）。
+func (s *Service) Policy(ctx context.Context) (chconvert.Policy, error) {
+	v, err := s.q.GetChConvertMode(ctx)
 	if err != nil {
-		return chconvert.ModeNone, fmt.Errorf("get default ch_convert: %w", err)
+		return "", fmt.Errorf("get ch_convert mode: %w", err)
 	}
-	mode, ok := chconvert.ParseMode(int(v))
+	policy, ok := chconvert.ParsePolicy(v)
 	if !ok {
-		return chconvert.ModeNone, fmt.Errorf("invalid stored ch_convert mode: %d", v)
+		return "", fmt.Errorf("invalid stored ch_convert mode: %q", v)
 	}
-	return mode, nil
+	return policy, nil
 }
 
 // Get 返回当前设置视图。
 func (s *Service) Get(ctx context.Context) (Settings, error) {
-	mode, err := s.Default(ctx)
+	policy, err := s.Policy(ctx)
 	if err != nil {
 		return Settings{}, err
 	}
-	return Settings{Default: mode}, nil
+	return Settings{Mode: policy}, nil
 }
 
-// SetDefault 更新默认的简繁转换模式并返回最新设置视图。
-func (s *Service) SetDefault(ctx context.Context, mode chconvert.Mode) (Settings, error) {
-	if !mode.Valid() {
-		return Settings{}, apierr.ErrBadRequest.WithMessage("简繁转换模式必须是 0、1 或 2")
+// SetPolicy 更新简繁转换策略并返回最新设置视图。
+func (s *Service) SetPolicy(ctx context.Context, policy chconvert.Policy) (Settings, error) {
+	if !policy.Valid() {
+		return Settings{}, apierr.ErrBadRequest.WithMessage("简繁转换模式必须是 follow、none、simplified 或 traditional")
 	}
-	v, err := s.q.SetDefaultChConvert(ctx, dao.SetDefaultChConvertParams{
-		DefaultMode: int16(mode),
-		UpdatedAt:   time.Now(),
+	v, err := s.q.SetChConvertMode(ctx, dao.SetChConvertModeParams{
+		Mode:      string(policy),
+		UpdatedAt: time.Now(),
 	})
 	if err != nil {
-		return Settings{}, fmt.Errorf("set default ch_convert %d: %w", mode, err)
+		return Settings{}, fmt.Errorf("set ch_convert mode %q: %w", policy, err)
 	}
-	return Settings{Default: chconvert.Mode(v)}, nil
+	return Settings{Mode: chconvert.Policy(v)}, nil
 }

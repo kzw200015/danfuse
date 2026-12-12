@@ -29,31 +29,31 @@ func TestChConvertAPI(t *testing.T) {
 	}, nil)
 
 	_, _, data := call(t, srv, http.MethodGet, "/api/ch-convert", "", http.StatusOK)
-	testutil.AssertJSON(t, data, `{"default": 0}`)
+	testutil.AssertJSON(t, data, `{"mode": "follow"}`)
 
-	_, _, data = call(t, srv, http.MethodPut, "/api/ch-convert", `{"default": 1}`, http.StatusOK)
-	testutil.AssertJSON(t, data, `{"default": 1}`)
+	for _, mode := range []string{"none", "simplified", "traditional", "follow"} {
+		body := `{"mode": "` + mode + `"}`
+		_, _, data = call(t, srv, http.MethodPut, "/api/ch-convert", body, http.StatusOK)
+		testutil.AssertJSON(t, data, body)
 
-	_, _, data = call(t, srv, http.MethodGet, "/api/ch-convert", "", http.StatusOK)
-	testutil.AssertJSON(t, data, `{"default": 1}`)
-
-	_, _, data = call(t, srv, http.MethodPut, "/api/ch-convert", `{"default": 2}`, http.StatusOK)
-	testutil.AssertJSON(t, data, `{"default": 2}`)
+		_, _, data = call(t, srv, http.MethodGet, "/api/ch-convert", "", http.StatusOK)
+		testutil.AssertJSON(t, data, body)
+	}
 
 	assertAPIErrors(t, srv, []apiError{
-		{http.MethodPut, "/api/ch-convert", `{}`, http.StatusBadRequest, "缺少 default 参数"},
-		{http.MethodPut, "/api/ch-convert", `{"default": 3}`, http.StatusBadRequest, "简繁转换模式必须是 0、1 或 2"},
-		{http.MethodPut, "/api/ch-convert", `{"default": -1}`, http.StatusBadRequest, "简繁转换模式必须是 0、1 或 2"},
-		{http.MethodPut, "/api/ch-convert", `{"default": "1"}`, http.StatusBadRequest, "请求参数错误"},
+		{http.MethodPut, "/api/ch-convert", `{}`, http.StatusBadRequest, "缺少 mode 参数"},
+		{http.MethodPut, "/api/ch-convert", `{"mode": ""}`, http.StatusBadRequest, "简繁转换模式必须是 follow、none、simplified 或 traditional"},
+		{http.MethodPut, "/api/ch-convert", `{"mode": "invalid"}`, http.StatusBadRequest, "简繁转换模式必须是 follow、none、simplified 或 traditional"},
+		{http.MethodPut, "/api/ch-convert", `{"mode": 1}`, http.StatusBadRequest, "请求参数错误"},
 		{http.MethodPut, "/api/ch-convert", `{`, http.StatusBadRequest, "请求参数错误"},
 	})
 }
 
 // TestDandanBahamutPrefixAndChConvert 验证：
 //  1. 动画疯弹幕输出 [Gamer] 前缀；
-//  2. chConvert 显式传参优先于服务端默认，未传/空/非法回退服务端默认；
+//  2. follow 模式下遵循客户端 chConvert（未传/非法时不转换），none/simplified/traditional 模式强制覆盖客户端参数；
 //  3. 简繁转换发生在 Merge（屏蔽词与跨源去重）之后，条数与屏蔽结果不随 chConvert 漂移；
-//  4. 落库原文、管理界面查看弹幕与导出 XML 不受服务端默认简繁转换影响。
+//  4. 落库原文、管理界面查看弹幕与导出 XML 不受服务端简繁转换策略影响。
 func TestDandanBahamutPrefixAndChConvert(t *testing.T) {
 	t.Parallel()
 	bahaAdapter := &testenv.FakeLinkAdapter{
@@ -64,7 +64,7 @@ func TestDandanBahamutPrefixAndChConvert(t *testing.T) {
 			"ep1": {
 				Title: "動畫瘋 [1]",
 				Danmaku: []danmaku.Danmaku{
-					{Platform: danmaku.PlatformBahamut, SourceID: "101", TimeMs: 1000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "動畫瘋厲害了"},
+					{Platform: danmaku.PlatformBahamut, SourceID: "101", TimeMs: 1000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "動畫瘋簽到"},
 					{Platform: danmaku.PlatformBahamut, SourceID: "102", TimeMs: 2000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "劇透警告"},
 				},
 			},
@@ -78,7 +78,7 @@ func TestDandanBahamutPrefixAndChConvert(t *testing.T) {
 			"ep1": {
 				Title: "B 站 [1]",
 				Danmaku: []danmaku.Danmaku{
-					{Platform: danmaku.PlatformBilibili, SourceID: "201", TimeMs: 1000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "动画疯厉害了"},
+					{Platform: danmaku.PlatformBilibili, SourceID: "201", TimeMs: 1000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "动画疯签到"},
 					{Platform: danmaku.PlatformBilibili, SourceID: "202", TimeMs: 3000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "剧透警告"},
 				},
 			},
@@ -143,49 +143,71 @@ func TestDandanBahamutPrefixAndChConvert(t *testing.T) {
 		return ms, prefixes
 	}
 
-	// 服务端默认 0（不转换）：「剧透警告」被简体屏蔽词过滤，「劇透警告」因 Merge 在转换前执行得以保留；
-	// 两条「動畫瘋厲害了」/「动画疯厉害了」也均保留，且前缀分别为 [Gamer] 与 [BiliBili]。
+	orig := []string{"動畫瘋簽到", "动画疯签到", "劇透警告"}
+	simp := []string{"动画疯签到", "动画疯签到", "剧透警告"}
+	trad := []string{"動畫瘋簽到", "動畫瘋簽到", "劇透警告"}
+
+	// 1. 默认 follow：未传/0/非法时不转换，「剧透警告」被简体屏蔽词过滤，「劇透警告」因 Merge 在转换前执行得以保留；
+	//    两条「動畫瘋簽到」/「动画疯签到」也均保留，且前缀分别为 [Gamer] 与 [BiliBili]。
 	gotM, gotP := texts("")
-	if diff := cmp.Diff([]string{"動畫瘋厲害了", "动画疯厉害了", "劇透警告"}, gotM); diff != "" {
-		t.Errorf("default=0 texts (-want +got):\n%s", diff)
+	if diff := cmp.Diff(orig, gotM); diff != "" {
+		t.Errorf("follow + empty texts (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff([]string{"[Gamer]", "[BiliBili]", "[Gamer]"}, gotP); diff != "" {
 		t.Errorf("prefixes (-want +got):\n%s", diff)
 	}
-
-	// 显式 chConvert=1：全部转为简体，但条数仍为 3（证明转换在 Merge 之后）
-	gotM, _ = texts("?chConvert=1")
-	if diff := cmp.Diff([]string{"动画疯厉害了", "动画疯厉害了", "剧透警告"}, gotM); diff != "" {
-		t.Errorf("chConvert=1 texts (-want +got):\n%s", diff)
-	}
-
-	// 显式 chConvert=2：全部转为繁体
-	gotM, _ = texts("?chConvert=2")
-	if diff := cmp.Diff([]string{"動畫瘋厲害了", "動畫瘋厲害了", "劇透警告"}, gotM); diff != "" {
-		t.Errorf("chConvert=2 texts (-want +got):\n%s", diff)
-	}
-
-	// 把服务端默认改为 1（转简体）：未传、空值、非法值均回退默认转简体；显式 chConvert=0 尊重客户端返回原文
-	call(t, srv, http.MethodPut, "/api/ch-convert", `{"default": 1}`, http.StatusOK)
-
-	for _, q := range []string{"", "?chConvert=", "?chConvert=abc", "?chConvert=9"} {
+	for _, q := range []string{"?chConvert=0", "?chConvert=", "?chConvert=abc"} {
 		gotM, _ = texts(q)
-		if diff := cmp.Diff([]string{"动画疯厉害了", "动画疯厉害了", "剧透警告"}, gotM); diff != "" {
-			t.Errorf("default=1 query=%q texts (-want +got):\n%s", q, diff)
+		if diff := cmp.Diff(orig, gotM); diff != "" {
+			t.Errorf("follow query=%q texts (-want +got):\n%s", q, diff)
 		}
 	}
-	gotM, _ = texts("?chConvert=0")
-	if diff := cmp.Diff([]string{"動畫瘋厲害了", "动画疯厉害了", "劇透警告"}, gotM); diff != "" {
-		t.Errorf("explicit chConvert=0 with default=1 (-want +got):\n%s", diff)
+	// follow + 显式 chConvert=1：全部转为简体，但条数仍为 3（证明转换在 Merge 之后）
+	gotM, _ = texts("?chConvert=1")
+	if diff := cmp.Diff(simp, gotM); diff != "" {
+		t.Errorf("follow + chConvert=1 texts (-want +got):\n%s", diff)
+	}
+	// follow + 显式 chConvert=2：全部转为繁体
+	gotM, _ = texts("?chConvert=2")
+	if diff := cmp.Diff(trad, gotM); diff != "" {
+		t.Errorf("follow + chConvert=2 texts (-want +got):\n%s", diff)
 	}
 
-	// 管理界面查看弹幕与导出 XML 均保留原文（繁体），不受服务端默认简繁转换影响
+	// 2. simplified（强制转简体）：无论客户端传 0/1/2 还是未传/非法，一律转简体
+	call(t, srv, http.MethodPut, "/api/ch-convert", `{"mode": "simplified"}`, http.StatusOK)
+	for _, q := range []string{"", "?chConvert=0", "?chConvert=1", "?chConvert=2", "?chConvert=", "?chConvert=abc"} {
+		gotM, _ = texts(q)
+		if diff := cmp.Diff(simp, gotM); diff != "" {
+			t.Errorf("simplified query=%q texts (-want +got):\n%s", q, diff)
+		}
+	}
+
+	// 3. none（强制不转换）：即使客户端传 chConvert=1 或 2，一律返回原文
+	call(t, srv, http.MethodPut, "/api/ch-convert", `{"mode": "none"}`, http.StatusOK)
+	for _, q := range []string{"", "?chConvert=0", "?chConvert=1", "?chConvert=2"} {
+		gotM, _ = texts(q)
+		if diff := cmp.Diff(orig, gotM); diff != "" {
+			t.Errorf("none query=%q texts (-want +got):\n%s", q, diff)
+		}
+	}
+
+	// 4. traditional（强制转繁体）：即使客户端传 chConvert=0 或 1，一律转繁体
+	call(t, srv, http.MethodPut, "/api/ch-convert", `{"mode": "traditional"}`, http.StatusOK)
+	for _, q := range []string{"", "?chConvert=0", "?chConvert=1", "?chConvert=2"} {
+		gotM, _ = texts(q)
+		if diff := cmp.Diff(trad, gotM); diff != "" {
+			t.Errorf("traditional query=%q texts (-want +got):\n%s", q, diff)
+		}
+	}
+
+	// 5. 管理界面查看弹幕与导出 XML 均保留原文（繁体），不受服务端简繁转换策略影响
+	call(t, srv, http.MethodPut, "/api/ch-convert", `{"mode": "simplified"}`, http.StatusOK)
 	_, _, viewData := call(t, srv, http.MethodGet, "/api/bindings/1/danmaku", "", http.StatusOK)
-	if !strings.Contains(string(viewData), "動畫瘋厲害了") {
+	if !strings.Contains(string(viewData), "動畫瘋簽到") {
 		t.Errorf("GET /api/bindings/%d/danmaku should keep original Traditional text, got: %s", bahaBinding.ID, viewData)
 	}
 	rec := serve(t, srv, http.MethodGet, "/api/bindings/1/export", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "動畫瘋厲害了") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "動畫瘋簽到") {
 		t.Errorf("GET /api/bindings/1/export status=%d body=%s, want original Traditional text", rec.Code, rec.Body.String())
 	}
 }

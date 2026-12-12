@@ -29,7 +29,7 @@ type comment struct {
 
 // Comment GET comment/{episodeId}
 // 这一集所有绑定合并后的全部弹幕，按校正后时间升序。withRelated、from 忽略；
-// chConvert 为 0/1/2 时按客户端指定模式做输出期字形简繁转换，未传、为空或非法时回退服务端默认策略。
+// 服务端简繁转换策略为 follow 时按客户端 chConvert（0/1/2）决定，其余策略（none/simplified/traditional）强制覆盖客户端参数。
 // 不存在的 episodeId（包括不是整数的）、没有绑定的集返回空列表。
 func (h *Handler) Comment(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()

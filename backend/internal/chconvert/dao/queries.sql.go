@@ -10,36 +10,36 @@ import (
 	"time"
 )
 
-const getDefaultChConvert = `-- name: GetDefaultChConvert :one
-SELECT default_mode
+const getChConvertMode = `-- name: GetChConvertMode :one
+SELECT mode
 FROM ch_convert_settings
 WHERE id = 1
 `
 
-func (q *Queries) GetDefaultChConvert(ctx context.Context) (int16, error) {
-	row := q.db.QueryRow(ctx, getDefaultChConvert)
-	var default_mode int16
-	err := row.Scan(&default_mode)
-	return default_mode, err
+func (q *Queries) GetChConvertMode(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, getChConvertMode)
+	var mode string
+	err := row.Scan(&mode)
+	return mode, err
 }
 
-const setDefaultChConvert = `-- name: SetDefaultChConvert :one
-INSERT INTO ch_convert_settings (id, default_mode, updated_at)
+const setChConvertMode = `-- name: SetChConvertMode :one
+INSERT INTO ch_convert_settings (id, mode, updated_at)
 VALUES (1, $1, $2)
 ON CONFLICT (id) DO UPDATE
-SET default_mode = EXCLUDED.default_mode,
-    updated_at   = EXCLUDED.updated_at
-RETURNING default_mode
+SET mode       = EXCLUDED.mode,
+    updated_at = EXCLUDED.updated_at
+RETURNING mode
 `
 
-type SetDefaultChConvertParams struct {
-	DefaultMode int16
-	UpdatedAt   time.Time
+type SetChConvertModeParams struct {
+	Mode      string
+	UpdatedAt time.Time
 }
 
-func (q *Queries) SetDefaultChConvert(ctx context.Context, arg SetDefaultChConvertParams) (int16, error) {
-	row := q.db.QueryRow(ctx, setDefaultChConvert, arg.DefaultMode, arg.UpdatedAt)
-	var default_mode int16
-	err := row.Scan(&default_mode)
-	return default_mode, err
+func (q *Queries) SetChConvertMode(ctx context.Context, arg SetChConvertModeParams) (string, error) {
+	row := q.db.QueryRow(ctx, setChConvertMode, arg.Mode, arg.UpdatedAt)
+	var mode string
+	err := row.Scan(&mode)
+	return mode, err
 }

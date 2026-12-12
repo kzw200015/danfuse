@@ -1,5 +1,5 @@
 // Package chconvert 弹弹 API 输出期的字形简繁转换（ADR 0014）。
-// 根包只放模式定义与纯 Go OpenCC 字形转换（t2s / s2t），不访问数据库或 HTTP。
+// 根包只放模式、策略定义与纯 Go OpenCC 字形转换（t2s / s2t），不访问数据库或 HTTP。
 package chconvert
 
 import (
@@ -9,7 +9,7 @@ import (
 	"github.com/longbridgeapp/opencc"
 )
 
-// Mode 简繁转换模式，取值对齐弹弹play 协议的 chConvert 参数。
+// Mode 实际执行的简繁转换模式，取值对齐弹弹play 协议的 chConvert 参数。
 type Mode int
 
 const (
@@ -18,15 +18,47 @@ const (
 	ModeTraditional Mode = 2 // 转换为繁体中文（s2t 字形）
 )
 
-// Valid 判断模式是否为合法取值（0、1、2）。
-func (m Mode) Valid() bool {
-	return m == ModeNone || m == ModeSimplified || m == ModeTraditional
+// Policy 服务端配置的简繁转换策略：follow 遵循客户端 chConvert，其余三项强制覆盖客户端参数。
+type Policy string
+
+const (
+	PolicyFollow      Policy = "follow"      // 遵循客户端 chConvert，未传或非法时不转换
+	PolicyNone        Policy = "none"        // 强制不转换
+	PolicySimplified  Policy = "simplified"  // 强制转简体
+	PolicyTraditional Policy = "traditional" // 强制转繁体
+)
+
+// Valid 判断策略是否为合法取值。
+func (p Policy) Valid() bool {
+	switch p {
+	case PolicyFollow, PolicyNone, PolicySimplified, PolicyTraditional:
+		return true
+	default:
+		return false
+	}
 }
 
-// ParseMode 校验整数是否为合法转换模式。
-func ParseMode(v int) (Mode, bool) {
-	m := Mode(v)
-	return m, m.Valid()
+// ParsePolicy 校验字符串是否为合法策略。
+func ParsePolicy(s string) (Policy, bool) {
+	p := Policy(s)
+	return p, p.Valid()
+}
+
+// Resolve 结合服务端策略与客户端显式传入的 chConvert（未传或非法时为 nil）决定最终执行的转换模式。
+func (p Policy) Resolve(requested *Mode) Mode {
+	switch p {
+	case PolicyNone:
+		return ModeNone
+	case PolicySimplified:
+		return ModeSimplified
+	case PolicyTraditional:
+		return ModeTraditional
+	default: // PolicyFollow
+		if requested != nil {
+			return *requested
+		}
+		return ModeNone
+	}
 }
 
 // ParseQuery 解析弹弹 API 查询参数 chConvert；仅接受精确的 "0"、"1"、"2"。
