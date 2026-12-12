@@ -52,7 +52,7 @@ func (s *Service) Get(ctx context.Context) (Settings, error) {
 
 // SetDefault 更新默认的简繁转换模式并返回最新设置视图。
 func (s *Service) SetDefault(ctx context.Context, mode chconvert.Mode) (Settings, error) {
-	if _, ok := chconvert.ParseMode(int(mode)); !ok {
+	if !mode.Valid() {
 		return Settings{}, apierr.ErrBadRequest.WithMessage("简繁转换模式必须是 0、1 或 2")
 	}
 	v, err := s.q.SetDefaultChConvert(ctx, dao.SetDefaultChConvertParams{

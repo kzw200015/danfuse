@@ -74,17 +74,14 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 	if err != nil {
 		return nil, err
 	}
-	var (
-		info videoResponse
-		err2 error
-	)
+	var info videoResponse
 	if t.kind == targetVideo {
-		info, err2 = a.fetchVideoByVideoSN(ctx, t.sn)
+		info, err = a.fetchVideoByVideoSN(ctx, t.sn)
 	} else {
-		info, err2 = a.fetchVideoByAnimeSN(ctx, t.sn)
+		info, err = a.fetchVideoByAnimeSN(ctx, t.sn)
 	}
-	if err2 != nil {
-		return nil, notFoundAs(err2, "动画疯作品不存在或授权已到期")
+	if err != nil {
+		return nil, notFoundAs(err, "动画疯作品不存在或授权已到期")
 	}
 	animeSN := info.Anime.AnimeSN
 	if animeSN <= 0 {
@@ -100,9 +97,10 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 		return nil, sourceError(source.Upstream, fmt.Errorf("bahamut: anime %d has no episodes", animeSN))
 	}
 	if t.kind == targetVideo {
-		preferred := findCategoryForVideo(info.Anime.Episodes, t.sn, strconv.Itoa(info.Video.Type))
+		preferred := findCategoryForVideo(cats, info.Anime.Episodes, t.sn, strconv.Itoa(info.Video.Type))
 		if idx := slices.Index(cats, preferred); idx > 0 {
-			cats = append([]string{preferred}, append(cats[:idx], cats[idx+1:]...)...)
+			copy(cats[1:idx+1], cats[:idx])
+			cats[0] = preferred
 		}
 	}
 
@@ -187,8 +185,8 @@ func sortedCategories(episodes map[string][]episodeRecord) []string {
 	return cats
 }
 
-func findCategoryForVideo(episodes map[string][]episodeRecord, videoSN int64, fallback string) string {
-	for _, cat := range sortedCategories(episodes) {
+func findCategoryForVideo(cats []string, episodes map[string][]episodeRecord, videoSN int64, fallback string) string {
+	for _, cat := range cats {
 		for _, ep := range episodes[cat] {
 			if ep.VideoSN == videoSN {
 				return cat

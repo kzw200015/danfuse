@@ -18,14 +18,15 @@ const (
 	ModeTraditional Mode = 2 // 转换为繁体中文（s2t 字形）
 )
 
+// Valid 判断模式是否为合法取值（0、1、2）。
+func (m Mode) Valid() bool {
+	return m == ModeNone || m == ModeSimplified || m == ModeTraditional
+}
+
 // ParseMode 校验整数是否为合法转换模式。
 func ParseMode(v int) (Mode, bool) {
-	switch Mode(v) {
-	case ModeNone, ModeSimplified, ModeTraditional:
-		return Mode(v), true
-	default:
-		return ModeNone, false
-	}
+	m := Mode(v)
+	return m, m.Valid()
 }
 
 // ParseQuery 解析弹弹 API 查询参数 chConvert；仅接受精确的 "0"、"1"、"2"。
@@ -68,20 +69,18 @@ func Convert(mode Mode, text string) string {
 		return text
 	}
 	t2s, s2t := converters()
+	var conv *opencc.OpenCC
 	switch mode {
 	case ModeSimplified:
-		out, err := t2s.Convert(text)
-		if err != nil {
-			panic(fmt.Sprintf("chconvert: t2s convert: %v", err))
-		}
-		return out
+		conv = t2s
 	case ModeTraditional:
-		out, err := s2t.Convert(text)
-		if err != nil {
-			panic(fmt.Sprintf("chconvert: s2t convert: %v", err))
-		}
-		return out
+		conv = s2t
 	default:
 		return text
 	}
+	out, err := conv.Convert(text)
+	if err != nil {
+		panic(fmt.Sprintf("chconvert: convert mode %d: %v", mode, err))
+	}
+	return out
 }
