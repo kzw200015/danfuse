@@ -1,0 +1,35 @@
+{
+  "data": {
+    "video": {
+      "videoSn": 35384,
+      "animeSn": 113360,
+      "type": 0,
+      "title": "某大叔的 VRMMO 活動記 [2]"
+    },
+    "anime": {
+      "animeSn": 113360,
+      "title": "某大叔的 VRMMO 活動記 [2]",
+      "seasonEnd": "2024/01/03",
+      "episodes": {
+        "0": [
+          {
+            "episode": 1,
+            "videoSn": 35363
+          },
+          {
+            "episode": 2,
+            "videoSn": 35384
+          },
+          {
+            "episode": 3,
+            "videoSn": 35385
+          },
+          {
+            "episode": 4,
+            "videoSn": 35617
+          }
+        ]
+      }
+    }
+  }
+}

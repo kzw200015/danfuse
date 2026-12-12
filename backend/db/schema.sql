@@ -13,6 +13,15 @@ CREATE TABLE blocked_words (
     CONSTRAINT blocked_words_kind_check CHECK (kind = ANY (ARRAY['keyword'::text, 'regex'::text]))
 );
 
+CREATE TABLE ch_convert_settings (
+    id           smallint                 NOT NULL,
+    default_mode smallint                 NOT NULL DEFAULT 0,
+    updated_at   timestamp with time zone NOT NULL DEFAULT now(),
+    CONSTRAINT ch_convert_settings_pkey PRIMARY KEY (id),
+    CONSTRAINT ch_convert_settings_default_mode_check CHECK (default_mode = ANY (ARRAY[0, 1, 2])),
+    CONSTRAINT ch_convert_settings_id_check CHECK (id = 1)
+);
+
 CREATE TABLE file_sets (
     id         bigint                   GENERATED ALWAYS AS IDENTITY,
     file_count integer                  NOT NULL DEFAULT 0,

@@ -169,6 +169,11 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 						"name": "B 站",
 						"capabilities": {"link": true, "collectionLink": true},
 						"auth": ` + tt.wantAuth + `
+					}, {
+						"id": "bahamut",
+						"name": "动画疯",
+						"capabilities": {"link": true, "collectionLink": true},
+						"auth": null
 					}],
 					"danmakuFile": {"extensions": [".xml"]},
 					"follow": {"scanInterval": 60, "checkInterval": 43200},

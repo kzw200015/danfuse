@@ -162,6 +162,10 @@ func TestLoadTunablesFromEnv(t *testing.T) {
 		"SOURCES_BILIBILI_BURST":                 "1",
 		"SOURCES_BILIBILI_FETCH_CONCURRENCY":     "2",
 		"SOURCES_BILIBILI_REQUEST_TIMEOUT":       "20s",
+		"SOURCES_BAHAMUT_REQUESTS_PER_SECOND":    "1.5",
+		"SOURCES_BAHAMUT_BURST":                  "3",
+		"SOURCES_BAHAMUT_REQUEST_TIMEOUT":        "15s",
+		"SOURCES_BAHAMUT_PROXY":                  " socks5://127.0.0.1:1080 ",
 		"DANMAKU_FILE_MAX_FILES":                 "200",
 		"DANMAKU_FILE_MAX_FILE_MB":               "64",
 		"DANMAKU_FILE_MAX_UPLOAD_MB":             "256",
@@ -194,6 +198,9 @@ func TestLoadTunablesFromEnv(t *testing.T) {
 	if want := (Bilibili{RequestsPerSecond: 0.5, Burst: 1, FetchConcurrency: 2, RequestTimeout: 20 * time.Second}); cfg.Sources.Bilibili != want {
 		t.Errorf("sources.bilibili = %+v, want %+v", cfg.Sources.Bilibili, want)
 	}
+	if want := (Bahamut{RequestsPerSecond: 1.5, Burst: 3, RequestTimeout: 15 * time.Second, Proxy: "socks5://127.0.0.1:1080"}); cfg.Sources.Bahamut != want {
+		t.Errorf("sources.bahamut = %+v, want %+v", cfg.Sources.Bahamut, want)
+	}
 	if want := (DanmakuFile{MaxFiles: 200, MaxFileMB: 64, MaxUploadMB: 256, SeasonMaxFiles: 800, SeasonMaxUploadMB: 512}); cfg.DanmakuFile != want {
 		t.Errorf("danmaku_file = %+v, want %+v", cfg.DanmakuFile, want)
 	}
@@ -215,6 +222,11 @@ func TestLoadAccepts(t *testing.T) {
 		{"SOURCES_BILIBILI_SESSDATA", "", func(c *Config) any { return c.Sources.Bilibili.Sessdata }, ""},
 		{"SOURCES_BILIBILI_SESSDATA", sessdata, func(c *Config) any { return c.Sources.Bilibili.Sessdata }, sessdata},
 		{"SOURCES_BILIBILI_SESSDATA", " " + sessdata + "\n", func(c *Config) any { return c.Sources.Bilibili.Sessdata }, sessdata},
+		{"SOURCES_BAHAMUT_PROXY", "", func(c *Config) any { return c.Sources.Bahamut.Proxy }, ""},
+		{"SOURCES_BAHAMUT_PROXY", "http://127.0.0.1:7890", func(c *Config) any { return c.Sources.Bahamut.Proxy }, "http://127.0.0.1:7890"},
+		{"SOURCES_BAHAMUT_PROXY", "https://user:pass@proxy.example.com:8443", func(c *Config) any { return c.Sources.Bahamut.Proxy }, "https://user:pass@proxy.example.com:8443"},
+		{"SOURCES_BAHAMUT_PROXY", "socks5://127.0.0.1:1080", func(c *Config) any { return c.Sources.Bahamut.Proxy }, "socks5://127.0.0.1:1080"},
+		{"SOURCES_BAHAMUT_PROXY", "socks5h://127.0.0.1:1080", func(c *Config) any { return c.Sources.Bahamut.Proxy }, "socks5h://127.0.0.1:1080"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
@@ -303,6 +315,13 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"burst 为 0", map[string]string{"SOURCES_BILIBILI_BURST": "0"}, "sources.bilibili.burst"},
 		{"fetch_concurrency 为 0", map[string]string{"SOURCES_BILIBILI_FETCH_CONCURRENCY": "0"}, "sources.bilibili.fetch_concurrency"},
 		{"request_timeout 为 0", map[string]string{"SOURCES_BILIBILI_REQUEST_TIMEOUT": "0"}, "sources.bilibili.request_timeout"},
+		{"bahamut requests_per_second 为 0", map[string]string{"SOURCES_BAHAMUT_REQUESTS_PER_SECOND": "0"}, "sources.bahamut.requests_per_second"},
+		{"bahamut requests_per_second 为负", map[string]string{"SOURCES_BAHAMUT_REQUESTS_PER_SECOND": "-1"}, "sources.bahamut.requests_per_second"},
+		{"bahamut burst 为 0", map[string]string{"SOURCES_BAHAMUT_BURST": "0"}, "sources.bahamut.burst"},
+		{"bahamut request_timeout 为 0", map[string]string{"SOURCES_BAHAMUT_REQUEST_TIMEOUT": "0"}, "sources.bahamut.request_timeout"},
+		{"bahamut proxy 协议不支持", map[string]string{"SOURCES_BAHAMUT_PROXY": "ftp://127.0.0.1:21"}, "sources.bahamut.proxy"},
+		{"bahamut proxy 无主机", map[string]string{"SOURCES_BAHAMUT_PROXY": "http://"}, "sources.bahamut.proxy"},
+		{"bahamut proxy 无协议", map[string]string{"SOURCES_BAHAMUT_PROXY": "127.0.0.1:7890"}, "sources.bahamut.proxy"},
 		{"max_files 为 0", map[string]string{"DANMAKU_FILE_MAX_FILES": "0"}, "danmaku_file"},
 		{"max_file_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_FILE_MB": "0"}, "danmaku_file"},
 		{"max_upload_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_UPLOAD_MB": "0"}, "danmaku_file"},
@@ -500,4 +519,19 @@ func TestLoadLegacyBilibiliEnvGuard(t *testing.T) {
 			t.Errorf("sessdata = %q, want empty", cfg.Sources.Bilibili.Sessdata)
 		}
 	})
+}
+
+func TestLoadRejectsInvalidBahamutProxyWithoutLeakingCredentials(t *testing.T) {
+	const secret = "s3cr3t_proxy_pass"
+	setEnv(t, map[string]string{
+		"DATABASE_DSN":          dsn,
+		"SOURCES_BAHAMUT_PROXY": "ftp://user:" + secret + "@proxy.example.com:21",
+	})
+	_, err := Load("")
+	if err == nil || !strings.Contains(err.Error(), "sources.bahamut.proxy") {
+		t.Fatalf("err = %v, want mentioning sources.bahamut.proxy", err)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("err = %v must not leak proxy credentials", err)
+	}
 }

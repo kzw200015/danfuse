@@ -33,6 +33,7 @@ type Config struct {
 // Sources 远端弹幕源适配器的配置。
 type Sources struct {
 	Bilibili Bilibili `mapstructure:"bilibili"`
+	Bahamut  Bahamut  `mapstructure:"bahamut"`
 }
 
 type Server struct {
@@ -130,6 +131,18 @@ type Bilibili struct {
 	FetchConcurrency int `mapstructure:"fetch_concurrency"`
 	// RequestTimeout 单个请求的超时，超时后照常重试；整次拉取的总时限另见 source.FetchTimeout
 	RequestTimeout time.Duration `mapstructure:"request_timeout"`
+}
+
+// Bahamut 动画疯源适配器。
+type Bahamut struct {
+	// RequestsPerSecond 请求动画疯的平均速率上限（全局令牌桶，所有绑定共用），可以是小数。
+	RequestsPerSecond float64 `mapstructure:"requests_per_second"`
+	// Burst 全局令牌桶容量：空闲之后最多连发几个请求，至少 1。
+	Burst int `mapstructure:"burst"`
+	// RequestTimeout 单个请求的超时，超时后照常重试；整次拉取的总时限另见 source.FetchTimeout。
+	RequestTimeout time.Duration `mapstructure:"request_timeout"`
+	// Proxy 可选的按源独立代理地址（支持 http://、https://、socks5://、socks5h://）；留空时沿用系统代理环境变量。不写日志。
+	Proxy string `mapstructure:"proxy"`
 }
 
 // DanmakuFile 上传弹幕文件的上限，按一次上传计；一个绑定累计追加的文件不设上限。
@@ -247,6 +260,11 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("sources.bilibili.fetch_concurrency", 10)
 	v.SetDefault("sources.bilibili.request_timeout", 10*time.Second)
 
+	v.SetDefault("sources.bahamut.requests_per_second", 2.0)
+	v.SetDefault("sources.bahamut.burst", 5)
+	v.SetDefault("sources.bahamut.request_timeout", 10*time.Second)
+	v.SetDefault("sources.bahamut.proxy", "")
+
 	v.SetDefault("danmaku_file.max_files", 50)
 	v.SetDefault("danmaku_file.max_file_mb", 10)
 	v.SetDefault("danmaku_file.max_upload_mb", 50)
@@ -262,6 +280,7 @@ func (c *Config) normalize() {
 	c.Database.DSN = strings.TrimSpace(c.Database.DSN)
 
 	c.Sources.Bilibili.Sessdata = strings.TrimSpace(c.Sources.Bilibili.Sessdata)
+	c.Sources.Bahamut.Proxy = strings.TrimSpace(c.Sources.Bahamut.Proxy)
 	jf := &c.CatalogSource.Jellyfin
 	jf.URL = strings.TrimRight(strings.TrimSpace(jf.URL), "/")
 	jf.PublicURL = strings.TrimRight(strings.TrimSpace(jf.PublicURL), "/")
@@ -405,10 +424,37 @@ func (c *Config) validate() error {
 	if c.Sources.Bilibili.RequestTimeout <= 0 {
 		return errors.New("config: sources.bilibili.request_timeout must be positive")
 	}
+	if c.Sources.Bahamut.RequestsPerSecond <= 0 {
+		return errors.New("config: sources.bahamut.requests_per_second must be positive")
+	}
+	if c.Sources.Bahamut.Burst < 1 {
+		return errors.New("config: sources.bahamut.burst must be at least 1")
+	}
+	if c.Sources.Bahamut.RequestTimeout <= 0 {
+		return errors.New("config: sources.bahamut.request_timeout must be positive")
+	}
+	if c.Sources.Bahamut.Proxy != "" {
+		if err := validateProxyURL("sources.bahamut.proxy", c.Sources.Bahamut.Proxy); err != nil {
+			return err
+		}
+	}
 	if df := c.DanmakuFile; df.MaxFiles < 1 || df.MaxFileMB < 1 || df.MaxUploadMB < 1 || df.SeasonMaxFiles < 1 || df.SeasonMaxUploadMB < 1 {
 		return errors.New("config: danmaku_file.max_files, max_file_mb, max_upload_mb, season_max_files and season_max_upload_mb must be at least 1")
 	}
 	return nil
+}
+
+func validateProxyURL(key, value string) error {
+	u, err := url.Parse(value)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("config: %s must be a valid http(s) or socks5 proxy URL", key)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+		return nil
+	default:
+		return fmt.Errorf("config: %s must use http, https, socks5 or socks5h scheme", key)
+	}
 }
 
 func validateJellyfinURL(key, value string) error {

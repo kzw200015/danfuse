@@ -9,6 +9,7 @@ import (
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
+	chconverthandler "github.com/kzw200015/danfuse/backend/internal/chconvert/handler"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
@@ -30,6 +31,7 @@ type Handlers struct {
 	Catalog       *cataloghandler.Handler
 	Sync          *cataloghandler.SyncHandler
 	BlockWord     *blockwordhandler.Handler
+	ChConvert     *chconverthandler.Handler
 	SeasonBinding *seasonbindinghandler.Handler
 	Binding       *bindinghandler.Handler
 	Export        *exporthandler.Handler
@@ -97,6 +99,11 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 				g.Get("/blocked-words", server.Handle(h.BlockWord.List))
 				g.Post("/blocked-words", server.Handle(h.BlockWord.Create))
 				g.Delete("/blocked-words/{id}", server.Handle(h.BlockWord.Delete))
+			}
+
+			if h.ChConvert != nil {
+				g.Get("/ch-convert", server.Handle(h.ChConvert.Get))
+				g.Put("/ch-convert", server.Handle(h.ChConvert.Update))
 			}
 
 			if h.SeasonBinding != nil {

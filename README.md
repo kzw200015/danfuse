@@ -1,18 +1,18 @@
 # danfuse
 
-在 Jellyfin 里看番剧、剧集、电影和从 B 站下载的投稿视频时显示 B 站弹幕：danfuse 从 Jellyfin 同步出一份目录，你在某一集上贴 B 站链接（或者在一季上绑定 B 站番剧的一季、投稿合集），[jellyfin-danmaku](https://github.com/Izumiko/jellyfin-danmaku) 插件或者支持自定义弹幕 API 的播放器把 danfuse 当作弹弹play 服务器来取弹幕。
+在 Jellyfin 里看番剧、剧集、电影和投稿视频时显示聚合弹幕：danfuse 从 Jellyfin 同步出一份目录，你在某一集上贴 B 站或动画疯链接（或者在一季上绑定番剧、投稿合集），[jellyfin-danmaku](https://github.com/Izumiko/jellyfin-danmaku) 插件或者支持自定义弹幕 API 的播放器把 danfuse 当作弹弹play 服务器来取弹幕。
 
 ![管理界面的目录页：左栏是剧列表，中栏是选中的剧和集列表，右栏是选中的集和它的绑定](docs/images/catalog.png)
 
 ## 特性
 
 - **从 Jellyfin 同步目录**：按配置的媒体库同步刮削过元数据的剧、季、集，特别篇、电影、一个文件含多集的情况都能处理，可以定时同步。Jellyfin 里改文件名、换片源、补高清版本之后，集的 ID 不变，插件和播放器缓存的匹配结果一直有效。
-- **贴链接就能绑定**：在某一集上贴 B 站投稿链接（可带分 P）、番剧单集链接、`b23.tv` 短链，或者直接输入 BV、av、ep 号。
+- **贴链接就能绑定**：在某一集上贴 B 站投稿链接（可带分 P）、番剧单集链接、`b23.tv` 短链（或直接输入 BV、av、ep 号），以及巴哈姆特动画疯单集链接。
 - **上传弹幕文件**：手里存着的 B 站 XML 弹幕文件（例如同一个视频不同日期的历史快照）也能传上来绑定到一集，几份文件合成一个弹幕源，重复的弹幕只留一条。整季的弹幕存档可以选一个文件夹一次传上来，按集号分到各集。
-- **一季一次绑定，连载中的番自动追更**：在一季上贴 B 站番剧的一季、UP 主的投稿合集或多 P 投稿的链接，按集号对应为各集建出绑定；开着追更时每 12 小时检查新出的集，目录同步进来新的集后一分钟内补上弹幕。
+- **一季一次绑定，连载中的番自动追更**：在一季上贴 B 站番剧的一季、UP 主的投稿合集、多 P 投稿或动画疯作品/单集链接，按集号对应为各集建出绑定；开着追更时每 12 小时检查新出的集，目录同步进来新的集后一分钟内补上弹幕。
 - **弹幕保存在自己手里**：创建绑定时拉取全部弹幕并保存；头两周每 12 小时自动重新拉取一次，之后也可以随时重新拉取，只增不删，越积越全。视频被删除后，已经保存的弹幕照常输出。
-- **一集可以挂多个弹幕源**：例如不同 UP 主的搬运。播放时合并输出，按每个绑定的偏移校正时间，不同弹幕源之间重复的弹幕只保留一条。
-- **屏蔽词**：按关键词或正则屏蔽弹幕，对所有集生效；只影响输出，保存的弹幕不动，删掉屏蔽词就恢复。
+- **一集可以挂多个弹幕源**：例如同时绑定 B 站与动画疯，或不同 UP 主的搬运。播放时合并输出，按每个绑定的偏移校正时间，不同弹幕源之间重复的弹幕只保留一条。
+- **屏蔽词与简繁转换**：按关键词或正则屏蔽弹幕，支持弹弹 API `chConvert` 参数与全局默认字形简繁转换；只影响输出，保存的弹幕和导出不动。
 - **导出弹幕**：保存的弹幕可以导出成 B 站格式的 XML，已经按偏移校正好，拿到本地播放器或别的弹幕工具里直接用；可以导出一个绑定、一集或一整季，一集和一季打成 zip。
 - **兼容弹弹play 协议**：实现了从识别、搜索到取弹幕的接口，jellyfin-danmaku 插件、支持自定义弹幕 API 的播放器填一个地址即可使用。插件按剧名自动搜到对应的季和集；其他播放器发来"剧名 S01E01"这样的文件名时自动匹配到这一集，认不出时手动搜索。B 站的弹幕标为 BiliBili 来源，按来源过滤的功能照常可用。可以设置 token，把弹弹 API 藏在一段路径后面。
 - **部署简单**：一个 Docker 镜像（内嵌管理界面）加一个 PostgreSQL，支持 amd64 和 arm64；升级时数据库迁移自动执行。所有配置都可以用环境变量设置。
@@ -163,6 +163,10 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 | `sources.bilibili.burst` | `DANFUSE_SOURCES_BILIBILI_BURST` | `10` | 空闲之后最多连发几个请求，不受 `requests_per_second` 限制，贴链接、重新拉取时开头的几个请求不排队。至少 `1` |
 | `sources.bilibili.fetch_concurrency` | `DANFUSE_SOURCES_BILIBILI_FETCH_CONCURRENCY` | `10` | 拉取一个视频的弹幕时同时进行的请求数，至少 `1`。总速率仍受 `requests_per_second` 限制 |
 | `sources.bilibili.request_timeout` | `DANFUSE_SOURCES_BILIBILI_REQUEST_TIMEOUT` | `10s` | 请求 B 站时单个请求的超时，超时后照常重试；整次拉取另有约 25 秒的总时限 |
+| `sources.bahamut.requests_per_second` | `DANFUSE_SOURCES_BAHAMUT_REQUESTS_PER_SECOND` | `2` | 平均每秒最多请求动画疯几次，所有动画疯绑定、季绑定共用，可以是小数 |
+| `sources.bahamut.burst` | `DANFUSE_SOURCES_BAHAMUT_BURST` | `5` | 空闲之后最多连发几个动画疯请求，不受 `requests_per_second` 限制，至少 `1` |
+| `sources.bahamut.request_timeout` | `DANFUSE_SOURCES_BAHAMUT_REQUEST_TIMEOUT` | `10s` | 请求动画疯时单个请求的超时，超时后照常重试；整次拉取另有约 25 秒的总时限 |
+| `sources.bahamut.proxy` | `DANFUSE_SOURCES_BAHAMUT_PROXY` | 空 | 可选。动画疯独立代理地址，支持 `http://`、`https://`、`socks5://`、`socks5h://`；留空时沿用系统代理环境变量；不写日志 |
 | `danmaku_file.max_files` | `DANFUSE_DANMAKU_FILE_MAX_FILES` | `50` | 上传弹幕文件时一次最多几份 |
 | `danmaku_file.max_file_mb` | `DANFUSE_DANMAKU_FILE_MAX_FILE_MB` | `10` | 上传弹幕文件时单份的上限，单位 MB |
 | `danmaku_file.max_upload_mb` | `DANFUSE_DANMAKU_FILE_MAX_UPLOAD_MB` | `50` | 上传弹幕文件时一次合计的上限，单位 MB。调大时注意反向代理的请求体上限（例如 nginx 的 `client_max_body_size`） |
@@ -171,7 +175,7 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 
 - `catalog_source.kind` 为 `jellyfin` 时，`url`、`api_key`、`libraries` 都必须填写；`sync.interval` 大于 0 时必须配置目录源。
 - 例如，`url` 填 `http://jellyfin:8096`，`public_url` 填 `https://media.example.com/jellyfin`。
-- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池与慢 SQL 阈值非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout` 不大于 0，或 `sources.bilibili.burst`、`sources.bilibili.fetch_concurrency` 小于 1；上传弹幕文件的五个上限有小于 1 的。
+- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池与慢 SQL 阈值非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout`、`sources.bahamut.requests_per_second`、`sources.bahamut.request_timeout` 不大于 0，`sources.bilibili.burst`、`sources.bilibili.fetch_concurrency`、`sources.bahamut.burst` 小于 1，`sources.bahamut.proxy` 不是合法的 `http(s)`/`socks5` 代理地址；上传弹幕文件的五个上限有小于 1 的。
 - 启动时不连接 Jellyfin，两个服务的启动顺序互不影响；媒体库存不存在、类型对不对在每次同步时检查，有问题的会出现在同步记录的警告里。
 - **SESSDATA**：在浏览器里登录 B 站，从开发者工具的 Cookie 里找到 `SESSDATA`，原样复制它的值（里面的逗号显示为 `%2C`，不要还原），不能含空格、逗号、分号、引号和反斜杠。它会过期，过期后悄悄退化成未登录的效果，需要换上新的值后重启。没有配置时以未登录的身份拉取，弹幕可能不全。
 - Jellyfin 的 API key、SESSDATA 和 token 都不会写进日志；API key 和 SESSDATA 不入库，管理界面设置里仅显示凭据是否已配置。
@@ -490,6 +494,14 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 - **正则**：RE2 语法，对弹幕的原文匹配，区分大小写，要忽略大小写时在开头加 `(?i)`。例如 `^\d+$` 屏蔽只有数字的弹幕。
 - 每条最多 100 个字符，同样的屏蔽词不能重复添加（关键词按上面的比较方式判断）。屏蔽词不能修改，要改就删掉重加。
 - 屏蔽只影响取弹幕时的输出，保存的弹幕不动：删掉屏蔽词后，这些弹幕照常输出；绑定卡片上的弹幕条数和"查看弹幕"里也照常列出它们。
+
+### 默认简繁转换
+
+右上角设置里的"默认简繁转换"可以在**不转换**、**转简体**、**转繁体**之间切换，改完立即生效，无需重启：
+
+- 播放器请求弹弹 API 时若显式传了 `chConvert=0/1/2`，按播放器要求输出；未传、为空或非法时按这里的默认设置转换。
+- 转换在屏蔽词和跨源去重之后执行，只做字形转换（不替换地区习惯用语），对所有平台和上传文件的弹幕生效。
+- 仅作用于弹弹 API 输出，保存的弹幕、"查看弹幕"和导出 XML 始终保留原文。
 
 ### 导出
 

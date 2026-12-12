@@ -48,6 +48,10 @@ func newFetchEnv(t *testing.T, pool *pgxpool.Pool, src *testenv.FakeCollector) *
 
 // bind 在第 1 集上建出弹幕源 name 的远端绑定（还没有弹幕），建出时间为 createdAt，上次拉取与尝试拉取的时间为 attemptedAt，返回绑定 ID。
 func (e *fetchEnv) bind(name string, createdAt, attemptedAt time.Time) int64 {
+	return e.bindAdapter("fake", name, createdAt, attemptedAt)
+}
+
+func (e *fetchEnv) bindAdapter(adapter, name string, createdAt, attemptedAt time.Time) int64 {
 	e.t.Helper()
 	var id int64
 	err := e.pool.QueryRow(e.t.Context(), `
@@ -59,8 +63,8 @@ func (e *fetchEnv) bind(name string, createdAt, attemptedAt time.Time) int64 {
 	}
 	_, err = e.pool.Exec(e.t.Context(), `
 		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at, last_fetched_at, fetch_attempted_at)
-		VALUES ($1, 1, 'remote', 'fake', jsonb_build_object('name', $2::text), 1420, $3, $4, $4)`,
-		id, name, createdAt, attemptedAt)
+		VALUES ($1, 1, 'remote', $2, jsonb_build_object('name', $3::text), 1420, $4, $5, $5)`,
+		id, adapter, name, createdAt, attemptedAt)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -170,5 +174,47 @@ func TestScheduledFetchFailed(t *testing.T) {
 		time.Sleep(testScheduledFetch.Interval)
 		synctest.Wait()
 		assertFetched(t, "12 小时后", src, "a", "b", "c", "a", "b", "c")
+	})
+}
+
+// TestScheduledFetchRateLimitIsolatedByAdapter 单个平台触发限流时，只跳过该平台本轮剩余绑定，另一平台的到期绑定照常拉完。
+func TestScheduledFetchRateLimitIsolatedByAdapter(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		bili := &testenv.FakeCollector{
+			AdapterID: "bilibili",
+			Videos:    testenv.FakeVideos("b1", "b2"),
+			FetchErrs: map[string]error{
+				"b1": &source.Error{Kind: source.RateLimited, Message: "B 站限流，请稍后再试"},
+			},
+		}
+		baha := &testenv.FakeCollector{
+			AdapterID: "bahamut",
+			Videos:    testenv.FakeVideos("g1", "g2"),
+		}
+		testenv.SeedEpisodes(t, pool)
+		e := &fetchEnv{t: t, pool: pool}
+		logger := testenv.SlogTo(io.MultiWriter(t.Output(), &e.logs))
+		e.bindings = service.NewService(pool, source.NewRegistry(bili, baha), logger)
+		testenv.RunInBackground(t, service.NewScheduledFetchService(pool, e.bindings, testScheduledFetch, logger))
+
+		now := time.Now()
+		created := now.Add(-5 * 24 * time.Hour)
+		e.bindAdapter("bilibili", "b1", created, now.Add(-4*24*time.Hour))
+		e.bindAdapter("bilibili", "b2", created, now.Add(-3*24*time.Hour))
+		e.bindAdapter("bahamut", "g1", created, now.Add(-2*24*time.Hour))
+		e.bindAdapter("bahamut", "g2", created, now.Add(-24*time.Hour))
+
+		time.Sleep(service.ScheduledFetchScanInterval)
+		synctest.Wait()
+		// bilibili 在 b1 限流后跳过 b2，但 bahamut 的 g1、g2 都在同一轮完成拉取
+		assertFetched(t, "第一轮 bilibili", bili, "b1")
+		assertFetched(t, "第一轮 bahamut", baha, "g1", "g2")
+
+		// 下一轮继续拉 bilibili 剩下的 b2
+		time.Sleep(service.ScheduledFetchScanInterval)
+		synctest.Wait()
+		assertFetched(t, "第二轮 bilibili", bili, "b1", "b2")
+		assertFetched(t, "第二轮 bahamut 不重复拉取", baha, "g1", "g2")
 	})
 }

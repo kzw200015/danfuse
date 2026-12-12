@@ -81,7 +81,7 @@ func (q *Queries) InsertBindingRemote(ctx context.Context, arg InsertBindingRemo
 }
 
 const listDueScheduledFetches = `-- name: ListDueScheduledFetches :many
-SELECT binding_id AS id
+SELECT binding_id AS id, adapter
 FROM binding_remotes
 WHERE created_at > $1::timestamptz
   AND (fetch_attempted_at IS NULL OR fetch_attempted_at <= $2::timestamptz)
@@ -95,22 +95,27 @@ type ListDueScheduledFetchesParams struct {
 	ID           *int64
 }
 
+type ListDueScheduledFetchesRow struct {
+	ID      int64
+	Adapter string
+}
+
 // 定时拉取到期的绑定：直接通过 binding_remotes_created_at_idx 查询建出时间晚于 created_after、
 // 上次尝试拉取不晚于 due_before 的远端绑定，按上次尝试拉取的时间从早到晚。
 // id 不为空时只看这一个绑定：拉取它之前再确认一次仍然到期。
-func (q *Queries) ListDueScheduledFetches(ctx context.Context, arg ListDueScheduledFetchesParams) ([]int64, error) {
+func (q *Queries) ListDueScheduledFetches(ctx context.Context, arg ListDueScheduledFetchesParams) ([]ListDueScheduledFetchesRow, error) {
 	rows, err := q.db.Query(ctx, listDueScheduledFetches, arg.CreatedAfter, arg.DueBefore, arg.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []int64
+	var items []ListDueScheduledFetchesRow
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var i ListDueScheduledFetchesRow
+		if err := rows.Scan(&i.ID, &i.Adapter); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

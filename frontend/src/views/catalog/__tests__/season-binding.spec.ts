@@ -116,24 +116,18 @@ const derived = (patch: Partial<Item>): Item => ({
 describe('itemStatusText', () => {
   const replaces = { episodeNumber: 3, bindingId: 9, title: '旧稿件', dead: false }
   it.each([
-    ['collection', derived({ status: 'keep' }), '第 3 集 · 已建绑定'],
-    ['collection', derived({ status: 'create' }), '第 3 集 · 待补建'],
-    ['collection', derived({ status: 'replace', replaces }), '第 3 集 · 待换新稿件（原：旧稿件）'],
-    ['folder', derived({ status: 'replace', replaces }), '第 3 集 · 待替换（原：旧稿件）'],
-    ['collection', derived({ status: 'alreadyBound' }), '第 3 集 · 已有同源绑定'],
+    [derived({ status: 'keep' }), '第 3 集 · 已建绑定'],
+    [derived({ status: 'create' }), '第 3 集 · 待补建'],
+    [derived({ status: 'replace', replaces }), '第 3 集 · 待替换（原：旧稿件）'],
+    [derived({ status: 'alreadyBound' }), '第 3 集 · 已有同源绑定'],
     [
-      'collection',
       derived({ status: 'unmatched', number: null, episodeNumber: null, reason: '集号重复' }),
       '对不上（集号重复）',
     ],
-    ['folder', derived({ status: 'beforeStart', number: 0, episodeNumber: null }), '在起点之前'],
-    [
-      'collection',
-      derived({ status: 'noEpisode', episodeNumber: 13 }),
-      '第 13 集 · 目录里没有这一集',
-    ],
-  ] as const)('%s %j', (kind, d, want) => {
-    expect(itemStatusText(d, kind)).toBe(want)
+    [derived({ status: 'beforeStart', number: 0, episodeNumber: null }), '在起点之前'],
+    [derived({ status: 'noEpisode', episodeNumber: 13 }), '第 13 集 · 目录里没有这一集'],
+  ] as const)('%j', (d, want) => {
+    expect(itemStatusText(d)).toBe(want)
   })
 })
 

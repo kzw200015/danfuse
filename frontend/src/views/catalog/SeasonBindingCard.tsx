@@ -284,7 +284,7 @@ function EntryTable({ detail, error }: { detail?: SeasonBindingDetail; error: Er
           items={detail.items}
           statusHead="状态"
           getStatus={(item) => ({
-            text: `${itemStatusText(item, detail.kind)}${item.lastError ? ` · 上次失败：${item.lastError}` : ''}`,
+            text: `${itemStatusText(item)}${item.lastError ? ` · 上次失败：${item.lastError}` : ''}`,
             className: item.lastError ? 'text-destructive' : itemStatusClass[item.status],
             title: item.lastErrorAt ? `失败于 ${formatDateTime(item.lastErrorAt)}` : undefined,
           })}

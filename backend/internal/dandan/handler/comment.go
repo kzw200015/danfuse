@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 )
@@ -27,7 +28,8 @@ type comment struct {
 }
 
 // Comment GET comment/{episodeId}
-// 这一集所有绑定合并后的全部弹幕原文，按校正后时间升序。withRelated、from、chConvert 忽略。
+// 这一集所有绑定合并后的全部弹幕，按校正后时间升序。withRelated、from 忽略；
+// chConvert 为 0/1/2 时按客户端指定模式做输出期字形简繁转换，未传、为空或非法时回退服务端默认策略。
 // 不存在的 episodeId（包括不是整数的）、没有绑定的集返回空列表。
 func (h *Handler) Comment(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()
@@ -39,7 +41,12 @@ func (h *Handler) Comment(w http.ResponseWriter, r *http.Request) error {
 		return writeJSON(w, http.StatusOK, resp)
 	}
 
-	items, err := h.svc.Comments(r.Context(), episodeID)
+	var requestedMode *chconvert.Mode
+	if m, ok := chconvert.ParseQuery(r.URL.Query().Get("chConvert")); ok {
+		requestedMode = &m
+	}
+
+	items, err := h.svc.Comments(r.Context(), episodeID, requestedMode)
 	if err != nil {
 		return serverError(w, r, err, resp) // 官方没有为 comment 定义错误响应，响应体沿用它的 schema
 	}
@@ -52,10 +59,11 @@ func (h *Handler) Comment(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusOK, resp)
 }
 
-// userPrefixes p 里用户字段的平台前缀，插件靠它按来源过滤（[BiliBili] 归为 B 站）。前缀是协议对平台的叫法，
+// userPrefixes p 里用户字段的平台前缀，插件靠它按来源过滤（[BiliBili] 归为 B 站，[Gamer] 归为动画疯）。前缀是协议对平台的叫法，
 // 所以放在弹弹 API 一侧；没有平台的弹幕源不加前缀，插件把它归为"弹弹"。
 var userPrefixes = map[danmaku.Platform]string{
 	danmaku.PlatformBilibili: "[BiliBili]",
+	danmaku.PlatformBahamut:  "[Gamer]",
 }
 
 // toComment 一条弹幕转成协议里的 comment：cid 由平台与原始 ID 现算；

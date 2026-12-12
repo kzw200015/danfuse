@@ -2,18 +2,22 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { listBlockedWords } from '@/api/blocked-words'
+import { getChConvert, updateChConvert } from '@/api/ch-convert'
 import { listSeries } from '@/api/series'
 import { getSettings } from '@/api/settings'
 import { getLatestSyncRun, getSyncRun, listSyncRuns, type SyncRunDetail } from '@/api/sync'
 import { mockRootLayout, renderRoutes, settings, syncRun } from './utils'
 
 vi.mock('@/api/blocked-words')
+vi.mock('@/api/ch-convert')
 vi.mock('@/api/series')
 vi.mock('@/api/settings')
 vi.mock('@/api/sync')
 
 beforeEach(() => {
   vi.mocked(listBlockedWords).mockResolvedValue([])
+  vi.mocked(getChConvert).mockResolvedValue({ default: 0 })
+  vi.mocked(updateChConvert).mockImplementation(async (mode) => ({ default: mode }))
   vi.mocked(listSeries).mockResolvedValue([])
   mockRootLayout()
   vi.mocked(listSyncRuns).mockResolvedValue([])
@@ -256,5 +260,31 @@ describe('设置弹出层', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: '复制' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('手动复制')
+  })
+
+  it('在设置弹出层读取并切换默认简繁转换，失败时显示错误提示', async () => {
+    vi.mocked(getChConvert).mockResolvedValue({ default: 0 })
+    renderRoutes('/catalog')
+
+    const dialog = await openSettings()
+    const group = await within(dialog).findByRole('group', { name: '默认简繁转换' })
+    await waitFor(() =>
+      expect(within(group).getByRole('button', { name: '不转换' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    )
+
+    fireEvent.click(within(group).getByRole('button', { name: '转简体' }))
+    expect(await screen.findByText('默认简繁转换已改为转简体')).toBeInTheDocument()
+    expect(updateChConvert).toHaveBeenCalledWith(1)
+    expect(within(group).getByRole('button', { name: '转简体' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+
+    vi.mocked(updateChConvert).mockRejectedValueOnce(new Error('保存失败'))
+    fireEvent.click(within(group).getByRole('button', { name: '转繁体' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('保存失败')
   })
 })

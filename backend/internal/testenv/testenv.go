@@ -21,6 +21,7 @@ import (
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	blockwordsvc "github.com/kzw200015/danfuse/backend/internal/blockword/service"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
+	chconvertsvc "github.com/kzw200015/danfuse/backend/internal/chconvert/service"
 	dandansvc "github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	exportsvc "github.com/kzw200015/danfuse/backend/internal/export/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
@@ -37,6 +38,7 @@ type Env struct {
 	SeasonBindings *seasonbindingsvc.Service // 追更的时间规则取配置项的默认值
 	Catalog        *catalogsvc.Service
 	BlockedWords   *blockwordsvc.Service
+	ChConvert      *chconvertsvc.Service
 	Dandan         *dandansvc.Service
 	Export         *exportsvc.Service
 }
@@ -56,13 +58,15 @@ func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *
 	bindings := bindingsvc.NewService(pool, sources, logger)
 	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, config.Defaults().Follow, logger)
 	blockedWords := blockwordsvc.NewService(pool)
+	chConverts := chconvertsvc.NewService(pool)
 	return &Env{
 		Pool:           pool,
 		Bindings:       bindings,
 		SeasonBindings: seasonBindings,
 		Catalog:        catalogsvc.NewService(pool, &FakeCatalog{}, bindings, seasonBindings),
 		BlockedWords:   blockedWords,
-		Dandan:         dandansvc.NewService(pool, bindings, blockedWords),
+		ChConvert:      chConverts,
+		Dandan:         dandansvc.NewService(pool, bindings, blockedWords, chConverts),
 		Export:         exportsvc.NewService(pool),
 	}
 }

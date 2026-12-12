@@ -1,7 +1,9 @@
 import { Fragment, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CopyIcon, SettingsIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { updateChConvert, type ChConvertMode } from '@/api/ch-convert'
 import type { Settings, SourceAuth, SourceSettings } from '@/api/settings'
 import BlockedWordsDialog from '@/components/BlockedWordsDialog'
 import { ErrorNote } from '@/components/ErrorNote'
@@ -17,6 +19,7 @@ import {
 } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
 import { useBlockedWords } from '@/hooks/use-blocked-words'
+import { chConvertKeys, useChConvert } from '@/hooks/use-ch-convert'
 import { useSettings } from '@/hooks/use-settings'
 import { dandanUrl } from '@/lib/dandan-url'
 import { formatSeconds } from '@/lib/time'
@@ -46,7 +49,7 @@ export default function SettingsPopover() {
           <PopoverHeader>
             <PopoverTitle>设置</PopoverTitle>
             <PopoverDescription>
-              屏蔽词以外的设置来自配置，只读；修改后重启服务生效
+              屏蔽词与默认简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效
             </PopoverDescription>
           </PopoverHeader>
           <SettingsContent
@@ -93,6 +96,11 @@ function SettingsContent({ onManageBlockedWords }: { onManageBlockedWords: () =>
       <section className="grid gap-1.5">
         <h3 className="text-sm font-medium">屏蔽词</h3>
         <BlockedWordsSummary onManage={onManageBlockedWords} />
+      </section>
+      <Separator />
+      <section className="grid gap-1.5">
+        <h3 className="text-sm font-medium">默认简繁转换</h3>
+        <ChConvertControl />
       </section>
       {data.sources.map((s) => (
         <Fragment key={s.id}>
@@ -152,6 +160,58 @@ function BlockedWordsSummary({ onManage }: { onManage: () => void }) {
         </Button>
       </div>
       {error && <ErrorNote>{error.message}</ErrorNote>}
+    </div>
+  )
+}
+
+const chConvertOptions: { value: ChConvertMode; label: string }[] = [
+  { value: 0, label: '不转换' },
+  { value: 1, label: '转简体' },
+  { value: 2, label: '转繁体' },
+]
+
+/** 弹弹 API 未传 chConvert 时的默认简繁转换设置，改完立即生效 */
+function ChConvertControl() {
+  const queryClient = useQueryClient()
+  const { data, error } = useChConvert()
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const update = useMutation({
+    mutationFn: (mode: ChConvertMode) => updateChConvert(mode),
+    onMutate: () => setSaveError(null),
+    onSuccess: (next) => {
+      queryClient.setQueryData(chConvertKeys.detail, next)
+      const label = chConvertOptions.find((o) => o.value === next.default)?.label ?? ''
+      toast.success(`默认简繁转换已改为${label}`)
+    },
+    onError: (e: Error) => setSaveError(e.message),
+  })
+
+  return (
+    <div className="grid gap-1.5">
+      <div role="group" aria-label="默认简繁转换" className="flex flex-wrap gap-1.5">
+        {chConvertOptions.map((opt) => {
+          const selected = data?.default === opt.value
+          return (
+            <Button
+              key={opt.value}
+              size="xs"
+              variant={selected ? 'secondary' : 'outline'}
+              aria-pressed={selected}
+              disabled={!data || update.isPending}
+              onClick={() => {
+                if (!selected) update.mutate(opt.value)
+              }}
+            >
+              {opt.label}
+            </Button>
+          )
+        })}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        客户端未传 chConvert 时生效，仅转换字形，不影响已保存的弹幕和导出
+      </p>
+      {error && <ErrorNote>{error.message}</ErrorNote>}
+      {saveError && <ErrorNote onClose={() => setSaveError(null)}>{saveError}</ErrorNote>}
     </div>
   )
 }
