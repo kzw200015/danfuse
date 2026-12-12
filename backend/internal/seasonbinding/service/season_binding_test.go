@@ -39,11 +39,18 @@ func TestCollectionDetail(t *testing.T) {
 		env.bindManually(3, "other")
 		start := time.Now()
 
-		created := env.create()
+		// 拦住后台补建的 Fetch，避免内存假源在 CreateCollection 读返回详情前就跑完并释放租约
+		src.Gate()
+		created := env.createAsync("list/s")
 
 		if created.CollectionView == nil || !created.Running || !created.Follow || created.FolderView != nil {
 			t.Errorf("创建时的详情 = %+v, want 合集的季绑定、正在补建、追更开着", created.View)
 		}
+		for range 2 {
+			<-src.Started
+			src.Release <- struct{}{}
+		}
+		synctest.Wait()
 		assertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 b -", "3 other -", "3 c 1"})
 
 		got := env.get(created.ID)
