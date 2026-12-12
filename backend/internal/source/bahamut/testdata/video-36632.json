@@ -1,0 +1,35 @@
+{
+  "data": {
+    "video": {
+      "videoSn": 36632,
+      "animeSn": 113448,
+      "type": 0,
+      "title": "吉伊卡哇 第一、二季 [1]"
+    },
+    "anime": {
+      "animeSn": 113448,
+      "title": "吉伊卡哇 第一、二季 [1]",
+      "seasonEnd": "0000/00/00",
+      "episodes": {
+        "0": [
+          {
+            "episode": 1,
+            "videoSn": 36632
+          },
+          {
+            "episode": 2,
+            "videoSn": 36633
+          },
+          {
+            "episode": 3,
+            "videoSn": 36634
+          },
+          {
+            "episode": 4,
+            "videoSn": 36635
+          }
+        ]
+      }
+    }
+  }
+}

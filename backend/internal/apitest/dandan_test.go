@@ -638,7 +638,7 @@ func TestCommentResponse(t *testing.T) {
 		want   string
 	}{
 		{"插件的请求", "/comment/1?withRelated=true&chConvert=1", full},
-		{"withRelated、from、chConvert 忽略", "/comment/1?withRelated=false&from=5&chConvert=2", full},
+		{"withRelated、from 忽略", "/comment/1?withRelated=false&from=5", full},
 		{"没有参数", "/comment/1", full},
 		{"没有绑定的集", "/comment/2", empty},
 		{"不存在的集", "/comment/999999", empty},

@@ -65,6 +65,14 @@ sql:
         out: internal/blockword/dao
   - engine: postgresql
     schema: db/migrations
+    queries: internal/chconvert/dao
+    gen:
+      go:
+        <<: *go
+        package: dao
+        out: internal/chconvert/dao
+  - engine: postgresql
+    schema: db/migrations
     queries: internal/export/dao
     gen:
       go:

@@ -32,7 +32,7 @@ func TestCommentsMultiPlatformInSingleBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := env.Dandan.Comments(t.Context(), 1)
+	got, err := env.Dandan.Comments(t.Context(), 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestCommentsMultiPlatformInSingleBinding(t *testing.T) {
 		t.Errorf("Comments() (-want +got):\n%s", diff)
 	}
 
-	empty, err := env.Dandan.Comments(t.Context(), 2)
+	empty, err := env.Dandan.Comments(t.Context(), 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

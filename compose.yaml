@@ -4,6 +4,7 @@
 # 2. 在本文件旁边新建 .env，写入敏感值（.env 不要提交进仓库）：
 #      JELLYFIN_API_KEY=<Jellyfin 控制台 → API 密钥 里生成的 key>
 #      BILIBILI_SESSDATA=<可选，B 站登录 Cookie 里的 SESSDATA>
+#      BAHAMUT_PROXY=<可选，动画疯独立代理，例如 socks5://host:1080>
 #      DANDANPLAY_TOKEN=<可选，设置后弹弹 API 挂在 /dandanplay/<token>/api/v2>
 # 3. docker compose up -d，管理界面在 http://<本机地址>:8080
 #
@@ -27,6 +28,7 @@ services:
       DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES: 番剧,电影 # 要同步的媒体库名，逗号分隔
       DANFUSE_SYNC_INTERVAL: 24h # 定时同步的间隔，0 表示只手动同步
       DANFUSE_SOURCES_BILIBILI_SESSDATA: ${BILIBILI_SESSDATA:-}
+      DANFUSE_SOURCES_BAHAMUT_PROXY: ${BAHAMUT_PROXY:-}
       DANFUSE_DANDANPLAY_TOKEN: ${DANDANPLAY_TOKEN:-}
     depends_on:
       postgres:

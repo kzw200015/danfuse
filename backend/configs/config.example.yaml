@@ -74,6 +74,12 @@ sources:
     burst: 10 # 空闲之后最多连发几个请求，不受 requests_per_second 限制，至少 1
     fetch_concurrency: 10 # 拉取一个视频的弹幕时同时进行的请求数，至少 1；总速率仍受 requests_per_second 限制
     request_timeout: 10s # 单个请求的超时，超时后照常重试；整次拉取另有约 25 秒的总时限
+  # 动画疯：贴巴哈姆特动画疯链接创建绑定、合集季绑定并拉取弹幕（无需登录）。
+  bahamut:
+    requests_per_second: 2 # 请求动画疯的平均速率上限，所有绑定共用，可以是小数；触发限流时调小
+    burst: 5 # 空闲之后最多连发几个请求，不受 requests_per_second 限制，至少 1
+    request_timeout: 10s # 单个请求的超时，超时后照常重试；整次拉取另有约 25 秒的总时限
+    proxy: "" # 可选的独立代理（支持 http://、https://、socks5://、socks5h://），留空时沿用系统代理环境变量；不写日志
 
 # 上传弹幕文件的上限，按一次上传计；一个绑定累计追加的文件不设上限。
 # 调大时注意反向代理的请求体上限（例如 nginx 的 client_max_body_size）和超时。

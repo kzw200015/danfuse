@@ -138,18 +138,9 @@ func NewDanmaku(platform danmaku.Platform, id int64, timeMs int32, mode int64, c
 	default:
 		return danmaku.Danmaku{}, false
 	}
-	d.Text = strings.Map(dropXMLInvalid, strings.ToValidUTF8(text, ""))
+	d.Text = danmaku.CleanText(text)
 	if strings.TrimSpace(d.Text) == "" {
 		return danmaku.Danmaku{}, false
 	}
 	return d, true
-}
-
-// dropXMLInvalid 供 strings.Map 用：XML 1.0 不允许的字符（含 NUL）返回 -1 去掉。
-// 合法的 UTF-8 里不会出现代理项，超出 U+10FFFF 的码点也不会出现，所以只需排除 C0 控制字符（制表、换行、回车除外）与 U+FFFE、U+FFFF。
-func dropXMLInvalid(r rune) rune {
-	if (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0xFFFE || r == 0xFFFF {
-		return -1
-	}
-	return r
 }

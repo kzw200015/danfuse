@@ -134,6 +134,10 @@ describe('CatalogView', () => {
       'href',
       'https://search.bilibili.com/all?keyword=%E6%98%9F%E6%B5%B7%E6%97%85%E4%BA%BA',
     )
+    expect(screen.getByRole('link', { name: '动画疯' })).toHaveAttribute(
+      'href',
+      'https://ani.gamer.com.tw/search.php?keyword=%E6%98%9F%E6%B5%B7%E6%97%85%E4%BA%BA',
+    )
     expect(screen.getByRole('link', { name: 'Jellyfin' })).toHaveAttribute(
       'href',
       'https://media.example.com/jellyfin/web/#/details?id=jf1',
@@ -414,6 +418,10 @@ describe('绑定', () => {
     expect(screen.getByRole('link', { name: 'B 站' })).toHaveAttribute(
       'href',
       'https://search.bilibili.com/all?keyword=%E6%98%9F%E6%B5%B7%E6%97%85%E4%BA%BA',
+    )
+    expect(screen.getByRole('link', { name: '动画疯' })).toHaveAttribute(
+      'href',
+      'https://ani.gamer.com.tw/search.php?keyword=%E6%98%9F%E6%B5%B7%E6%97%85%E4%BA%BA',
     )
   })
 

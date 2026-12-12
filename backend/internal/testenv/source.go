@@ -53,6 +53,7 @@ func FakeVideos(names ...string) map[string]source.Fetched {
 //
 // 测试在后台补建停下来（synctest.Wait）之后才改它的字段；后台读写的计数和记录有锁保护。
 type FakeCollector struct {
+	AdapterID   string
 	DisplayName string
 	Collections map[string]source.Collection
 	ListErr     error
@@ -76,7 +77,12 @@ type fakeCollectionRef struct {
 	Pages string `json:"pages,omitempty"`
 }
 
-func (f *FakeCollector) ID() string { return "fake" }
+func (f *FakeCollector) ID() string {
+	if f.AdapterID != "" {
+		return f.AdapterID
+	}
+	return "fake"
+}
 
 func (f *FakeCollector) Name() string {
 	if f.DisplayName != "" {

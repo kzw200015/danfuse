@@ -55,14 +55,18 @@ func (s *ScheduledFetchService) Run(ctx context.Context) {
 	background.RunPeriodic(ctx, scheduledFetchScanInterval, scheduledFetchScanInterval, s.scan)
 }
 
-// scheduledFetchRound 一轮定时拉取的结果，只用于日志。
+// scheduledFetchRound 一轮定时拉取的结果，只用于日志与按适配器隔离本轮限流。
 type scheduledFetchRound struct {
 	fetched      int   // 拉取成功的
 	failed       int   // 拉取失败的（弹幕源不存在而标为失效的另计）
 	dead         int   // 弹幕源不存在、标为失效的
 	danmakuAdded int64 // 新增的弹幕条数
 
-	rateLimited bool // 因限流结束
+	rateLimitedAdapters map[string]struct{} // 本轮已触发限流的适配器 ID，只跳过同适配器剩余绑定
+}
+
+func (r *scheduledFetchRound) isRateLimited() bool {
+	return len(r.rateLimitedAdapters) > 0
 }
 
 // scan 一轮定时拉取：列出到期的绑定（ListDueScheduledFetches），有到期的才拿租约（其他实例正在拉取时拿不到，跳过这次扫描），
@@ -94,9 +98,12 @@ func (s *ScheduledFetchService) scan(ctx context.Context) {
 	defer lease.Release()
 	ctx = lease.Context()
 
-	r := &scheduledFetchRound{}
-	for _, id := range due {
-		if err = s.fetchOne(ctx, r, id); err != nil || r.rateLimited {
+	r := &scheduledFetchRound{rateLimitedAdapters: make(map[string]struct{})}
+	for _, item := range due {
+		if _, limited := r.rateLimitedAdapters[item.Adapter]; limited {
+			continue
+		}
+		if err = s.fetchOne(ctx, r, item); err != nil {
 			break
 		}
 	}
@@ -108,7 +115,7 @@ func (s *ScheduledFetchService) scan(ctx context.Context) {
 		s.logger.Error("scheduled fetch failed", "error", err)
 	}
 	level := slog.LevelInfo
-	if err != nil || r.rateLimited {
+	if err != nil || r.isRateLimited() {
 		level = slog.LevelWarn
 	}
 	s.logger.LogAttrs(ctx, level, "scheduled fetch finished",
@@ -118,7 +125,7 @@ func (s *ScheduledFetchService) scan(ctx context.Context) {
 		slog.Int("failed", r.failed),
 		slog.Int("dead", r.dead),
 		slog.Int64("danmaku_added", r.danmakuAdded),
-		slog.Bool("rate_limited", r.rateLimited),
+		slog.Bool("rate_limited", r.isRateLimited()),
 	)
 }
 
@@ -134,17 +141,17 @@ func (s *ScheduledFetchService) dueParams(id *int64) dao.ListDueScheduledFetches
 
 // fetchOne 重新拉取一个到期的绑定。拉取之前用同一条查询按当时的时间再确认一次仍然到期：列出之后它可能刚被手动重新拉取过，
 // 或者已被删除，都跳过。复用 Service.refetch：失败时记下尝试拉取的时间，弹幕源不存在时标为失效；
-// 限流记在 r 上，由调用方结束这一轮。返回的错误是服务器内部错误（或 ctx 的错误），结束这一轮。
-func (s *ScheduledFetchService) fetchOne(ctx context.Context, r *scheduledFetchRound, id int64) error {
-	due, err := s.q.ListDueScheduledFetches(ctx, s.dueParams(&id))
+// 限流记在 r.rateLimitedAdapters 上，本轮只跳过该适配器剩余的绑定。返回的错误是服务器内部错误（或 ctx 的错误），结束这一轮。
+func (s *ScheduledFetchService) fetchOne(ctx context.Context, r *scheduledFetchRound, item dao.ListDueScheduledFetchesRow) error {
+	due, err := s.q.ListDueScheduledFetches(ctx, s.dueParams(&item.ID))
 	if err != nil {
-		return fmt.Errorf("check binding %d due: %w", id, err)
+		return fmt.Errorf("check binding %d due: %w", item.ID, err)
 	}
 	if len(due) == 0 {
 		return nil
 	}
 
-	_, added, err := s.bindings.refetch(ctx, id, false)
+	_, added, err := s.bindings.refetch(ctx, item.ID, false)
 	switch srcErr, _ := errors.AsType[*source.Error](err); {
 	case err == nil:
 		r.fetched++
@@ -152,7 +159,7 @@ func (s *ScheduledFetchService) fetchOne(ctx context.Context, r *scheduledFetchR
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case srcErr != nil && srcErr.Kind == source.RateLimited:
-		r.rateLimited = true
+		r.rateLimitedAdapters[item.Adapter] = struct{}{}
 	case srcErr != nil && srcErr.Kind == source.NotFound: // 已标为失效
 		r.dead++
 	case srcErr != nil: // 其余上游错误满一个间隔再试

@@ -17,6 +17,8 @@ import (
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/jellyfin"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
+	chconverthandler "github.com/kzw200015/danfuse/backend/internal/chconvert/handler"
+	chconvertsvc "github.com/kzw200015/danfuse/backend/internal/chconvert/service"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	dandansvc "github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
@@ -29,6 +31,7 @@ import (
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	"github.com/kzw200015/danfuse/backend/internal/source"
+	"github.com/kzw200015/danfuse/backend/internal/source/bahamut"
 	"github.com/kzw200015/danfuse/backend/internal/source/bilibili"
 	"github.com/kzw200015/danfuse/backend/web"
 )
@@ -49,11 +52,14 @@ type App struct {
 }
 
 // New 组装各领域的 service 和 handler。pool 已连通、已迁移，由调用方在 Run 返回之后关闭。
-// 领域之间的依赖：catalog → seasonbinding → binding，dandan → binding、blockword；同步（catalog.SyncService）与导出独立。
+// 领域之间的依赖：catalog → seasonbinding → binding，dandan → binding、blockword、chconvert；同步（catalog.SyncService）与导出独立。
 func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool) *App {
 	// 适配器子包只由 app 引用，业务代码只依赖领域包的接口。
-	// B 站适配器里有全局令牌桶，整个进程只构造这一个。
-	sources := source.NewRegistry(bilibili.New(cfg.Sources.Bilibili, logger))
+	// 各源适配器里有全局令牌桶，整个进程只构造这一个。
+	sources := source.NewRegistry(
+		bilibili.New(cfg.Sources.Bilibili, logger),
+		bahamut.New(cfg.Sources.Bahamut, logger),
+	)
 	catalogSource := newCatalogSource(cfg.CatalogSource)
 
 	bindings := bindingsvc.NewService(pool, sources, logger)
@@ -62,7 +68,8 @@ func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool) *App {
 	catalogs := catalogsvc.NewService(pool, catalogSource, bindings, seasonBindings)
 	syncs := catalogsvc.NewSyncService(pool, catalogSource, cfg.Sync, logger)
 	blockedWords := blockwordsvc.NewService(pool)
-	dandans := dandansvc.NewService(pool, bindings, blockedWords)
+	chConverts := chconvertsvc.NewService(pool)
+	dandans := dandansvc.NewService(pool, bindings, blockedWords, chConverts)
 
 	handlers := Handlers{
 		Health:        healthhandler.NewHandler(healthsvc.NewService(pool)),
@@ -70,6 +77,7 @@ func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool) *App {
 		Catalog:       cataloghandler.NewHandler(catalogs),
 		Sync:          cataloghandler.NewSyncHandler(syncs),
 		BlockWord:     blockwordhandler.NewHandler(blockedWords),
+		ChConvert:     chconverthandler.NewHandler(chConverts),
 		SeasonBinding: seasonbindinghandler.NewHandler(seasonBindings, cfg.DanmakuFile),
 		Binding:       bindinghandler.NewHandler(bindings, cfg.DanmakuFile),
 		Export:        exporthandler.NewHandler(exportsvc.NewService(pool)),

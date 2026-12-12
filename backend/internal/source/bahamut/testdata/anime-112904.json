@@ -1,0 +1,57 @@
+{
+  "data": {
+    "video": {
+      "videoSn": 26319,
+      "animeSn": 112904,
+      "type": 0,
+      "title": "烏龍派出所 [1]"
+    },
+    "anime": {
+      "animeSn": 112904,
+      "title": "烏龍派出所 [1]",
+      "seasonEnd": "0000/00/00",
+      "episodes": {
+        "0": [
+          {
+            "episode": 1,
+            "videoSn": 26319
+          },
+          {
+            "episode": 2,
+            "videoSn": 26320
+          },
+          {
+            "episode": 3,
+            "videoSn": 26321
+          },
+          {
+            "episode": 4,
+            "videoSn": 26322
+          }
+        ],
+        "3": [
+          {
+            "episode": 1,
+            "videoSn": 26341
+          },
+          {
+            "episode": 2,
+            "videoSn": 26342
+          },
+          {
+            "episode": 3,
+            "videoSn": 26343
+          },
+          {
+            "episode": 4,
+            "videoSn": 26344
+          },
+          {
+            "episode": 5,
+            "videoSn": 26345
+          }
+        ]
+      }
+    }
+  }
+}

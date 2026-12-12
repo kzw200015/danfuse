@@ -18,6 +18,7 @@
   - 集号规则（ADR 0005）：投稿合集与多 P 投稿的适配器只给出展开到分 P 的条目和标签、标明 `Collection.NumberedByRule`，序号由季绑定上的规则从标签认出。规则是一组正则，取标签里结束得最靠后的集号、一样靠后时取排在前面的正则（`naming.Parse` 仍按表的优先级认，两者只共用正则），季绑定存它的副本；默认规则取自 `naming.EpisodePatterns`（`internal/naming`），即 `naming.Parse` 那张表里带 `episode` 组的写法，再加上认结尾 `/ N` 的一条和认 `/ N 标题`（下级标题以集号开头、隔着空白接标题）的一条，两条分开，便于只删其中一条：标签有两级标题时用 `source.LabelSeparator`（` / `）拼成"上级 / 下级"，越靠后越具体（见 `CollectionItem.Label`），新的源适配器拼标签也要照这个约定。
   - `NumberItems` 先按规范化的 ref 去重（`UniqueRefs`，保存合集的条目时也用它），按规则编号的合集再认出序号，最后标出重复序号（`markDuplicateNumbers`）；`NumberLabels` 只接收名称，认序号、标重复，不去重，结果与名称一一对应（文件夹的季绑定用它，名称为"季绑定标题 / 条目名称"）。
 - B 站适配器（`internal/source/bilibili`）实现 `source.LinkResolver`、`source.CollectionAdapter` 与 `source.AuthReporter`（`Name()` 返回 `"B 站"`；未配置 `sessdata` 时仍照常注册，以未登录身份拉取，并在 `AuthStatus` 给出提示）。链接解析（`bilibili/link.go`）只做字符串分类（短链先跳转一次再分类），集面板与季面板各自决定接受哪些（集面板遇到合集的链接时提示到季面板）。
+- 动画疯适配器（`internal/source/bahamut`）实现 `source.LinkResolver` 与 `source.CollectionAdapter`（`ID()` 为 `"bahamut"`、`Name()` 为 `"动画疯"`；免登录，不实现 `AuthReporter`，因此 `GET /api/settings` 输出 `auth: null`；默认始终注册）。单集与合集共用 `api.gamer.com.tw` 的结构化 JSON 接口（支持可选的按源代理 `sources.bahamut.proxy`）：集面板接受 `animeVideo.php?sn=...`、遇到 `animeRef.php?sn=...` 提示去季面板；季面板两种链接都接受，按作品非空分组（本篇、电影、特别篇、中文配音等）拆出候选合集（贴单集链接时把该单集所在分组排首位），由平台直接给整数集号（`NumberedByRule: false`）。弹幕优先使用原生 `sn` 作为 `SourceID`、缺失时回退 `danmaku.Fingerprinter`，`Duration` 为 `nil`（上游仅提供整分钟精度），403 / 拦截页 / 非 JSON / 地区提示归为 `Upstream` 或 `RateLimited`，仅元数据接口明确报告无此动画或授权到期才返回 `NotFound`。
 - 源适配器返回 `*source.Error`（带 Kind）：补建、定时拉取、标为失效都按 Kind 分支；管理 API 由各领域 service 内的 `sourceAPIError` 按 Kind 转成 400/422/502，只包装 Err，日志里提示不重复。
 
 ## 弹幕存储、表结构与配置
@@ -74,3 +75,4 @@
 - live 模式请求真实的 B 站，默认关闭，CI 不请求：`go test ./internal/source/bilibili -run TestLive -args -live` 只验证；再加 `-update` 时先清空 `testdata/`，把响应脱敏后写进去（原始响应不落盘，限流、接口异常这类出错的响应不录制）。
 - 在改动 B 站适配器之后和里程碑验收时各跑一遍，全部用例约 36 次请求（结束时打印实际次数），靠适配器自己的令牌桶限速；以未登录的身份请求，港澳台限定番剧的用例要求从大陆的网络请求。
 - 固定的公开视频列表（集面板的单集、季面板的合集）、脱敏规则见 `live_test.go` 开头，列表只挑内容中性的视频和番剧，状态变了（包括列表里连载中的番剧完结了）就换一个再重新录制。
+- 动画疯适配器（`internal/source/bahamut`）沿用同样的样本回放与 `-live` / `-update` 录制机制（`go test ./internal/source/bahamut -run TestLive -args -live [-update]`）。

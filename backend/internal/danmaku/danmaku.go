@@ -10,6 +10,7 @@ type Platform string
 const (
 	PlatformNone     Platform = ""
 	PlatformBilibili Platform = "bilibili"
+	PlatformBahamut  Platform = "bahamut"
 )
 
 // Mode 弹幕模式，沿用 B 站的编号。平台的其他模式由适配器合并或丢弃，不会出现在这里。

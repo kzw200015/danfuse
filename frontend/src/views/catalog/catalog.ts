@@ -135,6 +135,11 @@ export function bilibiliSearchUrl(title: string) {
   return `https://search.bilibili.com/all?keyword=${encodeURIComponent(title)}`
 }
 
+/** 用标题在动画疯搜索弹幕源 */
+export function bahamutSearchUrl(title: string) {
+  return `https://ani.gamer.com.tw/search.php?keyword=${encodeURIComponent(title)}`
+}
+
 /** 一组集的绑定统计：已绑定的集数（至少有一个绑定）、失效的绑定数 */
 export function bindingStats(episodes: Episode[]) {
   return {

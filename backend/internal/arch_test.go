@@ -99,8 +99,8 @@ func checkImport(t *testing.T, file, relDir string, isTest bool, internalPrefix,
 		!inDir(relDir, "app") && !inDir(relDir, "catalog/jellyfin") {
 		fail("适配器只由 internal/app 装配，业务代码依赖 catalog.Source 接口")
 	}
-	if hasPkgPrefix(imp, internalPrefix+"source/bilibili") &&
-		!inDir(relDir, "app") && !inDir(relDir, "source/bilibili") {
+	if impAdapter, ok := sourceAdapterDir(imp, internalPrefix); ok &&
+		!inDir(relDir, "app") && !inDir(relDir, impAdapter) {
 		fail("适配器只由 internal/app 装配，业务代码依赖 source.Adapter 接口")
 	}
 
@@ -175,17 +175,28 @@ func isPureDomain(relDir string) bool {
 	return relDir == "catalog" ||
 		relDir == "source" ||
 		relDir == "seasonbinding" ||
+		relDir == "chconvert" ||
 		inDir(relDir, "naming") ||
 		inDir(relDir, "danmaku") ||
 		inDir(relDir, "danmakufile") ||
 		inDir(relDir, "fulltext")
 }
 
-// isPureDomainOrAdapter 纯计算领域包以及外部系统适配器（catalog/jellyfin、source/bilibili）。
+// isPureDomainOrAdapter 纯计算领域包以及外部系统适配器（catalog/jellyfin、source/*）。
 func isPureDomainOrAdapter(relDir string) bool {
 	return isPureDomain(relDir) ||
 		inDir(relDir, "catalog/jellyfin") ||
-		inDir(relDir, "source/bilibili")
+		strings.HasPrefix(relDir, "source/")
+}
+
+// sourceAdapterDir 识别 internal/source/<adapter> 适配器子包并返回其相对目录（例如 "source/bilibili"）。
+func sourceAdapterDir(imp, internalPrefix string) (string, bool) {
+	rel, ok := strings.CutPrefix(imp, internalPrefix+"source/")
+	if !ok || rel == "" {
+		return "", false
+	}
+	adapter, _, _ := strings.Cut(rel, "/")
+	return "source/" + adapter, true
 }
 
 func domainLayer(imp, internalPrefix string) (domain, layer string, ok bool) {

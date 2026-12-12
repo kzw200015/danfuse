@@ -60,7 +60,7 @@ WHERE binding_id = @binding_id;
 -- 定时拉取到期的绑定：直接通过 binding_remotes_created_at_idx 查询建出时间晚于 created_after、
 -- 上次尝试拉取不晚于 due_before 的远端绑定，按上次尝试拉取的时间从早到晚。
 -- id 不为空时只看这一个绑定：拉取它之前再确认一次仍然到期。
-SELECT binding_id AS id
+SELECT binding_id AS id, adapter
 FROM binding_remotes
 WHERE created_at > sqlc.arg(created_after)::timestamptz
   AND (fetch_attempted_at IS NULL OR fetch_attempted_at <= sqlc.arg(due_before)::timestamptz)

@@ -9,6 +9,7 @@ import { formatDuration } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
 import {
+  bahamutSearchUrl,
   bilibiliSearchUrl,
   seasonLabel,
   seasonName,
@@ -37,8 +38,9 @@ export function SeriesHeader({
     tmdb && { href: tmdb, label: 'TMDB' },
     // 回到目录源里这部剧的页面
     series.sourceLink && { href: series.sourceLink.url, label: series.sourceLink.label },
-    // 找弹幕源：用标题在 B 站综合搜索
+    // 找弹幕源：用标题在 B 站和动画疯搜索
     { href: bilibiliSearchUrl(series.title), label: 'B 站' },
+    { href: bahamutSearchUrl(series.title), label: '动画疯' },
   ].filter((link) => !!link)
   const TitleTag = asHeading ? 'h2' : 'div'
   return (

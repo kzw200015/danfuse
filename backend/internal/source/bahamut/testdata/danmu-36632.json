@@ -1,0 +1,146 @@
+{
+  "data": {
+    "danmu": [
+      {
+        "sn": 45641971,
+        "time": 0,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕1"
+      },
+      {
+        "sn": 45796240,
+        "time": 0,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕2"
+      },
+      {
+        "sn": 47316552,
+        "time": 0,
+        "position": 0,
+        "color": "#FDE53D",
+        "text": "彈幕3"
+      },
+      {
+        "sn": 49973580,
+        "time": 1,
+        "position": 2,
+        "color": "#0036FA",
+        "text": "彈幕4"
+      },
+      {
+        "sn": 50333931,
+        "time": 4,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕5"
+      },
+      {
+        "sn": 40657118,
+        "time": 5,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕6"
+      },
+      {
+        "sn": 41446388,
+        "time": 5,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕7"
+      },
+      {
+        "sn": 42235007,
+        "time": 5,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕8"
+      },
+      {
+        "sn": 42576215,
+        "time": 5,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕9"
+      },
+      {
+        "sn": 50387045,
+        "time": 5,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕10"
+      },
+      {
+        "sn": 43809180,
+        "time": 6,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕11"
+      },
+      {
+        "sn": 49238972,
+        "time": 11,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕12"
+      },
+      {
+        "sn": 42812053,
+        "time": 15,
+        "position": 0,
+        "color": "#FF0026",
+        "text": "彈幕13"
+      },
+      {
+        "sn": 42125192,
+        "time": 16,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕14"
+      },
+      {
+        "sn": 42456696,
+        "time": 19,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕15"
+      },
+      {
+        "sn": 50128194,
+        "time": 20,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕16"
+      },
+      {
+        "sn": 50797933,
+        "time": 20,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕17"
+      },
+      {
+        "sn": 37111192,
+        "time": 23,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕18"
+      },
+      {
+        "sn": 37299284,
+        "time": 23,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕19"
+      },
+      {
+        "sn": 41862583,
+        "time": 23,
+        "position": 0,
+        "color": "#FFFFFF",
+        "text": "彈幕20"
+      }
+    ]
+  }
+}

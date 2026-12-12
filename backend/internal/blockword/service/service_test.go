@@ -91,7 +91,7 @@ func TestCommentsBlocked(t *testing.T) {
 	}
 	comments := func() []string {
 		t.Helper()
-		items, err := env.Dandan.Comments(t.Context(), 1)
+		items, err := env.Dandan.Comments(t.Context(), 1, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

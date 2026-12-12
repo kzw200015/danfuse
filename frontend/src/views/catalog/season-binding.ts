@@ -3,17 +3,16 @@ import type {
   EpisodeRuleForm,
   Item,
   SeasonBinding,
-  SeasonBindingKind,
   Summary,
 } from '@/api/season-bindings'
 import type { Season } from '@/api/series'
 
 /**
- * 条目表（详情，补建的语义）里一个条目的状态文字：对到的集写在前面；替换写出原来的绑定，合集说"待换新稿件"，文件夹说"待替换"。
+ * 条目表（详情，补建的语义）里一个条目的状态文字：对到的集写在前面；替换写出原来的绑定。
  * 上次补建失败的原因（item.lastError）不在这里，由条目表另外标出
  */
-export function itemStatusText(item: Item, kind: SeasonBindingKind) {
-  return withEpisode(item, statusText(item, kind))
+export function itemStatusText(item: Item) {
+  return withEpisode(item, statusText(item))
 }
 
 /** 写明是哪一集的文字："第 N 集 · text"，例如槽位写成"第 N 集 · 绑定的标题" */
@@ -26,16 +25,14 @@ function withEpisode(item: Item, text: string) {
   return item.episodeNumber === null ? text : episodeText(item.episodeNumber, text)
 }
 
-function statusText(item: Item, kind: SeasonBindingKind) {
+function statusText(item: Item) {
   switch (item.status) {
     case 'keep':
       return '已建绑定'
     case 'create':
       return '待补建'
-    case 'replace': {
-      const text = kind === 'collection' ? '待换新稿件' : '待替换'
-      return item.replaces ? `${text}（原：${item.replaces.title}）` : text
-    }
+    case 'replace':
+      return item.replaces ? `待替换（原：${item.replaces.title}）` : '待替换'
     case 'alreadyBound':
       return '已有同源绑定'
     case 'unmatched':
@@ -65,7 +62,7 @@ function previewText(item: Item) {
     case 'alreadyBound':
       return '跳过：已有同源绑定'
     default:
-      return statusText(item, 'folder')
+      return statusText(item)
   }
 }
 
