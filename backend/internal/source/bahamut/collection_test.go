@@ -1,7 +1,9 @@
 package bahamut
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -100,7 +102,7 @@ func TestListCollectionFinishedOngoingAndNonIntegerEpisodes(t *testing.T) {
 		}
 	})
 
-	t.Run("连载中作品 Finished 为 false", func(t *testing.T) {
+	t.Run("连载中作品 Finished 为 false（含 0000/00/00、2100/12/31 与当天）", func(t *testing.T) {
 		ft := newFakeTransport(t, map[string][]fakeResponse{
 			"/anime/v1/video.php?animeSn=113448": {jsonResp(loadFixture(t, "anime-113448.json"))},
 		})
@@ -109,7 +111,22 @@ func TestListCollectionFinishedOngoingAndNonIntegerEpisodes(t *testing.T) {
 			t.Fatalf("ListCollection() err = %v", err)
 		}
 		if col.Finished {
-			t.Errorf("Finished = true, want false for ongoing anime")
+			t.Errorf("Finished = true, want false for 0000/00/00")
+		}
+
+		today := time.Now().In(time.FixedZone("Asia/Taipei", 8*3600)).Format("2006/01/02")
+		for _, seasonEnd := range []string{"", "0000/00/00", "2100/12/31", today} {
+			body := fmt.Appendf(nil, `{"data":{"video":{"videoSn":101,"animeSn":9002,"type":0,"title":"新番 [1]"},"anime":{"animeSn":9002,"title":"新番 [1]","seasonEnd":%q,"episodes":{"0":[{"episode":1,"videoSn":101}]}}}}`, seasonEnd)
+			ft := newFakeTransport(t, map[string][]fakeResponse{
+				"/anime/v1/video.php?animeSn=9002": {jsonResp(body)},
+			})
+			got, err := ft.adapter().ListCollection(t.Context(), collectionRef{AnimeSN: 9002, Category: "0"}.encode())
+			if err != nil {
+				t.Fatalf("seasonEnd=%q ListCollection() err = %v", seasonEnd, err)
+			}
+			if got.Finished {
+				t.Errorf("seasonEnd=%q: Finished = true, want false", seasonEnd)
+			}
 		}
 	})
 

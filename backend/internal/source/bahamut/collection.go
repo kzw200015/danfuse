@@ -7,9 +7,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
+
+var taipeiTZ = time.FixedZone("Asia/Taipei", 8*3600)
 
 // collectionRef season_binding_collections.ref 的结构：{"animeSn":N,"category":"0"}。
 type collectionRef struct {
@@ -150,10 +153,20 @@ func (a *Adapter) ListCollection(ctx context.Context, r source.CollectionRef) (s
 	}
 	return source.Collection{
 		Title:          title,
-		Finished:       info.Anime.SeasonEnd != "" && info.Anime.SeasonEnd != "0000/00/00",
+		Finished:       isSeasonFinished(info.Anime.SeasonEnd, time.Now()),
 		NumberedByRule: false,
 		Items:          items,
 	}, nil
+}
+
+// isSeasonFinished 按动画疯的 seasonEnd（YYYY/MM/DD 播出完结日，台湾时间 UTC+8）判断是否已完结：
+// 连载中作品可能返回 ""、"0000/00/00" 或未来占位日期（如 "2100/12/31"）；只有格式合法且已过完结日当天（次日零点起）才判为已完结。
+func isSeasonFinished(seasonEnd string, now time.Time) bool {
+	end, err := time.ParseInLocation("2006/01/02", strings.TrimSpace(seasonEnd), taipeiTZ)
+	if err != nil {
+		return false
+	}
+	return !now.Before(end.AddDate(0, 0, 1))
 }
 
 func sortedCategories(episodes map[string][]episodeRecord) []string {
