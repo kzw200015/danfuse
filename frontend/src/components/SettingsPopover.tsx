@@ -49,7 +49,7 @@ export default function SettingsPopover() {
           <PopoverHeader>
             <PopoverTitle>设置</PopoverTitle>
             <PopoverDescription>
-              屏蔽词与默认简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效
+              屏蔽词与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效
             </PopoverDescription>
           </PopoverHeader>
           <SettingsContent
@@ -99,7 +99,7 @@ function SettingsContent({ onManageBlockedWords }: { onManageBlockedWords: () =>
       </section>
       <Separator />
       <section className="grid gap-1.5">
-        <h3 className="text-sm font-medium">默认简繁转换</h3>
+        <h3 className="text-sm font-medium">简繁转换</h3>
         <ChConvertControl />
       </section>
       {data.sources.map((s) => (
@@ -165,12 +165,13 @@ function BlockedWordsSummary({ onManage }: { onManage: () => void }) {
 }
 
 const chConvertOptions: { value: ChConvertMode; label: string }[] = [
-  { value: 0, label: '不转换' },
-  { value: 1, label: '转简体' },
-  { value: 2, label: '转繁体' },
+  { value: 'follow', label: '遵循客户端' },
+  { value: 'none', label: '不转换' },
+  { value: 'simplified', label: '转简体' },
+  { value: 'traditional', label: '转繁体' },
 ]
 
-/** 弹弹 API 未传 chConvert 时的默认简繁转换设置，改完立即生效 */
+/** 弹弹 API 简繁转换策略设置，改完立即生效 */
 function ChConvertControl() {
   const queryClient = useQueryClient()
   const { data, error } = useChConvert()
@@ -179,8 +180,8 @@ function ChConvertControl() {
     mutationFn: (mode: ChConvertMode) => updateChConvert(mode),
     onMutate: () => setSaveError(null),
     onSuccess: (next) => {
-      const label = chConvertOptions.find((o) => o.value === next.default)?.label ?? ''
-      toast.success(`默认简繁转换已改为${label}`)
+      const label = chConvertOptions.find((o) => o.value === next.mode)?.label ?? ''
+      toast.success(`简繁转换已改为${label}`)
       return queryClient.invalidateQueries({ queryKey: chConvertKeys.detail })
     },
     onError: (e: Error) => setSaveError(e.message),
@@ -188,9 +189,9 @@ function ChConvertControl() {
 
   return (
     <div className="grid gap-1.5">
-      <div role="group" aria-label="默认简繁转换" className="flex flex-wrap gap-1.5">
+      <div role="group" aria-label="简繁转换" className="flex flex-wrap gap-1.5">
         {chConvertOptions.map((opt) => {
-          const selected = data?.default === opt.value
+          const selected = data?.mode === opt.value
           return (
             <Button
               key={opt.value}
@@ -208,7 +209,8 @@ function ChConvertControl() {
         })}
       </div>
       <p className="text-xs text-muted-foreground">
-        客户端未传 chConvert 时生效，仅转换字形，不影响已保存的弹幕和导出
+        遵循客户端时按请求参数 chConvert
+        决定；选其他项时强制覆盖客户端参数，仅转换字形，不影响已保存的弹幕和导出
       </p>
       {error && <ErrorNote>{error.message}</ErrorNote>}
       {saveError && <ErrorNote onClose={() => setSaveError(null)}>{saveError}</ErrorNote>}

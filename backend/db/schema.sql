@@ -14,12 +14,12 @@ CREATE TABLE blocked_words (
 );
 
 CREATE TABLE ch_convert_settings (
-    id           smallint                 NOT NULL,
-    default_mode smallint                 NOT NULL DEFAULT 0,
-    updated_at   timestamp with time zone NOT NULL DEFAULT now(),
+    id         smallint                 NOT NULL,
+    updated_at timestamp with time zone NOT NULL DEFAULT now(),
+    mode       text                     NOT NULL DEFAULT 'follow'::text,
     CONSTRAINT ch_convert_settings_pkey PRIMARY KEY (id),
-    CONSTRAINT ch_convert_settings_default_mode_check CHECK (default_mode = ANY (ARRAY[0, 1, 2])),
-    CONSTRAINT ch_convert_settings_id_check CHECK (id = 1)
+    CONSTRAINT ch_convert_settings_id_check CHECK (id = 1),
+    CONSTRAINT ch_convert_settings_mode_check CHECK (mode = ANY (ARRAY['follow'::text, 'none'::text, 'simplified'::text, 'traditional'::text]))
 );
 
 CREATE TABLE file_sets (

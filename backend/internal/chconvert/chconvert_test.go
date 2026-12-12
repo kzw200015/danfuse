@@ -30,16 +30,48 @@ func TestParseQuery(t *testing.T) {
 	}
 }
 
+func TestPolicyResolve(t *testing.T) {
+	m0 := chconvert.ModeNone
+	m1 := chconvert.ModeSimplified
+	m2 := chconvert.ModeTraditional
+
+	tests := []struct {
+		name      string
+		policy    chconvert.Policy
+		requested *chconvert.Mode
+		want      chconvert.Mode
+	}{
+		{"follow + 未传", chconvert.PolicyFollow, nil, chconvert.ModeNone},
+		{"follow + 0", chconvert.PolicyFollow, &m0, chconvert.ModeNone},
+		{"follow + 1", chconvert.PolicyFollow, &m1, chconvert.ModeSimplified},
+		{"follow + 2", chconvert.PolicyFollow, &m2, chconvert.ModeTraditional},
+		{"强制不转换覆盖 1", chconvert.PolicyNone, &m1, chconvert.ModeNone},
+		{"强制不转换覆盖 2", chconvert.PolicyNone, &m2, chconvert.ModeNone},
+		{"强制转简体覆盖未传", chconvert.PolicySimplified, nil, chconvert.ModeSimplified},
+		{"强制转简体覆盖 0", chconvert.PolicySimplified, &m0, chconvert.ModeSimplified},
+		{"强制转简体覆盖 2", chconvert.PolicySimplified, &m2, chconvert.ModeSimplified},
+		{"强制转繁体覆盖 0", chconvert.PolicyTraditional, &m0, chconvert.ModeTraditional},
+		{"强制转繁体覆盖 1", chconvert.PolicyTraditional, &m1, chconvert.ModeTraditional},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.policy.Resolve(tt.requested); got != tt.want {
+				t.Errorf("%s.Resolve(%v) = %v, want %v", tt.policy, tt.requested, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestConvertCharacterOnlyAndConcurrentSafe(t *testing.T) {
 	// t2s 只转字形，不做地区词汇替换（例如「滑鼠」「影片」保留原词只转字形）
 	if got := chconvert.Convert(chconvert.ModeNone, "動畫瘋影片"); got != "動畫瘋影片" {
 		t.Errorf("ModeNone = %q, want unchanged", got)
 	}
-	if got := chconvert.Convert(chconvert.ModeSimplified, "動畫瘋與滑鼠影片"); got != "动画疯与滑鼠影片" {
-		t.Errorf("ModeSimplified = %q, want 动画疯与滑鼠影片", got)
+	if got := chconvert.Convert(chconvert.ModeSimplified, "動畫瘋與滑鼠影片簽到"); got != "动画疯与滑鼠影片签到" {
+		t.Errorf("ModeSimplified = %q, want 动画疯与滑鼠影片签到", got)
 	}
-	if got := chconvert.Convert(chconvert.ModeTraditional, "动画疯与视频鼠标"); got != "動畫瘋與視頻鼠標" {
-		t.Errorf("ModeTraditional = %q, want 動畫瘋與視頻鼠標", got)
+	if got := chconvert.Convert(chconvert.ModeTraditional, "动画疯与视频鼠标 签到"); got != "動畫瘋與視頻鼠標 簽到" {
+		t.Errorf("ModeTraditional = %q, want 動畫瘋與視頻鼠標 簽到", got)
 	}
 
 	var wg sync.WaitGroup

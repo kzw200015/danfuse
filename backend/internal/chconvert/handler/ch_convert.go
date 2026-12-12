@@ -18,30 +18,30 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) error {
 }
 
 type updateChConvertRequest struct {
-	Default *int `json:"default"`
+	Mode *string `json:"mode"`
 
-	mode chconvert.Mode
+	policy chconvert.Policy
 }
 
 func (r *updateChConvertRequest) Validate() error {
-	if r.Default == nil {
-		return request.InvalidParam("缺少 default 参数")
+	if r.Mode == nil {
+		return request.InvalidParam("缺少 mode 参数")
 	}
-	mode, ok := chconvert.ParseMode(*r.Default)
+	policy, ok := chconvert.ParsePolicy(*r.Mode)
 	if !ok {
-		return request.InvalidParam("简繁转换模式必须是 0、1 或 2")
+		return request.InvalidParam("简繁转换模式必须是 follow、none、simplified 或 traditional")
 	}
-	r.mode = mode
+	r.policy = policy
 	return nil
 }
 
-// Update PUT /api/ch-convert {default}
+// Update PUT /api/ch-convert {mode}
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 	req, err := request.BindJSON[updateChConvertRequest](r)
 	if err != nil {
 		return err
 	}
-	settings, err := h.svc.SetDefault(r.Context(), req.mode)
+	settings, err := h.svc.SetPolicy(r.Context(), req.policy)
 	if err != nil {
 		return err
 	}

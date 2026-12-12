@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { listBlockedWords } from '@/api/blocked-words'
-import { getChConvert, updateChConvert } from '@/api/ch-convert'
+import { getChConvert, updateChConvert, type ChConvertMode } from '@/api/ch-convert'
 import { listSeries } from '@/api/series'
 import { getSettings } from '@/api/settings'
 import { getLatestSyncRun, getSyncRun, listSyncRuns, type SyncRunDetail } from '@/api/sync'
@@ -16,8 +16,8 @@ vi.mock('@/api/sync')
 
 beforeEach(() => {
   vi.mocked(listBlockedWords).mockResolvedValue([])
-  vi.mocked(getChConvert).mockResolvedValue({ default: 0 })
-  vi.mocked(updateChConvert).mockImplementation(async (mode) => ({ default: mode }))
+  vi.mocked(getChConvert).mockResolvedValue({ mode: 'follow' })
+  vi.mocked(updateChConvert).mockImplementation(async (mode) => ({ mode }))
   vi.mocked(listSeries).mockResolvedValue([])
   mockRootLayout()
   vi.mocked(listSyncRuns).mockResolvedValue([])
@@ -262,38 +262,42 @@ describe('设置弹出层', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('手动复制')
   })
 
-  it('在设置弹出层读取并切换默认简繁转换，失败时显示错误提示', async () => {
-    let current: 0 | 1 | 2 = 0
-    vi.mocked(getChConvert).mockImplementation(async () => ({ default: current }))
+  it('在设置弹出层读取并切换简繁转换策略，失败时显示错误提示', async () => {
+    let current: ChConvertMode = 'follow'
+    vi.mocked(getChConvert).mockImplementation(async () => ({ mode: current }))
     vi.mocked(updateChConvert).mockImplementation(async (mode) => {
       current = mode
-      return { default: mode }
+      return { mode }
     })
     renderRoutes('/catalog')
 
     const dialog = await openSettings()
     expect(
       await within(dialog).findByText(
-        '屏蔽词与默认简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效',
+        '屏蔽词与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效',
       ),
     ).toBeInTheDocument()
-    const group = await within(dialog).findByRole('group', { name: '默认简繁转换' })
+    const group = await within(dialog).findByRole('group', { name: '简繁转换' })
     await waitFor(() =>
-      expect(within(group).getByRole('button', { name: '不转换' })).toHaveAttribute(
+      expect(within(group).getByRole('button', { name: '遵循客户端' })).toHaveAttribute(
         'aria-pressed',
         'true',
       ),
     )
 
     fireEvent.click(within(group).getByRole('button', { name: '转简体' }))
-    expect(await screen.findByText('默认简繁转换已改为转简体')).toBeInTheDocument()
-    expect(updateChConvert).toHaveBeenCalledWith(1)
+    expect(await screen.findByText('简繁转换已改为转简体')).toBeInTheDocument()
+    expect(updateChConvert).toHaveBeenCalledWith('simplified')
     await waitFor(() =>
       expect(within(group).getByRole('button', { name: '转简体' })).toHaveAttribute(
         'aria-pressed',
         'true',
       ),
     )
+
+    fireEvent.click(within(group).getByRole('button', { name: '不转换' }))
+    expect(await screen.findByText('简繁转换已改为不转换')).toBeInTheDocument()
+    expect(updateChConvert).toHaveBeenCalledWith('none')
 
     vi.mocked(updateChConvert).mockRejectedValueOnce(new Error('保存失败'))
     fireEvent.click(within(group).getByRole('button', { name: '转繁体' }))
