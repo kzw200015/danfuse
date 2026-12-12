@@ -27,7 +27,7 @@ danfuse 由 `backend/`（Go · net/http + chi/v5 · pgx/v5 · sqlc · goose · v
 │   │   ├── app/          # 组装各领域 service/handler、集中注册路由（routes.go），管理启动与优雅关闭顺序
 │   │   ├── infra/        # 基础设施（不依赖业务包）：server、background、config、database、httpx、logger、testutil
 │   │   ├── testenv/      # 测试环境：在独立数据库上组装各领域 service 与假适配器
-│   │   └── ...           # 业务领域（catalog、binding、seasonbinding、dandan、export、blockword、health、settings）
+│   │   └── ...           # 业务领域（catalog、binding、seasonbinding、dandan、export、blockword、chconvert、health、settings）
 │   │                     #   及纯计算包（source、danmaku、danmakufile、fulltext、naming）
 │   └── web/            # 内嵌的前端构建产物与占位页
 ├── frontend/
@@ -146,6 +146,15 @@ go test ./internal/source/bilibili -run TestLive -args -live -update   # 验证�
 - 以未登录的身份请求；港澳台限定番剧的用例要求从中国大陆的网络请求。
 - `-update` 先清空 `testdata/`，把响应脱敏后写进去，原始响应不落盘：弹幕正文换成"弹幕1、弹幕2……"，发送者换成固定值，每段只留前若干条；限流、接口异常这类出错的响应不录制。
 - 视频列表（集面板的单集、季面板的合集）和脱敏规则见 `internal/source/bilibili/live_test.go` 开头。列表只挑多年不变、内容中性的视频和番剧；某个视频的状态变了（被删除、开关弹幕、改标题），或者列表里连载中的番剧完结了，换一个再重新录制。
+
+**动画疯**：同样提供默认关闭的 live 模式，CI 不联网：
+
+```sh
+go test ./internal/source/bahamut -run TestLive -args -live           # 只验证
+go test ./internal/source/bahamut -run TestLive -args -live -update   # 验证，并重新录制 testdata/
+```
+
+- `-update` 会脱敏弹幕正文（替换为"彈幕1、彈幕2……"）与 `userid` 并拒绝录制异常错误响应；样本说明见 `internal/source/bahamut/live_test.go` 开头。
 
 ### 端到端环境
 

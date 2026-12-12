@@ -24,6 +24,8 @@ type fakeTransport struct {
 	calls     map[string]int
 }
 
+var _ http.RoundTripper = (*fakeTransport)(nil)
+
 func newFakeTransport(t *testing.T, responses map[string][]fakeResponse) *fakeTransport {
 	t.Helper()
 	return &fakeTransport{

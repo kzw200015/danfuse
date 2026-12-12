@@ -2,14 +2,12 @@ package bahamut
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 type danmuResponse struct {
@@ -96,58 +94,4 @@ func parseColor(s string) uint32 {
 		return 0xFFFFFF
 	}
 	return uint32(v & 0xFFFFFF)
-}
-
-// videoResponse api.gamer.com.tw/anime/v1/video.php 的 data 结构。
-type videoResponse struct {
-	Video struct {
-		VideoSN int64  `json:"videoSn"`
-		AnimeSN int64  `json:"animeSn"`
-		Type    int    `json:"type"`
-		Title   string `json:"title"`
-	} `json:"video"`
-	Anime struct {
-		AnimeSN   int64                      `json:"animeSn"`
-		Title     string                     `json:"title"`
-		SeasonEnd string                     `json:"seasonEnd"`
-		Episodes  map[string][]episodeRecord `json:"episodes"`
-	} `json:"anime"`
-}
-
-type episodeRecord struct {
-	Episode episodeLabel `json:"episode"`
-	VideoSN int64        `json:"videoSn"`
-}
-
-// episodeLabel 兼容 JSON 数字（1、12.5）和字符串（"01"、"OVA"、"電影"）形式的集号。
-type episodeLabel string
-
-func (e *episodeLabel) UnmarshalJSON(b []byte) error {
-	s := strings.TrimSpace(string(b))
-	if s == "" || s == "null" {
-		*e = ""
-		return nil
-	}
-	if strings.HasPrefix(s, `"`) {
-		var str string
-		if err := json.Unmarshal(b, &str); err != nil {
-			return err
-		}
-		*e = episodeLabel(strings.TrimSpace(str))
-		return nil
-	}
-	*e = episodeLabel(s)
-	return nil
-}
-
-func (a *Adapter) fetchVideo(ctx context.Context, param string, sn int64) (videoResponse, error) {
-	target := fmt.Sprintf("%s/anime/v1/video.php?%s=%d", apiBaseURL, param, sn)
-	var resp videoResponse
-	if err := a.client.getJSON(ctx, target, true, &resp); err != nil {
-		return videoResponse{}, err
-	}
-	if resp.Video.VideoSN <= 0 && resp.Anime.AnimeSN <= 0 {
-		return videoResponse{}, sourceError(source.Upstream, fmt.Errorf("GET %s: missing video/anime metadata", target))
-	}
-	return resp, nil
 }

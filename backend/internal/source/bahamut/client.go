@@ -59,10 +59,11 @@ type client struct {
 func newClient(cfg config.Bahamut, logger *slog.Logger) *client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if cfg.Proxy != "" {
-		// config.Load 已在启动阶段校验 proxy 格式；若测试直接构造非法值，url.Parse 失败时保留默认代理避免静默 panic。
-		if proxyURL, err := url.Parse(cfg.Proxy); err == nil {
-			tr.Proxy = http.ProxyURL(proxyURL)
+		proxyURL, err := url.Parse(cfg.Proxy)
+		if err != nil {
+			panic(fmt.Sprintf("bahamut: invalid proxy URL: %v", err))
 		}
+		tr.Proxy = http.ProxyURL(proxyURL)
 	}
 	return &client{
 		http: &http.Client{

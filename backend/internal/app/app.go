@@ -52,7 +52,7 @@ type App struct {
 }
 
 // New 组装各领域的 service 和 handler。pool 已连通、已迁移，由调用方在 Run 返回之后关闭。
-// 领域之间的依赖：catalog → seasonbinding → binding，dandan → binding、blockword；同步（catalog.SyncService）与导出独立。
+// 领域之间的依赖：catalog → seasonbinding → binding，dandan → binding、blockword、chconvert；同步（catalog.SyncService）与导出独立。
 func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool) *App {
 	// 适配器子包只由 app 引用，业务代码只依赖领域包的接口。
 	// 各源适配器里有全局令牌桶，整个进程只构造这一个。

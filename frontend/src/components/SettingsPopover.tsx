@@ -180,6 +180,7 @@ function ChConvertControl() {
     onMutate: () => setSaveError(null),
     onSuccess: (next) => {
       queryClient.setQueryData(chConvertKeys.detail, next)
+      void queryClient.invalidateQueries({ queryKey: chConvertKeys.detail })
       const label = chConvertOptions.find((o) => o.value === next.default)?.label ?? ''
       toast.success(`默认简繁转换已改为${label}`)
     },

@@ -4,8 +4,9 @@
 //   - bahamut.go：Adapter 核心方法（ID、Name、Describe、ParseLink、Fetch）与单集 ref；
 //   - link.go：动画疯单集页（animeVideo.php）与作品页（animeRef.php）链接解析；
 //   - client.go：HTTP 客户端（移动端 UA、可选独立代理、全局令牌桶、重试退避与错误归类）；
+//   - video.go：单集与作品元数据查询（video.php）及分集集号解码；
 //   - danmu.go：弹幕拉取（danmu.php）、字段映射与原生 sn / 内容指纹去重；
-//   - collection.go：合集 ref、作品分组候选与分集列表（video.php）。
+//   - collection.go：合集 ref、作品分组候选与分集列表。
 //
 // 测试平时只回放 testdata/ 里脱敏后的样本，不联网；实测与录制见 live_test.go。
 package bahamut
@@ -102,7 +103,7 @@ func (a *Adapter) Fetch(ctx context.Context, r source.Ref) (source.Fetched, erro
 	if err != nil {
 		return source.Fetched{}, err
 	}
-	info, err := a.fetchVideo(ctx, "videoSn", v.VideoSN)
+	info, err := a.fetchVideoByVideoSN(ctx, v.VideoSN)
 	if err != nil {
 		return source.Fetched{}, err
 	}

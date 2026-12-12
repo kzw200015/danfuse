@@ -149,4 +149,18 @@ func TestListCollectionFinishedOngoingAndNonIntegerEpisodes(t *testing.T) {
 			t.Errorf("Items (-want +got):\n%s", diff)
 		}
 	})
+
+	t.Run("上游返回 200 但目标分组缺失或为空时归为 Upstream 不误标失效", func(t *testing.T) {
+		body := []byte(`{"data":{"video":{"videoSn":101,"animeSn":9001,"type":0,"title":"測試番劇 [1]"},"anime":{"animeSn":9001,"title":"測試番劇 [1]","episodes":{"0":[]}}}}`)
+		ft := newFakeTransport(t, map[string][]fakeResponse{
+			"/anime/v1/video.php?animeSn=9001": {jsonResp(body)},
+		})
+		a := ft.adapter()
+
+		_, err := a.ParseCollectionLink(t.Context(), "https://ani.gamer.com.tw/animeRef.php?sn=9001")
+		assertSourceErr(t, err, source.Upstream, "")
+
+		_, err = a.ListCollection(t.Context(), collectionRef{AnimeSN: 9001, Category: "3"}.encode())
+		assertSourceErr(t, err, source.Upstream, "")
+	})
 }

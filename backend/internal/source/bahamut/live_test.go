@@ -3,6 +3,7 @@ package bahamut
 import (
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -40,11 +41,23 @@ func TestLive(t *testing.T) {
 		}
 	}
 
-	record := func(name, path string, sanitize func([]byte) ([]byte, error)) {
+	record := func(name, path string, expectError bool, sanitize func([]byte) ([]byte, error)) {
 		t.Helper()
 		raw, err := a.client.get(t.Context(), apiBaseURL+path)
 		if err != nil {
 			t.Fatalf("GET %s: %v", path, err)
+		}
+		var env struct {
+			Error *apiError `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatalf("GET %s returned non-JSON: %v", path, err)
+		}
+		if !expectError && env.Error != nil {
+			t.Fatalf("GET %s returned API error %d %q; refusing to record", path, env.Error.Code, env.Error.Message)
+		}
+		if expectError && (env.Error == nil || !isNotFoundMessage(env.Error.Message)) {
+			t.Fatalf("GET %s did not return expected NotFound error: %s", path, raw)
 		}
 		out := raw
 		if sanitize != nil {
@@ -60,14 +73,14 @@ func TestLive(t *testing.T) {
 		}
 	}
 
-	record("video-36632.json", "/anime/v1/video.php?videoSn=36632", sanitizeVideoFixture)
-	record("anime-113448.json", "/anime/v1/video.php?animeSn=113448", sanitizeVideoFixture)
-	record("danmu-36632.json", "/anime/v1/danmu.php?videoSn=36632&geo=TW%2CHK", sanitizeDanmuFixture)
-	record("video-35384.json", "/anime/v1/video.php?videoSn=35384", sanitizeVideoFixture)
-	record("anime-113360.json", "/anime/v1/video.php?animeSn=113360", sanitizeVideoFixture)
-	record("video-29686.json", "/anime/v1/video.php?videoSn=29686", sanitizeVideoFixture)
-	record("anime-112904.json", "/anime/v1/video.php?animeSn=112904", sanitizeVideoFixture)
-	record("video-not-found.json", "/anime/v1/video.php?videoSn=999999999", nil)
+	record("video-36632.json", "/anime/v1/video.php?videoSn=36632", false, sanitizeVideoFixture)
+	record("anime-113448.json", "/anime/v1/video.php?animeSn=113448", false, sanitizeVideoFixture)
+	record("danmu-36632.json", "/anime/v1/danmu.php?videoSn=36632&geo=TW%2CHK", false, sanitizeDanmuFixture)
+	record("video-35384.json", "/anime/v1/video.php?videoSn=35384", false, sanitizeVideoFixture)
+	record("anime-113360.json", "/anime/v1/video.php?animeSn=113360", false, sanitizeVideoFixture)
+	record("video-29686.json", "/anime/v1/video.php?videoSn=29686", false, sanitizeVideoFixture)
+	record("anime-112904.json", "/anime/v1/video.php?animeSn=112904", false, sanitizeVideoFixture)
+	record("video-not-found.json", "/anime/v1/video.php?videoSn=999999999", true, nil)
 
 	// 端到端通过公开接口校验真实数据可完整解析
 	fetched, err := a.Fetch(t.Context(), ref{VideoSN: 36632}.encode())
@@ -141,7 +154,7 @@ func sanitizeVideoFixture(raw []byte) ([]byte, error) {
 	return json.MarshalIndent(env, "", "  ")
 }
 
-// sanitizeDanmuFixture 脱敏 userid 并保留前 20 条弹幕样本。
+// sanitizeDanmuFixture 去掉 userid，将真实弹幕正文替换为脱敏占位文本（彈幕1、彈幕2……），保留前 20 条样本。
 func sanitizeDanmuFixture(raw []byte) ([]byte, error) {
 	var env struct {
 		Data struct {
@@ -153,6 +166,9 @@ func sanitizeDanmuFixture(raw []byte) ([]byte, error) {
 	}
 	if len(env.Data.Danmu) > 20 {
 		env.Data.Danmu = env.Data.Danmu[:20]
+	}
+	for i := range env.Data.Danmu {
+		env.Data.Danmu[i].Text = fmt.Sprintf("彈幕%d", i+1)
 	}
 	return json.MarshalIndent(env, "", "  ")
 }

@@ -71,25 +71,30 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 	if err != nil {
 		return nil, err
 	}
-	param := "animeSn"
+	var (
+		info videoResponse
+		err2 error
+	)
 	if t.kind == targetVideo {
-		param = "videoSn"
+		info, err2 = a.fetchVideoByVideoSN(ctx, t.sn)
+	} else {
+		info, err2 = a.fetchVideoByAnimeSN(ctx, t.sn)
 	}
-	info, err := a.fetchVideo(ctx, param, t.sn)
-	if err != nil {
-		return nil, notFoundAs(err, "动画疯作品不存在或授权已到期")
+	if err2 != nil {
+		return nil, notFoundAs(err2, "动画疯作品不存在或授权已到期")
 	}
 	animeSN := info.Anime.AnimeSN
 	if animeSN <= 0 {
 		animeSN = info.Video.AnimeSN
 	}
 	if animeSN <= 0 {
-		return nil, sourceError(source.Upstream, fmt.Errorf("bahamut: missing animeSn for %s=%d", param, t.sn))
+		return nil, sourceError(source.Upstream, fmt.Errorf("bahamut: missing animeSn for sn=%d", t.sn))
 	}
 
 	cats := sortedCategories(info.Anime.Episodes)
 	if len(cats) == 0 {
-		return nil, sourceError(source.NotFound, fmt.Errorf("bahamut: anime %d has no episodes", animeSN))
+		// 上游返回 200 但未携带分集时归为 Upstream，避免因结构异常误标失效
+		return nil, sourceError(source.Upstream, fmt.Errorf("bahamut: anime %d has no episodes", animeSN))
 	}
 	if t.kind == targetVideo {
 		preferred := findCategoryForVideo(info.Anime.Episodes, t.sn, strconv.Itoa(info.Video.Type))
@@ -115,17 +120,14 @@ func (a *Adapter) ListCollection(ctx context.Context, r source.CollectionRef) (s
 	if err != nil {
 		return source.Collection{}, err
 	}
-	info, err := a.fetchVideo(ctx, "animeSn", v.AnimeSN)
+	info, err := a.fetchVideoByAnimeSN(ctx, v.AnimeSN)
 	if err != nil {
 		return source.Collection{}, notFoundAs(err, "动画疯作品不存在或授权已到期")
 	}
 	eps, ok := info.Anime.Episodes[v.Category]
 	if !ok || len(eps) == 0 {
-		return source.Collection{}, &source.Error{
-			Kind:    source.NotFound,
-			Message: "动画疯作品中已不存在该分组",
-			Err:     fmt.Errorf("bahamut: anime %d category %q empty", v.AnimeSN, v.Category),
-		}
+		// 仅元数据接口明确报告无此动画或授权到期时才返回 NotFound；缺少目标分组归为 Upstream 防误标失效
+		return source.Collection{}, sourceError(source.Upstream, fmt.Errorf("bahamut: anime %d category %q empty", v.AnimeSN, v.Category))
 	}
 
 	title := cleanAnimeTitle(info)

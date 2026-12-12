@@ -263,10 +263,20 @@ describe('设置弹出层', () => {
   })
 
   it('在设置弹出层读取并切换默认简繁转换，失败时显示错误提示', async () => {
-    vi.mocked(getChConvert).mockResolvedValue({ default: 0 })
+    let current: 0 | 1 | 2 = 0
+    vi.mocked(getChConvert).mockImplementation(async () => ({ default: current }))
+    vi.mocked(updateChConvert).mockImplementation(async (mode) => {
+      current = mode
+      return { default: mode }
+    })
     renderRoutes('/catalog')
 
     const dialog = await openSettings()
+    expect(
+      await within(dialog).findByText(
+        '屏蔽词与默认简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效',
+      ),
+    ).toBeInTheDocument()
     const group = await within(dialog).findByRole('group', { name: '默认简繁转换' })
     await waitFor(() =>
       expect(within(group).getByRole('button', { name: '不转换' })).toHaveAttribute(
@@ -278,9 +288,11 @@ describe('设置弹出层', () => {
     fireEvent.click(within(group).getByRole('button', { name: '转简体' }))
     expect(await screen.findByText('默认简繁转换已改为转简体')).toBeInTheDocument()
     expect(updateChConvert).toHaveBeenCalledWith(1)
-    expect(within(group).getByRole('button', { name: '转简体' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
+    await waitFor(() =>
+      expect(within(group).getByRole('button', { name: '转简体' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
     )
 
     vi.mocked(updateChConvert).mockRejectedValueOnce(new Error('保存失败'))
