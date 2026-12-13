@@ -6,6 +6,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"io"
 
 	"github.com/jackc/pgx/v5"
@@ -46,6 +47,10 @@ func NewService(pool *pgxpool.Pool) *Service {
 // 只读、不加锁，不会与写入事务冲突。PostgreSQL 在事务的第一条语句取快照，所以查找与校验也在 f 里做。
 func (s *Service) snapshot(ctx context.Context, f func(q *dao.Queries) error) error {
 	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		// 导出在只读事务内边读边写 HTTP 流，不加行锁；放宽连接池默认的事务/空闲超时，由 HTTP 请求上下文控制时长。
+		if _, err := tx.Exec(ctx, `SELECT set_config('transaction_timeout', '0', true), set_config('idle_in_transaction_session_timeout', '0', true)`); err != nil {
+			return fmt.Errorf("relax export snapshot timeouts: %w", err)
+		}
 		return f(s.q.WithTx(tx))
 	})
 }

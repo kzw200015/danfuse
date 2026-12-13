@@ -9,8 +9,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 )
@@ -167,6 +169,182 @@ func TestLeaseParentCanceled(t *testing.T) {
 	if _, ok := tryLease(t, pool, keyA); !ok {
 		t.Error("Release 之后应能拿到")
 	}
+}
+
+// TestLeaseAssertInTx 验证租约事务校验：局部超时、同持有者共享锁并发、持锁阻断接管、失锁立即拒绝并取消 Context。
+func TestLeaseAssertInTx(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t)
+	old, ok := tryLease(t, pool, keyA)
+	if !ok {
+		t.Fatal("初次拿租约应成功")
+	}
+
+	var beforeTxTimeout, beforeIdleTimeout string
+	if err := pool.QueryRow(t.Context(), `SHOW transaction_timeout`).Scan(&beforeTxTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), `SHOW idle_in_transaction_session_timeout`).Scan(&beforeIdleTimeout); err != nil {
+		t.Fatal(err)
+	}
+	var txTimeout, idleTimeout string
+	if err := old.InTx(old.Context(), func(tx pgx.Tx) error {
+		if err := tx.QueryRow(old.Context(), `SHOW transaction_timeout`).Scan(&txTimeout); err != nil {
+			return err
+		}
+		return tx.QueryRow(old.Context(), `SHOW idle_in_transaction_session_timeout`).Scan(&idleTimeout)
+	}); err != nil {
+		t.Fatalf("持锁期 InTx 失败：%v", err)
+	}
+	if txTimeout != "15s" || idleTimeout != "5s" {
+		t.Fatalf("事务局部超时 = %q / %q，want 15s / 5s", txTimeout, idleTimeout)
+	}
+	var poolTxTimeout, poolIdleTimeout string
+	if err := pool.QueryRow(t.Context(), `SHOW transaction_timeout`).Scan(&poolTxTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), `SHOW idle_in_transaction_session_timeout`).Scan(&poolIdleTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if poolTxTimeout != beforeTxTimeout || poolIdleTimeout != beforeIdleTimeout {
+		t.Fatalf("局部超时污染连接池：%q / %q，want %q / %q", poolTxTimeout, poolIdleTimeout, beforeTxTimeout, beforeIdleTimeout)
+	}
+
+	entered := make(chan struct{}, 2)
+	releaseBoth := make(chan struct{})
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			errs <- old.InTx(old.Context(), func(pgx.Tx) error {
+				entered <- struct{}{}
+				<-releaseBoth
+				return nil
+			})
+		}()
+	}
+	<-entered
+	<-entered
+	close(releaseBoth)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("同持有者并发 InTx 失败：%v", err)
+		}
+	}
+
+	exec(t, pool, `UPDATE leases SET expires_at = now() - interval '1 second'`)
+	inTx := make(chan struct{})
+	releaseTx := make(chan struct{})
+	txDone := make(chan error, 1)
+	go func() {
+		txDone <- old.InTx(old.Context(), func(pgx.Tx) error {
+			close(inTx)
+			<-releaseTx
+			return nil
+		})
+	}()
+	<-inTx
+
+	type takeoverResult struct {
+		lease *database.Lease
+		ok    bool
+		err   error
+	}
+	taken := make(chan takeoverResult, 1)
+	go func() {
+		l, ok, err := database.TryLease(t.Context(), pool, discard, keyA)
+		taken <- takeoverResult{l, ok, err}
+	}()
+	waitForLockWaiter(t, pool)
+
+	close(releaseTx)
+	if err := <-txDone; err != nil {
+		t.Fatalf("持锁事务提交失败：%v", err)
+	}
+	res := <-taken
+	if res.err != nil || !res.ok {
+		t.Fatalf("事务提交后接管失败：%v, %v", res.ok, res.err)
+	}
+	t.Cleanup(res.lease.Release)
+	if res.lease.Token() <= old.Token() {
+		t.Fatalf("接管 token = %d，应大于 %d", res.lease.Token(), old.Token())
+	}
+
+	if err := old.Context().Err(); err != nil {
+		t.Fatalf("预期尚未到达续约检查点，Context 已提前取消：%v", err)
+	}
+	called := false
+	err := old.InTx(old.Context(), func(pgx.Tx) error {
+		called = true
+		return nil
+	})
+	if !errors.Is(err, database.ErrLeaseLost) {
+		t.Fatalf("失锁后 InTx err = %v，want ErrLeaseLost", err)
+	}
+	if called {
+		t.Fatal("失锁后不应执行事务回调")
+	}
+	if cause := context.Cause(old.Context()); !errors.Is(cause, database.ErrLeaseLost) {
+		t.Fatalf("失锁后 Context cause = %v，want ErrLeaseLost", cause)
+	}
+}
+
+// TestConnectDefaultTimeouts 验证 Connect 默认设置全局事务/空闲超时，且允许通过 DSN 显式覆盖。
+func TestConnectDefaultTimeouts(t *testing.T) {
+	t.Parallel()
+	dsn := dbtest.Config(t).ConnString()
+
+	pool, err := database.Connect(t.Context(), config.Database{DSN: dsn}, discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	var txTimeout, idleTimeout string
+	if err := pool.QueryRow(t.Context(), `SHOW transaction_timeout`).Scan(&txTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), `SHOW idle_in_transaction_session_timeout`).Scan(&idleTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if txTimeout != "5min" || idleTimeout != "10s" {
+		t.Fatalf("默认超时 = %q / %q，want 5min / 10s", txTimeout, idleTimeout)
+	}
+
+	overrideDSN := dsn + "&transaction_timeout=30s&idle_in_transaction_session_timeout=2s"
+	if !strings.Contains(dsn, "?") {
+		overrideDSN = dsn + "?transaction_timeout=30s&idle_in_transaction_session_timeout=2s"
+	}
+	overridePool, err := database.Connect(t.Context(), config.Database{DSN: overrideDSN}, discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer overridePool.Close()
+
+	if err := overridePool.QueryRow(t.Context(), `SHOW transaction_timeout`).Scan(&txTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if err := overridePool.QueryRow(t.Context(), `SHOW idle_in_transaction_session_timeout`).Scan(&idleTimeout); err != nil {
+		t.Fatal(err)
+	}
+	if txTimeout != "30s" || idleTimeout != "2s" {
+		t.Fatalf("DSN 覆盖后超时 = %q / %q，want 30s / 2s", txTimeout, idleTimeout)
+	}
+}
+
+func waitForLockWaiter(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n >= 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for lock waiter")
 }
 
 func exec(t *testing.T, pool *pgxpool.Pool, sql string) {

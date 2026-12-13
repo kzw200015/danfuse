@@ -14,10 +14,12 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/dao"
 	"github.com/kzw200015/danfuse/backend/internal/fulltext"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 )
 
 // syncCatalog 列出目录源的清单，再一部剧一部剧地写入目录。每处理完一部剧（包括跳过的）写入一次进度。
-func (s *SyncService) syncCatalog(ctx context.Context, run *syncRun) error {
+func (s *SyncService) syncCatalog(lease *database.Lease, run *syncRun) error {
+	ctx := lease.Context()
 	listing, err := s.catalogSource.List(ctx)
 	if err != nil {
 		return err
@@ -27,7 +29,7 @@ func (s *SyncService) syncCatalog(ctx context.Context, run *syncRun) error {
 	for _, w := range listing.Warnings {
 		run.warn(w)
 	}
-	if err := s.saveProgress(ctx, run); err != nil {
+	if err := s.saveProgress(lease, run); err != nil {
 		return err
 	}
 
@@ -35,11 +37,11 @@ func (s *SyncService) syncCatalog(ctx context.Context, run *syncRun) error {
 		if err != nil {
 			return err
 		}
-		if err := s.syncItem(ctx, run, item); err != nil {
+		if err := s.syncItem(lease, run, item); err != nil {
 			return err
 		}
 		run.done++
-		if err := s.saveProgress(ctx, run); err != nil {
+		if err := s.saveProgress(lease, run); err != nil {
 			return err
 		}
 	}
@@ -47,12 +49,15 @@ func (s *SyncService) syncCatalog(ctx context.Context, run *syncRun) error {
 }
 
 // saveProgress 写入进度。保存的警告没有新增时不重写 warnings 列（最多 maxSyncWarnings 条，每部剧都重写一遍不划算）。
-func (s *SyncService) saveProgress(ctx context.Context, run *syncRun) error {
+func (s *SyncService) saveProgress(lease *database.Lease, run *syncRun) error {
+	ctx := lease.Context()
 	p := run.params(statusRunning, nil, nil)
 	if len(run.warnings) == run.savedWarnings {
 		p.Warnings = nil
 	}
-	if err := s.q.UpdateSyncRun(ctx, p); err != nil {
+	if err := lease.InTx(ctx, func(tx pgx.Tx) error {
+		return s.q.WithTx(tx).UpdateSyncRun(ctx, p)
+	}); err != nil {
 		return fmt.Errorf("保存同步进度失败：%w", err)
 	}
 	run.savedWarnings = len(run.warnings)
@@ -61,7 +66,7 @@ func (s *SyncService) saveProgress(ctx context.Context, run *syncRun) error {
 
 // syncItem 处理一部剧：适配给的警告和校验的警告都加上剧名；Series 为 nil 或校验不通过的整部跳过，否则写入目录。
 // 海报下载失败只记一条警告（旧海报保留，警告里是适配写的提示，完整的错误记 info 日志），不影响这部剧的其他内容。
-func (s *SyncService) syncItem(ctx context.Context, run *syncRun, item catalog.Item) error {
+func (s *SyncService) syncItem(lease *database.Lease, run *syncRun, item catalog.Item) error {
 	for _, w := range item.Warnings {
 		run.warn(item.Name + "：" + w)
 	}
@@ -73,7 +78,7 @@ func (s *SyncService) syncItem(ctx context.Context, run *syncRun, item catalog.I
 		return nil
 	}
 
-	created, err := s.writeSeries(ctx, *item.Series)
+	created, err := s.writeSeries(lease, *item.Series)
 	if err != nil {
 		return fmt.Errorf("写入「%s」失败：%w", item.Name, err)
 	}
@@ -89,14 +94,15 @@ func (s *SyncService) syncItem(ctx context.Context, run *syncRun, item catalog.I
 
 type createdCounts struct{ series, seasons, episodes int32 }
 
-// writeSeries 同步核心，每部剧一个事务：按身份写入剧（见 upsertSeries），再按季号依次 upsert 季、每季一条语句 upsert 它的集，
+// writeSeries 同步核心，每部剧一个事务（经租约 token 校验）：按身份写入剧（见 upsertSeries），再按季号依次 upsert 季、每季一条语句 upsert 它的集，
 // 键以外的字段用目录源的数据覆盖（没变的集不重写），重算这部剧所有季的搜索列，最后按 sha256 处理海报（下载失败的保留旧海报）。
 // 同一个身份出现多次时后写的覆盖先写的。返回这个事务里新增的剧、季、集数量。
 // 网络请求都在事务之外：适配在交出这部剧之前已经取完了它的季和集、下载完了海报。
-func (s *SyncService) writeSeries(ctx context.Context, series catalog.Series) (createdCounts, error) {
+func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) (createdCounts, error) {
+	ctx := lease.Context()
 	now := time.Now()
 	var created createdCounts
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := lease.InTx(ctx, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		seriesRow, seriesCreated, err := upsertSeries(ctx, q, series, now)
 		if err != nil {

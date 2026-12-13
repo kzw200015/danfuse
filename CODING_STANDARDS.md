@@ -21,7 +21,7 @@
 
 ## 数据库与并发
 
-- 隔离级别保持默认的 `READ COMMITTED`，不在应用里加内存锁；跨实例互斥使用 `database.TryLease`，租约键集中登记在 `internal/infra/database/lease.go`。隔离级别例外只有导出：一次导出的全部读取在一个只读的 `REPEATABLE READ` 事务里，压缩包是同一时刻的快照（见 `docs/architecture/export.md`）；只读、不加锁，不与写入事务冲突。
+- 隔离级别保持默认的 `READ COMMITTED`，不在应用里加内存锁；跨实例互斥使用 `database.TryLease`，租约键集中登记在 `internal/infra/database/lease.go`，持租约后的关键数据库写入须经 `lease.InTx` / `lease.AssertInTx` 校验 fencing token 并收紧短事务超时，防止失锁后旧数据覆写。隔离级别例外只有导出：一次导出的全部读取在一个只读的 `REPEATABLE READ` 事务里，压缩包是同一时刻的快照（见 `docs/architecture/export.md`）；只读、不加锁，不与写入事务冲突。
 - 外部网络请求（取目录源、拉取弹幕）放在事务之外，拿到结果再开写入事务；事务统一用 `pgx.BeginFunc(ctx, s.pool, ...)`，回调里只用 `s.q.WithTx(tx)` 得到的 `q`（以及把 `tx` 传给别的领域）。
 - 写入事务的第一句锁住要写的行（`LockEpisode` 以 `FOR KEY SHARE` 锁集，查不到返回"这一集已被删除"的 404；`LockBinding` 以 `FOR UPDATE` 锁绑定，查不到返回"绑定已被删除"的 404），不靠捕获外键错误。
 - 一个事务要锁一个层级以下的多行时，第一句先锁它们共同的上层行（目前是季，`FOR KEY SHARE`）。删季的第一步也是锁季，两边在季上排队，所以之后的加锁顺序不必与删季的级联（季 → 集 → 季绑定 → 绑定、条目表、条目、条目文件）一致，季绑定的写入就是季 → 季绑定 → 集 → 绑定；只删一集时先锁集、再删它的绑定，写入也要先锁集、再写这一集的绑定。

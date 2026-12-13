@@ -16,6 +16,13 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 )
 
+const (
+	// 全局连接池兜底超时：仅在 DSN 未显式指定时生效，防普通事务或网络分区久占连接/锁。
+	// transaction_timeout 对齐默认 migrate_timeout（5m），租约写事务另经 lease.AssertInTx 局部收紧。
+	defaultTxTimeout       = 5 * time.Minute
+	defaultIdleInTxTimeout = 10 * time.Second
+)
+
 // ScanTimesInUTC 让连接池把 timestamptz 一律解码成 UTC 的 time.Time。
 //
 // pgx 默认按 time.Local 解码：诸如 9999-12-31T23:59:59Z 在东时区会变成 10000 年，
@@ -38,6 +45,8 @@ func Connect(ctx context.Context, cfg config.Database, logger *slog.Logger) (*pg
 		return nil, fmt.Errorf("parse database dsn: %w", err)
 	}
 	ScanTimesInUTC(poolCfg)
+	setDefaultRuntimeParam(poolCfg.ConnConfig.RuntimeParams, "transaction_timeout", pgDuration(defaultTxTimeout))
+	setDefaultRuntimeParam(poolCfg.ConnConfig.RuntimeParams, "idle_in_transaction_session_timeout", pgDuration(defaultIdleInTxTimeout))
 	if cfg.MaxConns > 0 {
 		poolCfg.MaxConns = cfg.MaxConns
 	}
@@ -69,4 +78,10 @@ func Connect(ctx context.Context, cfg config.Database, logger *slog.Logger) (*pg
 	connCfg := pool.Config().ConnConfig
 	logger.InfoContext(ctx, "database connected", "host", connCfg.Host, "port", connCfg.Port, "database", connCfg.Database)
 	return pool, nil
+}
+
+func setDefaultRuntimeParam(params map[string]string, key, value string) {
+	if _, ok := params[key]; !ok {
+		params[key] = value
+	}
 }

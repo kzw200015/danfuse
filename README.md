@@ -140,7 +140,7 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 | `database.max_conn_idle_time` | `DANFUSE_DATABASE_MAX_CONN_IDLE_TIME` | `30m` | 连接空闲多久后关闭 |
 | `database.connect_timeout` | `DANFUSE_DATABASE_CONNECT_TIMEOUT` | `10s` | 启动时连接数据库的超时，超时后服务退出 |
 | `database.auto_migrate` | `DANFUSE_DATABASE_AUTO_MIGRATE` | `true` | 启动时是否自动执行未应用的数据库迁移 |
-| `database.migrate_timeout` | `DANFUSE_DATABASE_MIGRATE_TIMEOUT` | `2m` | 执行数据库迁移的超时上限 |
+| `database.migrate_timeout` | `DANFUSE_DATABASE_MIGRATE_TIMEOUT` | `5m` | 执行数据库迁移的超时上限 |
 | `dandanplay.token` | `DANFUSE_DANDANPLAY_TOKEN` | 空 | 可选。设置后弹弹 API 挂在 `/dandanplay/<token>/api/v2`，否则为 `/dandanplay/api/v2`。只能含字母、数字和 `-` `.` `_` `~`，不能是 `.` 或 `..` |
 | `catalog_source.kind` | `DANFUSE_CATALOG_SOURCE_KIND` | 空 | 目录源的种类。为空表示不启用同步；目前只支持 `jellyfin` |
 | `catalog_source.jellyfin.url` | `DANFUSE_CATALOG_SOURCE_JELLYFIN_URL` | 空 | Jellyfin 的接口地址，供 danfuse 同步目录和下载海报。`http://` 或 `https://` 开头，可以带子路径，不能带查询串或片段；首尾空白和末尾的 `/` 会被去掉 |

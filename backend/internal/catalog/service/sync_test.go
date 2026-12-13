@@ -791,6 +791,66 @@ func TestStaleRunningRuns(t *testing.T) {
 	})
 }
 
+// TestSyncStaleWriteRejectedAfterTakeover 旧实例在写出前租约被新实例接管并写入新元数据：
+// 即使旧实例的后台续约尚未取消 Context，writeSeries 的 fencing token 校验也必须拒绝提交，绝不覆盖新剧名。
+func TestSyncStaleWriteRejectedAfterTakeover(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		gate := make(chan struct{})
+		staleCat := &testenv.FakeCatalog{
+			Gate: gate,
+			Items: []catalog.Item{{
+				Name: "旧剧名",
+				Series: withTMDB(&catalog.Series{
+					Type:    naming.TypeTV,
+					Title:   "旧剧名",
+					Seasons: []catalog.Season{{Number: 1, Episodes: []catalog.Episode{{Number: 1}}}},
+				}, 100),
+			}},
+		}
+		staleSvc := testenv.StartSync(t, pool, staleCat)
+		staleRunID, err := staleSvc.Trigger(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait() // 旧实例已拿租约、建好 sync_run，停在 Gate 上
+
+		// 租约过期并由新实例接管，新实例写入新剧名并释放租约（假时间未到 10s 续约点）。
+		if _, err := pool.Exec(t.Context(), `UPDATE leases SET expires_at = now() - interval '1 second'`); err != nil {
+			t.Fatal(err)
+		}
+		freshCat := &testenv.FakeCatalog{
+			Items: []catalog.Item{{
+				Name: "新剧名",
+				Series: withTMDB(&catalog.Series{
+					Type:    naming.TypeTV,
+					Title:   "新剧名",
+					Seasons: []catalog.Season{{Number: 1, Episodes: []catalog.Episode{{Number: 1}}}},
+				}, 100),
+			}},
+		}
+		freshSvc := testenv.StartSync(t, pool, freshCat)
+		if run := testenv.SyncOnce(t, freshSvc); run.Status != "succeeded" {
+			t.Fatalf("新实例同步状态 = %s，want succeeded", run.Status)
+		}
+
+		// 放行旧实例进入 writeSeries：必须因 token 失效被拦下，不覆盖新剧名。
+		close(gate)
+		synctest.Wait()
+
+		var title string
+		if err := pool.QueryRow(t.Context(), `SELECT title FROM series WHERE tmdb_id = 100`).Scan(&title); err != nil {
+			t.Fatal(err)
+		}
+		if title != "新剧名" {
+			t.Fatalf("剧名被失锁旧实例覆盖：got %q, want %q", title, "新剧名")
+		}
+		if got := testenv.GetRun(t, staleSvc, staleRunID).Status; got != "interrupted" {
+			t.Errorf("失锁旧同步状态 = %s，want interrupted", got)
+		}
+	})
+}
+
 // insertRun 直接插入一条手动触发的同步记录，返回它的 ID。
 func insertRun(t *testing.T, pool *pgxpool.Pool, status string, startedAt time.Time) int64 {
 	t.Helper()

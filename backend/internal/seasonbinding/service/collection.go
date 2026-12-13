@@ -120,7 +120,7 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 		return Detail{}, err
 	}
 	var removed int
-	err = pgx.BeginFunc(leaseCtx, s.pool, func(tx pgx.Tx) error {
+	err = lease.InTx(leaseCtx, func(tx pgx.Tx) error {
 		var err error
 		removed, err = s.saveCollectionTx(leaseCtx, tx, sb.SeasonBinding.SeasonID, id, f, r)
 		return err

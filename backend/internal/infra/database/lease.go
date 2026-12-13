@@ -17,9 +17,11 @@ import (
 // 续约一次，leaseTTL 内没有续约就过期，过期按数据库的 now() 判断。持锁期间不占用连接。
 // 迁移用的是 goose 自带的表锁（goose_lock 表，租约时长与续约间隔与这里相同），与 leases 表无关。
 const (
-	leaseTTL           = 30 * time.Second
-	leaseRenewInterval = 10 * time.Second
-	leaseQueryTimeout  = 5 * time.Second // 续约、释放各自的超时
+	leaseTTL             = 30 * time.Second
+	leaseRenewInterval   = 10 * time.Second
+	leaseQueryTimeout    = 5 * time.Second  // 获取、续约、释放各自的超时
+	leaseTxTimeout       = 15 * time.Second // 租约校验事务总超时，小于 TTL，防止持行锁卡死拖垮接管
+	leaseIdleInTxTimeout = 5 * time.Second  // 租约校验事务空闲超时，防止 Go 层卡死或网络分区久占行锁
 )
 
 // 租约的键，集中登记在这里，避免互相冲突。
@@ -58,6 +60,13 @@ const renewSQL = `UPDATE leases SET expires_at = now() + make_interval(secs => $
 // releaseSQL 只删自己的 token，已被接管时什么都不做。
 const releaseSQL = `DELETE FROM leases WHERE key = $1 AND token = $2`
 
+// txTimeoutsSQL 把校验事务的服务端超时收敛在当前事务（is_local = true），不污染连接池。
+const txTimeoutsSQL = `SELECT set_config('transaction_timeout', $1, true), set_config('idle_in_transaction_session_timeout', $2, true)`
+
+// assertSQL 以共享行锁核对当前租约仍归本 token：与 acquireSQL（FOR NO KEY UPDATE）及 releaseSQL（FOR UPDATE）
+// 互斥，阻断旧持有者与接管者交叉提交，同时允许同一持有者的多个并发短事务并行提交。
+const assertSQL = `SELECT 1 FROM leases WHERE key = $1 AND token = $2 FOR SHARE`
+
 // Lease 拿到的一个租约。持有期间在后台续约，直到 Release；租约丢失时取消 Context。
 type Lease struct {
 	pool   *pgxpool.Pool
@@ -76,8 +85,10 @@ type Lease struct {
 // 键被别人持有且没有过期时 ok 为 false。
 func TryLease(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger, key string) (lease *Lease, ok bool, err error) {
 	start := time.Now()
+	acquireCtx, cancelAcquire := context.WithTimeout(ctx, leaseQueryTimeout)
+	defer cancelAcquire()
 	var token int64
-	err = pool.QueryRow(ctx, acquireSQL, key, leaseTTL.Seconds()).Scan(&token)
+	err = pool.QueryRow(acquireCtx, acquireSQL, key, leaseTTL.Seconds()).Scan(&token)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -104,6 +115,48 @@ func (l *Lease) Context() context.Context { return l.ctx }
 
 // Token 这次拿锁得到的 fencing token，比之前任何一次拿锁得到的都大。
 func (l *Lease) Token() int64 { return l.token }
+
+// AssertInTx 在已开启的短写入事务内设置服务端兜底超时，并以共享行锁核对当前租约仍归本 token。
+// 必须放在事务最开头，且事务内不得包含外部网络或文件 IO；租约已被接管时取消租约 Context 并返回 ErrLeaseLost。
+func (l *Lease) AssertInTx(ctx context.Context, tx pgx.Tx) error {
+	batch := &pgx.Batch{}
+	batch.Queue(txTimeoutsSQL, pgDuration(leaseTxTimeout), pgDuration(leaseIdleInTxTimeout))
+	batch.Queue(assertSQL, l.key, l.token)
+	results := tx.SendBatch(ctx, batch)
+	defer func() { _ = results.Close() }()
+
+	if _, err := results.Exec(); err != nil {
+		return fmt.Errorf("set lease tx timeouts %s: %w", l.key, err)
+	}
+	var one int
+	err := results.QueryRow().Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		lost := fmt.Errorf("%w: %s: taken over", ErrLeaseLost, l.key)
+		l.cancel(lost)
+		return lost
+	}
+	if err != nil {
+		return fmt.Errorf("assert lease %s: %w", l.key, err)
+	}
+	if err := results.Close(); err != nil {
+		return fmt.Errorf("finish assert lease %s: %w", l.key, err)
+	}
+	return nil
+}
+
+// InTx 开启事务，先校验租约仍归本 token 并设置服务端事务超时，再执行 fn。
+func (l *Lease) InTx(ctx context.Context, fn func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
+		if err := l.AssertInTx(ctx, tx); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+func pgDuration(d time.Duration) string {
+	return strconv.FormatInt(d.Milliseconds(), 10) + "ms"
+}
 
 // Release 停止续约、删除租约，取消 Context。用独立的超时 ctx，调用方的 ctx 已经取消时也能释放；
 // 释放失败只记日志，租约到时过期。可以重复调用。

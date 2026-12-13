@@ -613,3 +613,40 @@ func TestFollowSkipsFolderSeasonBinding(t *testing.T) {
 		}
 	})
 }
+
+// TestBackfillStaleSlotRejectedAfterTakeover 旧补建拉取旧弹幕源期间租约过期、用户 SaveCollection 换了新合集：
+// 即使旧补建的续约尚未取消 Context，放行后其 saveSlot 必须因 fencing token 校验失败而回滚，绝不把旧弹幕源写回新季绑定。
+func TestBackfillStaleSlotRejectedAfterTakeover(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{
+				"old": {Title: "旧合集", Items: []source.CollectionItem{entry("old-ep1", 1)}},
+				"new": {Title: "新合集", Items: []source.CollectionItem{entry("new-ep1", 1)}},
+			},
+			Videos: testenv.FakeVideos("old-ep1", "new-ep1"),
+		}
+		src.Gate()
+		env := newSeasonEnv(t, pool, src, 1)
+
+		d := env.createAsync("list/old")
+		if name := <-src.Started; name != "old-ep1" {
+			t.Fatalf("旧补建拉取的是 %s，want old-ep1", name)
+		}
+
+		// 租约过期（假时间未到 10s 续约点），用户保存表单切换为新合集并触发新一轮补建。
+		env.exec(`UPDATE leases SET expires_at = now() - interval '1 second'`)
+		if _, err := env.svc.SaveCollection(t.Context(), d.ID, collectionForm("list/new")); err != nil {
+			t.Fatalf("SaveCollection: %v", err)
+		}
+		if name := <-src.Started; name != "new-ep1" {
+			t.Fatalf("新补建拉取的是 %s，want new-ep1", name)
+		}
+
+		// 同时放行新旧两轮补建：旧补建必须被 token 校验拦下，最终只落库新合集的绑定。
+		close(src.Release)
+		synctest.Wait()
+
+		assertStrings(t, "最终绑定", env.bindings(), []string{"1 new-ep1 1"})
+	})
+}

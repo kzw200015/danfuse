@@ -222,7 +222,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("database.max_conn_idle_time", 30*time.Minute)
 	v.SetDefault("database.connect_timeout", 10*time.Second)
 	v.SetDefault("database.auto_migrate", true)
-	v.SetDefault("database.migrate_timeout", 2*time.Minute)
+	v.SetDefault("database.migrate_timeout", 5*time.Minute)
 
 	v.SetDefault("dandanplay.token", "")
 
