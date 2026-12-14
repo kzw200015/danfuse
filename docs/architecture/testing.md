@@ -36,11 +36,6 @@
 
   绑定测试由 `newBindingService` 在每个用例结束时检查，气泡里的测试由 `testenv.SyncTest` 检查。
 
-### 迁移
-
-- 迁移的测试（如 `infra/database/migration_00008_test.go`、`migration_00012_test.go`）用 `dbtest.NewMigrator(t)` 建一个空库（不从模板复制，测试结束时删掉，`-short` 时跳过），由测试自己按版本迁移：`m.UpTo(t, 7)` 迁到旧版本、用 `m.Pool` 造出老数据，`m.UpTo(t, 8)` 执行要测的迁移、核对数据，`m.DownTo(t, 7)` 回退、再核对。底下是 goose provider 的 `UpTo`/`DownTo`。跨迁移后直接调用 `testenv.AssertInvariants` 的检查则写在 `internal/testenv/migration_invariants_test.go`（`infra/database` 不反向依赖 `testenv`）。
-- 核对时把查询结果 `json_agg` 成数组、按语义比较 JSON（`migration_00008_test.go` 的 `assertRows`）。
-
 ### 后台 goroutine 与定时器（synctest）
 
 - 涉及后台 goroutine、定时器的测试（`catalog.SyncService.Run`、季绑定、定时拉取）放在 `testing/synctest` 的气泡里，用 `synctest.Wait` 等后台停下、用假时间推进定时器，不靠 sleep。

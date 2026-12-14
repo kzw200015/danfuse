@@ -58,10 +58,12 @@
 
 ## 测试
 
+- **测试价值准入门槛**：核心判据为**业务回归时必须失败，行为不变的重构下必须继续通过**。
+  - 禁止合入低价值测试：静态常量、错误码或标签映射的逐项复述；测框架或组件库默认行为（`chi` 路由匹配、`encoding/json` 普通往返、TanStack Query / shadcn 默认交互）；假实现或 mock 返回什么就断言什么的同义反复，以及只断言透传调用、不验证业务结果的测试；单元测试里断言 SQL 文本（SQL 语义、写入列集合、锁序与唯一约束用真实 PostgreSQL 验证）；脆弱的内部实现断言（如精确 `toHaveBeenCalledTimes(n)`），改为断言外部可观测行为（数据库终态、HTTP 响应、页面 DOM 与发出请求）；在组件测试里重复逐行穷举纯函数单测已覆盖的分支。
+  - 结构相同、仅入参和预期不同的分支折叠为 Go 表驱动（`t.Run`）或 Vitest `it.each`；保留守护历史 Bug、并发竞态或外部协议契约（如弹弹play API）的回归断言。
 - 数据库测试使用真实 PostgreSQL：测试包在 `TestMain` 调用 `dbtest.Main(m)`，用例通过 `testenv.New(t)` 或 `dbtest.Pool(t)` 获取独立库并开启 `t.Parallel()`；完整测试通过 `go run ./cmd/dev test -race ./...` 共享临时容器运行。
 - **职责边界**：领域业务规则（分页/列表边界、部分更新、唯一冲突、事务原子性与回滚）在领域的 `service` 包（`package service_test`）用真实数据库加假适配器覆盖，组装在 `internal/testenv`；业务 HTTP 契约测试放在 `internal/apitest`（聚焦路由、绑定与校验、状态码、响应形状与错误映射）；HTTP 管道自身测试留在 `internal/infra/server`，不依赖业务包；包依赖边界由 `internal/arch_test.go` 守护。
 - 比较结构体、切片和 map 用 `cmp.Diff`（动态字段用 `cmpopts.IgnoreFields`），JSON 语义比较用 `testutil.AssertJSON`，不引入 `testify`。
-- 迁移测试在 `internal/infra/database/migrate_test.go`：往返测试用 `dbtest.NewMigrator(t)` 校验每个 Down 可删干净，同时覆盖生产路径 `database.Migrate`（含 `goose_lock` 表锁）。
 - 涉及后台循环、定时器的测试放进 `testing/synctest` 气泡，用假时间推进，不靠真实 `sleep`；外部系统适配器的测试只回放 `testdata/` 里的样本，不联网。写法见 `docs/architecture/testing.md`。
 
 ## 文档

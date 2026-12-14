@@ -13,13 +13,6 @@
 //
 // 要在别处创建连接池时（例如在 testing/synctest 的气泡里），先在外面用 dbtest.Config(t) 复制出新库，再在气泡里 dbtest.Open(t, cfg)。
 //
-// 迁移的测试用 NewMigrator 建一个空库，自己迁到指定的版本（不会触发模板库迁移）：
-//
-//	m := dbtest.NewMigrator(t)
-//	m.UpTo(t, 7)   // 迁到旧版本，用 m.Pool 造出老数据
-//	m.UpTo(t, 8)   // 执行要测的迁移，核对数据
-//	m.DownTo(t, 7) // 回退，核对数据
-//
 // 需要 Docker。go test -short 跳过数据库测试；不加 -short 而 Docker 不可用时直接失败。
 // 若设置了 DANFUSE_TEST_PG_DSN（指向已迁好且无活跃连接的模板库，例如 go run ./cmd/dev test 起的共享临时容器），
 // 则直接复用该实例，不再为每个测试包单独启停容器。
@@ -29,7 +22,6 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"strings"
@@ -39,13 +31,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	"github.com/testcontainers/testcontainers-go"
 	tclog "github.com/testcontainers/testcontainers-go/log"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/kzw200015/danfuse/backend/db"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 )
@@ -278,51 +267,4 @@ func Open(t testing.TB, cfg *pgxpool.Config) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	return pool
-}
-
-// Migrator 迁移的测试用：一个没有执行过迁移的库，由测试自己按版本迁移。
-type Migrator struct {
-	Pool     *pgxpool.Pool // 连到这个库，测试结束时关闭
-	provider *goose.Provider
-}
-
-// NewMigrator 新建一个空库（不从模板复制、也不触发模板库迁移），返回迁移它的 Migrator。-short 时跳过当前测试。
-func NewMigrator(t testing.TB) *Migrator {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("数据库测试，-short 时跳过")
-	}
-	pool := Open(t, createDatabase(t, ensureServer(t), ""))
-
-	migrations, err := fs.Sub(db.Migrations, "migrations")
-	if err != nil {
-		t.Fatalf("dbtest: load migrations: %v", err)
-	}
-	// 关闭 provider 会关闭包装出的 *sql.DB，不会关闭底层的 pgxpool；要在关闭连接池之前，所以晚于 Open 登记
-	provider, err := goose.NewProvider(goose.DialectPostgres, stdlib.OpenDBFromPool(pool), migrations)
-	if err != nil {
-		t.Fatalf("dbtest: create migration provider: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := provider.Close(); err != nil {
-			t.Errorf("dbtest: close migration provider: %v", err)
-		}
-	})
-	return &Migrator{Pool: pool, provider: provider}
-}
-
-// UpTo 执行到 version（含）为止还没执行的迁移；goose.MaxVersion 表示全部。
-func (m *Migrator) UpTo(t testing.TB, version int64) {
-	t.Helper()
-	if _, err := m.provider.UpTo(t.Context(), version); err != nil {
-		t.Fatalf("dbtest: migrate up to %d: %v", version, err)
-	}
-}
-
-// DownTo 回退 version 之后的迁移，回到 version。
-func (m *Migrator) DownTo(t testing.TB, version int64) {
-	t.Helper()
-	if _, err := m.provider.DownTo(t.Context(), version); err != nil {
-		t.Fatalf("dbtest: migrate down to %d: %v", version, err)
-	}
 }
