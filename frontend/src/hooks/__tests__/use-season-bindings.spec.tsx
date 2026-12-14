@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
 
 import {
@@ -67,9 +67,12 @@ function createQueryWrapper() {
   )
 }
 
+/** 冲刷挂起的微任务与 TanStack Query 的 0ms 通知批次，不推进假时钟 */
+const flushQuery = () => advance(0)
+
 describe('useSeasonBindingPreview', () => {
   it('首次挂载输入非空时立即请求；防抖期内 A -> B -> A 取消多余请求并立刻恢复 current', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.useFakeTimers()
     const previewA = makePreview('A')
     const fetcher = vi.fn<(input: { v: string }) => Promise<Preview>>(async (input) =>
       makePreview(input.v),
@@ -85,9 +88,10 @@ describe('useSeasonBindingPreview', () => {
       },
     )
 
-    // 首次挂载不等 600ms，立即发出请求
-    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(result.current.current).toBe(true))
+    // 首次挂载在假时钟 0ms 时即触发请求，不等待 600ms 防抖
+    await flushQuery()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(result.current.current).toBe(true)
     expect(result.current.preview).toBe(previewA)
 
     // 改为 B（防抖期内 current 为 false，但保留上次成功的预览），在防抖到期前改回 A
@@ -104,7 +108,7 @@ describe('useSeasonBindingPreview', () => {
   })
 
   it('二次预览失败时保留上次预览，修改输入后立即清掉旧错误且乱序响应不污染当前结果', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.useFakeTimers()
     const previewA = makePreview('A')
     const previewC = makePreview('C')
     const slowB = deferred<Preview>()
@@ -123,12 +127,14 @@ describe('useSeasonBindingPreview', () => {
         wrapper: createQueryWrapper(),
       },
     )
-    await waitFor(() => expect(result.current.current).toBe(true))
+    await flushQuery()
+    expect(result.current.current).toBe(true)
 
     // 二次预览失败：current 为 false、保留 previewA、露出错误
     rerender({ input: { v: 'B-err' } })
     await advance(previewDebounce)
-    await waitFor(() => expect(result.current.error?.message).toBe('预览失败'))
+    await flushQuery()
+    expect(result.current.error?.message).toBe('预览失败')
     expect(result.current.current).toBe(false)
     expect(result.current.preview).toBe(previewA)
 
@@ -136,12 +142,13 @@ describe('useSeasonBindingPreview', () => {
     rerender({ input: { v: 'B-slow' } })
     expect(result.current.error).toBeNull()
     await advance(previewDebounce)
-    await waitFor(() => expect(fetcher).toHaveBeenCalledWith({ v: 'B-slow' }))
+    expect(fetcher).toHaveBeenCalledWith({ v: 'B-slow' })
 
     // B-slow 尚未返回时又切到 C 并成功，随后过期的 B-slow 晚到也不得覆盖 C
     rerender({ input: { v: 'C' } })
     await advance(previewDebounce)
-    await waitFor(() => expect(result.current.current).toBe(true))
+    await flushQuery()
+    expect(result.current.current).toBe(true)
     expect(result.current.preview).toBe(previewC)
 
     await act(async () => {

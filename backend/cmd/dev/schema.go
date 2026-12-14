@@ -65,19 +65,18 @@ func pgDumpSchema(ctx context.Context, ctr *postgres.PostgresContainer, dbName s
 		return "", fmt.Errorf("pg_dump %s exited %d: %s", dbName, code, strings.TrimSpace(string(raw)))
 	}
 
-	// 去掉 pg_dump 每次随机的 \restrict/\unrestrict、会话 SET、search_path 设定与冗余注释，保留纯 DDL
+	// 去掉 pg_dump 顶格输出的随机 \restrict/\unrestrict、会话 SET、search_path 设定与块注释，保留纯 DDL
 	var lines []string
 	prevBlank := true
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, `\restrict `) ||
-			strings.HasPrefix(trimmed, `\unrestrict `) ||
-			strings.HasPrefix(trimmed, "--") ||
-			strings.HasPrefix(trimmed, "SET ") ||
-			strings.HasPrefix(trimmed, "SELECT pg_catalog.set_config(") {
+		if strings.HasPrefix(line, `\restrict `) ||
+			strings.HasPrefix(line, `\unrestrict `) ||
+			strings.HasPrefix(line, "--") ||
+			strings.HasPrefix(line, "SET ") ||
+			strings.HasPrefix(line, "SELECT pg_catalog.set_config(") {
 			continue
 		}
-		if trimmed == "" {
+		if strings.TrimSpace(line) == "" {
 			if prevBlank {
 				continue
 			}
