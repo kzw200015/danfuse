@@ -25,7 +25,7 @@ var uploadLimits = config.DanmakuFile{MaxFiles: 50, MaxFileMB: 10, MaxUploadMB: 
 // catalogServer 起完整的 HTTP 服务，目录、绑定与季绑定接口连到 pool，源适配器只注册了 fakeAdapter；季绑定的后台循环不运行。
 func catalogServer(t *testing.T, pool *pgxpool.Pool) *server.Server {
 	t.Helper()
-	env := testenv.NewWithPool(t, pool, fakeAdapter{})
+	env := testenv.NewWithPool(t, pool, &fakeAdapter{})
 	return newServer(app.Handlers{
 		Catalog:       cataloghandler.NewHandler(env.Catalog),
 		Binding:       bindinghandler.NewHandler(env.Bindings, uploadLimits),

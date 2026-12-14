@@ -8,27 +8,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
-
-// sourceAPIError 把适配器的 *source.Error 转成管理 API 的错误：InvalidLink 为 400，NotFound 为 422，其余为 502。
-func sourceAPIError(err error) error {
-	srcErr, ok := errors.AsType[*source.Error](err)
-	if !ok {
-		return err
-	}
-	base := apierr.ErrBadGateway
-	switch srcErr.Kind {
-	case source.InvalidLink:
-		base = apierr.ErrBadRequest
-	case source.NotFound:
-		base = apierr.ErrUnprocessable
-	}
-	return base.WithMessage(srcErr.Message).Wrap(srcErr.Err)
-}
 
 var (
 	errKindRequired      = apierr.ErrBadRequest.WithMessage("链接对应多个合集，请选择一个")
@@ -161,7 +146,7 @@ func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, seasonID, id 
 	if err != nil {
 		return 0, err
 	}
-	episodeIDs := Derive(collectionEntries(seasonbinding.NumberItems(r.col, f.Rule)), f.Mapping, episodes).emptyEpisodeIDs()
+	episodeIDs := Derive(collectionEntries(r.col, f.Rule), f.Mapping, episodes).emptyEpisodeIDs()
 	if len(episodeIDs) == 0 {
 		return 0, nil
 	}
@@ -174,15 +159,7 @@ func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f Co
 	if err := s.checkSeason(ctx, seasonID); err != nil {
 		return Preview{}, err
 	}
-	adapter, listed, err := s.listCandidates(ctx, f.Link)
-	if err != nil {
-		return Preview{}, err
-	}
-	episodes, err := episodeSlots(ctx, s.q, seasonID, nil, adapter.ID())
-	if err != nil {
-		return Preview{}, err
-	}
-	return collectionPreview(adapter, listed, f, episodes, nil)
+	return s.previewCollection(ctx, seasonID, nil, "", nil, f)
 }
 
 // PreviewCollectionEdit 编辑的预览：同新建的预览，另外按这个季绑定现在的槽位派生（保存后要替换、删除哪些），
@@ -192,17 +169,21 @@ func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f Collect
 	if err != nil {
 		return Preview{}, err
 	}
+	return s.previewCollection(ctx, sb.SeasonBinding.SeasonID, &sb.SeasonBinding.ID, emptyIfNull(sb.Adapter), sb.Ref, f)
+}
+
+func (s *Service) previewCollection(ctx context.Context, seasonID int64, seasonBindingID *int64, savedAdapter string, savedRef source.CollectionRef, f CollectionForm) (Preview, error) {
 	adapter, listed, err := s.listCandidates(ctx, f.Link)
 	if err != nil {
 		return Preview{}, err
 	}
-	episodes, err := episodeSlots(ctx, s.q, sb.SeasonBinding.SeasonID, &sb.SeasonBinding.ID, adapter.ID())
+	episodes, err := episodeSlots(ctx, s.q, seasonID, seasonBindingID, adapter.ID())
 	if err != nil {
 		return Preview{}, err
 	}
 	var current source.CollectionRef
-	if sb.Adapter != nil && *sb.Adapter == adapter.ID() {
-		current = sb.Ref
+	if savedAdapter == adapter.ID() {
+		current = savedRef
 	}
 	return collectionPreview(adapter, listed, f, episodes, current)
 }
@@ -220,13 +201,13 @@ func (s *Service) listCandidates(ctx context.Context, link string) (source.Colle
 	defer cancel()
 	adapter, candidates, err := s.sources.ParseCollectionLink(netCtx, link)
 	if err != nil {
-		return nil, nil, sourceAPIError(err)
+		return nil, nil, bindingsvc.SourceAPIError(err)
 	}
 	listed := make([]listedCandidate, len(candidates))
 	for i, c := range candidates {
 		col, err := adapter.ListCollection(netCtx, c.Ref)
 		if err != nil {
-			return nil, nil, sourceAPIError(err)
+			return nil, nil, bindingsvc.SourceAPIError(err)
 		}
 		listed[i] = listedCandidate{CollectionCandidate: c, col: col}
 	}
@@ -242,12 +223,10 @@ func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidat
 		if err != nil {
 			return Preview{}, fmt.Errorf("describe collection %s: %w", l.Ref, err)
 		}
-		c := newCandidate(Derive(collectionEntries(seasonbinding.NumberItems(l.col, f.Rule)), f.Mapping, episodes))
+		c := newCandidate(Derive(collectionEntries(l.col, f.Rule), f.Mapping, episodes))
 		c.CollectionKind = new(l.Kind)
 		c.Title = l.col.Title
-		if d.URL != "" {
-			c.SourceURL = new(d.URL)
-		}
+		c.SourceURL = nullIfEmpty(d.URL)
 		c.SourceLabel = new(d.Label)
 		c.Finished = l.col.Finished
 		c.NumberedByRule = l.col.NumberedByRule
@@ -271,7 +250,7 @@ func (s *Service) resolve(ctx context.Context, link, kind string) (resolved, err
 	defer cancel()
 	adapter, candidates, err := s.sources.ParseCollectionLink(netCtx, link)
 	if err != nil {
-		return resolved{}, sourceAPIError(err)
+		return resolved{}, bindingsvc.SourceAPIError(err)
 	}
 	chosen, err := chooseCandidate(candidates, kind)
 	if err != nil {
@@ -279,7 +258,7 @@ func (s *Service) resolve(ctx context.Context, link, kind string) (resolved, err
 	}
 	col, err := adapter.ListCollection(netCtx, chosen.Ref)
 	if err != nil {
-		return resolved{}, sourceAPIError(err)
+		return resolved{}, bindingsvc.SourceAPIError(err)
 	}
 	return resolved{adapter: adapter, ref: chosen.Ref, col: col}, nil
 }
@@ -311,7 +290,7 @@ func saveItems(ctx context.Context, q *dao.Queries, id int64, col source.Collect
 		if !col.NumberedByRule && it.Unmatched == "" {
 			number = int32(it.Number)
 		}
-		p.Refs = append(p.Refs, source.CanonicalRef(it.Ref))
+		p.Refs = append(p.Refs, string(it.Ref))
 		p.Positions = append(p.Positions, int32(len(p.Refs)))
 		p.Numbers = append(p.Numbers, number)
 		p.Labels = append(p.Labels, it.Label)
@@ -323,26 +302,4 @@ func saveItems(ctx context.Context, q *dao.Queries, id int64, col source.Collect
 		return fmt.Errorf("upsert items of season binding %d: %w", id, err)
 	}
 	return nil
-}
-
-// saveListed 在写入事务里写入一次列出的结果：季绑定恢复为正常、更新合集的标题与是否按规则编号，保存条目，
-// 返回更新后的季绑定表单与 adapter（同一个事务里随后派生用它的表单）。季绑定已被删除时返回 gone。
-func saveListed(ctx context.Context, q *dao.Queries, id int64, col source.Collection, gone error) (dao.SeasonBinding, string, error) {
-	row, err := q.RecordCollectionListed(ctx, dao.RecordCollectionListedParams{
-		ID: id, Title: col.Title, NumberedByRule: col.NumberedByRule,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return dao.SeasonBinding{}, "", gone
-		}
-		return dao.SeasonBinding{}, "", fmt.Errorf("record season binding %d listed: %w", id, err)
-	}
-	sb := dao.SeasonBinding{
-		ID:              row.ID,
-		SeasonID:        row.SeasonID,
-		MappingFrom:     row.MappingFrom,
-		MappingTo:       row.MappingTo,
-		EpisodePatterns: row.EpisodePatterns,
-	}
-	return sb, row.Adapter, saveItems(ctx, q, id, col)
 }

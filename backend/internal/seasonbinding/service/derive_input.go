@@ -11,52 +11,10 @@ import (
 )
 
 // 派生（Derive）的输入从哪里来：
-//   - 条目：合集为 seasonbinding.NumberItems 的输出（collectionEntries），预览、保存、补建用这次列出的合集，
-//     详情用上次列出的结果（storedCollection）；文件夹为 folderEntries。
+//   - 条目：合集为 collectionEntries（预览、保存、补建用这次列出的合集，详情用上次列出的结果 storedCollection）；
+//     文件夹为 folderEntries。
 //   - 集与槽位：episodeSlots。预览和详情在读取时查（q 为池上的），保存和补建在写入事务里查（q 为事务里的）。
 //   - 集号对应与集号规则：表单里的（formRule、formMapping），预览时取请求里的。
-
-// derivedInput 一次派生的全部输入，连同合集的条目上次补建失败的原因（按 Entry.Source，详情用）。
-type derivedInput struct {
-	entries  []Entry
-	mapping  seasonbinding.Mapping
-	episodes map[int]Episode
-	errors   map[string]ItemError
-}
-
-// storedInput 按季绑定保存的表单和上次列出的结果（合集）、保存的条目（文件夹）组装派生的输入，详情用。q 可以在事务里。
-func storedInput(ctx context.Context, q *dao.Queries, sb dao.SeasonBinding, colAdapter *string, numberedByRule *bool) (derivedInput, error) {
-	rule, err := formRule(sb)
-	if err != nil {
-		return derivedInput{}, err
-	}
-	in := derivedInput{mapping: formMapping(sb)}
-	adapter := ""
-	switch sb.Kind {
-	case KindCollection:
-		if colAdapter == nil {
-			return derivedInput{}, fmt.Errorf("season binding %d: missing collection adapter", sb.ID)
-		}
-		adapter = *colAdapter
-		rows, err := q.ListSeasonBindingItems(ctx, sb.ID)
-		if err != nil {
-			return derivedInput{}, fmt.Errorf("list items of season binding %d: %w", sb.ID, err)
-		}
-		in.entries = collectionEntries(seasonbinding.NumberItems(storedCollection(numberedByRule, rows), rule))
-		in.errors = make(map[string]ItemError, len(rows))
-		for _, r := range rows {
-			in.errors[source.CanonicalRef(r.Ref)] = ItemError{LastError: r.LastError, LastErrorAt: r.LastErrorAt}
-		}
-	case KindFolder:
-		saved, err := savedEntries(ctx, q, sb.ID)
-		if err != nil {
-			return derivedInput{}, err
-		}
-		in.entries = folderEntries(sb.Title, saved, rule)
-	}
-	in.episodes, err = episodeSlots(ctx, q, sb.SeasonID, &sb.ID, adapter)
-	return in, err
-}
 
 // formRule 季绑定保存的集号规则。存进去之前校验过，解析失败是服务器内部错误。
 func formRule(sb dao.SeasonBinding) (seasonbinding.EpisodeRule, error) {
@@ -72,12 +30,13 @@ func formMapping(sb dao.SeasonBinding) seasonbinding.Mapping {
 	return seasonbinding.Mapping{From: int(sb.MappingFrom), To: int(sb.MappingTo)}
 }
 
-// collectionEntries 合集的条目（seasonbinding.NumberItems 的输出）转为派生的输入：弹幕源的身份为规范化的 ref
-// （source.CanonicalRef，也能原样交给适配器 Fetch）。
-func collectionEntries(items []source.CollectionItem) []Entry {
+// collectionEntries 合集的条目按 rule 编号并转为派生的输入：
+// seasonbinding.NumberItems 经 UniqueRefs 已规范化 Ref，可直接作为 Entry.Source（也能原样交给适配器 Fetch）。
+func collectionEntries(col source.Collection, rule seasonbinding.EpisodeRule) []Entry {
+	items := seasonbinding.NumberItems(col, rule)
 	entries := make([]Entry, len(items))
 	for i, it := range items {
-		entries[i] = Entry{Source: source.CanonicalRef(it.Ref), Label: it.Label, Number: it.Number, Unmatched: it.Unmatched}
+		entries[i] = Entry{Source: string(it.Ref), Label: it.Label, Number: it.Number, Unmatched: it.Unmatched}
 	}
 	return entries
 }

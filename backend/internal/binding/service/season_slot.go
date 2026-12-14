@@ -44,7 +44,7 @@ type FileSlot struct {
 // CreateFileSetInTx 在调用方事务内创建一个文件集并写入文件；files 为空时返回错误。
 // file_sets.created_at 由 Go time.Now() 传入。
 func (s *Service) CreateFileSetInTx(ctx context.Context, tx pgx.Tx, files []danmakufile.ParsedFile, uploadedAt *time.Time) (int64, error) {
-	fileSetID, _, _, err := createFileSet(ctx, s.q.WithTx(tx), files, uploadedAt)
+	fileSetID, _, err := createFileSet(ctx, s.q.WithTx(tx), files, uploadedAt)
 	return fileSetID, err
 }
 

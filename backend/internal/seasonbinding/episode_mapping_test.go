@@ -65,9 +65,9 @@ func TestMarkDuplicateNumbers(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			in := append([]source.CollectionItem(nil), tt.items...)
-			got := markDuplicateNumbers(tt.items)
+			got := NumberItems(source.Collection{Items: tt.items}, EpisodeRule{})
 			if diff := cmp.Diff(tt.want, got); diff != "" {
-				t.Errorf("markDuplicateNumbers() (-want +got):\n%s", diff)
+				t.Errorf("NumberItems() (-want +got):\n%s", diff)
 			}
 			if diff := cmp.Diff(in, tt.items); diff != "" {
 				t.Errorf("改动了传入的切片 (-before +after):\n%s", diff)

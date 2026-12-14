@@ -120,7 +120,7 @@ func (r EpisodeRule) Patterns() []string {
 	return patterns
 }
 
-// NumberItems 预览、保存之前整理 ListCollection 列出的条目：先用 UniqueRefs 去掉重复的 ref，
+// NumberItems 预览、保存之前整理 ListCollection 列出的条目：先用 UniqueRefs 去掉重复的 ref 并规范化，
 // 按规则编号的合集再用集号规则从标签认出各条目的序号（认不出的对不上），最后标出重复的序号。不改动传入的切片。
 func NumberItems(c source.Collection, r EpisodeRule) []source.CollectionItem {
 	items := UniqueRefs(c.Items)
@@ -129,27 +129,41 @@ func NumberItems(c source.Collection, r EpisodeRule) []source.CollectionItem {
 			items[i].Number, items[i].Unmatched = r.matchLabel(it.Label)
 		}
 	}
-	return markDuplicateNumbers(items)
+	markDuplicates(len(items),
+		func(i int) (int, bool) { return items[i].Number, items[i].Unmatched == "" },
+		func(i int) { items[i].Number, items[i].Unmatched = 0, duplicateNumber },
+	)
+	return items
 }
 
 // NumberLabels 用集号规则从一组名称认出序号，与按规则编号的合集同一套匹配和"集号重复"的标注，但不按 ref 去重：
 // 结果与 labels 一一对应（名称相同的也各自保留）。给没有外部弹幕源的条目用（文件夹的季绑定的条目）。
 func NumberLabels(labels []string, r EpisodeRule) []NumberedLabel {
 	items := make([]NumberedLabel, len(labels))
-	counts := make(map[int]int, len(labels))
 	for i, label := range labels {
 		n, unmatched := r.matchLabel(label)
 		items[i] = NumberedLabel{Label: label, Number: n, Unmatched: unmatched}
-		if unmatched == "" {
-			counts[n]++
-		}
 	}
-	for i, it := range items {
-		if it.Unmatched == "" && counts[it.Number] > 1 {
-			items[i].Number, items[i].Unmatched = 0, duplicateNumber
-		}
-	}
+	markDuplicates(len(items),
+		func(i int) (int, bool) { return items[i].Number, items[i].Unmatched == "" },
+		func(i int) { items[i].Number, items[i].Unmatched = 0, duplicateNumber },
+	)
 	return items
+}
+
+// markDuplicates 标出重复序号：同一组里两个以上的有效条目序号相同时，这些条目都标为 duplicateNumber。
+func markDuplicates(n int, get func(int) (int, bool), mark func(int)) {
+	counts := make(map[int]int, n)
+	for i := range n {
+		if num, ok := get(i); ok {
+			counts[num]++
+		}
+	}
+	for i := range n {
+		if num, ok := get(i); ok && counts[num] > 1 {
+			mark(i)
+		}
+	}
 }
 
 // matchLabel 认一个标签的序号：每一条正则都在标签里找，取集号（捕获组）结束得最靠后的那一处，一样靠后时取排在前面的正则。
@@ -158,8 +172,10 @@ func NumberLabels(labels []string, r EpisodeRule) []NumberedLabel {
 // 算这一处匹配不上。取到的（清洗为 NFKC 之后）不是不小于 0 的整数时对不上，原因写明捕获到的内容，不退而取别的匹配。
 func (r EpisodeRule) matchLabel(label string) (int, string) {
 	captured, ok := r.findLast(label)
-	if normalized := norm.NFKC.String(label); !ok && normalized != label {
-		captured, ok = r.findLast(normalized)
+	if !ok {
+		if normalized := norm.NFKC.String(label); normalized != label {
+			captured, ok = r.findLast(normalized)
+		}
 	}
 	if !ok {
 		return 0, notMatchPattern

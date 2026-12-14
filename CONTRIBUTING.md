@@ -173,7 +173,7 @@ docker compose up -d --build danfuse                     # 构建并启动 danfu
 ## 数据库迁移
 
 - 迁移文件在 `backend/db/migrations`，用 `go run ./cmd/dev migration <name>` 新建，写好 `-- +goose Up` 与 `-- +goose Down`。迁移内嵌进二进制，服务启动时自动执行（可通过 `database.auto_migrate` 关闭或用 `-migrate-only` 单独执行），升级只靠它。
-- sqlc 直接把迁移文件当作 schema 读取：改表结构就是新增一个迁移，再 `go run ./cmd/dev generate`。全部表的最终结构看 `backend/db/schema.sql`：由 `go run ./cmd/dev schema` 把迁移执行到临时的 `postgres:18` 容器、按表导出 CREATE 语句（约束写在表内、索引紧跟在表后，被引用的表在前），再把它执行到另一个空库、与迁移建出的库比对 `pg_dump`（跳过 `goose_db_version` 与 `goose_lock`），有遗漏就报错；不手改，CI 检查它与迁移同步。
+- sqlc 直接把迁移文件当作 schema 读取：改表结构就是新增一个迁移，再 `go run ./cmd/dev generate`。全部表的最终结构看 `backend/db/schema.sql`：由 `go run ./cmd/dev schema` 把迁移执行到临时的 `postgres:18` 容器后用 `pg_dump --schema-only` 导出（跳过 `goose_db_version` 与 `goose_lock`，去掉会话 `SET` 和注释噪音）；不手改，CI 检查它与迁移同步。
 - **迁移文件推到 main 之后就算已经发布，不再修改**（推送 main 会发布镜像，用户的数据库已经执行过它）。改表结构一律新增迁移。
 - 已有数据需要用 Go 重新计算时（例如分词规则改变后重算搜索列），在同一目录按序号新增 Go 迁移，写法见 [`docs/architecture/catalog.md`](docs/architecture/catalog.md) 的"搜索列"一节。
 

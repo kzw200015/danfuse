@@ -81,7 +81,7 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 		info, err = a.fetchVideoByAnimeSN(ctx, t.sn)
 	}
 	if err != nil {
-		return nil, notFoundAs(err, "动画疯作品不存在或授权已到期")
+		return nil, source.NotFoundAs(err, "动画疯作品不存在或授权已到期")
 	}
 	animeSN := info.Anime.AnimeSN
 	if animeSN <= 0 {
@@ -123,7 +123,7 @@ func (a *Adapter) ListCollection(ctx context.Context, r source.CollectionRef) (s
 	}
 	info, err := a.fetchVideoByAnimeSN(ctx, v.AnimeSN)
 	if err != nil {
-		return source.Collection{}, notFoundAs(err, "动画疯作品不存在或授权已到期")
+		return source.Collection{}, source.NotFoundAs(err, "动画疯作品不存在或授权已到期")
 	}
 	eps, ok := info.Anime.Episodes[v.Category]
 	if !ok || len(eps) == 0 {

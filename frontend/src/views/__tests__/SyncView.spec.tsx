@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import {
   advance,
+  mockMatchMedia,
   mockSyncRuns,
   renderRoutes,
   seedSeries,
@@ -200,21 +201,8 @@ describe('同步详情', () => {
   })
 
   it('窄屏（< md）：点击同步记录卡片后滚动定位到下方详情面板', async () => {
-    const originalMatchMedia = window.matchMedia
-    window.matchMedia = (query: string) => ({
-      matches: query === '(width < 48rem)',
-      media: query,
-      onchange: null,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      dispatchEvent: () => false,
-    })
+    mockMatchMedia((query) => query === '(width < 48rem)')
     const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView')
-    onTestFinished(() => {
-      window.matchMedia = originalMatchMedia
-    })
     server.runs = [syncRun(2), syncRun(1)]
     renderRoutes('/sync')
 

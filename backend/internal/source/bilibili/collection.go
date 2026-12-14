@@ -131,7 +131,7 @@ func (a *Adapter) mediaSeason(ctx context.Context, mediaID int64) (int64, error)
 	if err == nil && data.Media.SeasonID <= 0 {
 		err = sourceError(source.NotFound, fmt.Errorf("md%d 的 season_id 为 0", mediaID))
 	}
-	return data.Media.SeasonID, notFoundAs(err, bangumiNotFound)
+	return data.Media.SeasonID, source.NotFoundAs(err, bangumiNotFound)
 }
 
 // videoCandidates 普通稿件链接的候选。番剧的稿件（带 redirect_url）只有它所在的番剧的一季。
@@ -193,7 +193,7 @@ func (a *Adapter) listBangumi(ctx context.Context, seasonID int64) (source.Colle
 	var s seasonData
 	err := a.client.getJSON(ctx, fmt.Sprintf("%s/pgc/view/web/season?season_id=%d", apiURL, seasonID), &s)
 	if err != nil {
-		return source.Collection{}, notFoundAs(err, bangumiNotFound)
+		return source.Collection{}, source.NotFoundAs(err, bangumiNotFound)
 	}
 	c := source.Collection{Title: strings.TrimSpace(s.Title), Finished: s.Publish.IsFinish == 1}
 	for _, e := range s.Episodes {
@@ -335,7 +335,7 @@ func (a *Adapter) archives(ctx context.Context, seasonID int64, page int) (archi
 	target := fmt.Sprintf("%s/x/polymer/web-space/seasons_archives_list?mid=0&season_id=%d&sort_reverse=false&page_num=%d&page_size=%d",
 		apiURL, seasonID, page, archivesPageSize)
 	err := a.client.getJSON(ctx, target, &data)
-	return data, notFoundAs(err, ugcSeasonNotFound)
+	return data, source.NotFoundAs(err, ugcSeasonNotFound)
 }
 
 func (a *Adapter) listPages(ctx context.Context, aid int64) (source.Collection, error) {

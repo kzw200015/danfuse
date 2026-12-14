@@ -44,7 +44,7 @@ const jellyfinOrigin = "https://jellyfin.example.com"
 func syncCatalog(t *testing.T, cfg *pgxpool.Config, items ...catalog.Item) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		svc, _ := startSync(t, cfg, &testenv.FakeCatalog{Items: items})
+		svc := testenv.StartSync(t, dbtest.Open(t, cfg), &testenv.FakeCatalog{Items: items})
 		if _, err := svc.Trigger(t.Context()); err != nil {
 			t.Fatal(err)
 		}

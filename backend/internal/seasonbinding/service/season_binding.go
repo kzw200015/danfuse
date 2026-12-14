@@ -27,14 +27,44 @@ func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
 	if err != nil {
 		return Detail{}, err
 	}
-	in, err := storedInput(ctx, s.q, row.SeasonBinding, row.Adapter, row.NumberedByRule)
+	sb := row.SeasonBinding
+	rule, err := formRule(sb)
 	if err != nil {
 		return Detail{}, err
 	}
-	r := Derive(in.entries, in.mapping, in.episodes)
+	var (
+		entries   []Entry
+		itemRows  []dao.SeasonBindingCollectionItem
+		adapterID string
+	)
+	switch sb.Kind {
+	case KindCollection:
+		adapterID = *row.Adapter
+		itemRows, err = s.q.ListSeasonBindingItems(ctx, sb.ID)
+		if err != nil {
+			return Detail{}, fmt.Errorf("list items of season binding %d: %w", sb.ID, err)
+		}
+		entries = collectionEntries(storedCollection(row.NumberedByRule, itemRows), rule)
+	case KindFolder:
+		saved, err := savedEntries(ctx, s.q, sb.ID)
+		if err != nil {
+			return Detail{}, err
+		}
+		entries = folderEntries(sb.Title, saved, rule)
+	}
+	episodes, err := episodeSlots(ctx, s.q, sb.SeasonID, &sb.ID, adapterID)
+	if err != nil {
+		return Detail{}, err
+	}
+	r := Derive(entries, formMapping(sb), episodes)
 	items := itemViews(r.Items)
-	for i, it := range r.Items {
-		items[i].ItemError = new(in.errors[it.Entry.Source]) // 文件夹没有失败原因，恒为 null
+	for i := range items {
+		var itemErr ItemError
+		if i < len(itemRows) {
+			// season_binding_collection_items 主键为 (season_binding_id, ref)，与派生结果按位置一一对应
+			itemErr = ItemError{LastError: itemRows[i].LastError, LastErrorAt: itemRows[i].LastErrorAt}
+		}
+		items[i].ItemError = &itemErr // 文件夹没有失败原因，恒为 null
 	}
 	return Detail{View: view, Items: items, EmptySlots: slotViews(r.Empty)}, nil
 }

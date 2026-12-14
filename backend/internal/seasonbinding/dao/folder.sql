@@ -22,11 +22,14 @@ WHERE id = @id
 RETURNING *;
 
 -- name: ListSeasonBindingEntryHashes :many
--- 文件夹的季绑定的各条目的文件哈希，换文件夹时按"名称 + 文件哈希的集合"对上保存的条目。
-SELECT fe.id AS entry_id, fsf.sha256
+-- 文件夹的季绑定的各条目的文件哈希集合（按字节序拼接，file_set_files 已有 (file_set_id, sha256) 唯一约束），
+-- 换文件夹时按"名称 + 文件哈希集合"对上保存的条目。
+SELECT fe.id AS entry_id,
+       string_agg(fsf.sha256, ''::bytea ORDER BY fsf.sha256)::bytea AS hashes
 FROM file_set_files fsf
 JOIN season_binding_folder_entries fe ON fe.file_set_id = fsf.file_set_id
-WHERE fe.season_binding_id = $1;
+WHERE fe.season_binding_id = $1
+GROUP BY fe.id;
 
 -- name: InsertSeasonBindingEntries :exec
 -- 文件夹的条目，名称不带文件夹名，各数组按下标一一对应。

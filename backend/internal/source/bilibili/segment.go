@@ -3,7 +3,6 @@ package bilibili
 import (
 	"context"
 	"fmt"
-	"net/http"
 
 	"google.golang.org/protobuf/encoding/protowire"
 
@@ -19,19 +18,12 @@ const segmentSeconds = 360 // 每段 6 分钟
 func (a *Adapter) segment(ctx context.Context, cid int64, n int) ([]danmaku.Danmaku, error) {
 	target := fmt.Sprintf("%s/x/v2/dm/web/seg.so?type=1&oid=%d&segment_index=%d", apiURL, cid, n)
 	var items []danmaku.Danmaku
-	err := a.client.retry(ctx, func() error {
-		r, err := a.client.get(ctx, target)
-		switch {
-		case err != nil:
-			return err
-		case r.status == http.StatusNotModified:
-			return nil
-		case r.isJSON:
-			return binaryError(target, r.body)
-		}
-		if items, err = decodeSegment(r.body); err != nil {
+	err := a.client.getBinary(ctx, target, true, func(body []byte) error {
+		decoded, err := decodeSegment(body)
+		if err != nil {
 			return sourceError(source.Upstream, fmt.Errorf("GET %s: decode protobuf: %w", target, err))
 		}
+		items = decoded
 		return nil
 	})
 	return items, err

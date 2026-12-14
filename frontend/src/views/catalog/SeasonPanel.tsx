@@ -28,12 +28,9 @@ export default function SeasonPanel({ series, season }: { series: SeriesDetail; 
   const { dataUpdatedAt } = useSeries(series.id)
   const { data: settings } = useSettings()
   const canCollection = hasSourceCapability(settings, 'collectionLink')
-  // 展开的添加表单，记着是哪一季的：换到别的季时自然收起
-  const [adding, setAdding] = useState<{ seasonId: number; kind: SeasonBindingKind } | null>(null)
-  const open =
-    adding?.seasonId === season.id && (adding.kind !== 'collection' || canCollection)
-      ? adding.kind
-      : null
+  // 展开的添加表单；父级以 season.id 为 key，切季时组件自然重置
+  const [adding, setAdding] = useState<SeasonBindingKind | null>(null)
+  const open = adding !== null && (adding !== 'collection' || canCollection) ? adding : null
   const close = () => setAdding(null)
   return (
     <div>
@@ -71,7 +68,7 @@ export default function SeasonPanel({ series, season }: { series: SeriesDetail; 
                   variant="outline"
                   size="sm"
                   disabled={open !== null}
-                  onClick={() => setAdding({ seasonId: season.id, kind: 'collection' })}
+                  onClick={() => setAdding('collection')}
                 >
                   <PlusIcon />
                   绑定合集
@@ -81,7 +78,7 @@ export default function SeasonPanel({ series, season }: { series: SeriesDetail; 
                 variant="outline"
                 size="sm"
                 disabled={open !== null}
-                onClick={() => setAdding({ seasonId: season.id, kind: 'folder' })}
+                onClick={() => setAdding('folder')}
               >
                 <FolderUpIcon />
                 上传弹幕文件夹
@@ -93,8 +90,8 @@ export default function SeasonPanel({ series, season }: { series: SeriesDetail; 
               ? '把合集绑到这一季上，按集号对应在后台为各集建出绑定，开着追更时自动补建新出的集；手上有整季的弹幕存档时上传弹幕文件夹。季绑定建出的绑定只能在这里改。'
               : '手上有整季的弹幕存档时上传弹幕文件夹，按集号对应当场为各集建出绑定。季绑定建出的绑定只能在这里改。'}
           </p>
-          {open === 'collection' && <AddCollectionForm season={season} onClose={close} />}
-          {open === 'folder' && <AddFolderForm season={season} onClose={close} />}
+          {open === 'collection' && <AddCollectionForm seasonId={season.id} onClose={close} />}
+          {open === 'folder' && <AddFolderForm seasonId={season.id} onClose={close} />}
           {season.seasonBindings.map((sb) => (
             <SeasonBindingCard key={sb.id} binding={sb} summaryUpdatedAt={dataUpdatedAt} />
           ))}
@@ -102,7 +99,6 @@ export default function SeasonPanel({ series, season }: { series: SeriesDetail; 
 
         <div className="border-t pt-4">
           <DeleteButton
-            key={season.id}
             label="删除这一季"
             name={seasonName(season)}
             target={season}

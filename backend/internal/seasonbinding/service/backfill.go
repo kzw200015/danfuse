@@ -13,7 +13,6 @@ import (
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
@@ -45,7 +44,14 @@ func (s *Service) Run(ctx context.Context) {
 // Run 停止接收（服务正在关闭）时返回 errShuttingDown（503），它包着 background.ErrStopped。
 func (s *Service) trigger(ctx context.Context, id int64) error {
 	err := s.loop.Start(ctx, func(ctx context.Context) (background.Task, error) {
-		return s.prepareBackfill(ctx, id)
+		lease, err := s.tryBackfillLease(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return func(context.Context) {
+			defer lease.Release()
+			s.backfill(lease, id, triggerManual, nil)
+		}, nil
 	})
 	if errors.Is(err, background.ErrStopped) {
 		return errShuttingDown.Wrap(err)
@@ -60,18 +66,6 @@ func (s *Service) startBackfill(ctx context.Context, id int64) {
 	if err != nil && !errors.Is(err, errBackfillRunning) && !errors.Is(err, background.ErrStopped) && ctx.Err() == nil {
 		s.logger.ErrorContext(ctx, "start backfill failed", "season_binding_id", id, "error", err)
 	}
-}
-
-// prepareBackfill 拿到按季绑定的租约并返回在后台补建一轮的任务，租约由任务持有到结束；拿不到时返回 errBackfillRunning。
-func (s *Service) prepareBackfill(ctx context.Context, id int64) (background.Task, error) {
-	lease, err := s.tryBackfillLease(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return func(context.Context) {
-		defer lease.Release()
-		s.backfill(lease, id, triggerManual, nil)
-	}, nil
 }
 
 // tryBackfillLease 拿按季绑定的补建租约：补建与保存表单都要持有它；拿不到（正在补建）时返回 errBackfillRunning。
@@ -278,28 +272,32 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound) error {
 		return nil
 	}
 
-	var (
-		plan        Result
-		formAdapter string
-	)
+	var plan Result
 	err = lease.InTx(ctx, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		// 表单在锁住季绑定的那一句里读：保存表单的事务要么已经提交、这里读到新的表单，要么等这个事务提交
-		var form dao.SeasonBinding
-		var err error
-		form, formAdapter, err = saveListed(ctx, q, r.id, col, errSeasonBindingGone)
+		listed, err := q.RecordCollectionListed(ctx, dao.RecordCollectionListedParams{
+			ID: r.id, Title: col.Title, NumberedByRule: col.NumberedByRule,
+		})
 		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errSeasonBindingGone
+			}
+			return fmt.Errorf("record season binding %d listed: %w", r.id, err)
+		}
+		form := dao.SeasonBinding(listed)
+		if err := saveItems(ctx, q, r.id, col); err != nil {
 			return err
 		}
 		rule, err := formRule(form)
 		if err != nil {
 			return err
 		}
-		episodes, err := episodeSlots(ctx, q, form.SeasonID, &form.ID, formAdapter)
+		episodes, err := episodeSlots(ctx, q, form.SeasonID, &form.ID, adapter.ID())
 		if err != nil {
 			return err
 		}
-		plan = Derive(collectionEntries(seasonbinding.NumberItems(col, rule)), formMapping(form), episodes)
+		plan = Derive(collectionEntries(col, rule), formMapping(form), episodes)
 		return nil
 	})
 	if err != nil {
@@ -318,7 +316,7 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound) error {
 		case StatusNoEpisode:
 			r.noEpisode++
 		case StatusCreate, StatusReplace:
-			if stop, err := s.backfillItem(lease, r, row.SeasonBinding, formAdapter, adapter, it); stop || err != nil {
+			if err := s.backfillItem(lease, r, adapter, it); err != nil || r.rateLimited {
 				return err
 			}
 		}
@@ -327,8 +325,8 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound) error {
 }
 
 // backfillItem 新建或替换一个槽位：在事务之外拉取，再写入（见 saveSlot）。
-// 拉取失败时：限流记下原因、结束这一轮（stop 为 true）；其他错误记在条目上，继续下一个。
-func (s *Service) backfillItem(lease *database.Lease, r *backfillRound, sb dao.SeasonBinding, adapterID string, adapter source.CollectionAdapter, it Item) (stop bool, err error) {
+// 拉取失败时：限流置 r.rateLimited 结束这一轮；其他错误记在条目上，继续下一个。
+func (s *Service) backfillItem(lease *database.Lease, r *backfillRound, adapter source.CollectionAdapter, it Item) error {
 	ctx := lease.Context()
 	ref := source.Ref(it.Entry.Source) // 规范化的 ref 是合法的 JSON，原样交给适配器
 	fetchCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
@@ -336,12 +334,12 @@ func (s *Service) backfillItem(lease *database.Lease, r *backfillRound, sb dao.S
 	cancel()
 	if err != nil {
 		if ctx.Err() != nil {
-			return true, ctx.Err()
+			return ctx.Err()
 		}
 		srcErr, ok := errors.AsType[*source.Error](err)
 		if ok && srcErr.Kind == source.RateLimited {
 			r.lastError, r.rateLimited = &srcErr.Message, true
-			return true, nil
+			return nil
 		}
 		message := internalErrorMessage
 		if ok {
@@ -349,44 +347,44 @@ func (s *Service) backfillItem(lease *database.Lease, r *backfillRound, sb dao.S
 		}
 		s.logger.Info("backfill item failed", "season_binding_id", r.id, "episode_id", it.EpisodeID, "error", err)
 		r.failed++
-		return false, s.setItemError(lease, r.id, ref, &message)
+		return s.setItemError(lease, r.id, ref, &message)
 	}
-	return false, s.saveSlot(lease, r, sb, adapterID, it, ref, fetched)
+	return s.saveSlot(lease, r, adapter.ID(), it, ref, fetched)
 }
 
 // saveSlot 补建一个槽位的写入事务：经租约 token 校验后锁住季、季绑定（没有了就结束这一轮，返回 errSeasonBindingGone），
 // 替换时先删掉槽位里原来的绑定，再由 binding.Service.CreateRemoteSlotInTx 锁住集、建出绑定、写入弹幕，最后清掉条目的失败原因。
 // 拉取期间集被删除（ErrEpisodeGone）时跳过这个条目；有人在那一集绑定了同一个弹幕源（ErrSourceBound）时整个事务回滚，
 // 原来的绑定保留，计入 alreadyBound，再另外清掉条目的失败原因。
-func (s *Service) saveSlot(lease *database.Lease, r *backfillRound, sb dao.SeasonBinding, adapterID string, it Item, ref source.Ref, fetched source.Fetched) error {
+func (s *Service) saveSlot(lease *database.Lease, r *backfillRound, adapterID string, it Item, ref source.Ref, fetched source.Fetched) error {
 	ctx := lease.Context()
 	now := time.Now()
 	var saved bindingsvc.Saved
 	err := lease.InTx(ctx, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		// 先锁季：删季的级联先锁集、后锁季绑定，与这里相反；两边都先锁季，在第一步就排队，不会死锁
-		if err := lockSeason(ctx, q, sb.SeasonID, errSeasonBindingGone); err != nil { // 季删除时季绑定随之删除
+		if err := lockSeason(ctx, q, r.seasonID, errSeasonBindingGone); err != nil { // 季删除时季绑定随之删除
 			return err
 		}
-		if _, err := q.LockSeasonBindingShared(ctx, sb.ID); err != nil {
+		if _, err := q.LockSeasonBindingShared(ctx, r.id); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errSeasonBindingGone
 			}
-			return fmt.Errorf("lock season binding %d: %w", sb.ID, err)
+			return fmt.Errorf("lock season binding %d: %w", r.id, err)
 		}
 		if it.Status == StatusReplace {
-			if err := s.bindings.DeleteSlotsInTx(ctx, tx, sb.ID, []int64{it.EpisodeID}); err != nil {
+			if err := s.bindings.DeleteSlotsInTx(ctx, tx, r.id, []int64{it.EpisodeID}); err != nil {
 				return err
 			}
 		}
 		var err error
 		saved, err = s.bindings.CreateRemoteSlotInTx(ctx, tx, bindingsvc.RemoteSlot{
-			SeasonBindingID: sb.ID, EpisodeID: it.EpisodeID, Adapter: adapterID, Ref: ref, Fetched: fetched, CreatedAt: now,
+			SeasonBindingID: r.id, EpisodeID: it.EpisodeID, Adapter: adapterID, Ref: ref, Fetched: fetched, CreatedAt: now,
 		})
 		if err != nil {
 			return err
 		}
-		return q.SetSeasonBindingItemError(ctx, dao.SetSeasonBindingItemErrorParams{SeasonBindingID: sb.ID, Ref: ref})
+		return q.SetSeasonBindingItemError(ctx, dao.SetSeasonBindingItemErrorParams{SeasonBindingID: r.id, Ref: ref})
 	})
 	switch {
 	case errors.Is(err, bindingsvc.ErrEpisodeGone):

@@ -1,14 +1,11 @@
 package apitest
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -22,50 +19,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
-
-// fakeAdapter 假的源适配器：链接 "fake/<名字>" 的 ref 为 {"name":"<名字>"}。合集的方法在 season_binding_test.go。
-// Fetch 对名字 gone 返回 NotFound、对 down 返回 Upstream，其余返回两条弹幕。
-type fakeAdapter struct{}
-
-var _ source.LinkResolver = fakeAdapter{}
-
-type fakeRef struct {
-	Name string `json:"name"`
-}
-
-func (fakeAdapter) ID() string   { return "fake" }
-func (fakeAdapter) Name() string { return "假源" }
-
-func (fakeAdapter) Describe(ref source.Ref) (source.Display, error) {
-	var r fakeRef
-	err := json.Unmarshal(ref, &r)
-	return source.Display{URL: "https://fake.test/" + r.Name, Label: "假弹幕源 " + r.Name}, err
-}
-
-func (fakeAdapter) ParseLink(_ context.Context, link string) (source.Ref, error) {
-	name, ok := strings.CutPrefix(link, "fake/")
-	if !ok {
-		return nil, source.ErrUnrecognized
-	}
-	return json.Marshal(fakeRef{Name: name})
-}
-
-func (fakeAdapter) Fetch(_ context.Context, ref source.Ref) (source.Fetched, error) {
-	var r fakeRef
-	if err := json.Unmarshal(ref, &r); err != nil {
-		return source.Fetched{}, err
-	}
-	switch r.Name {
-	case "gone":
-		return source.Fetched{}, &source.Error{Kind: source.NotFound, Message: "视频不存在、已删除或不可见"}
-	case "down":
-		return source.Fetched{}, &source.Error{Kind: source.Upstream, Message: "B 站接口异常", Err: errors.New("HTTP 503")}
-	}
-	return source.Fetched{Title: "弹幕源 " + r.Name, Duration: new(1418), Danmaku: []danmaku.Danmaku{
-		{SourceID: "1", TimeMs: 0, Mode: danmaku.ModeScroll, Text: "前排"},
-		{SourceID: "2", TimeMs: 1500, Mode: danmaku.ModeTop, Color: 0xFFFFFF, Text: "来了"},
-	}}, nil
-}
 
 func TestCreateBinding(t *testing.T) {
 	t.Parallel()
@@ -146,25 +99,28 @@ func TestRefetchBinding(t *testing.T) {
 	srv := catalogServer(t, pool)
 
 	for _, tt := range []struct {
-		target string
-		body   string
-		want   string // 不含 lastFetchedAt
+		target      string
+		body        string
+		wantAdded   string
+		wantBinding string // 不含 lastFetchedAt
 	}{
 		// 没传 clear 时为重新拉取：绑定 1 已有原始 ID 为 1、2 的两条弹幕，没有新弹幕；偏移不变
-		{"/api/bindings/1/refetch", `{}`, `{"added": 0, "binding": {
+		{"/api/bindings/1/refetch", `{}`, "0", `{
 			"id": 1, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
-			"title": "弹幕源 a", "duration": 1418, "offset": 1.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null}}`},
+			"title": "弹幕源 a", "duration": 1418, "offset": 1.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null}`},
 		// 失效的绑定 2 清空后重新拉取：新增条数为总条数，恢复正常
-		{"/api/bindings/2/refetch", `{"clear": true}`, `{"added": 2, "binding": {
+		{"/api/bindings/2/refetch", `{"clear": true}`, "2", `{
 			"id": 2, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/b", "sourceLabel": "假弹幕源 b",
-			"title": "弹幕源 b", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null}}`},
+			"title": "弹幕源 b", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null}`},
 	} {
 		_, _, data := call(t, srv, http.MethodPost, tt.target, tt.body, http.StatusOK)
 		result := decodeObject(t, data)
+		if got := string(result["added"]); got != tt.wantAdded || len(result) != 2 {
+			t.Errorf("%s: result = %s, want added=%s with 2 fields", tt.target, data, tt.wantAdded)
+		}
 		binding := decodeObject(t, result["binding"])
 		popTime(t, binding, "lastFetchedAt") // 这次拉取的时间
-		result["binding"] = json.RawMessage(jsonString(binding))
-		testutil.AssertJSON(t, result, tt.want)
+		testutil.AssertJSON(t, binding, tt.wantBinding)
 	}
 
 	// 弹幕源不存在时标为失效、接口异常时状态不变，见 service 的 TestRefetchDeadAndRecover
@@ -366,7 +322,7 @@ func TestBuiltBinding(t *testing.T) {
 		{http.MethodDelete, "/api/bindings/5", "", http.StatusConflict, collectionMessage},
 		{http.MethodDelete, "/api/bindings/6", "", http.StatusConflict, folderMessage},
 	})
-	if message, _ := upload(t, srv, "/api/bindings/6/files", []uploadFile{danmakuXML("02.xml", "9")}, http.StatusConflict); message != folderMessage {
+	if message, _ := upload(t, srv, "/api/bindings/6/files", []danmakufile.File{danmakuXML("02.xml", "9")}, http.StatusConflict); message != folderMessage {
 		t.Errorf("追加文件：%q, want %q", message, folderMessage)
 	}
 }

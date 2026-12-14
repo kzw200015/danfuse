@@ -19,7 +19,7 @@ import { cn } from '@/lib/utils'
 
 import BindingDanmakuDialog from './BindingDanmakuDialog'
 import BindingFilesPopover from './BindingFilesPopover'
-import { FileBindingActions, RemoteBindingActions } from './BindingSourceActions'
+import { useBindingSourceActions } from './BindingSourceActions'
 import { durationMismatch, MAX_OFFSET, parseOffset } from './catalog'
 import ExportButton from './ExportButton'
 import { seasonBindingTag } from './season-binding'
@@ -78,6 +78,11 @@ export default function BindingCard({
     },
     onError: showError,
   })
+  const renderSourceActions = useBindingSourceActions(binding, {
+    onStart: clearError,
+    onError: showError,
+  })
+  // 经全局 MutationCache 追踪进行中的写操作，切集再切回仍保持锁定与拉取提示
   const busy = useIsMutating({ mutationKey: bindingKeys.write(binding.id) }) > 0
   const refetching = useIsMutating({ mutationKey: bindingKeys.refetch(binding.id) }) > 0
 
@@ -91,7 +96,6 @@ export default function BindingCard({
     }
   }
 
-  const actionBase = { busy, onStart: clearError, onError: showError }
   const dead = binding.status === 'dead'
   const tag = seasonBindingTag(binding.seasonBindingId, season, seriesId, path)
   return (
@@ -143,11 +147,7 @@ export default function BindingCard({
           onCommit={commitOffset}
         />
         <div className="ml-auto flex flex-wrap justify-end gap-1">
-          {binding.kind === 'file' ? (
-            <FileBindingActions binding={binding} {...actionBase} />
-          ) : (
-            <RemoteBindingActions binding={binding} {...actionBase} />
-          )}
+          {renderSourceActions(busy)}
           <ExportButton
             href={bindingExportUrl(binding.id)}
             title="导出这个绑定保存的弹幕（按偏移校正）"

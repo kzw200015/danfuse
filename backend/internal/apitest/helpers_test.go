@@ -9,16 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/kzw200015/danfuse/backend/internal/app"
-	"github.com/kzw200015/danfuse/backend/internal/catalog"
-	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestMain(m *testing.M) { dbtest.Main(m) }
@@ -142,12 +137,4 @@ func popTime(t *testing.T, obj map[string]json.RawMessage, key string) {
 func jsonString(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
-}
-
-// startSync 在 synctest 气泡里新建连接池和不开定时同步的 SyncService，在后台运行 Run，等它停下来再返回。
-// src 为 nil 表示未配置目录源。连接池在气泡里创建、在气泡里关闭：测试结束时先取消 Run 并等它返回，再关闭连接池。
-func startSync(t *testing.T, cfg *pgxpool.Config, src catalog.Source) (*catalogsvc.SyncService, *pgxpool.Pool) {
-	t.Helper()
-	pool := dbtest.Open(t, cfg)
-	return testenv.StartSync(t, pool, src), pool
 }

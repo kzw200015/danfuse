@@ -8,6 +8,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
 
 // bangumiResponse 官方的 BangumiDetailsResponse：作品不存在时 bangumi 为 null。
@@ -70,7 +71,7 @@ func (h *Handler) Bangumi(w http.ResponseWriter, r *http.Request) error {
 	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil {
 		logRequest(r, start, "dandanplay bangumi", slog.String("bangumi_id", rawID), slog.Bool("found", false))
-		return writeJSON(w, http.StatusOK, notFound)
+		return response.JSON(w, http.StatusOK, notFound)
 	}
 
 	season, found, err := h.svc.Season(r.Context(), id)
@@ -79,9 +80,9 @@ func (h *Handler) Bangumi(w http.ResponseWriter, r *http.Request) error {
 	}
 	logRequest(r, start, "dandanplay bangumi", slog.Int64("bangumi_id", id), slog.Bool("found", found), slog.Int("episodes", len(season.Episodes)))
 	if !found {
-		return writeJSON(w, http.StatusOK, notFound)
+		return response.JSON(w, http.StatusOK, notFound)
 	}
-	return writeJSON(w, http.StatusOK, bangumiResponse{responseBase: succeeded, Bangumi: toBangumi(season)})
+	return response.JSON(w, http.StatusOK, bangumiResponse{responseBase: succeeded, Bangumi: toBangumi(season)})
 }
 
 // toBangumi 一季转成作品详情。集的顺序和标题与 search/episodes 相同，episodeNumber 是集号；

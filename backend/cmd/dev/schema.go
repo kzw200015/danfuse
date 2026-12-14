@@ -2,27 +2,19 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	tclog "github.com/testcontainers/testcontainers-go/log"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 )
-
-//go:embed schema.sql
-var schemaQuery string
 
 func cmdSchema(ctx context.Context) error {
 	tclog.SetDefault(tclog.NewNoopLogger())
@@ -31,82 +23,28 @@ func cmdSchema(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer func() { terminateContainer("postgres", ctr) }()
+	defer terminatePostgres(ctr)
 
-	pool, err := database.Connect(ctx, config.Database{DSN: dsn}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		return fmt.Errorf("connect database: %w", err)
-	}
-	defer pool.Close()
-
-	if err := database.Migrate(ctx, pool, slog.New(slog.DiscardHandler)); err != nil {
-		return fmt.Errorf("migrate database: %w", err)
+	if err := dbtest.MigrateTemplate(ctx, dsn); err != nil {
+		return err
 	}
 
-	ddls, err := querySchemaDDL(ctx, pool)
-	if err != nil {
-		return fmt.Errorf("export schema ddl: %w", err)
-	}
-
-	const header = "-- 由 go run ./cmd/dev schema 根据 db/migrations 生成，不要手改。表结构以迁移为准，这里只用来查看。\n\n"
-	content := header + strings.Join(ddls, "\n\n") + "\n"
-	outPath := filepath.Join("db", "schema.sql")
-
-	// 把导出的 DDL 执行到另一个空库，比对两边的 pg_dump，确认无遗漏后再落盘
-	if _, err := pool.Exec(ctx, "CREATE DATABASE rebuilt"); err != nil {
-		return fmt.Errorf("create rebuilt database: %w", err)
-	}
-	rebuiltCfg, err := pgxpool.ParseConfig(dsn)
+	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return fmt.Errorf("parse dsn: %w", err)
 	}
-	wantDB := rebuiltCfg.ConnConfig.Database
-	rebuiltCfg.ConnConfig.Database = "rebuilt"
-	rebuiltPool, err := pgxpool.NewWithConfig(ctx, rebuiltCfg)
-	if err != nil {
-		return fmt.Errorf("connect rebuilt database: %w", err)
-	}
-	defer rebuiltPool.Close()
-
-	if _, err := rebuiltPool.Exec(ctx, content); err != nil {
-		return fmt.Errorf("execute %s on rebuilt database: %w", outPath, err)
-	}
-
-	wantDump, err := pgDumpSchema(ctx, ctr, wantDB)
+	dump, err := pgDumpSchema(ctx, ctr, cfg.ConnConfig.Database)
 	if err != nil {
 		return err
 	}
-	gotDump, err := pgDumpSchema(ctx, ctr, "rebuilt")
-	if err != nil {
-		return err
-	}
-	if diff := cmp.Diff(wantDump, gotDump); diff != "" {
-		return fmt.Errorf("%s 与迁移建出的表结构不一致（-migrations +db/schema.sql），需要在 cmd/dev/schema.sql 里补上漏掉的部分:\n%s", outPath, diff)
-	}
 
-	if err := os.WriteFile(outPath, []byte(content), 0o644); err != nil {
+	const header = "-- 由 go run ./cmd/dev schema 根据 db/migrations 生成，不要手改。表结构以迁移为准，这里只用来查看。\n\n"
+	outPath := filepath.Join("db", "schema.sql")
+	if err := os.WriteFile(outPath, []byte(header+dump), 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", outPath, err)
 	}
 	fmt.Println("wrote db/schema.sql")
 	return nil
-}
-
-func querySchemaDDL(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
-	rows, err := pool.Query(ctx, schemaQuery)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var ddls []string
-	for rows.Next() {
-		var ddl string
-		if err := rows.Scan(&ddl); err != nil {
-			return nil, err
-		}
-		ddls = append(ddls, ddl)
-	}
-	return ddls, rows.Err()
 }
 
 func pgDumpSchema(ctx context.Context, ctr *postgres.PostgresContainer, dbName string) (string, error) {
@@ -127,13 +65,31 @@ func pgDumpSchema(ctx context.Context, ctr *postgres.PostgresContainer, dbName s
 		return "", fmt.Errorf("pg_dump %s exited %d: %s", dbName, code, strings.TrimSpace(string(raw)))
 	}
 
-	// pg_dump 首尾的 \restrict 带每次随机的密钥，比对前去掉
+	// 去掉 pg_dump 每次随机的 \restrict/\unrestrict、会话 SET、search_path 设定与冗余注释，保留纯 DDL
 	var lines []string
+	prevBlank := true
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		if strings.HasPrefix(line, `\restrict `) || strings.HasPrefix(line, `\unrestrict `) {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, `\restrict `) ||
+			strings.HasPrefix(trimmed, `\unrestrict `) ||
+			strings.HasPrefix(trimmed, "--") ||
+			strings.HasPrefix(trimmed, "SET ") ||
+			strings.HasPrefix(trimmed, "SELECT pg_catalog.set_config(") {
 			continue
 		}
+		if trimmed == "" {
+			if prevBlank {
+				continue
+			}
+			prevBlank = true
+			lines = append(lines, "")
+			continue
+		}
+		prevBlank = false
 		lines = append(lines, line)
 	}
-	return strings.Join(lines, "\n"), nil
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return strings.Join(lines, "\n") + "\n", nil
 }

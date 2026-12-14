@@ -175,16 +175,13 @@ const chConvertOptions: { value: ChConvertMode; label: string }[] = [
 function ChConvertControl() {
   const queryClient = useQueryClient()
   const { data, error } = useChConvert()
-  const [saveError, setSaveError] = useState<string | null>(null)
   const update = useMutation({
     mutationFn: (mode: ChConvertMode) => updateChConvert(mode),
-    onMutate: () => setSaveError(null),
     onSuccess: (next) => {
       const label = chConvertOptions.find((o) => o.value === next.mode)?.label ?? ''
       toast.success(`简繁转换已改为${label}`)
       return queryClient.invalidateQueries({ queryKey: chConvertKeys.detail })
     },
-    onError: (e: Error) => setSaveError(e.message),
   })
 
   return (
@@ -213,7 +210,7 @@ function ChConvertControl() {
         决定；选其他项时强制覆盖客户端参数，仅转换字形，不影响已保存的弹幕和导出
       </p>
       {error && <ErrorNote>{error.message}</ErrorNote>}
-      {saveError && <ErrorNote onClose={() => setSaveError(null)}>{saveError}</ErrorNote>}
+      {update.error && <ErrorNote onClose={update.reset}>{update.error.message}</ErrorNote>}
     </div>
   )
 }

@@ -82,22 +82,17 @@ func StartContainer(ctx context.Context, maxConns int) (*postgres.PostgresContai
 }
 
 type serverState struct {
-	ctr           *postgres.PostgresContainer // 仅自启容器时非 nil
-	dsn           string                      // 指向模板库，用于懒迁移
-	admin         *pgxpool.Pool               // 连到维护库 postgres，用来建库、删库
-	base          *pgxpool.Config             // 各测试库的连接配置，复制后换掉库名
-	templateName  string
-	runPrefix     string // 当前测试进程专属前缀，多包共用同一 PG 实例时避免库名冲突
-	dropAfterTest bool   // 复用外部共享实例时逐测试删库，及时释放 tmpfs/磁盘空间
+	ctr          *postgres.PostgresContainer // 仅自启容器时非 nil
+	admin        *pgxpool.Pool               // 连到维护库 postgres，用来建库、删库
+	base         *pgxpool.Config             // 各测试库的连接配置，复制后换掉库名
+	templateName string
+	runPrefix    string // 当前测试进程专属前缀，多包共用同一 PG 实例时避免库名冲突
 }
 
 var (
 	serverOnce sync.Once
 	server     *serverState
 	serverErr  error
-
-	migrateOnce sync.Once
-	migrateErr  error
 
 	seq atomic.Int64
 )
@@ -133,25 +128,10 @@ func ensureServer(t testing.TB) *serverState {
 	return server
 }
 
-func ensureTemplate(t testing.TB) *serverState {
-	t.Helper()
-	s := ensureServer(t)
-	// 复用外部共享实例时模板库已由调用方迁好；仅自启容器需要懒迁移一次
-	if s.ctr != nil {
-		migrateOnce.Do(func() {
-			migrateErr = migrateTemplate(context.Background(), s.dsn)
-		})
-		if migrateErr != nil {
-			t.Fatalf("dbtest: %v", migrateErr)
-		}
-	}
-	return s
-}
-
 func initServer() {
 	ctx := context.Background()
 	if dsn := os.Getenv(EnvPGDSN); dsn != "" {
-		s, err := buildState(ctx, dsn, nil, true)
+		s, err := buildState(ctx, dsn, nil)
 		if err != nil {
 			serverErr = err
 			return
@@ -165,8 +145,13 @@ func initServer() {
 		serverErr = fmt.Errorf("数据库测试需要 Docker，启动 %s 容器失败：%w\n没有 Docker 时用 go test -short 跳过数据库测试。", image, err)
 		return
 	}
+	if err := MigrateTemplate(ctx, dsn); err != nil {
+		_ = testcontainers.TerminateContainer(ctr)
+		serverErr = err
+		return
+	}
 
-	s, err := buildState(ctx, dsn, ctr, false)
+	s, err := buildState(ctx, dsn, ctr)
 	if err != nil {
 		_ = testcontainers.TerminateContainer(ctr)
 		serverErr = err
@@ -175,7 +160,7 @@ func initServer() {
 	server = s
 }
 
-func buildState(ctx context.Context, dsn string, ctr *postgres.PostgresContainer, dropAfterTest bool) (*serverState, error) {
+func buildState(ctx context.Context, dsn string, ctr *postgres.PostgresContainer) (*serverState, error) {
 	parsed, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse connection string: %w", err)
@@ -193,18 +178,16 @@ func buildState(ctx context.Context, dsn string, ctr *postgres.PostgresContainer
 		return nil, fmt.Errorf("connect maintenance database: %w", err)
 	}
 	return &serverState{
-		ctr:           ctr,
-		dsn:           dsn,
-		admin:         admin,
-		base:          parsed,
-		templateName:  parsed.ConnConfig.Database,
-		runPrefix:     strings.ToLower(rand.Text()[:8]),
-		dropAfterTest: dropAfterTest,
+		ctr:          ctr,
+		admin:        admin,
+		base:         parsed,
+		templateName: parsed.ConnConfig.Database,
+		runPrefix:    strings.ToLower(rand.Text()[:8]),
 	}, nil
 }
 
-// migrateTemplate 与服务启动走同一条路径执行迁移，完成后立即关闭连接：模板库上有连接时不能复制。
-func migrateTemplate(ctx context.Context, dsn string) error {
+// MigrateTemplate 与服务启动走同一条路径迁移模板库，完成后立即关闭连接：模板库上有连接时不能被复制。
+func MigrateTemplate(ctx context.Context, dsn string) error {
 	template, err := database.Connect(ctx, config.Database{DSN: dsn}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		return fmt.Errorf("connect template database: %w", err)
@@ -224,20 +207,14 @@ func Config(t testing.TB) *pgxpool.Config {
 	if testing.Short() {
 		t.Skip("数据库测试，-short 时跳过")
 	}
-	s := ensureTemplate(t)
-	return createDatabase(t, s, " TEMPLATE "+pgx.Identifier{s.templateName}.Sanitize())
-}
-
-// createDatabase 按 options（CREATE DATABASE 的选项）新建一个库，返回连到它的连接配置。
-// 自启容器在 TestMain 退出时整体销毁，不逐个 DROP DATABASE；复用外部共享实例时在 Cleanup 删库以回收空间。
-func createDatabase(t testing.TB, s *serverState, options string) *pgxpool.Config {
-	t.Helper()
+	s := ensureServer(t)
 
 	name := fmt.Sprintf("test_%s_%d", s.runPrefix, seq.Add(1))
-	if _, err := s.admin.Exec(t.Context(), "CREATE DATABASE "+name+options); err != nil {
+	if _, err := s.admin.Exec(t.Context(), "CREATE DATABASE "+name+" TEMPLATE "+pgx.Identifier{s.templateName}.Sanitize()); err != nil {
 		t.Fatalf("dbtest: create database %s: %v", name, err)
 	}
-	if s.dropAfterTest {
+	// 自启容器在 TestMain 退出时整体销毁，不逐个 DROP DATABASE；复用外部共享实例时逐测试删库回收空间
+	if s.ctr == nil {
 		t.Cleanup(func() {
 			// t.Context() 在 Cleanup 之前已被取消
 			if _, err := s.admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {

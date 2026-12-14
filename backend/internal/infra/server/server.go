@@ -63,9 +63,7 @@ func New(cfg config.Server, logger *slog.Logger, mounts []Mount, ui fs.FS, opts 
 	if ui != nil {
 		r.NotFound(Handle(frontendHandler(ui, backendPrefixes)))
 	} else {
-		r.NotFound(Handle(func(http.ResponseWriter, *http.Request) error {
-			return apierr.ErrNotFound
-		}))
+		r.NotFound(NotFound)
 	}
 
 	for _, m := range mounts {

@@ -9,24 +9,22 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
 )
 
-// statusResponseWriter 追踪响应是否已提交及最终状态码，并实现 Unwrap 兼容 http.ResponseController。
+// statusResponseWriter 追踪响应是否已提交（status != 0）及最终状态码，并实现 Unwrap 兼容 http.ResponseController。
 type statusResponseWriter struct {
 	http.ResponseWriter
-	status    int
-	committed bool
+	status int
 }
 
 func (w *statusResponseWriter) WriteHeader(code int) {
-	if w.committed {
+	if w.status != 0 {
 		return
 	}
 	w.status = code
-	w.committed = true
 	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *statusResponseWriter) Write(b []byte) (int, error) {
-	if !w.committed {
+	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
 	return w.ResponseWriter.Write(b)
@@ -61,7 +59,7 @@ func errorHandler(w http.ResponseWriter, r *http.Request, err error) {
 	if appErr.HTTPStatus >= http.StatusInternalServerError {
 		response.LogServerError(r, err)
 	}
-	if sw := unwrapStatusWriter(w); sw != nil && sw.committed {
+	if sw := unwrapStatusWriter(w); sw != nil && sw.status != 0 {
 		panic(http.ErrAbortHandler)
 	}
 

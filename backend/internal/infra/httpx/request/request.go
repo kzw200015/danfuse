@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
@@ -48,11 +46,8 @@ func BindJSON[T any, P validatable[T]](r *http.Request) (*T, error) {
 	return &req, nil
 }
 
-// PathParam 读取路径参数（优先 chi.URLParam，未命中时回退到标准库 r.PathValue）。
+// PathParam 读取路径参数（chi/v5 匹配路由后会自动写入标准库 r.PathValue）。
 func PathParam(r *http.Request, name string) string {
-	if raw := chi.URLParam(r, name); raw != "" {
-		return raw
-	}
 	return r.PathValue(name)
 }
 

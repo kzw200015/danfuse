@@ -19,33 +19,16 @@ func (m Mapping) Episode(n int) (episode int, ok bool) {
 	return n - m.From + m.To, true
 }
 
-// markDuplicateNumbers 返回标出重复序号之后的条目：同一个合集里两个以上的条目序号相同时，这些条目都对不上，
-// 原因为 duplicateNumber。已经对不上的条目不参与判定。与集号对应无关，不改动传入的切片。
-func markDuplicateNumbers(items []source.CollectionItem) []source.CollectionItem {
-	count := make(map[int]int)
-	for _, it := range items {
-		if it.Unmatched == "" {
-			count[it.Number]++
-		}
-	}
-	marked := make([]source.CollectionItem, len(items))
-	for i, it := range items {
-		if it.Unmatched == "" && count[it.Number] > 1 {
-			it.Number, it.Unmatched = 0, duplicateNumber
-		}
-		marked[i] = it
-	}
-	return marked
-}
-
-// UniqueRefs 返回去掉重复 ref 的条目：规范化之后（source.CanonicalRef）相同的 ref 只保留第一个（季绑定的条目按弹幕源区分）。
-// 返回新的切片，不改动传入的切片。
+// UniqueRefs 返回去掉重复 ref 并将 Ref 规范化（source.CanonicalRef）后的新条目切片：
+// 规范化后相同的 ref 只保留第一个（季绑定的条目按弹幕源区分）。不改动传入的切片。
 func UniqueRefs(items []source.CollectionItem) []source.CollectionItem {
 	seen := make(map[string]bool, len(items))
 	unique := make([]source.CollectionItem, 0, len(items))
 	for _, it := range items {
-		if ref := source.CanonicalRef(it.Ref); !seen[ref] {
+		ref := source.CanonicalRef(it.Ref)
+		if !seen[ref] {
 			seen[ref] = true
+			it.Ref = source.Ref(ref)
 			unique = append(unique, it)
 		}
 	}

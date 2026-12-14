@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
+	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 )
 
@@ -128,7 +129,7 @@ func (s *Service) GetSeries(ctx context.Context, id int64) (SeriesDetail, error)
 			ID:             se.ID,
 			Number:         se.Number,
 			Title:          se.Title,
-			SeasonBindings: append([]seasonbindingsvc.View{}, seasonBindings[se.ID]...), // 没有季绑定时输出 []
+			SeasonBindings: nonNil(seasonBindings[se.ID]), // 没有季绑定时输出 []
 			Episodes:       []EpisodeDetail{},
 		}
 		seasonIndex[se.ID] = i
@@ -143,28 +144,29 @@ func (s *Service) GetSeries(ctx context.Context, id int64) (SeriesDetail, error)
 			Number:   e.Number,
 			Title:    e.Title,
 			Duration: e.Duration,
-			Bindings: append([]bindingsvc.View{}, bindings[e.ID]...), // 没有绑定时输出 []
+			Bindings: nonNil(bindings[e.ID]), // 没有绑定时输出 []
 		})
 	}
 	return detail, nil
 }
 
-// Image 一张图片：原始字节与 content-type。
-type Image struct {
-	ContentType string
-	Data        []byte
+func nonNil[S ~[]E, E any](s S) S {
+	if s == nil {
+		return S{}
+	}
+	return s
 }
 
 // GetImage 一张图片的原始字节与 content-type；不存在时返回 404。
-func (s *Service) GetImage(ctx context.Context, id int64) (Image, error) {
+func (s *Service) GetImage(ctx context.Context, id int64) (catalog.Image, error) {
 	img, err := s.q.GetImage(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return Image{}, errImageNotFound
+			return catalog.Image{}, errImageNotFound
 		}
-		return Image{}, fmt.Errorf("get image %d: %w", id, err)
+		return catalog.Image{}, fmt.Errorf("get image %d: %w", id, err)
 	}
-	return Image(img), nil
+	return catalog.Image(img), nil
 }
 
 // DeleteSeries 删除一部剧，连同它的海报与关联文件集：事务内自顶向下 FOR UPDATE 锁剧、季、集，
