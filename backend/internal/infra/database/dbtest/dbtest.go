@@ -23,6 +23,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -84,7 +85,7 @@ func StartContainer(ctx context.Context, maxConns int) (*postgres.PostgresContai
 type serverState struct {
 	ctr          *postgres.PostgresContainer // 仅自启容器时非 nil
 	admin        *pgxpool.Pool               // 连到维护库 postgres，用来建库、删库
-	base         *pgxpool.Config             // 各测试库的连接配置，复制后换掉库名
+	baseURL      *url.URL                    // 模板库 DSN 的 URL 表示，复制后替换库名再 ParseConfig
 	templateName string
 	runPrefix    string // 当前测试进程专属前缀，多包共用同一 PG 实例时避免库名冲突
 }
@@ -161,6 +162,10 @@ func initServer() {
 }
 
 func buildState(ctx context.Context, dsn string, ctr *postgres.PostgresContainer) (*serverState, error) {
+	baseURL, err := url.Parse(dsn)
+	if err != nil || (baseURL.Scheme != "postgres" && baseURL.Scheme != "postgresql") {
+		return nil, fmt.Errorf("connection string must be a postgres:// URL")
+	}
 	parsed, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse connection string: %w", err)
@@ -168,19 +173,22 @@ func buildState(ctx context.Context, dsn string, ctr *postgres.PostgresContainer
 	if parsed.ConnConfig.Database == "" || parsed.ConnConfig.Database == "postgres" {
 		return nil, fmt.Errorf("connection string must specify a non-maintenance template database name")
 	}
-	// 与服务启动时一致：timestamptz 按 UTC 解码（见 database.ScanTimesInUTC）
-	database.ScanTimesInUTC(parsed)
 
-	cfg := parsed.Copy()
-	cfg.ConnConfig.Database = "postgres"
-	admin, err := pgxpool.NewWithConfig(ctx, cfg)
+	adminURL := *baseURL
+	adminURL.Path = "/postgres"
+	adminURL.RawPath = ""
+	adminCfg, err := pgxpool.ParseConfig(adminURL.String())
+	if err != nil {
+		return nil, fmt.Errorf("parse maintenance connection string: %w", err)
+	}
+	admin, err := pgxpool.NewWithConfig(ctx, adminCfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect maintenance database: %w", err)
 	}
 	return &serverState{
 		ctr:          ctr,
 		admin:        admin,
-		base:         parsed,
+		baseURL:      baseURL,
 		templateName: parsed.ConnConfig.Database,
 		runPrefix:    strings.ToLower(rand.Text()[:8]),
 	}, nil
@@ -223,8 +231,18 @@ func Config(t testing.TB) *pgxpool.Config {
 		})
 	}
 
-	cfg := s.base.Copy()
-	cfg.ConnConfig.Database = name
+	// 按新库名重新构造 DSN 再 ParseConfig，使 cfg.ConnString() 与 cfg.ConnConfig.Database 一致：
+	// pgxpool.Config.ConnString() 返回 ParseConfig 时的原始串，仅修改 ConnConfig.Database
+	// 会导致调用方拿 ConnString() 误连模板库，阻塞并发 CREATE DATABASE ... TEMPLATE。
+	u := *s.baseURL
+	u.Path = "/" + name
+	u.RawPath = ""
+	cfg, err := pgxpool.ParseConfig(u.String())
+	if err != nil {
+		t.Fatalf("dbtest: parse config for %s: %v", name, err)
+	}
+	// 与服务启动时一致：timestamptz 按 UTC 解码（见 database.ScanTimesInUTC）
+	database.ScanTimesInUTC(cfg)
 	return cfg
 }
 

@@ -291,13 +291,17 @@ func TestLeaseAssertInTx(t *testing.T) {
 // TestConnectDefaultTimeouts 验证 Connect 默认设置全局事务/空闲超时，且允许通过 DSN 显式覆盖。
 func TestConnectDefaultTimeouts(t *testing.T) {
 	t.Parallel()
-	dsn := dbtest.Config(t).ConnString()
+	cfg := dbtest.Config(t)
+	dsn := cfg.ConnString()
 
 	pool, err := database.Connect(t.Context(), config.Database{DSN: dsn}, discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
+	if got := pool.Config().ConnConfig.Database; got != cfg.ConnConfig.Database {
+		t.Fatalf("connected database = %q，want %q", got, cfg.ConnConfig.Database)
+	}
 
 	var txTimeout, idleTimeout string
 	if err := pool.QueryRow(t.Context(), `SHOW transaction_timeout`).Scan(&txTimeout); err != nil {
