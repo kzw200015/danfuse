@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -20,14 +21,6 @@ import (
 )
 
 var errNotFolder = apierr.ErrBadRequest.WithMessage("这不是文件夹的季绑定")
-
-// fileAPIError 把 *danmakufile.Error 转成管理 API 的 422 错误，提示用 Message，底层原因只进日志。
-func fileAPIError(err error) error {
-	if fileErr, ok := errors.AsType[*danmakufile.Error](err); ok {
-		return apierr.ErrUnprocessable.WithMessage(fileErr.Message).Wrap(fileErr.Err)
-	}
-	return err
-}
 
 // 文件夹的季绑定：条目和条目的文件存在库里，四种写入（创建、保存表单、换文件夹、立即补建）都在一个事务里当场完成：
 // 锁季、锁季绑定（FOR UPDATE，与另一次写入排队，不拿租约），写表单，派生，删掉要删的槽位，再按条目建出文件绑定。
@@ -82,7 +75,21 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 			return fmt.Errorf("insert folder season binding of season %d: %w", seasonID, err)
 		}
 		id = sb.ID
-		res, err = s.applyFolder(ctx, tx, sb, &upload, true)
+
+		entries := make([]formEntry, len(upload.entries))
+		for i, e := range upload.entries {
+			entries[i] = formEntry{label: e.label}
+		}
+		episodes, err := episodeSlots(ctx, q, seasonID, nil, "")
+		if err != nil {
+			return err
+		}
+		r := Derive(folderEntries(sb.Title, entries, f.Rule), f.Mapping, episodes)
+		entries, err = writeEntries(ctx, tx, q, s.bindings, sb.ID, nil, entries, upload.entries)
+		if err != nil {
+			return err
+		}
+		res, err = s.writeFolderSlots(ctx, tx, sb.ID, entries, r, upload.entries, nil)
 		return err
 	})
 	if err != nil {
@@ -223,13 +230,12 @@ func (s *Service) logFolder(ctx context.Context, msg string, id int64, r folderR
 		slog.Int("created", r.created), slog.Int("replaced", r.replaced), slog.Int("removed", r.removed))
 }
 
-// applyFolder 在写入事务里按季绑定 sb 的表单（已写好、已锁住）落实：
-//  1. 条目：upload 不为 nil（创建、换文件夹）时为这次上传的，按名称和哈希对上保存的条目；否则为保存的条目。
+// applyFolder 在写入事务里按已有季绑定 sb 的表单（已写好、已锁住）落实 SaveFolder / backfillFolder：
+//  1. 条目：upload 不为 nil（换文件夹）时为这次上传的，按名称和哈希对上保存的条目；否则为保存的条目。
 //  2. 派生。
-//  3. 先删槽位（DeleteSlotsInTx 先锁集）：被替换的，以及 deleteEmpty 时没有条目的。没对上的条目建出的绑定都在这两类里，
-//     所以随后删掉这些条目时没有绑定跟着级联删除。
-//  4. 写条目：删掉没对上的，沿用的改位置，新的连同文件插入。
-//  5. 替换、新建：从条目的文件解析，用 CreateFileSlotInTx 写入；集已被删除时跳过。
+//  3. 先删槽位（DeleteSlotsInTx 先锁集）：被替换的，以及 deleteEmpty 时没有条目的。
+//  4. 换文件夹时写条目（删没对上的并回收 file_set、沿用的改位置、新的建 file_set 并插入）；不换文件夹时读出需要建槽位的库内文件。
+//  5. 替换、新建槽位（CreateFileSlotInTx）；集已被删除时跳过。
 func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBinding, upload *uploadedFolder, deleteEmpty bool) (folderResult, error) {
 	q := s.q.WithTx(tx)
 	rule, err := formRule(sb)
@@ -245,9 +251,6 @@ func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBindi
 		if entries, err = matchEntries(ctx, q, sb.ID, saved, upload.hashes()); err != nil {
 			return folderResult{}, err
 		}
-		for i := range entries {
-			entries[i].upload = &upload.entries[i]
-		}
 	}
 	episodes, err := episodeSlots(ctx, q, sb.SeasonID, &sb.ID, "")
 	if err != nil {
@@ -256,8 +259,8 @@ func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBindi
 	r := Derive(folderEntries(sb.Title, entries, rule), formMapping(sb), episodes)
 
 	var (
-		res   folderResult
-		slots []int64 // 要删的槽位所在的集
+		slots   []int64 // 要删的槽位所在的集
+		removed int
 	)
 	for _, it := range r.Items {
 		if it.Status == StatusReplace {
@@ -266,33 +269,66 @@ func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBindi
 	}
 	if deleteEmpty {
 		slots = append(slots, r.emptyEpisodeIDs()...)
-		res.removed = len(r.Empty)
+		removed = len(r.Empty)
 	}
 	if len(slots) > 0 {
 		if err := s.bindings.DeleteSlotsInTx(ctx, tx, sb.ID, slots); err != nil {
 			return folderResult{}, err
 		}
 	}
+
+	var (
+		uploaded []uploadedEntry
+		stored   map[int64][]dao.ListSeasonBindingEntryFilesRow
+	)
 	if upload != nil {
-		if err := writeEntries(ctx, tx, q, s.bindings, sb.ID, saved, entries); err != nil {
+		if entries, err = writeEntries(ctx, tx, q, s.bindings, sb.ID, saved, entries, upload.entries); err != nil {
+			return folderResult{}, err
+		}
+		uploaded = upload.entries
+	} else {
+		if stored, err = storedEntryFiles(ctx, q, entries, r); err != nil {
 			return folderResult{}, err
 		}
 	}
 
-	stored, err := storedEntryFiles(ctx, q, entries, r)
-	if err != nil {
-		return folderResult{}, err
-	}
+	res, err := s.writeFolderSlots(ctx, tx, sb.ID, entries, r, uploaded, stored)
+	res.removed = removed
+	return res, err
+}
+
+// writeFolderSlots 按派生结果 r 为 StatusCreate / StatusReplace 的条目建出文件绑定槽位。
+// uploaded 非 nil 时直接合并本次上传已解析的弹幕，否则从 stored 解析库内文件。
+func (s *Service) writeFolderSlots(
+	ctx context.Context,
+	tx pgx.Tx,
+	sbID int64,
+	entries []formEntry,
+	r Result,
+	uploaded []uploadedEntry,
+	stored map[int64][]dao.ListSeasonBindingEntryFilesRow,
+) (folderResult, error) {
+	var res folderResult
 	for i, it := range r.Items {
 		if it.Status != StatusCreate && it.Status != StatusReplace {
 			continue
 		}
-		items, err := entries[i].danmaku(stored[entries[i].fileSetID])
-		if err != nil {
-			return folderResult{}, err
+		var (
+			items []danmaku.Danmaku
+			err   error
+		)
+		if uploaded != nil {
+			for _, f := range uploaded[i].files {
+				items = append(items, f.Danmaku...)
+			}
+		} else {
+			items, err = parseStoredEntryFiles(stored[entries[i].fileSetID])
+			if err != nil {
+				return folderResult{}, err
+			}
 		}
 		err = s.bindings.CreateFileSlotInTx(ctx, tx, bindingsvc.FileSlot{
-			SeasonBindingID: sb.ID, EpisodeID: it.EpisodeID, FileSetID: entries[i].fileSetID, Title: entries[i].label, Danmaku: items,
+			SeasonBindingID: sbID, EpisodeID: it.EpisodeID, FileSetID: entries[i].fileSetID, Title: entries[i].label, Danmaku: items,
 		})
 		switch {
 		case errors.Is(err, bindingsvc.ErrEpisodeGone):
@@ -308,12 +344,11 @@ func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBindi
 	return res, nil
 }
 
-// formEntry 表单里的一个条目。保存的条目有 id 与 fileSetID；换文件夹时没对上保存的条目这两者为 0，写条目时才创建 file_set 并插入。
+// formEntry 表单里的一个条目。保存的条目有 id 与 fileSetID；新建或换文件夹时没对上保存的条目这两者为 0，写条目时才创建 file_set 并插入。
 type formEntry struct {
 	id        int64
 	fileSetID int64
-	label     string         // 条目名称，不带文件夹名
-	upload    *uploadedEntry // 这次上传的条目；不换文件夹时为 nil
+	label     string // 条目名称，不带文件夹名
 }
 
 // source 条目作为弹幕源的身份（Entry.Source）：保存的条目为 fileSetSource(fileSetID)；换文件夹时没对上保存的条目的，
@@ -325,31 +360,23 @@ func (e formEntry) source() string {
 	return fileSetSource(e.fileSetID)
 }
 
-// danmaku 条目的弹幕：各份文件经 danmakufile.Parse 解析、合起来（重复的由写入时按原始 ID 去重）。
-// 这次上传的已经解析过；保存的解析 stored（storedEntryFiles 读出的这个条目的文件），解析不了时 422。
-func (e formEntry) danmaku(stored []dao.ListSeasonBindingEntryFilesRow) ([]danmaku.Danmaku, error) {
+func parseStoredEntryFiles(files []dao.ListSeasonBindingEntryFilesRow) ([]danmaku.Danmaku, error) {
 	var items []danmaku.Danmaku
-	if e.upload != nil {
-		for _, f := range e.upload.files {
-			items = append(items, f.Danmaku...)
-		}
-		return items, nil
-	}
-	for _, f := range stored {
+	for _, f := range files {
 		parsed, err := danmakufile.Parse(f.Name, f.Content)
 		if err != nil {
-			return nil, fileAPIError(err)
+			return nil, bindingsvc.FileAPIError(err)
 		}
 		items = append(items, parsed...)
 	}
 	return items, nil
 }
 
-// storedEntryFiles 要新建、替换的槽位里，条目不是这次上传的（保存的条目），一条查询读出它们的文件，按文件集 ID 分组、按加入的顺序。
+// storedEntryFiles 不换文件夹时，一条查询读出要新建、替换的槽位对应的条目文件，按文件集 ID 分组、按加入顺序排列。
 func storedEntryFiles(ctx context.Context, q *dao.Queries, entries []formEntry, r Result) (map[int64][]dao.ListSeasonBindingEntryFilesRow, error) {
 	var fileSetIDs []int64
 	for i, it := range r.Items {
-		if (it.Status == StatusCreate || it.Status == StatusReplace) && entries[i].upload == nil {
+		if it.Status == StatusCreate || it.Status == StatusReplace {
 			fileSetIDs = append(fileSetIDs, entries[i].fileSetID)
 		}
 	}
@@ -383,25 +410,27 @@ func savedEntries(ctx context.Context, q *dao.Queries, id int64) ([]formEntry, e
 // matchEntries 换文件夹时新的条目按"名称 + 文件哈希的集合"对上季绑定 id 保存的条目 saved（savedEntries 读出的）：
 // 对上的沿用条目 ID 与 fileSetID，没对上的两者为 0。文件夹名不参与，文件夹改名后照样对得上。
 func matchEntries(ctx context.Context, q *dao.Queries, id int64, saved []formEntry, picked []EntryHashes) ([]formEntry, error) {
+	entries := make([]formEntry, len(picked))
+	if len(saved) == 0 {
+		for i, p := range picked {
+			entries[i] = formEntry{label: p.Label}
+		}
+		return entries, nil
+	}
 	rows, err := q.ListSeasonBindingEntryHashes(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("list file hashes of season binding %d: %w", id, err)
 	}
-	hashes := make(map[int64][]string, len(saved)) // 条目 ID → 文件哈希
+	hashes := make(map[int64]string, len(rows)) // 条目 ID → SQL 按字节序拼接好的文件哈希集合
 	for _, r := range rows {
-		hashes[r.EntryID] = append(hashes[r.EntryID], string(r.Sha256))
+		hashes[r.EntryID] = string(r.Hashes)
 	}
 	byKey := make(map[entryKey]formEntry, len(saved))
 	for _, e := range saved {
-		byKey[newEntryKey(e.label, hashes[e.id])] = e
+		byKey[entryKey{label: e.label, hashes: hashes[e.id]}] = e
 	}
-	entries := make([]formEntry, len(picked))
 	for i, p := range picked {
-		sums := make([]string, len(p.SHA256s))
-		for j, sum := range p.SHA256s {
-			sums[j] = string(sum[:])
-		}
-		matched := byKey[newEntryKey(p.Label, sums)]
+		matched := byKey[entryKey{label: p.Label, hashes: hashSetKey(p.SHA256s)}]
 		entries[i] = formEntry{id: matched.id, fileSetID: matched.fileSetID, label: p.Label}
 	}
 	return entries, nil
@@ -413,47 +442,69 @@ type entryKey struct {
 	hashes string // 排序、去重后的文件哈希（原始字节，各 32 字节）首尾相接，与文件的顺序和重复无关
 }
 
-func newEntryKey(label string, hashes []string) entryKey {
-	return entryKey{label: label, hashes: strings.Join(slices.Compact(slices.Sorted(slices.Values(hashes))), "")}
+func hashSetKey(sums [][sha256.Size]byte) string {
+	sorted := slices.Clone(sums)
+	slices.SortFunc(sorted, func(a, b [sha256.Size]byte) int {
+		return bytes.Compare(a[:], b[:])
+	})
+	sorted = slices.Compact(sorted)
+	buf := make([]byte, 0, len(sorted)*sha256.Size)
+	for _, s := range sorted {
+		buf = append(buf, s[:]...)
+	}
+	return string(buf)
 }
 
-// writeEntries 换文件夹（创建）时写条目：先删掉 saved 里没对上的条目（它们建出的槽位绑定已由 DeleteSlotsInTx 删掉），
-// 再调用 DeleteFileSetsInTx 回收不再使用的 file_set；沿用的改位置；新的条目经 CreateFileSetInTx 建出 file_set 后插入条目表，fileSetID 填回 entries。
-func writeEntries(ctx context.Context, tx pgx.Tx, q *dao.Queries, bindings *bindingsvc.Service, id int64, saved, entries []formEntry) error {
-	kept := make(map[int64]bool, len(entries))
-	for _, e := range entries {
-		if e.id != 0 {
-			kept[e.id] = true
+// writeEntries 新建或换文件夹时写条目：先删掉 saved 里没对上的条目（它们建出的槽位绑定已由 DeleteSlotsInTx 删掉），
+// 再调用 DeleteFileSetsInTx 回收不再使用的 file_set；沿用的改位置；新的条目经 CreateFileSetInTx 建出 file_set 后插入条目表，
+// 返回补齐 fileSetID 后的新条目切片（不修改入参 entries）。
+func writeEntries(
+	ctx context.Context,
+	tx pgx.Tx,
+	q *dao.Queries,
+	bindings *bindingsvc.Service,
+	id int64,
+	saved, entries []formEntry,
+	uploaded []uploadedEntry,
+) ([]formEntry, error) {
+	if len(saved) > 0 {
+		kept := make(map[int64]bool, len(entries))
+		for _, e := range entries {
+			if e.id != 0 {
+				kept[e.id] = true
+			}
+		}
+		var staleIDs, staleFileSetIDs []int64
+		for _, e := range saved {
+			if !kept[e.id] {
+				staleIDs = append(staleIDs, e.id)
+				staleFileSetIDs = append(staleFileSetIDs, e.fileSetID)
+			}
+		}
+		if len(staleIDs) > 0 {
+			if err := q.DeleteSeasonBindingEntries(ctx, staleIDs); err != nil {
+				return nil, fmt.Errorf("delete entries of season binding %d: %w", id, err)
+			}
+			if err := bindings.DeleteFileSetsInTx(ctx, tx, staleFileSetIDs); err != nil {
+				return nil, err
+			}
 		}
 	}
-	var staleIDs, staleFileSetIDs []int64
-	for _, e := range saved {
-		if !kept[e.id] {
-			staleIDs = append(staleIDs, e.id)
-			staleFileSetIDs = append(staleFileSetIDs, e.fileSetID)
-		}
-	}
-	if len(staleIDs) > 0 {
-		if err := q.DeleteSeasonBindingEntries(ctx, staleIDs); err != nil {
-			return fmt.Errorf("delete entries of season binding %d: %w", id, err)
-		}
-		if err := bindings.DeleteFileSetsInTx(ctx, tx, staleFileSetIDs); err != nil {
-			return err
-		}
-	}
+
+	written := slices.Clone(entries)
 	var moved dao.SetSeasonBindingEntryPositionsParams
 	added := dao.InsertSeasonBindingEntriesParams{SeasonBindingID: id}
-	for i := range entries {
-		e := &entries[i]
+	for i := range written {
+		e := &written[i]
 		position := int32(i + 1)
 		if e.id != 0 {
 			moved.Ids = append(moved.Ids, e.id)
 			moved.Positions = append(moved.Positions, position)
 			continue
 		}
-		fsID, err := bindings.CreateFileSetInTx(ctx, tx, e.upload.files, nil)
+		fsID, err := bindings.CreateFileSetInTx(ctx, tx, uploaded[i].files, nil)
 		if err != nil {
-			return fmt.Errorf("create file set for entry %q of season binding %d: %w", e.label, id, err)
+			return nil, fmt.Errorf("create file set for entry %q of season binding %d: %w", e.label, id, err)
 		}
 		e.fileSetID = fsID
 		added.Labels = append(added.Labels, e.label)
@@ -462,15 +513,15 @@ func writeEntries(ctx context.Context, tx pgx.Tx, q *dao.Queries, bindings *bind
 	}
 	if len(moved.Ids) > 0 {
 		if err := q.SetSeasonBindingEntryPositions(ctx, moved); err != nil {
-			return fmt.Errorf("set positions of entries of season binding %d: %w", id, err)
+			return nil, fmt.Errorf("set positions of entries of season binding %d: %w", id, err)
 		}
 	}
 	if len(added.Labels) > 0 {
 		if err := q.InsertSeasonBindingEntries(ctx, added); err != nil {
-			return fmt.Errorf("insert entries of season binding %d: %w", id, err)
+			return nil, fmt.Errorf("insert entries of season binding %d: %w", id, err)
 		}
 	}
-	return nil
+	return written, nil
 }
 
 // uploadedFolder 上传的文件夹：文件夹名，与按路径分好、逐份解析过的条目（按第一次出现的顺序）。
@@ -507,7 +558,7 @@ func readFolder(files []danmakufile.File) (uploadedFolder, error) {
 	for i, g := range groups {
 		parsed, err := danmakufile.ParseAll(g.files)
 		if err != nil {
-			return uploadedFolder{}, fileAPIError(err)
+			return uploadedFolder{}, bindingsvc.FileAPIError(err)
 		}
 		u.entries[i] = uploadedEntry{label: g.label, files: parsed}
 	}
@@ -517,7 +568,6 @@ func readFolder(files []danmakufile.File) (uploadedFolder, error) {
 // folderGroup groupFolder 分出的一个条目：一个子目录，或顶层的一份文件。
 type folderGroup struct {
 	label string // 子目录名，或去掉扩展名的文件名
-	dir   bool   // 子目录合成的条目
 	files []danmakufile.File
 }
 
@@ -525,12 +575,16 @@ type folderGroup struct {
 // （最多两层），只认 danmakufile.Extensions() 声明的扩展名（不分大小写），文件夹名都相同；子目录里的文件合成一个条目，名称为子目录名，
 // 顶层的文件各自一个条目，名称为去掉扩展名的文件名；条目名称不能重复。不满足时 400。返回文件夹名和按第一次出现的顺序分好的条目。
 func groupFolder(files []danmakufile.File) (string, []folderGroup, error) {
+	type groupMeta struct {
+		idx int
+		dir bool
+	}
 	var (
 		name   string
 		groups []folderGroup
 	)
 	exts := danmakufile.Extensions()
-	index := make(map[string]int) // 条目名称 → 下标
+	index := make(map[string]groupMeta) // 条目名称 → 下标与是否为子目录条目
 	for i, f := range files {
 		p := f.Name
 		parts := strings.Split(p, "/")
@@ -554,16 +608,16 @@ func groupFolder(files []danmakufile.File) (string, []folderGroup, error) {
 		if !dir {
 			label = stripExtension(label)
 		}
-		g, ok := index[label]
+		meta, ok := index[label]
 		switch {
 		case !ok:
-			g = len(groups)
-			index[label] = g
-			groups = append(groups, folderGroup{label: label, dir: dir})
-		case !dir || !groups[g].dir:
+			meta = groupMeta{idx: len(groups), dir: dir}
+			index[label] = meta
+			groups = append(groups, folderGroup{label: label})
+		case !dir || !meta.dir:
 			return "", nil, apierr.ErrBadRequest.WithMessage("条目名称重复：" + label)
 		}
-		groups[g].files = append(groups[g].files, f)
+		groups[meta.idx].files = append(groups[meta.idx].files, f)
 	}
 	if len(groups) == 0 {
 		return "", nil, apierr.ErrBadRequest.WithMessage("请选择要上传的文件")

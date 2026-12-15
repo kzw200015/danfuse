@@ -1,13 +1,15 @@
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import {
   binding,
   card,
+  deferred,
   fileBinding,
   folderSeasonBinding,
   lighthouse,
   mockCatalog,
+  mockMatchMedia,
   mockRootLayout,
   renderRoutes,
   seasonBinding,
@@ -23,6 +25,9 @@ import {
   refetchBinding,
   reparseBinding,
   updateBindingOffset,
+  type Binding,
+  type DanmakuPage,
+  type RefetchResult,
 } from '@/api/bindings'
 import { ApiError } from '@/api/request'
 import {
@@ -92,23 +97,6 @@ beforeEach(() => {
 
 const seasonNav = () => within(screen.getByRole('navigation', { name: '季' }))
 
-/** 临时覆写 matchMedia 以覆盖窄屏响应式分支，用例结束时自动还原 */
-function mockMatchMedia(match: (query: string) => boolean) {
-  const original = window.matchMedia
-  window.matchMedia = (query: string) => ({
-    matches: match(query),
-    media: query,
-    onchange: null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    dispatchEvent: () => false,
-  })
-  onTestFinished(() => {
-    window.matchMedia = original
-  })
-}
 /** 集面板右上角"导出 XML"的提示，用它和绑定卡片上的"导出 XML"区分 */
 const episodeExportTitle = '导出这一集各绑定的弹幕（zip，每个绑定一份 XML，按偏移校正）'
 /** 点删除剧、季或集的按钮，在确认框里确认 */
@@ -581,17 +569,8 @@ describe('绑定', () => {
 
   it('贴链接：进行中显示已用秒数、不能取消，成功后收起，用 toast 提示并显示新的绑定', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    let finish!: () => void
-    vi.mocked(createBinding).mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finish = () => {
-            const created = binding(9, { title: '新的弹幕源', danmakuCount: 2345 })
-            all[0]!.seasons[1]!.episodes[1]!.bindings.push(created)
-            resolve(created)
-          }
-        }),
-    )
+    const done = deferred<Binding>()
+    vi.mocked(createBinding).mockReturnValue(done.promise)
     const input = await openLinkForm()
     fireEvent.change(input, { target: { value: ' BV1xx411c7XX ' } })
     fireEvent.click(screen.getByRole('button', { name: '绑定' }))
@@ -603,7 +582,11 @@ describe('绑定', () => {
     await act(() => vi.advanceTimersByTimeAsync(3000))
     expect(screen.getByRole('button', { name: /^拉取中/ })).toHaveTextContent('拉取中 3s')
 
-    act(() => finish())
+    act(() => {
+      const created = binding(9, { title: '新的弹幕源', danmakuCount: 2345 })
+      all[0]!.seasons[1]!.episodes[1]!.bindings.push(created)
+      done.resolve(created)
+    })
 
     expect(await screen.findByText('已绑定，拉取到 2,345 条弹幕')).toBeInTheDocument()
     expect(await screen.findByRole('article', { name: '新的弹幕源' })).toBeInTheDocument()
@@ -677,17 +660,8 @@ describe('维护绑定', () => {
 
   it('重新拉取：进行中显示已用秒数，成功后用 toast 显示新增条数', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    let finish!: () => void
-    vi.mocked(refetchBinding).mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finish = () => {
-            const b = bindingsOf110()[0]!
-            b.danmakuCount += 12
-            resolve({ binding: b, added: 12 })
-          }
-        }),
-    )
+    const done = deferred<RefetchResult>()
+    vi.mocked(refetchBinding).mockReturnValue(done.promise)
     renderRoutes('/catalog/1/11/110')
     const first = await card('弹幕源 1')
 
@@ -699,7 +673,11 @@ describe('维护绑定', () => {
     expect(first.getByRole('button', { name: /^拉取中/ })).toHaveTextContent('拉取中 3s')
     expect(first.getByRole('button', { name: '删除' })).toBeDisabled()
 
-    act(() => finish())
+    act(() => {
+      const b = bindingsOf110()[0]!
+      b.danmakuCount += 12
+      done.resolve({ binding: b, added: 12 })
+    })
 
     expect(await screen.findByText('新增 12 条弹幕')).toBeInTheDocument()
     expect(await first.findByText('弹幕 1,246 条')).toBeInTheDocument()
@@ -1128,16 +1106,8 @@ describe('删除剧、季、集', () => {
   })
 
   it('删除进行中切到了别的集：提示写删掉的那一集，留在新的这一集', async () => {
-    let finish!: () => void
-    vi.mocked(deleteEpisode).mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finish = () => {
-            all[0]!.seasons[1]!.episodes.shift()
-            resolve(null)
-          }
-        }),
-    )
+    const done = deferred<null>()
+    vi.mocked(deleteEpisode).mockReturnValue(done.promise)
     const { router } = renderRoutes('/catalog/1/11/110')
 
     await confirmDelete('删除这一集')
@@ -1145,7 +1115,10 @@ describe('删除剧、季、集', () => {
     fireEvent.click(screen.getByRole('link', { name: /^2/ }))
     expect(await screen.findByRole('heading', { name: '第 2 集' })).toBeInTheDocument()
 
-    act(() => finish())
+    act(() => {
+      all[0]!.seasons[1]!.episodes.shift()
+      done.resolve(null)
+    })
 
     expect(await screen.findByText('已删除第 1 集')).toBeInTheDocument()
     await waitFor(() =>
@@ -1322,13 +1295,9 @@ describe('查看弹幕', () => {
   })
 
   it('跳转时新的一页到达之前保留原来的表格，不显示加载中', async () => {
-    let finish!: () => void
+    const done = deferred<DanmakuPage>()
     vi.mocked(listBindingDanmaku).mockImplementation((_id, fromMs) =>
-      fromMs === null
-        ? Promise.resolve(danmakuPage(['开头'], null))
-        : new Promise((resolve) => {
-            finish = () => resolve(danmakuPage(['一分半'], null))
-          }),
+      fromMs === null ? Promise.resolve(danmakuPage(['开头'], null)) : done.promise,
     )
     renderRoutes('/catalog/1/11/110')
     fireEvent.click((await card('弹幕源 1')).getByRole('button', { name: '弹幕 1,234 条' }))
@@ -1343,7 +1312,7 @@ describe('查看弹幕', () => {
     expect(dialog.getByText('开头')).toBeInTheDocument()
     expect(dialog.queryByText('加载中…')).not.toBeInTheDocument()
 
-    act(() => finish())
+    act(() => done.resolve(danmakuPage(['一分半'], null)))
 
     expect(await dialog.findByText('一分半')).toBeInTheDocument()
     expect(dialog.queryByText('开头')).not.toBeInTheDocument()

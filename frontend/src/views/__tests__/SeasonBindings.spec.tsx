@@ -6,6 +6,7 @@ import {
   binding,
   card,
   defaultPatterns,
+  deferred,
   folderSeasonBinding,
   lighthouse,
   mockCatalog,
@@ -31,8 +32,11 @@ import {
   saveFolder,
   setFollow,
   type Candidate,
+  type CollectionSeasonBindingDetail,
+  type FolderSeasonBindingDetail,
   type Item,
   type SeasonBinding,
+  type SeasonBindingDetail,
   type SlotView,
 } from '@/api/season-bindings'
 import { getSeries, type SeriesDetail } from '@/api/series'
@@ -93,11 +97,22 @@ function serverBinding(id: number) {
 }
 
 /** 服务端的季绑定的详情 */
-function serverDetail(id: number) {
-  return {
-    ...structuredClone(serverBinding(id)),
-    ...structuredClone(parts[id] ?? { items: [], emptySlots: [] }),
-  }
+function serverDetail(id: number): SeasonBindingDetail {
+  const sb = structuredClone(serverBinding(id))
+  const extra = structuredClone(parts[id] ?? { items: [], emptySlots: [] })
+  return sb.kind === 'collection' ? { ...sb, ...extra } : { ...sb, ...extra }
+}
+
+function collectionDetail(id: number): CollectionSeasonBindingDetail {
+  const detail = serverDetail(id)
+  if (detail.kind !== 'collection') throw new Error(`season binding ${id} is not collection`)
+  return detail
+}
+
+function folderDetail(id: number): FolderSeasonBindingDetail {
+  const detail = serverDetail(id)
+  if (detail.kind !== 'folder') throw new Error(`season binding ${id} is not folder`)
+  return detail
 }
 
 /** 往季 11 加一个季绑定（服务端） */
@@ -112,8 +127,7 @@ beforeEach(() => {
   mockRootLayout()
   mockCatalog(() => all)
   vi.mocked(getDefaultEpisodePatterns).mockResolvedValue({ episodePatterns: defaultPatterns })
-  // mock 的类型按两种详情的联合，这里按服务端的季绑定拼出，种类总是对得上
-  vi.mocked(getSeasonBinding).mockImplementation(async (id) => serverDetail(id) as never)
+  vi.mocked(getSeasonBinding).mockImplementation(async (id) => serverDetail(id))
 })
 
 /** 一个条目派生的结果，默认是对到 episodeNumber 集、新建的 */
@@ -163,13 +177,6 @@ function tags(region: ReturnType<typeof within>) {
   return within(region.getByRole('region', { name: '预览' }))
     .getAllByText(/^(新建|替换|删除|保留) \d+$/)
     .map((t) => t.textContent)
-}
-
-/** 一个控制完成时机的 Promise */
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((r) => (resolve = r))
-  return { promise, resolve }
 }
 
 /** 在季面板上展开"绑定合集"，贴链接、点预览 */
@@ -548,7 +555,7 @@ describe('编辑合集的季绑定', () => {
     })
     vi.mocked(saveCollection).mockImplementation(async (id) => {
       Object.assign(serverBinding(id), { running: true })
-      return serverDetail(id) as never
+      return collectionDetail(id)
     })
     renderRoutes('/catalog/1/11')
     const sb = await card('星海旅人 第一季')
@@ -742,7 +749,7 @@ describe('季绑定卡片', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.mocked(backfillSeasonBinding).mockImplementation(async (id) => {
       Object.assign(serverBinding(id), { running: true })
-      return serverDetail(id) as never
+      return serverDetail(id)
     })
     renderRoutes('/catalog/1/11')
     const sb = await card('星海旅人 第一季')
@@ -764,7 +771,7 @@ describe('季绑定卡片', () => {
 
   it('立即补建：文件夹当场完成，随即刷新剧详情', async () => {
     addBinding(folderSeasonBinding(2))
-    vi.mocked(backfillSeasonBinding).mockImplementation(async (id) => serverDetail(id) as never)
+    vi.mocked(backfillSeasonBinding).mockImplementation(async (id) => serverDetail(id))
     renderRoutes('/catalog/1/11')
     const sb = await card('来自新世界')
     const reloads = vi.mocked(getSeries).mock.calls.length
@@ -779,7 +786,7 @@ describe('季绑定卡片', () => {
   it('关掉追更', async () => {
     vi.mocked(setFollow).mockImplementation(async (id, follow) => {
       Object.assign(serverBinding(id), { follow })
-      return serverDetail(id) as never
+      return collectionDetail(id)
     })
     renderRoutes('/catalog/1/11')
     const sb = await card('星海旅人 第一季')
@@ -871,7 +878,7 @@ async function openFolderForm() {
 describe('上传弹幕文件夹', () => {
   it('选文件夹后按条目的哈希预览；上传时带上文件并显示进度，成功后收起、刷新剧详情', async () => {
     vi.mocked(previewNewFolder).mockResolvedValue(archivePreview)
-    const done = deferred<never>()
+    const done = deferred<FolderSeasonBindingDetail>()
     let progress: ((p: number) => void) | undefined
     vi.mocked(createFolder).mockImplementation((_, __, ___, onProgress) => {
       progress = onProgress
@@ -930,7 +937,7 @@ describe('上传弹幕文件夹', () => {
 
     const reloads = vi.mocked(getSeries).mock.calls.length
     const sb = addBinding(folderSeasonBinding(2, { title: '星海旅人', bindingCount: 1 }))
-    done.resolve(serverDetail(sb.id) as never)
+    done.resolve(folderDetail(sb.id))
 
     expect(await screen.findByText('已上传「星海旅人」，建出 1 个绑定')).toBeInTheDocument()
     await waitFor(() =>
@@ -1012,7 +1019,7 @@ describe('编辑文件夹的季绑定', () => {
     vi.mocked(previewFolderEdit).mockResolvedValue({
       candidates: [{ ...archivePreview.candidates[0]!, current: true }],
     })
-    vi.mocked(saveFolder).mockImplementation(async (id) => serverDetail(id) as never)
+    vi.mocked(saveFolder).mockImplementation(async (id) => folderDetail(id))
     renderRoutes('/catalog/1/11')
     const sb = await card('星海旅人')
 

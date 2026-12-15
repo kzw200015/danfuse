@@ -3,15 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/testcontainers/testcontainers-go"
 	tclog "github.com/testcontainers/testcontainers-go/log"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 )
 
@@ -26,9 +24,9 @@ var goTestValueFlags = map[string]bool{
 	"-trace": true, "-mod": true, "-modfile": true, "-pkgdir": true,
 }
 
-func terminateContainer(name string, ctr testcontainers.Container) {
+func terminatePostgres(ctr testcontainers.Container) {
 	if err := testcontainers.TerminateContainer(ctr); err != nil {
-		fmt.Fprintf(os.Stderr, "terminate %s: %v\n", name, err)
+		fmt.Fprintf(os.Stderr, "terminate postgres: %v\n", err)
 	}
 }
 
@@ -36,11 +34,11 @@ func terminateContainer(name string, ctr testcontainers.Container) {
 // 避免 backend/ 根目录无 .go 文件导致 `go run ./cmd/dev test -race` 这类调用报错。
 func normalizeTestArgs(args []string) (normalized []string, short bool) {
 	hasPkg := false
-	dashDash := -1
+	insertAt := len(args)
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
-			dashDash = i
+			insertAt = i
 			break
 		}
 		if arg == "-short" || arg == "-short=true" {
@@ -59,14 +57,7 @@ func normalizeTestArgs(args []string) (normalized []string, short bool) {
 	if hasPkg {
 		return args, short
 	}
-	if dashDash >= 0 {
-		out := make([]string, 0, len(args)+1)
-		out = append(out, args[:dashDash]...)
-		out = append(out, "./...")
-		out = append(out, args[dashDash:]...)
-		return out, short
-	}
-	return append(append([]string(nil), args...), "./..."), short
+	return slices.Insert(slices.Clone(args), insertAt, "./..."), short
 }
 
 func cmdTest(ctx context.Context, args []string) error {
@@ -81,17 +72,10 @@ func cmdTest(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { terminateContainer("postgres", pgCtr) }()
+	defer terminatePostgres(pgCtr)
 
-	// 统一迁一次模板库，完成后立即关闭连接：模板库上有连接时不能被并发克隆
-	pool, err := database.Connect(ctx, config.Database{DSN: pgDSN}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		return fmt.Errorf("connect template database: %w", err)
-	}
-	err = database.Migrate(ctx, pool, slog.New(slog.DiscardHandler))
-	pool.Close()
-	if err != nil {
-		return fmt.Errorf("migrate template database: %w", err)
+	if err := dbtest.MigrateTemplate(ctx, pgDSN); err != nil {
+		return err
 	}
 
 	env := []string{dbtest.EnvPGDSN + "=" + pgDSN}

@@ -3,7 +3,6 @@ package bilibili
 import (
 	"context"
 	"fmt"
-	"net/http"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku/bilifmt"
@@ -15,19 +14,12 @@ import (
 func (a *Adapter) xmlDanmaku(ctx context.Context, cid int64) ([]danmaku.Danmaku, error) {
 	target := fmt.Sprintf("%s/%d.xml", commentURL, cid)
 	var items []danmaku.Danmaku
-	err := a.client.retry(ctx, func() error {
-		r, err := a.client.get(ctx, target)
-		switch {
-		case err != nil:
-			return err
-		case r.status != http.StatusOK:
-			return sourceError(source.Upstream, fmt.Errorf("GET %s: unexpected status %d", target, r.status))
-		case r.isJSON:
-			return binaryError(target, r.body)
-		}
-		if items, err = bilifmt.Decode(r.body, danmaku.PlatformBilibili); err != nil {
+	err := a.client.getBinary(ctx, target, false, func(body []byte) error {
+		decoded, err := bilifmt.Decode(body, danmaku.PlatformBilibili)
+		if err != nil {
 			return sourceError(source.Upstream, fmt.Errorf("GET %s: decode XML: %w", target, err))
 		}
+		items = decoded
 		return nil
 	})
 	return items, err

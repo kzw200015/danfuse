@@ -38,10 +38,9 @@ export default function EpisodePanel({
   const movie = series.type === 'movie'
   const { data: settings } = useSettings()
   const canLink = hasSourceCapability(settings, 'link')
-  // 展开的添加表单，记着是哪一集的：换到别的集时自然收起，上一集的输入和失败提示不带过来
-  const [adding, setAdding] = useState<{ episodeId: number; kind: Binding['kind'] } | null>(null)
-  const open =
-    adding?.episodeId === episode.id && (adding.kind !== 'remote' || canLink) ? adding.kind : null
+  // 展开的添加表单；父级以 episode.id 为 key，切集时组件自然重置
+  const [adding, setAdding] = useState<Binding['kind'] | null>(null)
+  const open = adding !== null && (adding !== 'remote' || canLink) ? adding : null
   const close = () => setAdding(null)
 
   return (
@@ -88,7 +87,7 @@ export default function EpisodePanel({
                   variant="outline"
                   size="sm"
                   disabled={open !== null}
-                  onClick={() => setAdding({ episodeId: episode.id, kind: 'remote' })}
+                  onClick={() => setAdding('remote')}
                 >
                   <LinkIcon />
                   绑定链接
@@ -98,7 +97,7 @@ export default function EpisodePanel({
                 variant="outline"
                 size="sm"
                 disabled={open !== null}
-                onClick={() => setAdding({ episodeId: episode.id, kind: 'file' })}
+                onClick={() => setAdding('file')}
               >
                 <UploadIcon />
                 上传弹幕文件
@@ -127,9 +126,7 @@ export default function EpisodePanel({
 
         {!movie && (
           <div className="border-t pt-4">
-            {/* 换一集时重新挂载，上一集删除失败的提示、进行中的删除不带过来 */}
             <DeleteButton
-              key={episode.id}
               label="删除这一集"
               name={`第 ${episode.number} 集`}
               target={episode}

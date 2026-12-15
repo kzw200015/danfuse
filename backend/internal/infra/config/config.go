@@ -60,14 +60,6 @@ type Database struct {
 	ConnectTimeout  time.Duration `mapstructure:"connect_timeout"` // 启动时建立连接池、检查连通性的超时
 	AutoMigrate     bool          `mapstructure:"auto_migrate"`    // 启动时是否自动执行未应用的迁移
 	MigrateTimeout  time.Duration `mapstructure:"migrate_timeout"` // 执行数据库迁移的超时上限
-	SlowSQL         SlowSQL       `mapstructure:"slow_sql"`
-}
-
-// SlowSQL 慢 SQL 日志的阈值，超过时记 warn 日志。
-type SlowSQL struct {
-	QueryThreshold   time.Duration `mapstructure:"query_threshold"`   // SQL 执行耗时，含读取结果的时间
-	AcquireThreshold time.Duration `mapstructure:"acquire_threshold"` // 从连接池取连接的等待时间
-	HoldThreshold    time.Duration `mapstructure:"hold_threshold"`    // 一次借出到归还的时间
 }
 
 // Dandanplay 弹弹 API。
@@ -230,10 +222,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("database.max_conn_idle_time", 30*time.Minute)
 	v.SetDefault("database.connect_timeout", 10*time.Second)
 	v.SetDefault("database.auto_migrate", true)
-	v.SetDefault("database.migrate_timeout", 2*time.Minute)
-	v.SetDefault("database.slow_sql.query_threshold", time.Second)
-	v.SetDefault("database.slow_sql.acquire_threshold", 100*time.Millisecond)
-	v.SetDefault("database.slow_sql.hold_threshold", 5*time.Second)
+	v.SetDefault("database.migrate_timeout", 5*time.Minute)
 
 	v.SetDefault("dandanplay.token", "")
 
@@ -348,9 +337,6 @@ func (c *Config) validate() error {
 	}
 	if c.Database.MigrateTimeout <= 0 {
 		return errors.New("config: database.migrate_timeout must be positive")
-	}
-	if c.Database.SlowSQL.QueryThreshold <= 0 || c.Database.SlowSQL.AcquireThreshold <= 0 || c.Database.SlowSQL.HoldThreshold <= 0 {
-		return errors.New("config: database.slow_sql thresholds must be positive")
 	}
 
 	// "." 和 ".." 在路径里表示当前目录、上级目录，会被浏览器和反向代理改写

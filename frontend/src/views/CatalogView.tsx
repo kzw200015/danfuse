@@ -120,9 +120,17 @@ function RightPanel({
     )
   }
   if (season && episode) {
-    return <EpisodePanel series={series} season={season} episode={episode} compact={compact} />
+    return (
+      <EpisodePanel
+        key={episode.id}
+        series={series}
+        season={season}
+        episode={episode}
+        compact={compact}
+      />
+    )
   }
-  return season ? <SeasonPanel series={series} season={season} /> : null
+  return season ? <SeasonPanel key={season.id} series={series} season={season} /> : null
 }
 
 function MiddleColumn({ children, className }: { children: ReactNode; className?: string }) {

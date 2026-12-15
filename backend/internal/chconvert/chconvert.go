@@ -75,38 +75,33 @@ func ParseQuery(raw string) (Mode, bool) {
 	}
 }
 
-var (
-	initOnce sync.Once
-	t2sConv  *opencc.OpenCC
-	s2tConv  *opencc.OpenCC
-)
-
-func converters() (*opencc.OpenCC, *opencc.OpenCC) {
-	initOnce.Do(func() {
-		var err error
-		if t2sConv, err = opencc.New("t2s"); err != nil {
-			panic(fmt.Sprintf("chconvert: init t2s: %v", err))
+func newConverter(config string) func() *opencc.OpenCC {
+	return sync.OnceValue(func() *opencc.OpenCC {
+		conv, err := opencc.New(config)
+		if err != nil {
+			panic(fmt.Sprintf("chconvert: init %s: %v", config, err))
 		}
-		if s2tConv, err = opencc.New("s2t"); err != nil {
-			panic(fmt.Sprintf("chconvert: init s2t: %v", err))
-		}
+		return conv
 	})
-	return t2sConv, s2tConv
 }
 
+var (
+	t2sConv = newConverter("t2s")
+	s2tConv = newConverter("s2t")
+)
+
 // Convert 按 mode 对正文做字形简繁转换；ModeNone 或空串原样返回。
-// 内部字典为只读数据结构，初始化后并发安全。
+// 内部字典为只读数据结构，按需初始化且并发安全。
 func Convert(mode Mode, text string) string {
 	if text == "" || mode == ModeNone {
 		return text
 	}
-	t2s, s2t := converters()
 	var conv *opencc.OpenCC
 	switch mode {
 	case ModeSimplified:
-		conv = t2s
+		conv = t2sConv()
 	case ModeTraditional:
-		conv = s2t
+		conv = s2tConv()
 	default:
 		return text
 	}

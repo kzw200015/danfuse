@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strings"
@@ -25,12 +24,6 @@ const (
 	commentURL = "https://comment.bilibili.com" // XML 弹幕
 	userAgent  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
 	referer    = "https://www.bilibili.com"
-
-	maxRetries      = 3 // rate_limited 与 upstream 最多重试的次数
-	firstRetryDelay = 500 * time.Millisecond
-	maxRetryDelay   = 4 * time.Second
-	slowLimiterWait = time.Second // 在令牌桶前等了这么久以上才记 debug 日志
-	maxBodySize     = 32 << 20    // 响应体（解压后）的上限，超过时按 Upstream 处理，不截断（截断的 protobuf 可能在弹幕边界上解出部分弹幕）
 )
 
 // messages 各类错误给用户看的提示。
@@ -45,19 +38,11 @@ func sourceError(kind source.Kind, err error) *source.Error {
 	return &source.Error{Kind: kind, Message: messages[kind], Err: err}
 }
 
-// 番剧的一季、投稿合集不存在时给用户看的提示，由 notFoundAs 换上；投稿与番剧单集用 messages 里通用的提示。
+// 番剧的一季、投稿合集不存在时给用户看的提示，由 source.NotFoundAs 换上；投稿与番剧单集用 messages 里通用的提示。
 const (
 	bangumiNotFound   = "番剧不存在、已下架或不可见"
 	ugcSeasonNotFound = "合集不存在或已删除"
 )
-
-// notFoundAs err 是 NotFound 时换成 message 这个提示，底层原因不变；其他错误原样返回。
-func notFoundAs(err error, message string) error {
-	if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.NotFound {
-		return &source.Error{Kind: source.NotFound, Message: message, Err: srcErr.Err}
-	}
-	return err
-}
 
 // codeKind B 站业务 code 对应的错误类别，没有列出的都算 Upstream（包括 62004 审核中）。
 func codeKind(code int) source.Kind {
@@ -74,7 +59,6 @@ func codeKind(code int) source.Kind {
 
 // client 对 B 站的所有请求都经过这里：带浏览器 UA 和 Referer，先过全局令牌桶；
 // rate_limited 与 upstream 指数退避后重试，最终把 HTTP 状态码和业务 code 归类成 *source.Error。
-// 日志用来评估限速是否合适：每次 rate_limited、upstream 的失败记一条（见 retry），在令牌桶前等得久的记 debug。
 type client struct {
 	http       *http.Client  // 测试里换掉它的 Transport，把请求转给假的 B 站
 	sessdata   string        // 可选的登录凭据，只作为 Cookie 发送，不写日志
@@ -93,7 +77,7 @@ func newClient(cfg config.Bilibili, logger *slog.Logger) *client {
 		},
 		sessdata:   cfg.Sessdata,
 		limiter:    rate.NewLimiter(rate.Limit(cfg.RequestsPerSecond), cfg.Burst),
-		retryDelay: firstRetryDelay,
+		retryDelay: source.DefaultRetryDelay,
 		logger:     logger,
 	}
 }
@@ -102,12 +86,8 @@ func newClient(cfg config.Bilibili, logger *slog.Logger) *client {
 // 配置了 SESSDATA 时只发给 bilibili.com 的子域名，与浏览器里这个 Cookie 的作用域一致，短链域名不带。
 // 返回的响应由调用方关闭。
 func (c *client) send(ctx context.Context, target string) (*http.Response, error) {
-	start := time.Now()
-	if err := c.limiter.Wait(ctx); err != nil {
+	if err := source.WaitLimiter(ctx, c.limiter, c.logger, "bilibili request throttled"); err != nil {
 		return nil, sourceError(source.Upstream, fmt.Errorf("GET %s: %w", target, err))
-	}
-	if wait := time.Since(start); wait >= slowLimiterWait {
-		c.logger.DebugContext(ctx, "bilibili request throttled", "wait", wait)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -121,54 +101,41 @@ func (c *client) send(ctx context.Context, target string) (*http.Response, error
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if urlErr, ok := errors.AsType[*url.Error](err); ok {
-			err = urlErr.Err // 不重复完整的 URL
-		}
-		return nil, sourceError(source.Upstream, fmt.Errorf("GET %s: %w", target, err))
+		return nil, sourceError(source.Upstream, fmt.Errorf("GET %s: %w", target, source.UnwrapURLError(err)))
 	}
 	return resp, nil
 }
 
-// reply 一次请求的响应，状态码只会是 200 或 304。
-type reply struct {
-	status int
-	isJSON bool // Content-Type 是 JSON：对二进制接口来说是 B 站的错误
-	body   []byte
-}
-
-// get 发一次 GET，不重试，读出解压后的响应体。状态码不是 200、304 时返回归类后的错误，见 statusError。
-func (c *client) get(ctx context.Context, target string) (reply, error) {
+// get 发一次 GET，不重试，读出解压后的响应体。allowNotModified 为 true 且收到 304 时直接返回 (nil, false, nil)。
+func (c *client) get(ctx context.Context, target string, allowNotModified bool) (body []byte, isJSON bool, err error) {
 	resp, err := c.send(ctx, target)
 	if err != nil {
-		return reply{}, err
+		return nil, false, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotModified {
-		return reply{}, statusError(target, resp)
+
+	if allowNotModified && resp.StatusCode == http.StatusNotModified {
+		return nil, false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, false, statusError(target, resp)
 	}
 
-	var body io.Reader = resp.Body
+	var reader io.Reader = resp.Body
 	switch enc := resp.Header.Get("Content-Encoding"); enc {
 	case "":
 	case "deflate": // XML 弹幕是不带 zlib 头的 raw deflate；net/http 只会自动解开它自己请求的 gzip
 		r := flate.NewReader(resp.Body)
 		defer r.Close()
-		body = r
+		reader = r
 	default:
-		return reply{}, sourceError(source.Upstream, fmt.Errorf("GET %s: unsupported Content-Encoding %q", target, enc))
+		return nil, false, sourceError(source.Upstream, fmt.Errorf("GET %s: unsupported Content-Encoding %q", target, enc))
 	}
-	b, err := io.ReadAll(io.LimitReader(body, maxBodySize+1))
-	switch {
-	case err != nil:
-		return reply{}, sourceError(source.Upstream, fmt.Errorf("GET %s: read body: %w", target, err))
-	case len(b) > maxBodySize:
-		return reply{}, sourceError(source.Upstream, fmt.Errorf("GET %s: response too large", target))
+	b, err := source.ReadBodyLimit(reader, source.MaxBodySize)
+	if err != nil {
+		return nil, false, sourceError(source.Upstream, fmt.Errorf("GET %s: read body: %w", target, err))
 	}
-	return reply{
-		status: resp.StatusCode,
-		isJSON: strings.Contains(resp.Header.Get("Content-Type"), "json"),
-		body:   b,
-	}, nil
+	return b, strings.Contains(resp.Header.Get("Content-Type"), "json"), nil
 }
 
 // location 请求短链，返回它跳转到的地址，不读响应体，不重试。
@@ -205,14 +172,11 @@ func statusError(target string, resp *http.Response) *source.Error {
 // getJSON 请求 JSON 接口，code 为 0 时把 data（pgc 接口为 result）解进 out。
 func (c *client) getJSON(ctx context.Context, target string, out any) error {
 	return c.retry(ctx, func() error {
-		r, err := c.get(ctx, target)
+		body, _, err := c.get(ctx, target, false)
 		if err != nil {
 			return err
 		}
-		if r.status != http.StatusOK {
-			return sourceError(source.Upstream, fmt.Errorf("GET %s: unexpected status %d", target, r.status))
-		}
-		data, err := decodeEnvelope(target, r.body)
+		data, err := decodeEnvelope(target, body)
 		if err != nil {
 			return err
 		}
@@ -220,6 +184,23 @@ func (c *client) getJSON(ctx context.Context, target string, out any) error {
 			return sourceError(source.Upstream, fmt.Errorf("GET %s: decode data: %w", target, err))
 		}
 		return nil
+	})
+}
+
+// getBinary 请求二进制接口（seg.so、XML）：带重试，响应为 JSON 时按 B 站业务错误归类；
+// allowNotModified 且收到 304 时跳过 decode 并返回 nil。
+func (c *client) getBinary(ctx context.Context, target string, allowNotModified bool, decode func([]byte) error) error {
+	return c.retry(ctx, func() error {
+		body, isJSON, err := c.get(ctx, target, allowNotModified)
+		switch {
+		case err != nil:
+			return err
+		case body == nil:
+			return nil
+		case isJSON:
+			return binaryError(target, body)
+		}
+		return decode(body)
 	})
 }
 
@@ -263,34 +244,6 @@ func binaryError(target string, body []byte) error {
 	return err
 }
 
-// retry 执行 attempt，遇到 RateLimited、Upstream 时退避后重试，最多重试 maxRetries 次；ctx 结束后不再重试。
-// 每次 RateLimited（warn）、Upstream（info）的失败都记一条日志，ctx 结束导致的除外；retry 为 false 的是最后一次，错误交给调用方。
 func (c *client) retry(ctx context.Context, attempt func() error) error {
-	for n := 0; ; n++ {
-		err := attempt()
-		srcErr, ok := errors.AsType[*source.Error](err)
-		if !ok || (srcErr.Kind != source.RateLimited && srcErr.Kind != source.Upstream) || ctx.Err() != nil {
-			return err
-		}
-		level := slog.LevelInfo
-		if srcErr.Kind == source.RateLimited {
-			level = slog.LevelWarn
-		}
-		c.logger.Log(ctx, level, "bilibili request failed",
-			"kind", srcErr.Kind.String(), "attempt", n+1, "retry", n < maxRetries, "error", srcErr.Err)
-		if n == maxRetries {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(c.backoff(n)):
-		}
-	}
-}
-
-// backoff 第 n 次（从 0 起）重试前的等待：从 retryDelay 起指数翻倍，加 ±20% 的随机抖动，不超过 maxRetryDelay。
-func (c *client) backoff(n int) time.Duration {
-	d := time.Duration(float64(c.retryDelay<<n) * (0.8 + 0.4*rand.Float64()))
-	return min(d, maxRetryDelay)
+	return source.Retry(ctx, c.logger, "bilibili request failed", c.retryDelay, attempt)
 }

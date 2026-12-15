@@ -3,37 +3,10 @@ package service
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/source"
 )
-
-// saveFetched 在写入事务里保存一次拉取的结果：更新标题、时长与拉取时间 fetchedAt，再用 writeDanmaku 写入弹幕。
-// 调用方已在同一个事务里锁住或刚插入这个绑定。返回更新后的绑定和新增条数（replace 时即这次的总条数）。
-//
-// 拉取时间（也是上次尝试拉取的时间）取自应用的时钟（拉取完成时的 time.Now()），不用数据库的 now()：
-// 定时拉取按它判断是否到期，与建出时间用同一个时钟，测试里也能用假时间推进。
-func saveFetched(ctx context.Context, q *dao.Queries, bindingID int64, f source.Fetched, replace bool, fetchedAt time.Time) (dao.Binding, int64, error) {
-	err := q.RecordRemoteFetch(ctx, dao.RecordRemoteFetchParams{
-		BindingID: bindingID,
-		Title:     f.Title,
-		Duration:  durationInt32(f.Duration),
-		FetchedAt: fetchedAt,
-	})
-	if err != nil {
-		return dao.Binding{}, 0, fmt.Errorf("record fetch of binding %d: %w", bindingID, err)
-	}
-	return writeDanmaku(ctx, q, bindingID, f.Danmaku, replace)
-}
-
-func durationInt32(d *int) *int32 {
-	if d == nil {
-		return nil
-	}
-	return new(int32(*d))
-}
 
 // writeDanmaku 在写入事务里写入一批弹幕并更新计数：replace 时先删掉这个绑定的全部弹幕；
 // 插入弹幕（按主键 (binding_id, platform, source_id) 去重，已有的跳过），再用 recordDanmaku 更新计数。返回更新后的绑定和新增条数。

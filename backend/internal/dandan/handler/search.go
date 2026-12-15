@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
 
 // searchEpisodesResponse 官方 Swagger 的 SearchEpisodesResponse。
@@ -50,7 +51,7 @@ func (h *Handler) SearchEpisodes(w http.ResponseWriter, r *http.Request) error {
 	}
 	if !ok {
 		logSearch(r, start, "search/episodes", keyword, episode, 0, false)
-		return writeJSON(w, http.StatusOK, resp)
+		return response.JSON(w, http.StatusOK, resp)
 	}
 
 	result, err := h.svc.Search(r.Context(), service.SearchQuery{Keyword: keyword, MaxSeasons: maxSeasons, Episode: episode})
@@ -62,7 +63,7 @@ func (h *Handler) SearchEpisodes(w http.ResponseWriter, r *http.Request) error {
 		resp.Animes = append(resp.Animes, toAnime(s))
 	}
 	logSearch(r, start, "search/episodes", keyword, episode, len(result.Seasons), result.HasMore)
-	return writeJSON(w, http.StatusOK, resp)
+	return response.JSON(w, http.StatusOK, resp)
 }
 
 // searchAnimeResponse 官方的 SearchAnimeResponse：没有 hasMore。
@@ -96,7 +97,7 @@ func (h *Handler) SearchAnime(w http.ResponseWriter, r *http.Request) error {
 	keyword, ok := searchKeyword(formQuery(r), "keyword")
 	if !ok {
 		logSearch(r, start, "search/anime", keyword, nil, 0, false)
-		return writeJSON(w, http.StatusOK, resp)
+		return response.JSON(w, http.StatusOK, resp)
 	}
 
 	result, err := h.svc.Search(r.Context(), service.SearchQuery{Keyword: keyword, MaxSeasons: maxSeasons})
@@ -107,7 +108,7 @@ func (h *Handler) SearchAnime(w http.ResponseWriter, r *http.Request) error {
 		resp.Animes = append(resp.Animes, toSearchAnime(s))
 	}
 	logSearch(r, start, "search/anime", keyword, nil, len(result.Seasons), result.HasMore)
-	return writeJSON(w, http.StatusOK, resp)
+	return response.JSON(w, http.StatusOK, resp)
 }
 
 // formQuery 按表单编码的规则解析查询串：有的客户端（例如 jellyfin-danmaku 插件）不对关键词做 URL 编码，

@@ -14,10 +14,10 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
-// sourceAPIError 把适配器的 *source.Error 转成管理 API 的错误：InvalidLink 为 400，NotFound 为 422，其余为 502；
+// SourceAPIError 把适配器的 *source.Error 转成管理 API 的错误：InvalidLink 为 400，NotFound 为 422，其余为 502；
 // 提示用适配器写的 Message，底层原因 Err 只进日志（不再包一层 *source.Error，日志里提示不重复）。
 // 其他错误原样返回，按服务器内部错误处理。转换后取不出 Kind，要按 Kind 分支的调用方（定时拉取）用转换之前的错误。
-func sourceAPIError(err error) error {
+func SourceAPIError(err error) error {
 	srcErr, ok := errors.AsType[*source.Error](err)
 	if !ok {
 		return err
@@ -40,7 +40,7 @@ func (s *Service) Create(ctx context.Context, episodeID int64, link string) (Vie
 	defer cancel()
 	adapter, ref, err := s.sources.ParseLink(netCtx, link)
 	if err != nil {
-		return View{}, sourceAPIError(err)
+		return View{}, SourceAPIError(err)
 	}
 	switch exists, err := s.q.EpisodeExists(ctx, episodeID); {
 	case err != nil:
@@ -58,7 +58,7 @@ func (s *Service) Create(ctx context.Context, episodeID int64, link string) (Vie
 
 	fetched, err := adapter.Fetch(netCtx, ref)
 	if err != nil {
-		return View{}, sourceAPIError(err)
+		return View{}, SourceAPIError(err)
 	}
 	fetchedAt := time.Now()
 
@@ -147,7 +147,7 @@ func (s *Service) LogFetched(ctx context.Context, saved Saved) {
 // Refetch 重新拉取一个绑定的全部弹幕，返回更新后的绑定和新增条数，见 refetch；适配器的错误转成管理 API 的错误。
 func (s *Service) Refetch(ctx context.Context, id int64, replace bool) (View, int64, error) {
 	view, added, err := s.refetch(ctx, id, replace)
-	return view, added, sourceAPIError(err)
+	return view, added, SourceAPIError(err)
 }
 
 // refetch Refetch 的实现，适配器的错误原样返回（*source.Error）。不依赖 HTTP 请求，
@@ -200,8 +200,16 @@ func (s *Service) refetch(ctx context.Context, id int64, replace bool) (View, in
 		if err := lockBinding(ctx, q, id); err != nil {
 			return err
 		}
+		if err := q.RecordRemoteFetch(ctx, dao.RecordRemoteFetchParams{
+			BindingID: id,
+			Title:     fetched.Title,
+			Duration:  durationInt32(fetched.Duration),
+			FetchedAt: fetchedAt,
+		}); err != nil {
+			return fmt.Errorf("record fetch of binding %d: %w", id, err)
+		}
 		var err error
-		updated, added, err = saveFetched(ctx, q, id, fetched, replace, fetchedAt)
+		updated, added, err = writeDanmaku(ctx, q, id, fetched.Danmaku, replace)
 		return err
 	})
 	if err != nil {
@@ -251,6 +259,13 @@ func (s *Service) logFetched(ctx context.Context, b dao.Binding, adapterID strin
 	attrs = append(attrs, f.LogAttrs...)
 	attrs = append(attrs, slog.Int64("added", added), slog.Int("total", int(b.DanmakuCount)))
 	s.logger.LogAttrs(ctx, slog.LevelInfo, "danmaku fetched", attrs...)
+}
+
+func durationInt32(d *int) *int32 {
+	if d == nil {
+		return nil
+	}
+	return new(int32(*d))
 }
 
 // remoteAdapter 取远端绑定的适配器；适配器没有注册时返回错误，调用方按服务器内部错误处理。

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -47,23 +46,11 @@ func optionalInt(key string, v *int) slog.Attr {
 	return slog.Int(key, *v)
 }
 
-// writeJSON 按弹弹play 官方协议结构写出 JSON 响应，不包管理 API 的统一响应信封。
-func writeJSON(w http.ResponseWriter, status int, payload any) error {
-	b, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_, err = w.Write(append(b, '\n'))
-	return err
-}
-
 // serverError 服务端故障：HTTP 500 加弹弹play 结构的响应体（列表为空）。错误不交给全局 errorHandler，
 // 所以在这里按它的字段记日志。
 func serverError(w http.ResponseWriter, r *http.Request, err error, body any) error {
 	response.LogServerError(r, err)
-	return writeJSON(w, http.StatusInternalServerError, body)
+	return response.JSON(w, http.StatusInternalServerError, body)
 }
 
 // kinds 季的类别在协议里的 type（AnimeType 枚举）和 typeDescription 里的类型名。

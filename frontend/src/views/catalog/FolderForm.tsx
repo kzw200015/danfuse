@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useMutation, type QueryKey } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { FolderOpenIcon, Loader2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -12,10 +12,8 @@ import {
   type EpisodeRuleForm,
   type FolderPreviewForm,
   type FolderSeasonBinding,
-  type FolderSeasonBindingDetail,
-  type Preview,
+  type PickedFolder,
 } from '@/api/season-bindings'
-import type { Season } from '@/api/series'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Progress } from '@/components/ui/progress'
 import { useElapsed } from '@/hooks/use-elapsed'
@@ -29,65 +27,23 @@ import { cn } from '@/lib/utils'
 
 import { defaultRules, savedRules } from './season-binding'
 import { groupFolderFiles, hashEntries, type UploadEntry } from './season-upload'
-import {
-  AddFormFrame,
-  PreviewSection,
-  RuleFields,
-  useRuleDraft,
-  useShownPreview,
-} from './SeasonBindingFormParts'
+import { AddFormFrame, PreviewSection, RuleFields, useRuleDraft } from './SeasonBindingFormParts'
 import { FormFrame, takeFiles } from './shared'
-
-/** 添加与编辑文件夹的季绑定的不同之处，由 AddFolderForm、EditFolderForm 给出；表单只经由它区分两种模式 */
-export interface FolderFormMode {
-  /** 保存按钮上的动词 */
-  verb: string
-  /** 保存成功的提示 */
-  savedText: (detail: FolderSeasonBindingDetail) => string
-  /** 选文件夹的说明 */
-  pickLabel: string
-  /** 一定要选文件夹（添加）；编辑时不换文件夹就按保存的条目算 */
-  requireFolder: boolean
-  /** 集号规则、集号对应的初始值 */
-  initialRules: EpisodeRuleForm
-  /** 预览的查询键前缀 */
-  previewKey: QueryKey
-  preview: (form: FolderPreviewForm) => Promise<Preview>
-  /** files 为 null 时不换文件夹；onProgress 收到上传的进度（0～1） */
-  save: (
-    files: File[] | null,
-    rules: EpisodeRuleForm,
-    onProgress: (progress: number) => void,
-  ) => Promise<FolderSeasonBindingDetail>
-  /** 保存成功或取消后收起表单 */
-  onClose: () => void
-}
 
 /**
  * 季面板上"上传弹幕文件夹"展开的表单：选文件夹（每个子目录或顶层的每份弹幕文件是一个条目），按集号规则、集号对应
  * 看保存后的结果，上传后当场建出各集的绑定，要么全部成功，要么什么都不保存
  */
-export function AddFolderForm({ season, onClose }: { season: Season; onClose: () => void }) {
-  const mode = (patterns: string[]): FolderFormMode => ({
-    verb: '上传',
-    savedText: (d) => `已上传「${d.title}」，建出 ${d.bindingCount} 个绑定`,
-    pickLabel: '选择文件夹',
-    requireFolder: true,
-    initialRules: defaultRules(patterns),
-    previewKey: seasonBindingKeys.preview('new-folder', season.id),
-    preview: (form) => {
-      if (form.folder === undefined) throw new Error('还没有选文件夹')
-      return previewNewFolder(season.id, form)
-    },
-    save: (files, rules, onProgress) => {
-      if (!files) throw new Error('还没有选文件夹')
-      return createFolder(season.id, files, rules, onProgress)
-    },
-    onClose,
-  })
+export function AddFolderForm({ seasonId, onClose }: { seasonId: number; onClose: () => void }) {
   return (
     <AddFormFrame label="上传弹幕文件夹" onClose={onClose}>
-      {(patterns) => <FolderFormBody mode={mode(patterns)} />}
+      {(patterns) => (
+        <FolderFormBody
+          target={{ kind: 'add', seasonId }}
+          initialRules={defaultRules(patterns)}
+          onClose={onClose}
+        />
+      )}
     </AddFormFrame>
   )
 }
@@ -103,23 +59,20 @@ export function EditFolderForm({
   binding: FolderSeasonBinding
   onClose: () => void
 }) {
-  const mode: FolderFormMode = {
-    verb: '保存',
-    savedText: (d) => `已保存「${d.title}」`,
-    pickLabel: '换文件夹（不换就只改集号规则、集号对应）',
-    requireFolder: false,
-    initialRules: savedRules(binding),
-    previewKey: seasonBindingKeys.preview('folder', binding.id),
-    preview: (form) => previewFolderEdit(binding.id, form),
-    save: (files, rules, onProgress) => saveFolder(binding.id, files, rules, onProgress),
-    onClose,
-  }
   return (
     <FormFrame label={`编辑「${binding.title}」`}>
-      <FolderFormBody mode={mode} />
+      <FolderFormBody
+        target={{ kind: 'edit', binding }}
+        initialRules={savedRules(binding)}
+        onClose={onClose}
+      />
     </FormFrame>
   )
 }
+
+type FolderTarget =
+  | { kind: 'add'; seasonId: number }
+  | { kind: 'edit'; binding: FolderSeasonBinding }
 
 /** 选好的文件夹：分好的条目与各份文件的哈希（预览时代替文件本身） */
 interface Picked {
@@ -129,36 +82,84 @@ interface Picked {
   hashes: EntryHashes[]
 }
 
+type FolderPreviewInput =
+  | { mode: 'add'; seasonId: number; form: EpisodeRuleForm & PickedFolder }
+  | { mode: 'edit'; bindingId: number; form: FolderPreviewForm }
+
+type FolderSaveInput =
+  | { mode: 'add'; seasonId: number; files: File[]; rules: EpisodeRuleForm }
+  | { mode: 'edit'; bindingId: number; files: File[] | null; rules: EpisodeRuleForm }
+
 /** 表单从上到下：选文件夹、集号规则、集号对应、预览、保存。集号规则、集号对应改了之后约 0.6 秒自动重新预览 */
-function FolderFormBody({ mode }: { mode: FolderFormMode }) {
+function FolderFormBody({
+  target,
+  initialRules,
+  onClose,
+}: {
+  target: FolderTarget
+  initialRules: EpisodeRuleForm
+  onClose: () => void
+}) {
   const { data: settings } = useSettings()
   const extensions = danmakuFileExtensions(settings)
   const [picked, setPicked] = useState<Picked | null>(null)
   const [pickError, setPickError] = useState<string | null>(null)
   // 正在计算选好的文件的哈希（本地计算，不是请求）；计算期间不能再选
   const [hashing, setHashing] = useState(false)
-  const rules = useRuleDraft(mode.initialRules)
-  let input: FolderPreviewForm | null = null
-  if (rules.form && picked) {
-    input = { ...rules.form, folder: picked.folder, entries: picked.hashes }
-  } else if (rules.form && !mode.requireFolder) {
-    input = rules.form
+  const rules = useRuleDraft(initialRules)
+
+  let previewInput: FolderPreviewInput | null = null
+  if (rules.form) {
+    if (target.kind === 'add') {
+      if (picked) {
+        previewInput = {
+          mode: 'add',
+          seasonId: target.seasonId,
+          form: { ...rules.form, folder: picked.folder, entries: picked.hashes },
+        }
+      }
+    } else {
+      previewInput = {
+        mode: 'edit',
+        bindingId: target.binding.id,
+        form: picked
+          ? { ...rules.form, folder: picked.folder, entries: picked.hashes }
+          : rules.form,
+      }
+    }
   }
-  const result = useSeasonBindingPreview(mode.previewKey, mode.preview, input)
-  const shown = useShownPreview(result.preview)
+
+  const previewKey =
+    target.kind === 'edit'
+      ? seasonBindingKeys.preview('folder', target.binding.id)
+      : seasonBindingKeys.preview('new-folder', target.seasonId)
+  const result = useSeasonBindingPreview(
+    previewKey,
+    (input) =>
+      input.mode === 'edit'
+        ? previewFolderEdit(input.bindingId, input.form)
+        : previewNewFolder(input.seasonId, input.form),
+    previewInput,
+  )
 
   // 上传的进度（整数百分比，同一个百分比不重复渲染），上传完是"正在保存"
   const [progress, setProgress] = useState(0)
   const watch = useWatchSeasonBinding()
   const save = useMutation({
-    mutationFn: (form: EpisodeRuleForm) =>
-      mode.save(picked && picked.entries.flatMap((e) => e.files), form, (p) =>
-        setProgress(Math.floor(p * 100)),
-      ),
+    mutationFn: (input: FolderSaveInput) => {
+      const onProgress = (p: number) => setProgress(Math.floor(p * 100))
+      return input.mode === 'edit'
+        ? saveFolder(input.bindingId, input.files, input.rules, onProgress)
+        : createFolder(input.seasonId, input.files, input.rules, onProgress)
+    },
     onMutate: () => setProgress(0),
-    onSuccess: async (detail) => {
-      toast.success(mode.savedText(detail))
-      mode.onClose()
+    onSuccess: (detail) => {
+      toast.success(
+        target.kind === 'edit'
+          ? `已保存「${detail.title}」`
+          : `已上传「${detail.title}」，建出 ${detail.bindingCount} 个绑定`,
+      )
+      onClose()
       // 当场建出了各集的绑定：剧详情随之重新加载
       return watch(detail)
     },
@@ -185,6 +186,16 @@ function FolderFormBody({ mode }: { mode: FolderFormMode }) {
     }
   }
 
+  function handleSave() {
+    if (!rules.form) return
+    const files = picked && picked.entries.flatMap((e) => e.files)
+    if (target.kind === 'edit') {
+      save.mutate({ mode: 'edit', bindingId: target.binding.id, files, rules: rules.form })
+    } else if (files) {
+      save.mutate({ mode: 'add', seasonId: target.seasonId, files, rules: rules.form })
+    }
+  }
+
   const busy = hashing || save.isPending
   return (
     <>
@@ -201,7 +212,7 @@ function FolderFormBody({ mode }: { mode: FolderFormMode }) {
             ) : (
               <FolderOpenIcon className="size-4" />
             )}
-            {mode.pickLabel}
+            {target.kind === 'edit' ? '换文件夹（不换就只改集号规则、集号对应）' : '选择文件夹'}
             <input
               type="file"
               multiple
@@ -224,23 +235,23 @@ function FolderFormBody({ mode }: { mode: FolderFormMode }) {
         {pickError && <ErrorNote>{pickError}</ErrorNote>}
       </div>
 
-      {(picked || !mode.requireFolder) && (
+      {(picked || target.kind === 'edit') && (
         <RuleFields draft={rules} showPatterns prefix="" disabled={save.isPending} />
       )}
 
       <PreviewSection
-        candidate={shown?.candidates[0]}
-        state={{ ready: input !== null, current: result.current, error: result.error }}
+        candidate={result.preview?.candidates[0]}
+        ready={previewInput !== null}
+        current={result.current}
+        previewError={result.error}
         waitingText="正在预览…"
-        save={{
-          verb: mode.verb,
-          pending: save.isPending,
-          error: save.error,
-          onSave: () => rules.form && save.mutate(rules.form),
-          onDismissError: save.reset,
-          progress: uploading && <UploadProgress progress={progress} />,
-        }}
-        onCancel={mode.onClose}
+        verb={target.kind === 'edit' ? '保存' : '上传'}
+        saving={save.isPending}
+        saveError={save.error}
+        onSave={handleSave}
+        onDismissSaveError={save.reset}
+        progress={uploading && <UploadProgress progress={progress} />}
+        onCancel={onClose}
       />
     </>
   )

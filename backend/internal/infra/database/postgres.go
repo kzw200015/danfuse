@@ -1,4 +1,4 @@
-// Package database 负责 PostgreSQL 的连接池（含慢 SQL 日志，见 TraceSlowSQL）与自动迁移（goose 的表锁保证多实例只有一个执行迁移），
+// Package database 负责 PostgreSQL 的连接池与自动迁移（goose 的表锁保证多实例只有一个执行迁移），
 // 应用自己的锁（leases 表里的租约，见 TryLease 与登记在 lease.go 的键），以及数据库错误的判断（IsUniqueViolation）。
 // 测试用的数据库在子包 dbtest。
 package database
@@ -14,6 +14,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+)
+
+const (
+	// 全局连接池兜底超时：仅在 DSN 未显式指定时生效，防普通事务或网络分区久占连接/锁。
+	// transaction_timeout 对齐默认 migrate_timeout（5m），租约写事务另经 lease.AssertInTx 局部收紧。
+	defaultTxTimeout       = 5 * time.Minute
+	defaultIdleInTxTimeout = 10 * time.Second
 )
 
 // ScanTimesInUTC 让连接池把 timestamptz 一律解码成 UTC 的 time.Time。
@@ -38,9 +45,8 @@ func Connect(ctx context.Context, cfg config.Database, logger *slog.Logger) (*pg
 		return nil, fmt.Errorf("parse database dsn: %w", err)
 	}
 	ScanTimesInUTC(poolCfg)
-	if cfg.SlowSQL != (config.SlowSQL{}) {
-		TraceSlowSQL(poolCfg, cfg.SlowSQL, logger)
-	}
+	setDefaultRuntimeParam(poolCfg.ConnConfig.RuntimeParams, "transaction_timeout", pgDuration(defaultTxTimeout))
+	setDefaultRuntimeParam(poolCfg.ConnConfig.RuntimeParams, "idle_in_transaction_session_timeout", pgDuration(defaultIdleInTxTimeout))
 	if cfg.MaxConns > 0 {
 		poolCfg.MaxConns = cfg.MaxConns
 	}
@@ -72,4 +78,10 @@ func Connect(ctx context.Context, cfg config.Database, logger *slog.Logger) (*pg
 	connCfg := pool.Config().ConnConfig
 	logger.InfoContext(ctx, "database connected", "host", connCfg.Host, "port", connCfg.Port, "database", connCfg.Database)
 	return pool, nil
+}
+
+func setDefaultRuntimeParam(params map[string]string, key, value string) {
+	if _, ok := params[key]; !ok {
+		params[key] = value
+	}
 }

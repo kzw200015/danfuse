@@ -3,11 +3,8 @@ package bahamut
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strings"
@@ -23,12 +20,6 @@ const (
 	apiBaseURL = "https://api.gamer.com.tw"
 	// userAgent 与动画疯官方移动端一致，避免触发 Web 端页面规则。
 	userAgent = "Anime/2.29.2 (tw.com.gamer.anime; build:916; iOS 17.0.0) Alamofire/5.6.4"
-
-	maxRetries      = 3
-	firstRetryDelay = 500 * time.Millisecond
-	maxRetryDelay   = 4 * time.Second
-	slowLimiterWait = time.Second
-	maxBodySize     = 32 << 20
 )
 
 var messages = map[source.Kind]string{
@@ -39,13 +30,6 @@ var messages = map[source.Kind]string{
 
 func sourceError(kind source.Kind, err error) *source.Error {
 	return &source.Error{Kind: kind, Message: messages[kind], Err: err}
-}
-
-func notFoundAs(err error, msg string) error {
-	if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.NotFound {
-		return &source.Error{Kind: source.NotFound, Message: msg, Err: srcErr.Err}
-	}
-	return err
 }
 
 // client 封装动画疯 HTTP 请求：移动端 UA、可选独立代理、全局令牌桶、退避重试与错误归类。
@@ -71,7 +55,7 @@ func newClient(cfg config.Bahamut, logger *slog.Logger) *client {
 			Transport: tr,
 		},
 		limiter:    rate.NewLimiter(rate.Limit(cfg.RequestsPerSecond), cfg.Burst),
-		retryDelay: firstRetryDelay,
+		retryDelay: source.DefaultRetryDelay,
 		logger:     logger,
 	}
 }
@@ -85,7 +69,7 @@ type apiError struct {
 // getJSON 请求动画疯 JSON 接口并解包 data 字段。allowNotFound 仅对元数据接口为 true，
 // 防止弹幕接口的异常响应误将绑定标为失效。
 func (c *client) getJSON(ctx context.Context, target string, allowNotFound bool, out any) error {
-	return c.retry(ctx, func() error {
+	return source.Retry(ctx, c.logger, "bahamut request failed", c.retryDelay, func() error {
 		body, err := c.get(ctx, target)
 		if err != nil {
 			return err
@@ -131,12 +115,8 @@ func isNotFoundMessage(msg string) bool {
 }
 
 func (c *client) get(ctx context.Context, target string) ([]byte, error) {
-	start := time.Now()
-	if err := c.limiter.Wait(ctx); err != nil {
+	if err := source.WaitLimiter(ctx, c.limiter, c.logger, "bahamut request throttled"); err != nil {
 		return nil, sourceError(source.Upstream, fmt.Errorf("GET %s: %w", target, err))
-	}
-	if wait := time.Since(start); wait >= slowLimiterWait {
-		c.logger.DebugContext(ctx, "bahamut request throttled", "wait", wait)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -147,10 +127,7 @@ func (c *client) get(ctx context.Context, target string) ([]byte, error) {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if urlErr, ok := errors.AsType[*url.Error](err); ok {
-			err = urlErr.Err
-		}
-		return nil, sourceError(source.Upstream, fmt.Errorf("GET %s: %w", target, err))
+		return nil, sourceError(source.Upstream, fmt.Errorf("GET %s: %w", target, source.UnwrapURLError(err)))
 	}
 	defer resp.Body.Close()
 
@@ -162,41 +139,9 @@ func (c *client) get(ctx context.Context, target string) ([]byte, error) {
 		return nil, sourceError(kind, fmt.Errorf("GET %s: %s", target, resp.Status))
 	}
 
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize+1))
-	switch {
-	case err != nil:
+	b, err := source.ReadBodyLimit(resp.Body, source.MaxBodySize)
+	if err != nil {
 		return nil, sourceError(source.Upstream, fmt.Errorf("GET %s: read body: %w", target, err))
-	case len(b) > maxBodySize:
-		return nil, sourceError(source.Upstream, fmt.Errorf("GET %s: response too large", target))
 	}
 	return b, nil
-}
-
-func (c *client) retry(ctx context.Context, attempt func() error) error {
-	for n := 0; ; n++ {
-		err := attempt()
-		srcErr, ok := errors.AsType[*source.Error](err)
-		if !ok || (srcErr.Kind != source.RateLimited && srcErr.Kind != source.Upstream) || ctx.Err() != nil {
-			return err
-		}
-		level := slog.LevelInfo
-		if srcErr.Kind == source.RateLimited {
-			level = slog.LevelWarn
-		}
-		c.logger.Log(ctx, level, "bahamut request failed",
-			"kind", srcErr.Kind.String(), "attempt", n+1, "retry", n < maxRetries, "error", srcErr.Err)
-		if n == maxRetries {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(c.backoff(n)):
-		}
-	}
-}
-
-func (c *client) backoff(n int) time.Duration {
-	d := time.Duration(float64(c.retryDelay<<n) * (0.8 + 0.4*rand.Float64()))
-	return min(d, maxRetryDelay)
 }

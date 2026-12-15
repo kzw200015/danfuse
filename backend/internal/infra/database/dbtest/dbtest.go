@@ -13,13 +13,6 @@
 //
 // 要在别处创建连接池时（例如在 testing/synctest 的气泡里），先在外面用 dbtest.Config(t) 复制出新库，再在气泡里 dbtest.Open(t, cfg)。
 //
-// 迁移的测试用 NewMigrator 建一个空库，自己迁到指定的版本（不会触发模板库迁移）：
-//
-//	m := dbtest.NewMigrator(t)
-//	m.UpTo(t, 7)   // 迁到旧版本，用 m.Pool 造出老数据
-//	m.UpTo(t, 8)   // 执行要测的迁移，核对数据
-//	m.DownTo(t, 7) // 回退，核对数据
-//
 // 需要 Docker。go test -short 跳过数据库测试；不加 -short 而 Docker 不可用时直接失败。
 // 若设置了 DANFUSE_TEST_PG_DSN（指向已迁好且无活跃连接的模板库，例如 go run ./cmd/dev test 起的共享临时容器），
 // 则直接复用该实例，不再为每个测试包单独启停容器。
@@ -29,8 +22,8 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -39,13 +32,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	"github.com/testcontainers/testcontainers-go"
 	tclog "github.com/testcontainers/testcontainers-go/log"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/kzw200015/danfuse/backend/db"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 )
@@ -93,22 +83,17 @@ func StartContainer(ctx context.Context, maxConns int) (*postgres.PostgresContai
 }
 
 type serverState struct {
-	ctr           *postgres.PostgresContainer // 仅自启容器时非 nil
-	dsn           string                      // 指向模板库，用于懒迁移
-	admin         *pgxpool.Pool               // 连到维护库 postgres，用来建库、删库
-	base          *pgxpool.Config             // 各测试库的连接配置，复制后换掉库名
-	templateName  string
-	runPrefix     string // 当前测试进程专属前缀，多包共用同一 PG 实例时避免库名冲突
-	dropAfterTest bool   // 复用外部共享实例时逐测试删库，及时释放 tmpfs/磁盘空间
+	ctr          *postgres.PostgresContainer // 仅自启容器时非 nil
+	admin        *pgxpool.Pool               // 连到维护库 postgres，用来建库、删库
+	baseURL      *url.URL                    // 模板库 DSN 的 URL 表示，复制后替换库名再 ParseConfig
+	templateName string
+	runPrefix    string // 当前测试进程专属前缀，多包共用同一 PG 实例时避免库名冲突
 }
 
 var (
 	serverOnce sync.Once
 	server     *serverState
 	serverErr  error
-
-	migrateOnce sync.Once
-	migrateErr  error
 
 	seq atomic.Int64
 )
@@ -144,25 +129,10 @@ func ensureServer(t testing.TB) *serverState {
 	return server
 }
 
-func ensureTemplate(t testing.TB) *serverState {
-	t.Helper()
-	s := ensureServer(t)
-	// 复用外部共享实例时模板库已由调用方迁好；仅自启容器需要懒迁移一次
-	if s.ctr != nil {
-		migrateOnce.Do(func() {
-			migrateErr = migrateTemplate(context.Background(), s.dsn)
-		})
-		if migrateErr != nil {
-			t.Fatalf("dbtest: %v", migrateErr)
-		}
-	}
-	return s
-}
-
 func initServer() {
 	ctx := context.Background()
 	if dsn := os.Getenv(EnvPGDSN); dsn != "" {
-		s, err := buildState(ctx, dsn, nil, true)
+		s, err := buildState(ctx, dsn, nil)
 		if err != nil {
 			serverErr = err
 			return
@@ -176,8 +146,13 @@ func initServer() {
 		serverErr = fmt.Errorf("数据库测试需要 Docker，启动 %s 容器失败：%w\n没有 Docker 时用 go test -short 跳过数据库测试。", image, err)
 		return
 	}
+	if err := MigrateTemplate(ctx, dsn); err != nil {
+		_ = testcontainers.TerminateContainer(ctr)
+		serverErr = err
+		return
+	}
 
-	s, err := buildState(ctx, dsn, ctr, false)
+	s, err := buildState(ctx, dsn, ctr)
 	if err != nil {
 		_ = testcontainers.TerminateContainer(ctr)
 		serverErr = err
@@ -186,7 +161,11 @@ func initServer() {
 	server = s
 }
 
-func buildState(ctx context.Context, dsn string, ctr *postgres.PostgresContainer, dropAfterTest bool) (*serverState, error) {
+func buildState(ctx context.Context, dsn string, ctr *postgres.PostgresContainer) (*serverState, error) {
+	baseURL, err := url.Parse(dsn)
+	if err != nil || (baseURL.Scheme != "postgres" && baseURL.Scheme != "postgresql") {
+		return nil, fmt.Errorf("connection string must be a postgres:// URL")
+	}
 	parsed, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse connection string: %w", err)
@@ -194,28 +173,29 @@ func buildState(ctx context.Context, dsn string, ctr *postgres.PostgresContainer
 	if parsed.ConnConfig.Database == "" || parsed.ConnConfig.Database == "postgres" {
 		return nil, fmt.Errorf("connection string must specify a non-maintenance template database name")
 	}
-	// 与服务启动时一致：timestamptz 按 UTC 解码（见 database.ScanTimesInUTC）
-	database.ScanTimesInUTC(parsed)
 
-	cfg := parsed.Copy()
-	cfg.ConnConfig.Database = "postgres"
-	admin, err := pgxpool.NewWithConfig(ctx, cfg)
+	adminURL := *baseURL
+	adminURL.Path = "/postgres"
+	adminURL.RawPath = ""
+	adminCfg, err := pgxpool.ParseConfig(adminURL.String())
+	if err != nil {
+		return nil, fmt.Errorf("parse maintenance connection string: %w", err)
+	}
+	admin, err := pgxpool.NewWithConfig(ctx, adminCfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect maintenance database: %w", err)
 	}
 	return &serverState{
-		ctr:           ctr,
-		dsn:           dsn,
-		admin:         admin,
-		base:          parsed,
-		templateName:  parsed.ConnConfig.Database,
-		runPrefix:     strings.ToLower(rand.Text()[:8]),
-		dropAfterTest: dropAfterTest,
+		ctr:          ctr,
+		admin:        admin,
+		baseURL:      baseURL,
+		templateName: parsed.ConnConfig.Database,
+		runPrefix:    strings.ToLower(rand.Text()[:8]),
 	}, nil
 }
 
-// migrateTemplate 与服务启动走同一条路径执行迁移，完成后立即关闭连接：模板库上有连接时不能复制。
-func migrateTemplate(ctx context.Context, dsn string) error {
+// MigrateTemplate 与服务启动走同一条路径迁移模板库，完成后立即关闭连接：模板库上有连接时不能被复制。
+func MigrateTemplate(ctx context.Context, dsn string) error {
 	template, err := database.Connect(ctx, config.Database{DSN: dsn}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		return fmt.Errorf("connect template database: %w", err)
@@ -235,20 +215,14 @@ func Config(t testing.TB) *pgxpool.Config {
 	if testing.Short() {
 		t.Skip("数据库测试，-short 时跳过")
 	}
-	s := ensureTemplate(t)
-	return createDatabase(t, s, " TEMPLATE "+pgx.Identifier{s.templateName}.Sanitize())
-}
-
-// createDatabase 按 options（CREATE DATABASE 的选项）新建一个库，返回连到它的连接配置。
-// 自启容器在 TestMain 退出时整体销毁，不逐个 DROP DATABASE；复用外部共享实例时在 Cleanup 删库以回收空间。
-func createDatabase(t testing.TB, s *serverState, options string) *pgxpool.Config {
-	t.Helper()
+	s := ensureServer(t)
 
 	name := fmt.Sprintf("test_%s_%d", s.runPrefix, seq.Add(1))
-	if _, err := s.admin.Exec(t.Context(), "CREATE DATABASE "+name+options); err != nil {
+	if _, err := s.admin.Exec(t.Context(), "CREATE DATABASE "+name+" TEMPLATE "+pgx.Identifier{s.templateName}.Sanitize()); err != nil {
 		t.Fatalf("dbtest: create database %s: %v", name, err)
 	}
-	if s.dropAfterTest {
+	// 自启容器在 TestMain 退出时整体销毁，不逐个 DROP DATABASE；复用外部共享实例时逐测试删库回收空间
+	if s.ctr == nil {
 		t.Cleanup(func() {
 			// t.Context() 在 Cleanup 之前已被取消
 			if _, err := s.admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
@@ -257,8 +231,18 @@ func createDatabase(t testing.TB, s *serverState, options string) *pgxpool.Confi
 		})
 	}
 
-	cfg := s.base.Copy()
-	cfg.ConnConfig.Database = name
+	// 按新库名重新构造 DSN 再 ParseConfig，使 cfg.ConnString() 与 cfg.ConnConfig.Database 一致：
+	// pgxpool.Config.ConnString() 返回 ParseConfig 时的原始串，仅修改 ConnConfig.Database
+	// 会导致调用方拿 ConnString() 误连模板库，阻塞并发 CREATE DATABASE ... TEMPLATE。
+	u := *s.baseURL
+	u.Path = "/" + name
+	u.RawPath = ""
+	cfg, err := pgxpool.ParseConfig(u.String())
+	if err != nil {
+		t.Fatalf("dbtest: parse config for %s: %v", name, err)
+	}
+	// 与服务启动时一致：timestamptz 按 UTC 解码（见 database.ScanTimesInUTC）
+	database.ScanTimesInUTC(cfg)
 	return cfg
 }
 
@@ -278,51 +262,4 @@ func Open(t testing.TB, cfg *pgxpool.Config) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	return pool
-}
-
-// Migrator 迁移的测试用：一个没有执行过迁移的库，由测试自己按版本迁移。
-type Migrator struct {
-	Pool     *pgxpool.Pool // 连到这个库，测试结束时关闭
-	provider *goose.Provider
-}
-
-// NewMigrator 新建一个空库（不从模板复制、也不触发模板库迁移），返回迁移它的 Migrator。-short 时跳过当前测试。
-func NewMigrator(t testing.TB) *Migrator {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("数据库测试，-short 时跳过")
-	}
-	pool := Open(t, createDatabase(t, ensureServer(t), ""))
-
-	migrations, err := fs.Sub(db.Migrations, "migrations")
-	if err != nil {
-		t.Fatalf("dbtest: load migrations: %v", err)
-	}
-	// 关闭 provider 会关闭包装出的 *sql.DB，不会关闭底层的 pgxpool；要在关闭连接池之前，所以晚于 Open 登记
-	provider, err := goose.NewProvider(goose.DialectPostgres, stdlib.OpenDBFromPool(pool), migrations)
-	if err != nil {
-		t.Fatalf("dbtest: create migration provider: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := provider.Close(); err != nil {
-			t.Errorf("dbtest: close migration provider: %v", err)
-		}
-	})
-	return &Migrator{Pool: pool, provider: provider}
-}
-
-// UpTo 执行到 version（含）为止还没执行的迁移；goose.MaxVersion 表示全部。
-func (m *Migrator) UpTo(t testing.TB, version int64) {
-	t.Helper()
-	if _, err := m.provider.UpTo(t.Context(), version); err != nil {
-		t.Fatalf("dbtest: migrate up to %d: %v", version, err)
-	}
-}
-
-// DownTo 回退 version 之后的迁移，回到 version。
-func (m *Migrator) DownTo(t testing.TB, version int64) {
-	t.Helper()
-	if _, err := m.provider.DownTo(t.Context(), version); err != nil {
-		t.Fatalf("dbtest: migrate down to %d: %v", version, err)
-	}
 }

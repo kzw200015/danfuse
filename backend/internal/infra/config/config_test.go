@@ -277,7 +277,6 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"max_conn_idle_time 为负", map[string]string{"DATABASE_MAX_CONN_IDLE_TIME": "-1s"}, "database.max_conn_idle_time"},
 		{"connect_timeout 为 0", map[string]string{"DATABASE_CONNECT_TIMEOUT": "0"}, "database.connect_timeout"},
 		{"migrate_timeout 为 0", map[string]string{"DATABASE_MIGRATE_TIMEOUT": "0"}, "database.migrate_timeout"},
-		{"慢 SQL 阈值为 0", map[string]string{"DATABASE_SLOW_SQL_HOLD_THRESHOLD": "0"}, "database.slow_sql"},
 		{"缺 url", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", ""), "jellyfin.url"},
 		{"url 不是 http(s)", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "ftp://jellyfin"), "jellyfin.url"},
 		{"url 没有主机", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "http://"), "jellyfin.url"},

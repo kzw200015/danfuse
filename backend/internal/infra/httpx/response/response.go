@@ -37,15 +37,16 @@ func Text(w http.ResponseWriter, status int, body string) error {
 }
 
 func success(w http.ResponseWriter, status int, data any) error {
-	return writeJSON(w, status, Response{Code: apierr.CodeOK, Message: "ok", Data: data})
+	return JSON(w, status, Response{Code: apierr.CodeOK, Message: "ok", Data: data})
 }
 
 // Fail 返回错误响应。handler 中一般直接 return 错误，由全局错误处理器调用本函数。
 func Fail(w http.ResponseWriter, e *apierr.Error) error {
-	return writeJSON(w, e.HTTPStatus, Response{Code: e.Code, Message: e.Message})
+	return JSON(w, e.HTTPStatus, Response{Code: e.Code, Message: e.Message})
 }
 
-func writeJSON(w http.ResponseWriter, status int, payload any) error {
+// JSON 直接按给定状态码写出裸 JSON 响应（用于不套统一信封的外部协议，如弹弹 API）。
+func JSON(w http.ResponseWriter, status int, payload any) error {
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return err

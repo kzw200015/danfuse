@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   hashKey,
-  keepPreviousData,
   queryOptions,
   useQuery,
   useQueryClient,
@@ -107,50 +106,41 @@ export function useWatchSeasonBinding() {
 export const previewDebounce = 600
 
 /**
- * value 的内容停止变化 delay 毫秒后才跟上它。按内容（查询键的哈希）比较：
- * 表单每次渲染都拼出新的对象，内容没变时不重新计时
- */
-function useDebounced<T>(value: T, delay: number) {
-  const key = hashKey([value])
-  const [stable, setStable] = useState({ key, value })
-  if (stable.key !== key) setStable({ key, value })
-  const [debounced, setDebounced] = useState(value)
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(stable.value), delay)
-    return () => clearTimeout(timer)
-  }, [stable.value, delay])
-  return debounced
-}
-
-/**
  * 季绑定表单的预览，随表单自动刷新：input 停止变化约 0.6 秒后，以 [...keyPrefix, input] 为查询键调用 preview。
- * input 为 null 时（表单还不完整，例如没贴链接、集号对应不合法）不预览；input 要能序列化成 JSON（比较时按内容）。
- * 预览不缓存（离开后即丢弃，每次都重新请求）；重新预览进行中时保留上一次的结果。
- * current 表示 preview 是按当前的 input 算出的：表单改了还没防抖完、正在重新预览、预览失败时都为 false，这时不能保存。
+ * 首次挂载时若 input 非空会立即请求，不等防抖；input 为 null 时（表单还不完整）不请求，按内容哈希比较对象。
+ * 预览不缓存（离开后即丢弃）；重新预览进行中或失败时仍保留上一次成功的 preview，便于对照修改规则。
+ * current 表示 preview 是按当前的 input 算出的：防抖中、请求中、失败或 input 为 null 时都为 false，此时不能保存。
  */
 export function useSeasonBindingPreview<T>(
   keyPrefix: QueryKey,
   preview: (input: T) => Promise<Preview>,
   input: T | null,
 ) {
-  const debounced = useDebounced(input, previewDebounce)
+  const inputKey = hashKey([input])
+  // 按内容哈希稳定住引用，避免表单每次渲染新对象时重置防抖计时器
+  const [pending, setPending] = useState(() => ({ key: inputKey, value: input }))
+  if (pending.key !== inputKey) setPending({ key: inputKey, value: input })
+  const [debounced, setDebounced] = useState(pending)
+  useEffect(() => {
+    if (debounced.key === pending.key) return
+    const timer = setTimeout(() => setDebounced(pending), previewDebounce)
+    return () => clearTimeout(timer)
+  }, [pending, debounced.key])
+
   const query = useQuery({
-    queryKey: [...keyPrefix, debounced],
-    queryFn: () => preview(debounced!),
-    enabled: debounced !== null,
+    queryKey: [...keyPrefix, debounced.value],
+    queryFn: () => preview(debounced.value!),
+    enabled: debounced.value !== null,
     gcTime: 0,
     staleTime: Infinity,
-    placeholderData: keepPreviousData,
   })
-  const settled =
-    input !== null &&
-    hashKey([input]) === hashKey([debounced]) &&
-    query.isSuccess &&
-    !query.isPlaceholderData
+  const [lastPreview, setLastPreview] = useState<Preview | undefined>(undefined)
+  if (query.data && query.data !== lastPreview) setLastPreview(query.data)
+
+  const settled = input !== null && debounced.key === inputKey
   return {
-    preview: query.data,
-    current: settled,
-    fetching: query.isFetching,
-    error: query.error,
+    preview: query.data ?? lastPreview,
+    current: settled && query.isSuccess,
+    error: settled ? query.error : null,
   }
 }

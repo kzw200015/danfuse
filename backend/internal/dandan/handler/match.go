@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
 
 // matchRequest 官方 MatchRequest 里用到的字段。fileHash、fileSize、videoDuration 不用：目录里没有文件的 hash，只按文件名识别。
@@ -49,7 +50,7 @@ func (h *Handler) Match(w http.ResponseWriter, r *http.Request) error {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.MatchMode == "hashOnly" {
 		logRequest(r, start, "dandanplay match", slog.String("file_name", req.FileName), slog.String("match_mode", req.MatchMode),
 			slog.Bool("invalid_body", err != nil), slog.Int("candidates", 0), slog.Bool("matched", false))
-		return writeJSON(w, http.StatusOK, resp)
+		return response.JSON(w, http.StatusOK, resp)
 	}
 
 	result, err := h.svc.Match(r.Context(), req.FileName, maxSeasons)
@@ -72,7 +73,7 @@ func (h *Handler) Match(w http.ResponseWriter, r *http.Request) error {
 		attrs = append(attrs, slog.Int64("anime_id", resp.Matches[0].AnimeID), slog.Int64("episode_id", resp.Matches[0].EpisodeID))
 	}
 	logRequest(r, start, "dandanplay match", attrs...)
-	return writeJSON(w, http.StatusOK, resp)
+	return response.JSON(w, http.StatusOK, resp)
 }
 
 // toMatchResult 一季里的一集转成 match 的候选：作品的名称、类型与搜索结果相同，集标题与 search/episodes 相同。

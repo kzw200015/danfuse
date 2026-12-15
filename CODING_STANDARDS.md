@@ -21,7 +21,7 @@
 
 ## 数据库与并发
 
-- 隔离级别保持默认的 `READ COMMITTED`，不在应用里加内存锁；跨实例互斥使用 `database.TryLease`，租约键集中登记在 `internal/infra/database/lease.go`。隔离级别例外只有导出：一次导出的全部读取在一个只读的 `REPEATABLE READ` 事务里，压缩包是同一时刻的快照（见 `docs/architecture/export.md`）；只读、不加锁，不与写入事务冲突。
+- 隔离级别保持默认的 `READ COMMITTED`，不在应用里加内存锁；跨实例互斥使用 `database.TryLease`，租约键集中登记在 `internal/infra/database/lease.go`，持租约后的关键数据库写入须经 `lease.InTx` / `lease.AssertInTx` 校验 fencing token 并收紧短事务超时，防止失锁后旧数据覆写。隔离级别例外只有导出：一次导出的全部读取在一个只读的 `REPEATABLE READ` 事务里，压缩包是同一时刻的快照（见 `docs/architecture/export.md`）；只读、不加锁，不与写入事务冲突。
 - 外部网络请求（取目录源、拉取弹幕）放在事务之外，拿到结果再开写入事务；事务统一用 `pgx.BeginFunc(ctx, s.pool, ...)`，回调里只用 `s.q.WithTx(tx)` 得到的 `q`（以及把 `tx` 传给别的领域）。
 - 写入事务的第一句锁住要写的行（`LockEpisode` 以 `FOR KEY SHARE` 锁集，查不到返回"这一集已被删除"的 404；`LockBinding` 以 `FOR UPDATE` 锁绑定，查不到返回"绑定已被删除"的 404），不靠捕获外键错误。
 - 一个事务要锁一个层级以下的多行时，第一句先锁它们共同的上层行（目前是季，`FOR KEY SHARE`）。删季的第一步也是锁季，两边在季上排队，所以之后的加锁顺序不必与删季的级联（季 → 集 → 季绑定 → 绑定、条目表、条目、条目文件）一致，季绑定的写入就是季 → 季绑定 → 集 → 绑定；只删一集时先锁集、再删它的绑定，写入也要先锁集、再写这一集的绑定。
@@ -29,7 +29,7 @@
 - 写回时只更新自己负责的列（例如拉取不覆盖 offset）。
 - 批量写/删使用数组参数（`ANY(@ids::bigint[])` 或 `unnest`）在单条 SQL 内完成，需要去重时用 `ON CONFLICT DO NOTHING`、`:execrows` 返回实际插入条数；`danmaku_count`、`file_count` 这类计数在同一个事务里按插入条数维护，读取时不 COUNT。
 - 业务时间戳（含 `updated_at`、追更、定时拉取等）一律由应用侧 `time.Now()` 作为参数传入 SQL，便于 `testing/synctest` 控制时间；分布式租约（`leases`）例外，按数据库 `now()` 判断过期以统一多实例时钟。
-- 从数据库读出的 `timestamptz` 统一经 `database.ScanTimesInUTC` 按 UTC 解码输出，前端按本地时区展示；慢 SQL、取连接排队与长持连接由 `database.TraceSlowSQL` 监控并记录 warn 日志。
+- 从数据库读出的 `timestamptz` 统一经 `database.ScanTimesInUTC` 按 UTC 解码输出，前端按本地时区展示。
 - 列名是 SQL 保留字时加双引号（如 `"offset"`、`"position"`）。
 
 ## 错误与日志
@@ -58,10 +58,12 @@
 
 ## 测试
 
+- **测试价值准入门槛**：核心判据为**业务回归时必须失败，行为不变的重构下必须继续通过**。
+  - 禁止合入低价值测试：静态常量、错误码或标签映射的逐项复述；测框架或组件库默认行为（`chi` 路由匹配、`encoding/json` 普通往返、TanStack Query / shadcn 默认交互）；假实现或 mock 返回什么就断言什么的同义反复，以及只断言透传调用、不验证业务结果的测试；单元测试里断言 SQL 文本（SQL 语义、写入列集合、锁序与唯一约束用真实 PostgreSQL 验证）；脆弱的内部实现断言（如精确 `toHaveBeenCalledTimes(n)`），改为断言外部可观测行为（数据库终态、HTTP 响应、页面 DOM 与发出请求）；在组件测试里重复逐行穷举纯函数单测已覆盖的分支。
+  - 结构相同、仅入参和预期不同的分支折叠为 Go 表驱动（`t.Run`）或 Vitest `it.each`；保留守护历史 Bug、并发竞态或外部协议契约（如弹弹play API）的回归断言。
 - 数据库测试使用真实 PostgreSQL：测试包在 `TestMain` 调用 `dbtest.Main(m)`，用例通过 `testenv.New(t)` 或 `dbtest.Pool(t)` 获取独立库并开启 `t.Parallel()`；完整测试通过 `go run ./cmd/dev test -race ./...` 共享临时容器运行。
 - **职责边界**：领域业务规则（分页/列表边界、部分更新、唯一冲突、事务原子性与回滚）在领域的 `service` 包（`package service_test`）用真实数据库加假适配器覆盖，组装在 `internal/testenv`；业务 HTTP 契约测试放在 `internal/apitest`（聚焦路由、绑定与校验、状态码、响应形状与错误映射）；HTTP 管道自身测试留在 `internal/infra/server`，不依赖业务包；包依赖边界由 `internal/arch_test.go` 守护。
 - 比较结构体、切片和 map 用 `cmp.Diff`（动态字段用 `cmpopts.IgnoreFields`），JSON 语义比较用 `testutil.AssertJSON`，不引入 `testify`。
-- 迁移测试在 `internal/infra/database/migrate_test.go`：往返测试用 `dbtest.NewMigrator(t)` 校验每个 Down 可删干净，同时覆盖生产路径 `database.Migrate`（含 `goose_lock` 表锁）。
 - 涉及后台循环、定时器的测试放进 `testing/synctest` 气泡，用假时间推进，不靠真实 `sleep`；外部系统适配器的测试只回放 `testdata/` 里的样本，不联网。写法见 `docs/architecture/testing.md`。
 
 ## 文档

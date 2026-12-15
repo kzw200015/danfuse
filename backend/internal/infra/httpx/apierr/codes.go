@@ -14,7 +14,6 @@ const (
 var (
 	ErrBadRequest            = New(http.StatusBadRequest, CodeFail, "请求参数错误")
 	ErrUnauthorized          = New(http.StatusUnauthorized, CodeFail, "未登录")
-	ErrForbidden             = New(http.StatusForbidden, CodeFail, "没有权限")
 	ErrNotFound              = New(http.StatusNotFound, CodeFail, "资源不存在")
 	ErrMethodNotAllowed      = New(http.StatusMethodNotAllowed, CodeFail, "请求方法不支持")
 	ErrConflict              = New(http.StatusConflict, CodeFail, "操作冲突")

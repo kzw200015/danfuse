@@ -51,5 +51,13 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
+// NotFoundAs 当 err 是 NotFound 时替换为新的给用户看的提示（保留底层 Err），其他错误原样返回。
+func NotFoundAs(err error, message string) error {
+	if srcErr, ok := errors.AsType[*Error](err); ok && srcErr.Kind == NotFound {
+		return &Error{Kind: NotFound, Message: message, Err: srcErr.Err}
+	}
+	return err
+}
+
 // ErrUnrecognized 适配器不认识这个链接（ParseLink、ParseCollectionLink），Registry 会接着交给下一个适配器。
 var ErrUnrecognized = errors.New("source: unrecognized link")

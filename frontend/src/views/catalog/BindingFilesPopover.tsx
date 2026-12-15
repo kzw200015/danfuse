@@ -1,5 +1,3 @@
-import { useState } from 'react'
-
 import type { FileBinding } from '@/api/bindings'
 import { ErrorNote } from '@/components/ErrorNote'
 import {
@@ -15,12 +13,12 @@ import { formatDateTime } from '@/lib/time'
 import { formatFileSize } from './catalog'
 
 /**
- * 用弹幕文件建的绑定的标签（"弹幕文件 · 5 份"），点开是文件列表：文件名、大小、加入时间（季绑定建出的没有）。打开时才取
+ * 用弹幕文件建的绑定的标签（"弹幕文件 · 5 份"），点开是文件列表：文件名、大小、加入时间（季绑定建出的没有）。
+ * Base UI Popover Portal 默认关闭时卸载内容，因此打开时才挂载并请求文件列表。
  */
 export default function BindingFilesPopover({ binding }: { binding: FileBinding }) {
-  const [open, setOpen] = useState(false)
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover>
       <PopoverTrigger
         render={
           <button
@@ -36,14 +34,14 @@ export default function BindingFilesPopover({ binding }: { binding: FileBinding 
         <PopoverHeader>
           <PopoverTitle>弹幕文件</PopoverTitle>
         </PopoverHeader>
-        <FileList id={binding.id} enabled={open} />
+        <FileList id={binding.id} />
       </PopoverContent>
     </Popover>
   )
 }
 
-function FileList({ id, enabled }: { id: number; enabled: boolean }) {
-  const { data, error } = useBindingFiles(id, enabled)
+function FileList({ id }: { id: number }) {
+  const { data, error } = useBindingFiles(id)
   if (error) return <ErrorNote>{error.message}</ErrorNote>
   if (!data) return <p className="text-xs text-muted-foreground">加载中…</p>
   return (

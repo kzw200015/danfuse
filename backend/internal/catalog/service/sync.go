@@ -228,14 +228,16 @@ func (s *SyncService) cleanupStale(ctx context.Context) {
 		return
 	}
 	defer lease.Release()
-	if err := s.interruptStale(lease.Context()); err != nil {
+	if err := lease.InTx(lease.Context(), func(tx pgx.Tx) error {
+		return s.interruptStaleInTx(lease.Context(), s.q.WithTx(tx))
+	}); err != nil {
 		s.logger.Error("clean up stale sync runs failed", "error", err)
 	}
 }
 
-// interruptStale 把残留的 running 改为 interrupted。调用方必须持有同步的租约，这时不会有正在进行的同步。
-func (s *SyncService) interruptStale(ctx context.Context) error {
-	n, err := s.q.InterruptRunningSyncRuns(ctx)
+// interruptStaleInTx 把残留的 running 改为 interrupted。调用方必须持有同步的租约并在租约事务内调用。
+func (s *SyncService) interruptStaleInTx(ctx context.Context, q *dao.Queries) error {
+	n, err := q.InterruptRunningSyncRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("interrupt stale sync runs: %w", err)
 	}
@@ -282,39 +284,47 @@ func (s *SyncService) acquire(ctx context.Context) (*database.Lease, error) {
 // prepareStart 持有同步的租约时准备一次同步：清理残留的 running → 删掉最近 sync.keep_runs 次以前的记录 → 插入 running 记录 →
 // 返回这次同步的 ID 与后台执行任务。租约交给任务持有到结束，开始失败时释放。
 func (s *SyncService) prepareStart(lease *database.Lease, trigger string) (int64, background.Task, error) {
-	runID, err := s.createRun(lease.Context(), trigger)
+	runID, err := s.createRun(lease, trigger)
 	if err != nil {
 		lease.Release()
 		return 0, nil, err
 	}
 	return runID, func(context.Context) {
 		defer lease.Release()
-		s.execute(lease.Context(), runID)
+		s.execute(lease, runID)
 	}, nil
 }
 
-func (s *SyncService) createRun(ctx context.Context, trigger string) (int64, error) {
-	if err := s.interruptStale(ctx); err != nil {
-		return 0, err
-	}
-	if err := s.q.DeleteOldSyncRuns(ctx, s.keepRuns-1); err != nil {
-		return 0, fmt.Errorf("delete old sync runs: %w", err)
-	}
-	runID, err := s.q.CreateSyncRun(ctx, dao.CreateSyncRunParams{Trigger: trigger, StartedAt: time.Now()})
-	if err != nil {
-		return 0, fmt.Errorf("create sync run: %w", err)
-	}
-	return runID, nil
+func (s *SyncService) createRun(lease *database.Lease, trigger string) (int64, error) {
+	ctx := lease.Context()
+	var runID int64
+	err := lease.InTx(ctx, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if err := s.interruptStaleInTx(ctx, q); err != nil {
+			return err
+		}
+		if err := q.DeleteOldSyncRuns(ctx, s.keepRuns-1); err != nil {
+			return fmt.Errorf("delete old sync runs: %w", err)
+		}
+		var err error
+		runID, err = q.CreateSyncRun(ctx, dao.CreateSyncRunParams{Trigger: trigger, StartedAt: time.Now()})
+		if err != nil {
+			return fmt.Errorf("create sync run: %w", err)
+		}
+		return nil
+	})
+	return runID, err
 }
 
 // execute 执行一次同步并写入最终状态：目录源或数据库出错记为 failed 并写明原因（见 failureReason），已提交的部分保留，不自动重试；
 // ctx 取消（关闭服务、租约丢失）记为 interrupted。最终状态用 context.WithoutCancel 加超时写入，ctx 取消后也能写完。
-func (s *SyncService) execute(ctx context.Context, runID int64) {
+func (s *SyncService) execute(lease *database.Lease, runID int64) {
+	ctx := lease.Context()
 	logger := s.logger.With("sync_run", runID)
 	logger.Info("sync started")
 
 	run := newSyncRun(runID)
-	err := s.syncCatalog(ctx, run)
+	err := s.syncCatalog(lease, run)
 
 	status, reason, cause := statusSucceeded, (*string)(nil), context.Cause(ctx)
 	switch {

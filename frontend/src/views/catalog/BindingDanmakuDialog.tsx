@@ -12,6 +12,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
@@ -41,44 +42,37 @@ const WHITE = 0xffffff
  * 用来确认弹幕源没有绑错。打开时才取，滚到底部加载下一页，可以拖动或输入时间跳转；没有弹幕时不可点。
  */
 export default function BindingDanmakuDialog({ binding }: { binding: Binding }) {
-  const [open, setOpen] = useState(false)
   const count = `弹幕 ${binding.danmakuCount.toLocaleString()} 条`
   if (binding.danmakuCount === 0) return <span>{count}</span>
   return (
-    <>
-      <Button
-        variant="outline"
-        size="xs"
-        className="-my-1"
-        title="查看弹幕"
-        onClick={() => setOpen(true)}
+    <Dialog>
+      <DialogTrigger
+        render={<Button variant="outline" size="xs" className="-my-1" title="查看弹幕" />}
       >
         <MessageSquareTextIcon />
         {count}
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        {/* 贴顶显示：弹幕区域高度随内容伸缩；按 dvh 限高，避免移动端软键盘遮挡 */}
-        <DialogContent className="top-3 flex max-h-[calc(100dvh-1.5rem)] translate-y-0 flex-col sm:top-[10vh] sm:max-h-[80dvh] sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>弹幕</DialogTitle>
-            <DialogDescription className="break-all">
-              {binding.title} · 共 {binding.danmakuCount.toLocaleString()} 条
-            </DialogDescription>
-          </DialogHeader>
-          <DanmakuList binding={binding} enabled={open} />
-        </DialogContent>
-      </Dialog>
-    </>
+      </DialogTrigger>
+      {/* 贴顶显示：弹幕区域高度随内容伸缩；按 dvh 限高，避免移动端软键盘遮挡 */}
+      <DialogContent className="top-3 flex max-h-[calc(100dvh-1.5rem)] translate-y-0 flex-col sm:top-[10vh] sm:max-h-[80dvh] sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>弹幕</DialogTitle>
+          <DialogDescription className="break-all">
+            {binding.title} · 共 {binding.danmakuCount.toLocaleString()} 条
+          </DialogDescription>
+        </DialogHeader>
+        <DanmakuList binding={binding} />
+      </DialogContent>
+    </Dialog>
   )
 }
 
 /** 跳转控件和弹幕表格。拖动条的长度是绑定上最晚一条弹幕的时间 */
-function DanmakuList({ binding, enabled }: { binding: Binding; enabled: boolean }) {
+function DanmakuList({ binding }: { binding: Binding }) {
   const [fromMs, setFromMs] = useState<number | null>(null)
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <JumpControls maxTimeMs={binding.maxTimeMs} fromMs={fromMs} onJump={setFromMs} />
-      <DanmakuTable binding={binding} fromMs={fromMs} enabled={enabled} />
+      <DanmakuTable binding={binding} fromMs={fromMs} />
     </div>
   )
 }
@@ -240,17 +234,9 @@ function formatTime(ms: number) {
   return formatDuration(Math.trunc(ms / 1000))
 }
 
-function DanmakuTable({
-  binding,
-  fromMs,
-  enabled,
-}: {
-  binding: Binding
-  fromMs: number | null
-  enabled: boolean
-}) {
+function DanmakuTable({ binding, fromMs }: { binding: Binding; fromMs: number | null }) {
   const { data, error, hasNextPage, isFetchingNextPage, isPlaceholderData, fetchNextPage } =
-    useBindingDanmaku(binding.id, binding.contentVersion, fromMs, enabled)
+    useBindingDanmaku(binding.id, binding.contentVersion, fromMs)
   if (!data) {
     return (
       <TableBox>

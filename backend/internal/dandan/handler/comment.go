@@ -12,6 +12,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
 
 // commentResponse 官方的 CommentResponseV2：只有 count 和 comments，不带 ResponseBase。
@@ -38,7 +39,7 @@ func (h *Handler) Comment(w http.ResponseWriter, r *http.Request) error {
 	episodeID, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil {
 		logRequest(r, start, "dandanplay comment", slog.String("episode_id", rawID), slog.Int("count", 0))
-		return writeJSON(w, http.StatusOK, resp)
+		return response.JSON(w, http.StatusOK, resp)
 	}
 
 	var requestedMode *chconvert.Mode
@@ -56,7 +57,7 @@ func (h *Handler) Comment(w http.ResponseWriter, r *http.Request) error {
 		resp.Comments[i] = toComment(it)
 	}
 	logRequest(r, start, "dandanplay comment", slog.Int64("episode_id", episodeID), slog.Int("count", len(items)))
-	return writeJSON(w, http.StatusOK, resp)
+	return response.JSON(w, http.StatusOK, resp)
 }
 
 // userPrefixes p 里用户字段的平台前缀，插件靠它按来源过滤（[BiliBili] 归为 B 站，[Gamer] 归为动画疯）。前缀是协议对平台的叫法，

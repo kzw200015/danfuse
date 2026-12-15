@@ -1,4 +1,4 @@
-import { vi } from 'vitest'
+import { onTestFinished, vi } from 'vitest'
 import { act, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router'
@@ -272,4 +272,29 @@ export function picked(path: string) {
   const file = new File(['<i></i>'], path.split('/').at(-1)!, { type: 'text/xml' })
   Object.defineProperty(file, 'webkitRelativePath', { value: path })
   return file
+}
+
+/** 临时覆写 window.matchMedia 以覆盖响应式断点分支，用例结束时自动还原 */
+export function mockMatchMedia(match: (query: string) => boolean) {
+  const original = window.matchMedia
+  window.matchMedia = (query: string) => ({
+    matches: match(query),
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  })
+  onTestFinished(() => {
+    window.matchMedia = original
+  })
+}
+
+/** 一个可手动控制完成时机的 Promise */
+export function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return { promise, resolve }
 }

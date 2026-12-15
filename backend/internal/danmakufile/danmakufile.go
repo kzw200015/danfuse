@@ -78,9 +78,7 @@ func normalizeExtension(raw string) string {
 
 // Extensions 返回已注册格式支持的扩展名清单副本（小写、带前导点、去重、按注册首次出现顺序）。
 func (r *Registry) Extensions() []string {
-	out := make([]string, len(r.extensions))
-	copy(out, r.extensions)
-	return out
+	return slices.Clone(r.extensions)
 }
 
 // SupportsExtension 判断给定文件名（可带路径）的基础文件名是否具有受支持的扩展名，且不是纯扩展名文件（如 ".xml"）。

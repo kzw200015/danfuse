@@ -385,11 +385,11 @@ func TestFetchErrors(t *testing.T) {
 	rec := protowire.AppendTag(nil, replyElems, protowire.BytesType)
 	rec = protowire.AppendBytes(rec, elem{id: 1, mode: 1, content: "弹幕"}.encode())
 	oversized := protowire.AppendTag(nil, 4, protowire.BytesType)
-	oversized = protowire.AppendBytes(oversized, make([]byte, maxBodySize-1000*len(rec)-1-4)) // 长度的 varint 占 4 字节
+	oversized = protowire.AppendBytes(oversized, make([]byte, source.MaxBodySize-1000*len(rec)-1-4)) // 长度的 varint 占 4 字节
 	for range 1001 {
 		oversized = append(oversized, rec...)
 	}
-	if len(oversized) != maxBodySize+len(rec) {
+	if len(oversized) != source.MaxBodySize+len(rec) {
 		t.Fatalf("oversized 的长度 = %d", len(oversized))
 	}
 	// truncatedXML 压缩流被截断；cutXML 压缩流完整，文档却没有结束

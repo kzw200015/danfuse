@@ -7,6 +7,7 @@ package dao
 
 import (
 	"context"
+	"time"
 )
 
 const deleteStaleSeasonBindingItems = `-- name: DeleteStaleSeasonBindingItems :exec
@@ -84,22 +85,17 @@ WITH updated_sb AS (
     UPDATE season_bindings
     SET title = $1
     WHERE id = $2
-    RETURNING id, season_id, mapping_from, mapping_to, episode_patterns
+    RETURNING id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind
 ),
 updated_col AS (
     UPDATE season_binding_collections
     SET status           = 'active',
         last_error       = NULL,
         numbered_by_rule = $3::boolean
-    WHERE season_binding_id = $2
-    RETURNING season_binding_id, adapter
+    WHERE season_binding_id = (SELECT id FROM updated_sb)
+    RETURNING season_binding_id
 )
-SELECT updated_sb.id,
-       updated_sb.season_id,
-       updated_sb.mapping_from,
-       updated_sb.mapping_to,
-       updated_sb.episode_patterns,
-       updated_col.adapter
+SELECT updated_sb.id, updated_sb.season_id, updated_sb.title, updated_sb.mapping_from, updated_sb.mapping_to, updated_sb.created_at, updated_sb.episode_patterns, updated_sb.kind
 FROM updated_sb
 JOIN updated_col ON updated_col.season_binding_id = updated_sb.id
 `
@@ -113,24 +109,28 @@ type RecordCollectionListedParams struct {
 type RecordCollectionListedRow struct {
 	ID              int64
 	SeasonID        int64
+	Title           string
 	MappingFrom     int32
 	MappingTo       int32
+	CreatedAt       time.Time
 	EpisodePatterns []string
-	Adapter         string
+	Kind            string
 }
 
-// 一次列出成功：更新合集标题，恢复为正常、清掉错误并更新是否按集号规则编号，返回季绑定表单列与 adapter。
-// 季绑定已被删除时没有行。
+// 一次列出成功：按"先主表 season_bindings、后子表 season_binding_collections"锁序（与删除路径一致，避免并发死锁），
+// 更新合集标题，恢复为正常、清掉错误并更新是否按集号规则编号，返回更新后的季绑定主表行。季绑定已被删除时没有行。
 func (q *Queries) RecordCollectionListed(ctx context.Context, arg RecordCollectionListedParams) (RecordCollectionListedRow, error) {
 	row := q.db.QueryRow(ctx, recordCollectionListed, arg.Title, arg.ID, arg.NumberedByRule)
 	var i RecordCollectionListedRow
 	err := row.Scan(
 		&i.ID,
 		&i.SeasonID,
+		&i.Title,
 		&i.MappingFrom,
 		&i.MappingTo,
+		&i.CreatedAt,
 		&i.EpisodePatterns,
-		&i.Adapter,
+		&i.Kind,
 	)
 	return i, err
 }

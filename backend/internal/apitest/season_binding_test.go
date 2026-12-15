@@ -2,15 +2,15 @@ package apitest
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
-	"strings"
+	"strconv"
 	"testing"
 	"testing/synctest"
 
@@ -22,7 +22,6 @@ import (
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
@@ -31,72 +30,10 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
-// 假适配器的合集能力：链接 "fakelist/<名字>" 识别为一个种类为 list 的候选 {"list":"<名字>"}。
-// ListCollection 对名字 gone 返回 NotFound、对 down 返回 Upstream；其余返回三个条目：
-// 序号为 1 的 <名字>1、序号为 2 的 <名字>2、平台没给出整数集号的 <名字>sp，弹幕源 ref 与贴链接 "fake/<条目名>" 相同。
-
-type fakeListRef struct {
-	List string `json:"list"`
-}
-
-func (fakeAdapter) ParseCollectionLink(_ context.Context, link string) ([]source.CollectionCandidate, error) {
-	name, ok := strings.CutPrefix(link, "fakelist/")
-	if !ok {
-		return nil, source.ErrUnrecognized
-	}
-	ref, err := json.Marshal(fakeListRef{List: name})
-	return []source.CollectionCandidate{{Kind: "list", Ref: ref}}, err
-}
-
-func (fakeAdapter) ListCollection(_ context.Context, ref source.CollectionRef) (source.Collection, error) {
-	var r fakeListRef
-	if err := json.Unmarshal(ref, &r); err != nil {
-		return source.Collection{}, err
-	}
-	switch r.List {
-	case "gone":
-		return source.Collection{}, &source.Error{Kind: source.NotFound, Message: "合集不存在或已删除"}
-	case "down":
-		return source.Collection{}, &source.Error{Kind: source.Upstream, Message: "B 站接口异常"}
-	}
-	item := func(name string) source.Ref { return source.Ref(`{"name":"` + r.List + name + `"}`) }
-	return source.Collection{Title: "合集 " + r.List, Items: []source.CollectionItem{
-		{Ref: item("1"), Number: 1, Label: r.List + "1"},
-		{Ref: item("2"), Number: 2, Label: r.List + "2"},
-		{Ref: item("sp"), Unmatched: "集号「SP」不是整数", Label: r.List + "sp"},
-	}}, nil
-}
-
-func (fakeAdapter) DescribeCollection(ref source.CollectionRef) (source.Display, error) {
-	var r fakeListRef
-	err := json.Unmarshal(ref, &r)
-	return source.Display{URL: "https://fake.test/list/" + r.List, Label: "假合集 " + r.List}, err
-}
-
-// gatedAdapter 能让后台补建停住的 fakeAdapter：gate 不为 nil 时，ListCollection 先从 gate 收到一次放行才继续，
-// ctx 结束时与真实的适配器一样按 Upstream 失败。测试在后台补建停下来（synctest.Wait）之后才设置 gate。
-type gatedAdapter struct {
-	fakeAdapter
-	gate chan struct{}
-}
-
-func (a *gatedAdapter) ListCollection(ctx context.Context, ref source.CollectionRef) (source.Collection, error) {
-	if a.gate != nil {
-		select {
-		case <-a.gate:
-		case <-ctx.Done():
-			return source.Collection{}, testenv.UpstreamErr(ctx)
-		}
-	}
-	return a.fakeAdapter.ListCollection(ctx, ref)
-}
-
-// seasonBindingServer 在 synctest 气泡里新建连接池，写入 seedCatalog 的目录，在后台运行 SeasonBindingService，
-// 起完整的 HTTP 服务（目录、绑定、季绑定接口），源适配器只注册了 adapter（fakeAdapter 或包着它的 gatedAdapter）。
-// 测试结束时先停下后台循环，再关闭连接池。
-func seasonBindingServer(t *testing.T, cfg *pgxpool.Config, adapter source.Adapter) (*server.Server, *pgxpool.Pool) {
+// seasonBindingServer 在 pool 上写入 seedCatalog 的目录，在后台运行 SeasonBindingService，
+// 起完整的 HTTP 服务（目录、绑定、季绑定接口），源适配器只注册了 adapter。
+func seasonBindingServer(t *testing.T, pool *pgxpool.Pool, adapter source.Adapter) *server.Server {
 	t.Helper()
-	pool := dbtest.Open(t, cfg)
 	seedCatalog(t, pool)
 
 	env := testenv.NewWithPool(t, pool, adapter)
@@ -106,17 +43,16 @@ func seasonBindingServer(t *testing.T, cfg *pgxpool.Config, adapter source.Adapt
 		Catalog:       cataloghandler.NewHandler(env.Catalog),
 		Binding:       bindinghandler.NewHandler(env.Bindings, uploadLimits),
 		SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, uploadLimits),
-	}, nil), pool
+	}, nil)
 }
 
 // TestSeasonBindingAPI 合集的季绑定：创建、详情、开关追更、立即补建、删除，以及剧详情、剧列表里的季绑定。
 // 种子目录的第 1 季（季 1）有第 1 集（集 2，没有绑定）和第 2 集（集 1，已有两个绑定）。
 func TestSeasonBindingAPI(t *testing.T) {
 	t.Parallel()
-	cfg := dbtest.Config(t)
-	synctest.Test(t, func(t *testing.T) {
-		adapter := &gatedAdapter{}
-		srv, _ := seasonBindingServer(t, cfg, adapter)
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		adapter := &fakeAdapter{}
+		srv := seasonBindingServer(t, pool, adapter)
 		defaultPatterns := jsonString(seasonbinding.DefaultEpisodeRule().Patterns())
 
 		// 默认的集号规则
@@ -228,10 +164,10 @@ func TestSeasonBindingAPI(t *testing.T) {
 }
 
 // sha256s 文件内容的 SHA-256（十六进制）的 JSON 数组，文件夹的预览里代替文件本身。
-func sha256s(files ...uploadFile) string {
+func sha256s(files ...danmakufile.File) string {
 	sums := make([]string, len(files))
 	for i, f := range files {
-		sum := sha256.Sum256(f.data)
+		sum := sha256.Sum256(f.Data)
 		sums[i] = hex.EncodeToString(sum[:])
 	}
 	return jsonString(sums)
@@ -240,7 +176,7 @@ func sha256s(files ...uploadFile) string {
 // fileBindingCounts 从剧详情里列出各集用弹幕文件建的绑定的弹幕条数（键为集 ID），没有这种绑定的集不列出。
 func fileBindingCounts(t *testing.T, srv *server.Server, seriesID int64) map[int64][]int32 {
 	t.Helper()
-	_, _, data := call(t, srv, http.MethodGet, "/api/series/"+jsonString(seriesID), "", http.StatusOK)
+	_, _, data := call(t, srv, http.MethodGet, fmt.Sprintf("/api/series/%d", seriesID), "", http.StatusOK)
 	var series struct {
 		Seasons []struct {
 			Episodes []struct {
@@ -270,16 +206,15 @@ func fileBindingCounts(t *testing.T, srv *server.Server, seriesID int64) map[int
 
 // folderRules 文件夹的表单里的集号规则（默认规则）与集号对应（第 1 集为本地第 to 集），不带花括号。
 func folderRules(to int) string {
-	return `"episodePatterns": ` + jsonString(seasonbinding.DefaultEpisodeRule().Patterns()) + `, "mappingFrom": 1, "mappingTo": ` + jsonString(to)
+	return fmt.Sprintf(`"episodePatterns": %s, "mappingFrom": 1, "mappingTo": %d`, jsonString(seasonbinding.DefaultEpisodeRule().Patterns()), to)
 }
 
 // TestCollectionPreviewAndSaveAPI 合集的新建预览、编辑预览和保存表单。种子目录同 TestSeasonBindingAPI，
 // 创建后合集的 s1、s2 分别建在第 1 集（绑定 5）、第 2 集（绑定 6）。
 func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 	t.Parallel()
-	cfg := dbtest.Config(t)
-	synctest.Test(t, func(t *testing.T) {
-		srv, pool := seasonBindingServer(t, cfg, fakeAdapter{})
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		srv := seasonBindingServer(t, pool, &fakeAdapter{})
 		patterns := jsonString(seasonbinding.DefaultEpisodeRule().Patterns())
 
 		// 新建的预览：每个候选一组，条目里没有失败原因的字段
@@ -338,7 +273,7 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 
 		folder, _ := testenv.InsertFolderSeasonBinding(t, pool, 1, "来自新世界", 1, 1,
 			testenv.FolderEntry{Label: "1", Files: []danmakufile.File{testenv.Snapshot1("1.xml")}})
-		folderPath := "/api/season-bindings/" + jsonString(folder)
+		folderPath := fmt.Sprintf("/api/season-bindings/%d", folder)
 		assertAPIErrors(t, srv, []apiError{
 			{http.MethodPost, "/api/seasons/0/season-bindings/collection/preview", shifted, http.StatusBadRequest, "季 ID 不合法"},
 			{http.MethodPost, "/api/seasons/1/season-bindings/collection/preview", `{"link": " "}`, http.StatusBadRequest, "请粘贴合集的链接"},
@@ -365,10 +300,9 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 // 种子目录的第 1 季（季 1）有第 1 集（集 2）和第 2 集（集 1，已有两个手动的绑定）。
 func TestFolderSeasonBindingAPI(t *testing.T) {
 	t.Parallel()
-	cfg := dbtest.Config(t)
-	synctest.Test(t, func(t *testing.T) {
-		srv, _ := seasonBindingServer(t, cfg, fakeAdapter{})
-		files := []uploadFile{
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		srv := seasonBindingServer(t, pool, &fakeAdapter{})
+		files := []danmakufile.File{
 			danmakuXML("来自新世界/01.xml", "1", "2"),
 			danmakuXML("来自新世界/02/a.xml", "3"),
 			danmakuXML("来自新世界/02/b.XML", "3", "4"),
@@ -456,7 +390,7 @@ func TestFolderSeasonBindingAPI(t *testing.T) {
 		}
 
 		// 保存，带文件：换文件夹，标题改为新的文件夹名
-		bd := []uploadFile{danmakuXML("来自新世界 BD/01.xml", "1", "2"), danmakuXML("来自新世界 BD/02.xml", "6")}
+		bd := []danmakufile.File{danmakuXML("来自新世界 BD/01.xml", "1", "2"), danmakuXML("来自新世界 BD/02.xml", "6")}
 		_, data = sendMultipart(t, srv, http.MethodPut, "/api/season-bindings/1/folder", bd,
 			map[string]string{"form": `{` + folderRules(1) + `}`}, http.StatusOK)
 		if got := decodeObject(t, data); string(got["title"]) != `"来自新世界 BD"` || string(got["entryCount"]) != "2" ||
@@ -480,32 +414,12 @@ func TestFolderSeasonBindingAPI(t *testing.T) {
 	})
 }
 
-// emptyURLCollectionAdapter 合集适配器，DescribeCollection 返回空网页链接（用于验证 sourceUrl/link 可空输出）。
-type emptyURLCollectionAdapter struct{ fakeAdapter }
-
-func (emptyURLCollectionAdapter) ID() string { return "emptyurl" }
-func (emptyURLCollectionAdapter) ParseCollectionLink(_ context.Context, link string) ([]source.CollectionCandidate, error) {
-	name, ok := strings.CutPrefix(link, "nourl/")
-	if !ok {
-		return nil, source.ErrUnrecognized
-	}
-	ref, err := json.Marshal(fakeListRef{List: name})
-	return []source.CollectionCandidate{{Kind: "list", Ref: ref}}, err
-}
-
-func (emptyURLCollectionAdapter) DescribeCollection(ref source.CollectionRef) (source.Display, error) {
-	var r fakeListRef
-	err := json.Unmarshal(ref, &r)
-	return source.Display{URL: "", Label: "无网页合集 " + r.List}, err
-}
-
 // TestCollectionNullableLinkAndSourceURL 验证合集季绑定在 link=NULL 与 DescribeCollection 返回空 URL 时，
 // 详情、预览与剧详情接口均正确返回 null。
 func TestCollectionNullableLinkAndSourceURL(t *testing.T) {
 	t.Parallel()
-	cfg := dbtest.Config(t)
-	synctest.Test(t, func(t *testing.T) {
-		srv, pool := seasonBindingServer(t, cfg, emptyURLCollectionAdapter{})
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		srv := seasonBindingServer(t, pool, &fakeAdapter{id: "emptyurl", listPrefix: "nourl/", emptyURL: true})
 		_, err := pool.Exec(t.Context(), `
 			INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns)
 			VALUES (1, 'collection', '合集 s', 1, 1, ARRAY['(\d+)']);
@@ -541,51 +455,50 @@ func TestCollectionNullableLinkAndSourceURL(t *testing.T) {
 // 什么都不保存；对合集的季绑定调用 /folder 为 400。
 func TestFolderSeasonBindingAPIErrors(t *testing.T) {
 	t.Parallel()
-	cfg := dbtest.Config(t)
-	synctest.Test(t, func(t *testing.T) {
-		srv, pool := seasonBindingServer(t, cfg, fakeAdapter{})
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		srv := seasonBindingServer(t, pool, &fakeAdapter{})
 		const create = "/api/seasons/1/season-bindings/folder"
 		form := map[string]string{"form": `{` + folderRules(1) + `}`}
-		one := []uploadFile{danmakuXML("星海旅人/1.xml", "1")}
+		one := []danmakufile.File{danmakuXML("星海旅人/1.xml", "1")}
 
-		many := make([]uploadFile, 61)
+		many := make([]danmakufile.File, 61)
 		for i := range many {
-			many[i] = danmakuXML("星海旅人/1/"+jsonString(i)+".xml", "1")
+			many[i] = danmakuXML("星海旅人/1/"+strconv.Itoa(i)+".xml", "1")
 		}
-		big := uploadFile{name: "星海旅人/1/大.xml", data: bytes.Repeat([]byte("a"), 10<<20+1)}
-		nineMB := make([]uploadFile, 7)
+		big := danmakufile.File{Name: "星海旅人/1/大.xml", Data: bytes.Repeat([]byte("a"), 10<<20+1)}
+		nineMB := make([]danmakufile.File, 7)
 		for i := range nineMB {
-			nineMB[i] = uploadFile{name: "星海旅人/1/" + jsonString(i) + ".xml", data: bytes.Repeat([]byte("a"), 9<<20)}
+			nineMB[i] = danmakufile.File{Name: "星海旅人/1/" + strconv.Itoa(i) + ".xml", Data: bytes.Repeat([]byte("a"), 9<<20)}
 		}
 		for _, tt := range []struct {
 			name        string
 			target      string
-			files       []uploadFile
+			files       []danmakufile.File
 			fields      map[string]string
 			wantStatus  int
 			wantMessage string
 		}{
 			{"没有文件", create, nil, form, http.StatusBadRequest, "请选择要上传的文件"},
 			{"超过 60 份", create, many, form, http.StatusBadRequest, "一次最多上传 60 份文件"},
-			{"单份超过 10 MB", create, []uploadFile{big}, form, http.StatusBadRequest, "「星海旅人/1/大.xml」超过 10 MB"},
+			{"单份超过 10 MB", create, []danmakufile.File{big}, form, http.StatusBadRequest, "「星海旅人/1/大.xml」超过 10 MB"},
 			{"合计超过 60 MB", create, nineMB, form, http.StatusRequestEntityTooLarge, "一次上传的文件合计不能超过 60 MB"},
 			{
 				"超过两层", create,
-				[]uploadFile{danmakuXML("星海旅人/1/a/1.xml", "1")},
+				[]danmakufile.File{danmakuXML("星海旅人/1/a/1.xml", "1")},
 				form,
 				http.StatusBadRequest, "目录最多两层（文件夹 / 子目录 / 文件），这份文件超出了：星海旅人/1/a/1.xml",
 			},
-			{"没有文件夹", create, []uploadFile{danmakuXML("1.xml", "1")}, form, http.StatusBadRequest, "文件路径不合法：1.xml"},
-			{"扩展名不在支持清单", create, []uploadFile{danmakuXML("星海旅人/1/1.ass", "1")}, form, http.StatusBadRequest, "不支持的弹幕文件格式（仅支持 .xml）：星海旅人/1/1.ass"},
+			{"没有文件夹", create, []danmakufile.File{danmakuXML("1.xml", "1")}, form, http.StatusBadRequest, "文件路径不合法：1.xml"},
+			{"扩展名不在支持清单", create, []danmakufile.File{danmakuXML("星海旅人/1/1.ass", "1")}, form, http.StatusBadRequest, "不支持的弹幕文件格式（仅支持 .xml）：星海旅人/1/1.ass"},
 			{
 				"文件夹名不一致", create,
-				[]uploadFile{danmakuXML("星海旅人/1/1.xml", "1"), danmakuXML("别的/2.xml", "1")},
+				[]danmakufile.File{danmakuXML("星海旅人/1/1.xml", "1"), danmakuXML("别的/2.xml", "1")},
 				form,
 				http.StatusBadRequest, "文件要在同一个文件夹里：别的/2.xml",
 			},
 			{
 				"条目名称重复", create,
-				[]uploadFile{danmakuXML("星海旅人/1/a.xml", "1"), danmakuXML("星海旅人/1.xml", "1")},
+				[]danmakufile.File{danmakuXML("星海旅人/1/a.xml", "1"), danmakuXML("星海旅人/1.xml", "1")},
 				form,
 				http.StatusBadRequest, "条目名称重复：1",
 			},
@@ -596,7 +509,7 @@ func TestFolderSeasonBindingAPIErrors(t *testing.T) {
 			{"季不存在", "/api/seasons/99/season-bindings/folder", one, form, http.StatusNotFound, "季不存在"},
 			{
 				"解析失败", create,
-				[]uploadFile{danmakuXML("星海旅人/1.xml", "1"), {name: "星海旅人/2/坏.xml", data: []byte("<i><d")}},
+				[]danmakufile.File{danmakuXML("星海旅人/1.xml", "1"), {Name: "星海旅人/2/坏.xml", Data: []byte("<i><d")}},
 				form,
 				http.StatusUnprocessableEntity, "无法识别「星海旅人/2/坏.xml」：不支持的弹幕文件格式或文件不完整（支持：.xml）",
 			},
@@ -610,7 +523,8 @@ func TestFolderSeasonBindingAPIErrors(t *testing.T) {
 		}
 
 		collection := testenv.InsertCollectionSeasonBinding(t, pool, 1, "s", 1, 1)
-		if message, _ := sendMultipart(t, srv, http.MethodPut, "/api/season-bindings/"+jsonString(collection)+"/folder", nil, form,
+		collectionPath := fmt.Sprintf("/api/season-bindings/%d", collection)
+		if message, _ := sendMultipart(t, srv, http.MethodPut, collectionPath+"/folder", nil, form,
 			http.StatusBadRequest); message != "这不是文件夹的季绑定" {
 			t.Errorf("保存合集的季绑定的文件夹表单：message = %q", message)
 		}
@@ -635,17 +549,16 @@ func TestFolderSeasonBindingAPIErrors(t *testing.T) {
 			{http.MethodPost, "/api/seasons/99/season-bindings/folder/preview", `{"folder": "星海旅人", "entries": [{"label": "1", "sha256s": ` + hash + `}], ` + folderRules(1) + `}`, http.StatusNotFound, "季不存在"},
 
 			{http.MethodPost, "/api/season-bindings/99/folder/preview", `{` + folderRules(1) + `}`, http.StatusNotFound, "季绑定不存在"},
-			{http.MethodPost, "/api/season-bindings/" + jsonString(collection) + "/folder/preview", `{` + folderRules(1) + `}`, http.StatusBadRequest, "这不是文件夹的季绑定"},
-			{http.MethodPost, "/api/season-bindings/" + jsonString(collection) + "/folder/preview", `{"folder": "星海旅人", ` + folderRules(1) + `}`, http.StatusBadRequest, "文件夹名和条目要同时给出"},
+			{http.MethodPost, collectionPath + "/folder/preview", `{` + folderRules(1) + `}`, http.StatusBadRequest, "这不是文件夹的季绑定"},
+			{http.MethodPost, collectionPath + "/folder/preview", `{"folder": "星海旅人", ` + folderRules(1) + `}`, http.StatusBadRequest, "文件夹名和条目要同时给出"},
 		})
 	})
 }
 
 func TestSeasonBindingAPIErrors(t *testing.T) {
 	t.Parallel()
-	cfg := dbtest.Config(t)
-	synctest.Test(t, func(t *testing.T) {
-		srv, _ := seasonBindingServer(t, cfg, fakeAdapter{})
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		srv := seasonBindingServer(t, pool, &fakeAdapter{})
 		const create = "/api/seasons/1/season-bindings/collection"
 		call(t, srv, http.MethodPost, create, `{"link": "fakelist/s", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": ["(\\d+)"]}`, http.StatusCreated)
 		synctest.Wait()

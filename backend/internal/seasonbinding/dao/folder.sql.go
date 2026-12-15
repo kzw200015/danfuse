@@ -160,18 +160,21 @@ func (q *Queries) ListSeasonBindingEntryFiles(ctx context.Context, fileSetIds []
 }
 
 const listSeasonBindingEntryHashes = `-- name: ListSeasonBindingEntryHashes :many
-SELECT fe.id AS entry_id, fsf.sha256
+SELECT fe.id AS entry_id,
+       string_agg(fsf.sha256, ''::bytea ORDER BY fsf.sha256)::bytea AS hashes
 FROM file_set_files fsf
 JOIN season_binding_folder_entries fe ON fe.file_set_id = fsf.file_set_id
 WHERE fe.season_binding_id = $1
+GROUP BY fe.id
 `
 
 type ListSeasonBindingEntryHashesRow struct {
 	EntryID int64
-	Sha256  []byte
+	Hashes  []byte
 }
 
-// 文件夹的季绑定的各条目的文件哈希，换文件夹时按"名称 + 文件哈希的集合"对上保存的条目。
+// 文件夹的季绑定的各条目的文件哈希集合（按字节序拼接，file_set_files 已有 (file_set_id, sha256) 唯一约束），
+// 换文件夹时按"名称 + 文件哈希集合"对上保存的条目。
 func (q *Queries) ListSeasonBindingEntryHashes(ctx context.Context, seasonBindingID int64) ([]ListSeasonBindingEntryHashesRow, error) {
 	rows, err := q.db.Query(ctx, listSeasonBindingEntryHashes, seasonBindingID)
 	if err != nil {
@@ -181,7 +184,7 @@ func (q *Queries) ListSeasonBindingEntryHashes(ctx context.Context, seasonBindin
 	var items []ListSeasonBindingEntryHashesRow
 	for rows.Next() {
 		var i ListSeasonBindingEntryHashesRow
-		if err := rows.Scan(&i.EntryID, &i.Sha256); err != nil {
+		if err := rows.Scan(&i.EntryID, &i.Hashes); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

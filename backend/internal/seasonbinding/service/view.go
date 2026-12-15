@@ -187,14 +187,10 @@ func (s *Service) view(row dao.GetSeasonBindingSummaryRow) (View, error) {
 	if err != nil {
 		return View{}, fmt.Errorf("describe season binding %d: %w", sb.ID, err)
 	}
-	var sourceURL *string
-	if d.URL != "" {
-		sourceURL = new(d.URL)
-	}
 	v.CollectionView = &CollectionView{
 		Adapter:        *row.Adapter,
 		Link:           row.Link,
-		SourceURL:      sourceURL,
+		SourceURL:      nullIfEmpty(d.URL),
 		SourceLabel:    d.Label,
 		NumberedByRule: *row.NumberedByRule,
 		Follow:         *row.Follow,

@@ -36,8 +36,8 @@ type FileView struct {
 	UploadedAt *time.Time `json:"uploadedAt"`
 }
 
-// fileAPIError 把 *danmakufile.Error 转成管理 API 的 422 错误，提示用 Message，底层原因只进日志。
-func fileAPIError(err error) error {
+// FileAPIError 把 *danmakufile.Error 转成管理 API 的 422 错误，提示用 Message，底层原因只进日志。
+func FileAPIError(err error) error {
 	if fileErr, ok := errors.AsType[*danmakufile.Error](err); ok {
 		return apierr.ErrUnprocessable.WithMessage(fileErr.Message).Wrap(fileErr.Err)
 	}
@@ -53,7 +53,7 @@ func (s *Service) CreateFromFiles(ctx context.Context, episodeID int64, files []
 	}
 	parsed, err := danmakufile.ParseAll(files)
 	if err != nil {
-		return View{}, fileAPIError(err)
+		return View{}, FileAPIError(err)
 	}
 	var (
 		bindingID int64
@@ -66,16 +66,16 @@ func (s *Service) CreateFromFiles(ctx context.Context, episodeID int64, files []
 			return err
 		}
 		uploadedAt := time.Now()
-		fileSetID, n, items, err := createFileSet(ctx, q, parsed, &uploadedAt)
+		fileSetID, inserted, err := createFileSet(ctx, q, parsed, &uploadedAt)
 		if err != nil {
 			return err
 		}
-		newFiles = n
+		newFiles = len(inserted)
 		bindingID, added, err = insertFileBinding(ctx, q, fileInsertParams{
 			EpisodeID: episodeID,
 			Title:     danmakufile.Title(parsed[0].Name),
 			FileSetID: fileSetID,
-		}, items)
+		}, mergeParsedDanmaku(inserted))
 		return err
 	})
 	if err != nil {
@@ -128,7 +128,7 @@ func (s *Service) AppendFiles(ctx context.Context, id int64, files []danmakufile
 	}
 	parsed, err := danmakufile.ParseAll(files)
 	if err != nil {
-		return FilesAdded{}, fileAPIError(err)
+		return FilesAdded{}, FileAPIError(err)
 	}
 	var (
 		newFiles int
@@ -140,12 +140,15 @@ func (s *Service) AppendFiles(ctx context.Context, id int64, files []danmakufile
 			return err
 		}
 		uploadedAt := time.Now()
-		var items []danmaku.Danmaku
-		newFiles, items, err = addFilesToSet(ctx, q, fileSetID, parsed, &uploadedAt)
+		inserted, err := addFilesToSet(ctx, q, fileSetID, parsed, &uploadedAt)
 		if err != nil {
 			return err
 		}
-		_, added, err = writeDanmaku(ctx, q, id, items, false)
+		newFiles = len(inserted)
+		if newFiles == 0 {
+			return nil
+		}
+		_, added, err = writeDanmaku(ctx, q, id, mergeParsedDanmaku(inserted), false)
 		return err
 	})
 	if err != nil {
@@ -159,28 +162,25 @@ func (s *Service) AppendFiles(ctx context.Context, id int64, files []danmakufile
 	return FilesAdded{Binding: view, Files: newFiles, Skipped: len(files) - newFiles, Added: added}, nil
 }
 
-// createFileSet 在写入事务里创建一个新文件集并插入所有文件，返回 file_set_id、实际写入份数和去重后的文件弹幕。
-func createFileSet(ctx context.Context, q *dao.Queries, files []danmakufile.ParsedFile, uploadedAt *time.Time) (int64, int, []danmaku.Danmaku, error) {
+// createFileSet 在写入事务里创建一个新文件集并插入所有文件，返回 file_set_id 和实际写入的文件列表。
+func createFileSet(ctx context.Context, q *dao.Queries, files []danmakufile.ParsedFile, uploadedAt *time.Time) (int64, []danmakufile.ParsedFile, error) {
 	if len(files) == 0 {
-		return 0, 0, nil, errEmptyFileSet
+		return 0, nil, errEmptyFileSet
 	}
 	fileSetID, err := q.InsertFileSet(ctx, time.Now())
 	if err != nil {
-		return 0, 0, nil, fmt.Errorf("insert file set: %w", err)
+		return 0, nil, fmt.Errorf("insert file set: %w", err)
 	}
-	newFiles, items, err := addFilesToSet(ctx, q, fileSetID, files, uploadedAt)
+	inserted, err := addFilesToSet(ctx, q, fileSetID, files, uploadedAt)
 	if err != nil {
-		return 0, 0, nil, err
+		return 0, nil, err
 	}
-	return fileSetID, newFiles, items, nil
+	return fileSetID, inserted, nil
 }
 
-// addFilesToSet 往已有文件集里加入解析好的文件（同文件集按 sha256 去重），累加 file_sets.file_count。
-func addFilesToSet(ctx context.Context, q *dao.Queries, fileSetID int64, files []danmakufile.ParsedFile, uploadedAt *time.Time) (int, []danmaku.Danmaku, error) {
-	var (
-		items    []danmaku.Danmaku
-		newFiles int
-	)
+// addFilesToSet 往已有文件集里加入解析好的文件（同文件集按 sha256 去重），累加 file_sets.file_count，返回本次实际新插入的文件。
+func addFilesToSet(ctx context.Context, q *dao.Queries, fileSetID int64, files []danmakufile.ParsedFile, uploadedAt *time.Time) ([]danmakufile.ParsedFile, error) {
+	inserted := make([]danmakufile.ParsedFile, 0, len(files))
 	for _, f := range files {
 		n, err := q.InsertFileSetFile(ctx, dao.InsertFileSetFileParams{
 			FileSetID:  fileSetID,
@@ -191,19 +191,37 @@ func addFilesToSet(ctx context.Context, q *dao.Queries, fileSetID int64, files [
 			UploadedAt: uploadedAt,
 		})
 		if err != nil {
-			return 0, nil, fmt.Errorf("insert file %q into file set %d: %w", f.Name, fileSetID, err)
+			return nil, fmt.Errorf("insert file %q into file set %d: %w", f.Name, fileSetID, err)
 		}
 		if n > 0 {
-			newFiles++
-			items = append(items, f.Danmaku...)
+			inserted = append(inserted, f)
 		}
 	}
-	if newFiles > 0 {
-		if err := q.AddFileSetFileCount(ctx, dao.AddFileSetFileCountParams{ID: fileSetID, Files: int32(newFiles)}); err != nil {
-			return 0, nil, fmt.Errorf("count files of file set %d: %w", fileSetID, err)
+	if len(inserted) > 0 {
+		if err := q.AddFileSetFileCount(ctx, dao.AddFileSetFileCountParams{ID: fileSetID, Files: int32(len(inserted))}); err != nil {
+			return nil, fmt.Errorf("count files of file set %d: %w", fileSetID, err)
 		}
 	}
-	return newFiles, items, nil
+	return inserted, nil
+}
+
+// mergeParsedDanmaku 合并多份已解析文件的弹幕；单份文件零拷贝直接返回。
+func mergeParsedDanmaku(files []danmakufile.ParsedFile) []danmaku.Danmaku {
+	switch len(files) {
+	case 0:
+		return nil
+	case 1:
+		return files[0].Danmaku
+	}
+	total := 0
+	for _, f := range files {
+		total += len(f.Danmaku)
+	}
+	items := make([]danmaku.Danmaku, 0, total)
+	for _, f := range files {
+		items = append(items, f.Danmaku...)
+	}
+	return items
 }
 
 // Reparse 重新解析：按绑定关联的 file_set 里的全部弹幕文件重新解析，在一个事务里替换现有弹幕。
@@ -239,7 +257,7 @@ func (s *Service) Reparse(ctx context.Context, id int64) (View, error) {
 			}
 			items, err := danmakufile.Parse(f.Name, content)
 			if err != nil {
-				return fileAPIError(err)
+				return FileAPIError(err)
 			}
 			n, err := insertDanmaku(ctx, q, id, items)
 			if err != nil {

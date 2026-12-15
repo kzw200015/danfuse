@@ -16,16 +16,15 @@ import (
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
 	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
-// syncServer 在 synctest 气泡里起 SyncService（startSync）和完整的 HTTP 服务。src 为 nil 表示未配置目录源。
-func syncServer(t *testing.T, cfg *pgxpool.Config, src catalog.Source) *server.Server {
+// syncServer 在 synctest 气泡里起 SyncService 和完整的 HTTP 服务。src 为 nil 表示未配置目录源。
+func syncServer(t *testing.T, pool *pgxpool.Pool, src catalog.Source) *server.Server {
 	t.Helper()
-	svc, pool := startSync(t, cfg, src)
+	svc := testenv.StartSync(t, pool, src)
 	return newServer(app.Handlers{
 		Health: healthhandler.NewHandler(healthsvc.NewService(pool)),
 		Sync:   cataloghandler.NewSyncHandler(svc),
@@ -34,8 +33,7 @@ func syncServer(t *testing.T, cfg *pgxpool.Config, src catalog.Source) *server.S
 
 func TestSyncRunsAPI(t *testing.T) {
 	t.Parallel()
-	cfg := dbtest.Config(t)
-	synctest.Test(t, func(t *testing.T) {
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		src := &testenv.FakeCatalog{
 			Items: []catalog.Item{
 				{Name: "甲", Series: &catalog.Series{Type: naming.TypeTV, Title: "甲", Seasons: []catalog.Season{
@@ -46,7 +44,7 @@ func TestSyncRunsAPI(t *testing.T) {
 			Warnings: []string{"找不到媒体库「动画」，已跳过"},
 			Gate:     make(chan struct{}),
 		}
-		srv := syncServer(t, cfg, src)
+		srv := syncServer(t, pool, src)
 
 		// 一次都没同步过时最近一次为 null
 		if _, _, data := call(t, srv, http.MethodGet, "/api/sync-runs/latest", "", http.StatusOK); string(data) != "null" {
@@ -119,9 +117,8 @@ func TestSyncRunsAPI(t *testing.T) {
 
 func TestTriggerSyncWithoutCatalogSource(t *testing.T) {
 	t.Parallel()
-	cfg := dbtest.Config(t)
-	synctest.Test(t, func(t *testing.T) {
-		srv := syncServer(t, cfg, nil)
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		srv := syncServer(t, pool, nil)
 
 		code, message, _ := call(t, srv, http.MethodPost, "/api/sync-runs", "", http.StatusConflict)
 		if code != 1 || message != "未配置目录源" {

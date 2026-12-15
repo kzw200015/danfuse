@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Loader2Icon } from 'lucide-react'
 
-import type { Candidate, EpisodeRuleForm, Preview } from '@/api/season-bindings'
+import type { Candidate, EpisodeRuleForm } from '@/api/season-bindings'
 import { ConfirmButton } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Badge } from '@/components/ui/badge'
@@ -100,63 +100,52 @@ export function RuleFields({
 }
 
 /**
- * 最近一次成功的预览：重新预览进行中、失败时仍然显示它（预览失败后查询不再给出上一次的结果），
- * 用户能看着它改集号规则、集号对应
- */
-export function useShownPreview(preview: Preview | undefined) {
-  const [shown, setShown] = useState(preview)
-  if (preview && preview !== shown) setShown(preview)
-  return shown
-}
-
-/** useSeasonBindingPreview 的结果 */
-export interface PreviewState {
-  /** 表单已经完整（能预览） */
-  ready: boolean
-  /** 预览是按当前的表单算的，能保存 */
-  current: boolean
-  error: Error | null
-}
-
-/** 保存：verb 是按钮上的动词；pending 时 progress 显示进度（上传的文件夹） */
-export interface SaveAction {
-  verb: string
-  pending: boolean
-  error: Error | null
-  onSave: () => void
-  onDismissError: () => void
-  progress?: ReactNode
-}
-
-/**
  * 表单下半部分：预览的状态（进行中显示 waitingText）、汇总标签、预览表，以及带确认的保存和取消。
  * 保存一直能点，不比较表单改没改；只有新的预览还没出来、预览失败时不能点。
  * 有删除或替换时先弹确认框，逐条列出要删的绑定，并说明替换的集偏移归零；没有时直接保存
  */
 export function PreviewSection({
   candidate,
-  state,
+  ready,
+  current,
+  previewError,
   waitingText,
-  save,
+  verb,
+  saving,
+  saveError,
+  onSave,
+  onDismissSaveError,
+  progress,
   onCancel,
 }: {
   /** 要显示的预览（选中的候选，或文件夹的那一组）；还没有预览时为 undefined */
   candidate: Candidate | undefined
-  state: PreviewState
+  /** 表单已经完整（能预览） */
+  ready: boolean
+  /** 预览是按当前的表单算的，能保存 */
+  current: boolean
+  previewError: Error | null
   waitingText: string
-  save: SaveAction
+  /** 保存按钮上的动词 */
+  verb: string
+  saving: boolean
+  saveError: Error | null
+  onSave: () => void
+  onDismissSaveError: () => void
+  /** saving 时显示的上传进度（上传的文件夹） */
+  progress?: ReactNode
   onCancel: () => void
 }) {
-  const waiting = state.ready && !state.current && !state.error
-  const elapsed = useElapsed(save.pending && !save.progress)
-  const disabled = !state.current || !candidate || save.pending
-  const button = (onClick?: () => void) => (
-    <Button disabled={disabled} onClick={onClick}>
-      {save.pending && <Loader2Icon className="animate-spin" />}
-      {save.pending && !save.progress ? `${save.verb}中 ${elapsed}s` : save.verb}
-    </Button>
-  )
+  const waiting = ready && !current && !previewError
+  const elapsed = useElapsed(saving && !progress)
+  const disabled = !current || !candidate || saving
   const destructive = candidate && candidate.summary.remove + candidate.summary.replace > 0
+  const buttonContent = (
+    <>
+      {saving && <Loader2Icon className="animate-spin" />}
+      {saving && !progress ? `${verb}中 ${elapsed}s` : verb}
+    </>
+  )
 
   return (
     <div className="grid gap-2">
@@ -166,7 +155,7 @@ export function PreviewSection({
           {waitingText}
         </span>
       )}
-      {state.error && <ErrorNote>{state.error.message}</ErrorNote>}
+      {previewError && <ErrorNote>{previewError.message}</ErrorNote>}
       {candidate && (
         <section aria-label="预览" className="grid gap-2">
           <div className="flex flex-wrap gap-1">
@@ -186,22 +175,24 @@ export function PreviewSection({
       <div className="flex flex-wrap items-center gap-2">
         {candidate && destructive ? (
           <ConfirmButton
-            trigger={button()}
-            title={`${save.verb}季绑定？`}
-            confirmLabel={save.verb}
-            onConfirm={save.onSave}
+            trigger={<Button disabled={disabled}>{buttonContent}</Button>}
+            title={`${verb}季绑定？`}
+            confirmLabel={verb}
+            onConfirm={onSave}
           >
             <SaveConsequences candidate={candidate} />
           </ConfirmButton>
         ) : (
-          button(save.onSave)
+          <Button disabled={disabled} onClick={onSave}>
+            {buttonContent}
+          </Button>
         )}
-        <Button variant="ghost" disabled={save.pending} onClick={onCancel}>
+        <Button variant="ghost" disabled={saving} onClick={onCancel}>
           取消
         </Button>
-        {save.pending && save.progress}
+        {saving && progress}
       </div>
-      {save.error && <ErrorNote onClose={save.onDismissError}>{save.error.message}</ErrorNote>}
+      {saveError && <ErrorNote onClose={onDismissSaveError}>{saveError.message}</ErrorNote>}
     </div>
   )
 }
