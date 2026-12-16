@@ -68,8 +68,9 @@ func (q *Queries) AdoptSeriesByNaturalKey(ctx context.Context, arg AdoptSeriesBy
 }
 
 const insertSeries = `-- name: InsertSeries :one
-INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7, $8::timestamptz, $8::timestamptz)
 RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date
 `
 
@@ -81,6 +82,7 @@ type InsertSeriesParams struct {
 	PremiereDate    pgtype.Date
 	TmdbID          *int64
 	CatalogSourceID *string
+	Now             time.Time
 }
 
 func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (Series, error) {
@@ -92,6 +94,7 @@ func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (Ser
 		arg.PremiereDate,
 		arg.TmdbID,
 		arg.CatalogSourceID,
+		arg.Now,
 	)
 	var i Series
 	err := row.Scan(
@@ -203,15 +206,17 @@ func (q *Queries) UpdateSeriesByTMDBID(ctx context.Context, arg UpdateSeriesByTM
 
 const upsertEpisodes = `-- name: UpsertEpisodes :one
 WITH written AS (
-    INSERT INTO episodes (season_id, number, title, duration)
+    INSERT INTO episodes (season_id, number, title, duration, created_at, updated_at)
     SELECT $1::bigint,
            unnest($2::int[]),
            nullif(unnest($3::text[]), ''),
-           nullif(unnest($4::int[]), -1)
+           nullif(unnest($4::int[]), -1),
+           $5::timestamptz,
+           $5::timestamptz
     ON CONFLICT (season_id, number) DO UPDATE
     SET title      = excluded.title,
         duration   = excluded.duration,
-        updated_at = $5
+        updated_at = excluded.updated_at
     WHERE (episodes.title, episodes.duration) IS DISTINCT FROM (excluded.title, excluded.duration)
     RETURNING xmax = 0 AS created
 )
@@ -224,10 +229,11 @@ type UpsertEpisodesParams struct {
 	Numbers   []int32
 	Titles    []string
 	Durations []int32
-	UpdatedAt time.Time
+	Now       time.Time
 }
 
 // 一条语句写入一季的集，按自然键 (season_id, number) 匹配：匹配上且标题或时长变了就覆盖，没变的不重写；匹配不上就新增。
+// created_at 与 updated_at 均由应用传入，避免与追更的 last_checked_at 混用数据库与应用两套时钟。
 // 返回新增的集数（新插入的行 xmax 为 0）。标题空串、时长 -1 存为 null。
 // 同一批里集号不能重复（ON CONFLICT DO UPDATE 不能在一条语句里改同一行两次），调用方先去重。
 func (q *Queries) UpsertEpisodes(ctx context.Context, arg UpsertEpisodesParams) (int32, error) {
@@ -236,7 +242,7 @@ func (q *Queries) UpsertEpisodes(ctx context.Context, arg UpsertEpisodesParams) 
 		arg.Numbers,
 		arg.Titles,
 		arg.Durations,
-		arg.UpdatedAt,
+		arg.Now,
 	)
 	var column_1 int32
 	err := row.Scan(&column_1)
@@ -244,19 +250,19 @@ func (q *Queries) UpsertEpisodes(ctx context.Context, arg UpsertEpisodesParams) 
 }
 
 const upsertSeason = `-- name: UpsertSeason :one
-INSERT INTO seasons (series_id, number, title)
-VALUES ($1, $2, $3)
+INSERT INTO seasons (series_id, number, title, created_at, updated_at)
+VALUES ($1, $2, $3, $4::timestamptz, $4::timestamptz)
 ON CONFLICT (series_id, number) DO UPDATE
 SET title      = excluded.title,
-    updated_at = $4
+    updated_at = excluded.updated_at
 RETURNING id, (xmax = 0)::boolean AS created
 `
 
 type UpsertSeasonParams struct {
-	SeriesID  int64
-	Number    int32
-	Title     *string
-	UpdatedAt time.Time
+	SeriesID int64
+	Number   int32
+	Title    *string
+	Now      time.Time
 }
 
 type UpsertSeasonRow struct {
@@ -271,7 +277,7 @@ func (q *Queries) UpsertSeason(ctx context.Context, arg UpsertSeasonParams) (Ups
 		arg.SeriesID,
 		arg.Number,
 		arg.Title,
-		arg.UpdatedAt,
+		arg.Now,
 	)
 	var i UpsertSeasonRow
 	err := row.Scan(&i.ID, &i.Created)

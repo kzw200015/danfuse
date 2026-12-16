@@ -177,10 +177,10 @@ func TestEpisodeTracks(t *testing.T) {
 			(1, 'remote', 'B 站番剧', 10, 3),           -- 绑定 2：失效
 			(1, 'remote', '没有注册的适配器', -2.5, 2),  -- 绑定 3：未知适配器、无平台与字符串 ID
 			(1, 'file', '弹幕文件', 0, 1);              -- 绑定 4
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, created_at) VALUES
-			(1, 1, 'remote', 'bilibili', '{"aid": 1}', 1420, 'active', now()),
-			(2, 1, 'remote', 'bilibili', '{"epId": 2}', 1422, 'dead', now()),
-			(3, 1, 'remote', 'gone', '{"id": "local"}', NULL, 'active', now());
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, last_fetched_at, fetch_attempted_at) VALUES
+			(1, 1, 'remote', 'bilibili', '{"aid": 1}', 1420, 'active', now(), now()),
+			(2, 1, 'remote', 'bilibili', '{"epId": 2}', 1422, 'dead', now(), now()),
+			(3, 1, 'remote', 'gone', '{"id": "local"}', NULL, 'active', now(), now());
 		INSERT INTO file_sets (file_count) VALUES (1);
 		INSERT INTO binding_file_sources (binding_id, kind, file_set_id) VALUES (4, 'file', 1);
 		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES

@@ -24,11 +24,11 @@
 ## 弹幕存储、表结构与配置
 
 - **绑定主表与形态子表（ADR 0012）**：
-  - `bindings` 只保留公共列（`id`、`episode_id`、`season_binding_id`、`kind`、`title`、`offset`、`danmaku_count`、`max_time_ms`、`content_version`、`created_at`），`kind` 区分 `'remote'` 与 `'file'`（不再有 `'link'` 或 `entry_id`），建有 `(id, kind)`、`(id, episode_id, kind)`、`(season_binding_id, episode_id)` 唯一约束与 `bindings_episode_id_idx`。
-  - `binding_remotes`（主键 `binding_id`）存放远端专属列：`episode_id`、`kind`（`CHECK (kind = 'remote')`）、`adapter`、`ref`、可空的 `duration`、`status`（`active` / `dead`）、`last_fetched_at`、`fetch_attempted_at`、`created_at`（建有 `binding_remotes_created_at_idx`）；通过复合外键 `(binding_id, episode_id, kind)` 指向 `bindings`（级联删除），并在本表建立同源唯一约束 `(episode_id, adapter, ref)`。两步插入时若第二步撞上同源约束返回 0 行，立即删除刚插入的 `bindings` 主表行再返回 `ErrSourceBound`，不留孤儿主表行。
+  - `bindings` 只保留公共列（`id`、`episode_id`、`season_binding_id`、`kind`、`title`、`offset`、`danmaku_count`、`max_time_ms`、`content_version`、`created_at`），`kind` 区分 `'remote'` 与 `'file'`（不再有 `'link'` 或 `entry_id`），建有 `(id, kind)`、`(id, episode_id, kind)`、`(season_binding_id, episode_id)` 唯一约束、`bindings_episode_id_idx` 与部分索引 `bindings_remote_created_at_idx`（`ON (created_at) WHERE kind = 'remote'`）。
+  - `binding_remotes`（主键 `binding_id`）存放远端专属列：`episode_id`、`kind`（`CHECK (kind = 'remote')`）、`adapter`、`ref`、可空的 `duration`、`status`（`active` / `dead`）、非空的 `last_fetched_at` 与 `fetch_attempted_at`；通过复合外键 `(binding_id, episode_id, kind)` 指向 `bindings`（级联删除），并在本表建立同源唯一约束 `(episode_id, adapter, ref)`。两步插入时若第二步撞上同源约束返回 0 行，立即删除刚插入的 `bindings` 主表行再返回 `ErrSourceBound`，不留孤儿主表行。
   - `binding_file_sources`（主键 `binding_id`）存放 `kind`（`CHECK (kind = 'file')`）与 `file_set_id`（外键指向 `file_sets`，`ON DELETE RESTRICT`，建有 `binding_file_sources_file_set_id_idx`），通过复合外键 `(binding_id, kind)` 指向 `bindings`（级联删除）。
 - **逐条平台与文本 ID（ADR 0013）**：
-  - `danmaku` 表含 `platform text NOT NULL DEFAULT ''` 与 `source_id text NOT NULL`，主键为 `(binding_id, platform, source_id)`。单平台适配器统一填入对应 `danmaku.Platform`（如 B 站为 `danmaku.PlatformBilibili`），多平台外部弹幕库按每条来源分别填写，上传的弹幕文件一律为 `danmaku.PlatformNone`（`""`）。
+  - `danmaku` 表含 `platform text NOT NULL DEFAULT ''` 与 `source_id text NOT NULL`，主键为 `(binding_id, platform, source_id)`，并建有 `danmaku_binding_id_time_ms_idx`（`ON (binding_id, time_ms)`）支撑弹幕游标分页与导出有序读取。单平台适配器统一填入对应 `danmaku.Platform`（如 B 站为 `danmaku.PlatformBilibili`），多平台外部弹幕库按每条来源分别填写，上传的弹幕文件一律为 `danmaku.PlatformNone`（`""`）。
   - 对于没有原生 ID 的平台或文件格式，使用 `danmaku.Fingerprint` / `danmaku.Fingerprinter` 按 `(timeMs, mode, color, text, 同批同位出现序号)` 计算 `"fp:" + hex` 确定性内容指纹，与正整数原生 ID 隔离（禁止使用行号）。
 - **配置与设置接口**：
   - 远端源配置统一归组在 `sources` 命名空间下（如 `sources.bilibili.*`，环境变量 `DANFUSE_SOURCES_BILIBILI_*`），不保留旧顶层 `bilibili:` 别名；配置加载时 `UnmarshalExact` 拒绝 YAML 旧顶层 `bilibili` 键，且显式扫描环境变量拦截非空的旧 `DANFUSE_BILIBILI_*` 前缀。

@@ -175,8 +175,8 @@ func TestExportSeasonAbort(t *testing.T) {
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO bindings (episode_id, kind, title, danmaku_count, max_time_ms) VALUES
 			(2, 'remote', '弹幕源 e', 3000, 3000); -- 绑定 5
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
-		SELECT id, episode_id, 'remote', 'fake', '{"name": "e"}'::jsonb, 1420, created_at FROM bindings WHERE id = 5;
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+		SELECT id, episode_id, 'remote', 'fake', '{"name": "e"}'::jsonb, 1420, created_at, created_at FROM bindings WHERE id = 5;
 		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
 			SELECT 5, '', g::text, g, 1, 0, md5(g::text) FROM generate_series(1, 3000) g;`)
 	if err != nil {
@@ -236,8 +236,8 @@ func TestExportBindingNonIntegerSourceID(t *testing.T) {
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO bindings (episode_id, kind, title, danmaku_count, max_time_ms) VALUES
 			(2, 'remote', '非整数导出', 4, 3000); -- 绑定 5
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, created_at)
-		SELECT id, episode_id, 'remote', 'fake', '{"name":"nonint"}'::jsonb, created_at FROM bindings WHERE id = 5;
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, last_fetched_at, fetch_attempted_at)
+		SELECT id, episode_id, 'remote', 'fake', '{"name":"nonint"}'::jsonb, created_at, created_at FROM bindings WHERE id = 5;
 		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES
 			(5, '', 'fp:deadbeef', 1000, 1, 16777215, '指纹'),
 			(5, 'bilibili', 'fp:deadbeef', 1000, 1, 16777215, 'B站指纹'),

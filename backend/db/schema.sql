@@ -15,9 +15,8 @@ CREATE TABLE public.binding_remotes (
     ref jsonb NOT NULL,
     duration integer,
     status text DEFAULT 'active'::text NOT NULL,
-    last_fetched_at timestamp with time zone,
-    fetch_attempted_at timestamp with time zone,
-    created_at timestamp with time zone NOT NULL,
+    last_fetched_at timestamp with time zone NOT NULL,
+    fetch_attempted_at timestamp with time zone NOT NULL,
     CONSTRAINT binding_remotes_duration_check CHECK (((duration IS NULL) OR (duration >= 0))),
     CONSTRAINT binding_remotes_kind_check CHECK ((kind = 'remote'::text)),
     CONSTRAINT binding_remotes_status_check CHECK ((status = ANY (ARRAY['active'::text, 'dead'::text])))
@@ -220,7 +219,7 @@ CREATE TABLE public.season_bindings (
     mapping_to integer NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     episode_patterns text[] NOT NULL,
-    kind text DEFAULT 'collection'::text NOT NULL,
+    kind text NOT NULL,
     CONSTRAINT season_bindings_episode_patterns_check CHECK ((cardinality(episode_patterns) >= 1)),
     CONSTRAINT season_bindings_kind_check CHECK ((kind = ANY (ARRAY['collection'::text, 'folder'::text]))),
     CONSTRAINT season_bindings_mapping_from_check CHECK ((mapping_from >= 0)),
@@ -403,9 +402,11 @@ ALTER TABLE ONLY public.sync_runs
 
 CREATE INDEX binding_file_sources_file_set_id_idx ON public.binding_file_sources USING btree (file_set_id);
 
-CREATE INDEX binding_remotes_created_at_idx ON public.binding_remotes USING btree (created_at);
-
 CREATE INDEX bindings_episode_id_idx ON public.bindings USING btree (episode_id);
+
+CREATE INDEX bindings_remote_created_at_idx ON public.bindings USING btree (created_at) WHERE (kind = 'remote'::text);
+
+CREATE INDEX danmaku_binding_id_time_ms_idx ON public.danmaku USING btree (binding_id, time_ms);
 
 CREATE INDEX season_bindings_season_id_idx ON public.season_bindings USING btree (season_id);
 

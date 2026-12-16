@@ -13,7 +13,10 @@ const listBindingDanmakuPage = `-- name: ListBindingDanmakuPage :many
 SELECT platform, source_id, time_ms, mode, color, text
 FROM danmaku
 WHERE binding_id = $1
-  AND ($2::int IS NULL OR time_ms >= $2::int)
+  AND time_ms >= GREATEST(
+      COALESCE($2::int, -2147483648),
+      COALESCE($3::int, -2147483648)
+  )
   AND ($3::int IS NULL
        OR (time_ms, platform, source_id) > ($3::int, $4::text, $5::text))
 ORDER BY time_ms, platform, source_id
@@ -40,6 +43,7 @@ type ListBindingDanmakuPageRow struct {
 
 // 管理界面查看一个绑定的弹幕：时间未校正，按 (time_ms, platform, source_id) 升序，从游标之后取一页。
 // from_ms 不为 NULL 时只取这个时间及以后的（跳转）；游标参数为 NULL 时从头取。
+// 将 from_ms 与 after_time_ms 合成单一 time_ms 下界，使 generic plan 也能稳定下推到 danmaku_binding_id_time_ms_idx 配合 Incremental Sort。
 func (q *Queries) ListBindingDanmakuPage(ctx context.Context, arg ListBindingDanmakuPageParams) ([]ListBindingDanmakuPageRow, error) {
 	rows, err := q.db.Query(ctx, listBindingDanmakuPage,
 		arg.BindingID,

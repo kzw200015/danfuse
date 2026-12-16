@@ -57,9 +57,9 @@ func seedBindings(t *testing.T, pool *pgxpool.Pool) {
 				(4, 'remote', 'd', 1)
 			RETURNING id, episode_id, title, created_at
 		)
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
 		SELECT id, episode_id, 'remote', 'fake', jsonb_build_object('name', title),
-		       CASE WHEN episode_id = 4 THEN 5400 ELSE 30 END, created_at
+		       CASE WHEN episode_id = 4 THEN 5400 ELSE 30 END, created_at, created_at
 		FROM ins;
 		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
 		SELECT b.id, '', n::text, 0, 1, 0, '弹幕'

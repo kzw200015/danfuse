@@ -206,8 +206,8 @@ func (e *seasonEnv) bindManually(number int, name string) {
 			FROM ep
 			RETURNING id, episode_id, created_at
 		)
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
-		SELECT id, episode_id, 'remote', 'fake', jsonb_build_object('name', $2::text), 1420, created_at
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+		SELECT id, episode_id, 'remote', 'fake', jsonb_build_object('name', $2::text), 1420, created_at, created_at
 		FROM ins`, number, name, time.Now())
 }
 

@@ -62,9 +62,9 @@ func (e *fetchEnv) bindAdapter(adapter, name string, createdAt, attemptedAt time
 		e.t.Fatal(err)
 	}
 	_, err = e.pool.Exec(e.t.Context(), `
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at, last_fetched_at, fetch_attempted_at)
-		VALUES ($1, 1, 'remote', $2, jsonb_build_object('name', $3::text), 1420, $4, $5, $5)`,
-		id, adapter, name, createdAt, attemptedAt)
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+		VALUES ($1, 1, 'remote', $2, jsonb_build_object('name', $3::text), 1420, $4, $4)`,
+		id, adapter, name, attemptedAt)
 	if err != nil {
 		e.t.Fatal(err)
 	}

@@ -35,7 +35,7 @@ type InsertBindingParams struct {
 	CreatedAt       time.Time
 }
 
-// 插入远端绑定主表行（贴链接建的或季绑定建出的）；建出时间由应用写入（与 binding_remotes.created_at 一致）。
+// 插入远端绑定主表行（贴链接建的或季绑定建出的）；建出时间由应用写入，供定时拉取按窗口扫描。
 func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (int64, error) {
 	row := q.db.QueryRow(ctx, insertBinding,
 		arg.EpisodeID,
@@ -49,8 +49,8 @@ func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (i
 }
 
 const insertBindingRemote = `-- name: InsertBindingRemote :execrows
-INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at, created_at)
-VALUES ($1, $2, 'remote', $3::text, $4::jsonb, $5::int, $6::timestamptz, $6::timestamptz, $6::timestamptz)
+INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+VALUES ($1, $2, 'remote', $3::text, $4::jsonb, $5::int, $6::timestamptz, $6::timestamptz)
 ON CONFLICT (episode_id, adapter, ref) DO NOTHING
 `
 
@@ -60,7 +60,7 @@ type InsertBindingRemoteParams struct {
 	Adapter   string
 	Ref       []byte
 	Duration  *int32
-	CreatedAt time.Time
+	FetchedAt time.Time
 }
 
 // 插入远端绑定子表行（首次建出即视为完成一次拉取，拉取时间与建出时间相同）；
@@ -72,7 +72,7 @@ func (q *Queries) InsertBindingRemote(ctx context.Context, arg InsertBindingRemo
 		arg.Adapter,
 		arg.Ref,
 		arg.Duration,
-		arg.CreatedAt,
+		arg.FetchedAt,
 	)
 	if err != nil {
 		return 0, err
@@ -81,12 +81,14 @@ func (q *Queries) InsertBindingRemote(ctx context.Context, arg InsertBindingRemo
 }
 
 const listDueScheduledFetches = `-- name: ListDueScheduledFetches :many
-SELECT binding_id AS id, adapter
-FROM binding_remotes
-WHERE created_at > $1::timestamptz
-  AND (fetch_attempted_at IS NULL OR fetch_attempted_at <= $2::timestamptz)
-  AND ($3::bigint IS NULL OR binding_id = $3::bigint)
-ORDER BY fetch_attempted_at NULLS FIRST, binding_id
+SELECT br.binding_id AS id, br.adapter
+FROM bindings b
+JOIN binding_remotes br ON br.binding_id = b.id
+WHERE b.kind = 'remote'
+  AND b.created_at > $1::timestamptz
+  AND br.fetch_attempted_at <= $2::timestamptz
+  AND ($3::bigint IS NULL OR b.id = $3::bigint)
+ORDER BY br.fetch_attempted_at, br.binding_id
 `
 
 type ListDueScheduledFetchesParams struct {
@@ -100,8 +102,8 @@ type ListDueScheduledFetchesRow struct {
 	Adapter string
 }
 
-// 定时拉取到期的绑定：直接通过 binding_remotes_created_at_idx 查询建出时间晚于 created_after、
-// 上次尝试拉取不晚于 due_before 的远端绑定，按上次尝试拉取的时间从早到晚。
+// 定时拉取到期的绑定：经 bindings_remote_created_at_idx 查出建出时间晚于 created_after 的远端绑定，
+// 再按主键关联 binding_remotes 过滤上次尝试拉取不晚于 due_before 的行，按上次尝试拉取的时间从早到晚。
 // id 不为空时只看这一个绑定：拉取它之前再确认一次仍然到期。
 func (q *Queries) ListDueScheduledFetches(ctx context.Context, arg ListDueScheduledFetchesParams) ([]ListDueScheduledFetchesRow, error) {
 	rows, err := q.db.Query(ctx, listDueScheduledFetches, arg.CreatedAfter, arg.DueBefore, arg.ID)

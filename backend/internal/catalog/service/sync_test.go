@@ -103,8 +103,8 @@ func TestSyncMatchesNaturalKeys(t *testing.T) {
 				VALUES (1, 'remote', 'a', 2, 1500)
 				RETURNING id, episode_id, created_at
 			)
-			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
-			SELECT id, episode_id, 'remote', 'fake', '{"name": "a"}', 101, created_at FROM ins;
+			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+			SELECT id, episode_id, 'remote', 'fake', '{"name": "a"}', 101, created_at, created_at FROM ins;
 			INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
 			VALUES (1, '', '1', 0, 1, 0, '前排'), (1, '', '2', 1500, 1, 0, '来了');`)
 		if err != nil {

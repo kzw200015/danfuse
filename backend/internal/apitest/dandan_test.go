@@ -510,8 +510,8 @@ func newCommentServer(t *testing.T) *server.Server {
 			(1, 'remote', '星海旅人 / 第 1 话', 0, 4),  -- 绑定 1
 			(1, 'remote', '星海旅人 启程', 10, 3),     -- 绑定 2：失效，弹幕延后 10 秒
 			(1, 'remote', '没有平台的弹幕源', 0, 1);    -- 绑定 3
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, created_at)
-		SELECT b.id, b.episode_id, 'remote', v.adapter, v.ref, v.duration, v.status, b.created_at
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, last_fetched_at, fetch_attempted_at)
+		SELECT b.id, b.episode_id, 'remote', v.adapter, v.ref, v.duration, v.status, b.created_at, b.created_at
 		FROM bindings b
 		JOIN (VALUES
 			(1::bigint, 'bilibili', '{"kind": "video", "aid": 1, "page": 1}'::jsonb, 1420, 'active'),
@@ -665,8 +665,8 @@ func TestCommentSingleBindingMultiPlatform(t *testing.T) {
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO bindings (episode_id, kind, title, danmaku_count) VALUES
 			(2, 'remote', '单绑定多平台', 3); -- 绑定 1
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, created_at)
-		SELECT id, episode_id, 'remote', 'multi', '{"id":1}'::jsonb, created_at FROM bindings WHERE id = 1;
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, last_fetched_at, fetch_attempted_at)
+		SELECT id, episode_id, 'remote', 'multi', '{"id":1}'::jsonb, created_at, created_at FROM bindings WHERE id = 1;
 		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES
 			(1, 'bilibili', '1', 1000, 1, 16777215, 'B站'),
 			(1, '', 'fp:deadbeef', 2000, 4, 0, '无平台指纹'),

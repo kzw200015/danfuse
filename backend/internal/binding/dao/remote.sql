@@ -13,7 +13,7 @@ SELECT EXISTS (
 );
 
 -- name: InsertBinding :one
--- 插入远端绑定主表行（贴链接建的或季绑定建出的）；建出时间由应用写入（与 binding_remotes.created_at 一致）。
+-- 插入远端绑定主表行（贴链接建的或季绑定建出的）；建出时间由应用写入，供定时拉取按窗口扫描。
 INSERT INTO bindings (episode_id, kind, title, season_binding_id, created_at)
 VALUES (@episode_id, 'remote', @title, sqlc.narg(season_binding_id)::bigint, @created_at)
 RETURNING id;
@@ -21,8 +21,8 @@ RETURNING id;
 -- name: InsertBindingRemote :execrows
 -- 插入远端绑定子表行（首次建出即视为完成一次拉取，拉取时间与建出时间相同）；
 -- 撞上同源唯一约束 (episode_id, adapter, ref) 时返回 0，由调用方立刻清理主表行并返回 ErrSourceBound。
-INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at, created_at)
-VALUES (@binding_id, @episode_id, 'remote', @adapter::text, @ref::jsonb, sqlc.narg(duration)::int, @created_at::timestamptz, @created_at::timestamptz, @created_at::timestamptz)
+INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+VALUES (@binding_id, @episode_id, 'remote', @adapter::text, @ref::jsonb, sqlc.narg(duration)::int, @fetched_at::timestamptz, @fetched_at::timestamptz)
 ON CONFLICT (episode_id, adapter, ref) DO NOTHING;
 
 -- name: MarkBindingRemoteDead :exec
@@ -57,12 +57,14 @@ SET duration           = sqlc.narg(duration)::int,
 WHERE binding_id = @binding_id;
 
 -- name: ListDueScheduledFetches :many
--- 定时拉取到期的绑定：直接通过 binding_remotes_created_at_idx 查询建出时间晚于 created_after、
--- 上次尝试拉取不晚于 due_before 的远端绑定，按上次尝试拉取的时间从早到晚。
+-- 定时拉取到期的绑定：经 bindings_remote_created_at_idx 查出建出时间晚于 created_after 的远端绑定，
+-- 再按主键关联 binding_remotes 过滤上次尝试拉取不晚于 due_before 的行，按上次尝试拉取的时间从早到晚。
 -- id 不为空时只看这一个绑定：拉取它之前再确认一次仍然到期。
-SELECT binding_id AS id, adapter
-FROM binding_remotes
-WHERE created_at > sqlc.arg(created_after)::timestamptz
-  AND (fetch_attempted_at IS NULL OR fetch_attempted_at <= sqlc.arg(due_before)::timestamptz)
-  AND (sqlc.narg(id)::bigint IS NULL OR binding_id = sqlc.narg(id)::bigint)
-ORDER BY fetch_attempted_at NULLS FIRST, binding_id;
+SELECT br.binding_id AS id, br.adapter
+FROM bindings b
+JOIN binding_remotes br ON br.binding_id = b.id
+WHERE b.kind = 'remote'
+  AND b.created_at > sqlc.arg(created_after)::timestamptz
+  AND br.fetch_attempted_at <= sqlc.arg(due_before)::timestamptz
+  AND (sqlc.narg(id)::bigint IS NULL OR b.id = sqlc.narg(id)::bigint)
+ORDER BY br.fetch_attempted_at, br.binding_id;

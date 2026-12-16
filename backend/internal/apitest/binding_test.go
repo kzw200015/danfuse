@@ -86,8 +86,8 @@ func TestRefetchBinding(t *testing.T) {
 		INSERT INTO bindings (episode_id, kind, title) VALUES
 			(2, 'remote', '弹幕源 gone'), -- 绑定 5：弹幕源已不存在
 			(2, 'remote', '弹幕源 down'); -- 绑定 6：拉取时接口异常
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
-		SELECT b.id, b.episode_id, 'remote', 'fake', v.ref, 1420, b.created_at
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+		SELECT b.id, b.episode_id, 'remote', 'fake', v.ref, 1420, b.created_at, b.created_at
 		FROM bindings b
 		JOIN (VALUES
 			(5::bigint, '{"name": "gone"}'::jsonb),
@@ -142,7 +142,7 @@ func TestUpdateBinding(t *testing.T) {
 	_, _, data := call(t, srv, http.MethodPatch, "/api/bindings/1", `{"offset": -12.5}`, http.StatusOK)
 	testutil.AssertJSON(t, data, `{
 		"id": 1, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
-		"title": "弹幕源 a", "duration": 1440, "offset": -12.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null, "lastFetchedAt": null
+		"title": "弹幕源 a", "duration": 1440, "offset": -12.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null, "lastFetchedAt": "2026-01-01T00:00:00Z"
 	}`)
 	// 上下限本身是合法的
 	for _, offset := range []string{"86400", "-86400"} {
@@ -192,8 +192,8 @@ func TestListDanmakuPaginationAndCursorValidation(t *testing.T) {
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO bindings (episode_id, kind, title, danmaku_count, max_time_ms)
 		VALUES (2, 'remote', '多平台分页', 205, 5000); -- 绑定 5
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, created_at)
-		SELECT 5, 2, 'remote', 'fake', '{"name":"page"}'::jsonb, created_at FROM bindings WHERE id = 5;
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, last_fetched_at, fetch_attempted_at)
+		SELECT 5, 2, 'remote', 'fake', '{"name":"page"}'::jsonb, created_at, created_at FROM bindings WHERE id = 5;
 		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
 		SELECT 5,
 			CASE WHEN g % 2 = 0 THEN 'plat_特殊:1' ELSE 'bilibili' END,
@@ -297,8 +297,8 @@ func TestBuiltBinding(t *testing.T) {
 			RETURNING id, episode_id, kind, created_at
 		),
 		ins_remote AS (
-			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
-			SELECT id, episode_id, 'remote', 'fake', '{"name": "s1"}'::jsonb, 1420, created_at
+			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+			SELECT id, episode_id, 'remote', 'fake', '{"name": "s1"}'::jsonb, 1420, created_at, created_at
 			FROM ins WHERE kind = 'remote'
 		)
 		INSERT INTO binding_file_sources (binding_id, kind, file_set_id)

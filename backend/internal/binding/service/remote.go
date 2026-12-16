@@ -121,7 +121,7 @@ func insertRemoteBinding(ctx context.Context, q *dao.Queries, p remoteInsertPara
 		Adapter:   p.Adapter,
 		Ref:       p.Ref,
 		Duration:  durationInt32(fetched.Duration),
-		CreatedAt: p.CreatedAt,
+		FetchedAt: p.CreatedAt,
 	})
 	if err != nil {
 		return Saved{}, fmt.Errorf("insert binding remote of episode %d: %w", p.EpisodeID, err)

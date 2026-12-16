@@ -114,10 +114,10 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 
 		for _, season := range series.Seasons {
 			seasonRow, err := q.UpsertSeason(ctx, dao.UpsertSeasonParams{
-				SeriesID:  seriesRow.ID,
-				Number:    int32(season.Number),
-				Title:     nullIfEmpty(season.Title),
-				UpdatedAt: now,
+				SeriesID: seriesRow.ID,
+				Number:   int32(season.Number),
+				Title:    nullIfEmpty(season.Title),
+				Now:      now,
 			})
 			if err != nil {
 				return fmt.Errorf("upsert season %d: %w", season.Number, err)
@@ -150,8 +150,8 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 }
 
 // upsertEpisodes 一条语句写入一季的集（见 UpsertEpisodes），返回新增的集数。集号相同的以后出现的为准。
-func upsertEpisodes(ctx context.Context, q *dao.Queries, seasonID int64, episodes []catalog.Episode, updatedAt time.Time) (int32, error) {
-	p := dao.UpsertEpisodesParams{SeasonID: seasonID, UpdatedAt: updatedAt}
+func upsertEpisodes(ctx context.Context, q *dao.Queries, seasonID int64, episodes []catalog.Episode, now time.Time) (int32, error) {
+	p := dao.UpsertEpisodesParams{SeasonID: seasonID, Now: now}
 	index := make(map[int]int, len(episodes)) // 集号 → 在参数数组里的下标
 	for _, ep := range episodes {
 		duration := int32(-1) // 存为 null
@@ -222,6 +222,7 @@ func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, up
 		PremiereDate:    date(series.PremiereDate),
 		TmdbID:          series.TMDBID,
 		CatalogSourceID: nullIfEmpty(series.SourceID),
+		Now:             updatedAt,
 	})
 	if err != nil {
 		return dao.Series{}, false, fmt.Errorf("insert series: %w", err)
