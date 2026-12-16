@@ -43,6 +43,23 @@ const (
 	ModeReverse Mode = 6 // 逆向滚动
 )
 
+// ParseMode 将 B 站 / 弹弹play 协议里的弹幕模式编号转为内部 Mode：
+// 1、2、3 合并为滚动，4、5、6 原样保留，其余（高级、代码、BAS 等）返回 false。
+func ParseMode(n int) (Mode, bool) {
+	switch n {
+	case 1, 2, 3:
+		return ModeScroll, true
+	case 4:
+		return ModeBottom, true
+	case 5:
+		return ModeTop, true
+	case 6:
+		return ModeReverse, true
+	default:
+		return 0, false
+	}
+}
+
 // Danmaku 一条弹幕的内部格式。
 type Danmaku struct {
 	Platform Platform

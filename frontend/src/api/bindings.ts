@@ -1,4 +1,4 @@
-import { request, slowRequestTimeout, uploadRequestTimeout } from './request'
+import { request, slowRequestTimeout, uploadProgressConfig, uploadRequestTimeout } from './request'
 
 export type BindingStatus = 'active' | 'dead'
 
@@ -80,11 +80,6 @@ export function updateBinding(id: number, data: { offset?: number; title?: strin
   return request<Binding>({ url: `/bindings/${id}`, method: 'PATCH', data })
 }
 
-/** 改偏移（秒，正数表示弹幕延后） */
-export function updateBindingOffset(id: number, offset: number) {
-  return updateBinding(id, { offset })
-}
-
 export type SeasonRefetchScope = 'all' | 'dead'
 
 export interface SeasonRefetchResult {
@@ -111,14 +106,6 @@ function filesForm(files: File[]) {
   const form = new FormData()
   for (const f of files) form.append('files', f)
   return form
-}
-
-function uploadProgressConfig(onProgress?: (progress: number) => void) {
-  if (!onProgress) return {}
-  return {
-    onUploadProgress: (e: { progress?: number; loaded: number; total?: number }) =>
-      onProgress(e.progress ?? (e.total ? e.loaded / e.total : 0)),
-  }
 }
 
 /**

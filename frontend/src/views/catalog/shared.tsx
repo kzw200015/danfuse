@@ -3,8 +3,10 @@ import { ArrowLeftIcon, ExternalLinkIcon, ImageOffIcon } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 
 import { imageUrl } from '@/api/images'
+import { InfoTip } from '@/components/InfoTip'
 import { Badge } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
+import { formatAgo, formatDateTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
 import { catalogPath } from './catalog'
@@ -134,26 +136,19 @@ export function StatusBadge({ dead, deadTitle }: { dead: boolean; deadTitle: str
     )
   }
   return (
-    <Badge variant="destructive" title={deadTitle}>
-      失效
-    </Badge>
+    <span className="inline-flex shrink-0 items-center gap-1">
+      <Badge variant="destructive" title={deadTitle}>
+        失效
+      </Badge>
+      <InfoTip label="失效状态说明" content={deadTitle} />
+    </span>
   )
 }
 
 /** 相对时间：PC 悬停看精确时间，触屏点击可切换精确时间 */
-export function RelativeTime({
-  prefix,
-  at,
-  formatAgoFn,
-  formatFullFn,
-}: {
-  prefix: string
-  at: string
-  formatAgoFn: (iso: string) => string
-  formatFullFn: (iso: string) => string
-}) {
+export function RelativeTime({ prefix, at }: { prefix: string; at: string }) {
   const [exact, setExact] = useState(false)
-  const full = formatFullFn(at)
+  const full = formatDateTime(at)
   return (
     <button
       type="button"
@@ -161,7 +156,7 @@ export function RelativeTime({
       className="cursor-pointer hover:text-foreground"
       onClick={() => setExact((v) => !v)}
     >
-      {prefix} {exact ? full : formatAgoFn(at)}
+      {prefix} {exact ? full : formatAgo(at)}
     </button>
   )
 }

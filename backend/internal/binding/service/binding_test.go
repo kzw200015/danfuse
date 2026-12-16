@@ -17,12 +17,12 @@ func TestUpdateOffset(t *testing.T) {
 	id := createS1(t, svc)
 	before := getBinding(t, pool, id)
 
-	got, err := svc.UpdateOffset(t.Context(), id, -2.5)
+	got, err := svc.Update(t.Context(), id, new(-2.5), nil)
 	if err != nil {
-		t.Fatalf("UpdateOffset: %v", err)
+		t.Fatalf("Update offset: %v", err)
 	}
 	if got.Offset != -2.5 || got.DanmakuCount != 3 {
-		t.Errorf("UpdateOffset() = %+v, want 偏移 -2.5、3 条弹幕", got)
+		t.Errorf("Update() = %+v, want 偏移 -2.5、3 条弹幕", got)
 	}
 	// 改偏移不改 content_version
 	if after := getBinding(t, pool, id); after.Binding.Offset != -2.5 || after.Binding.ContentVersion != before.Binding.ContentVersion {
@@ -30,7 +30,7 @@ func TestUpdateOffset(t *testing.T) {
 			after.Binding.Offset, after.Binding.ContentVersion, before.Binding.ContentVersion)
 	}
 
-	_, err = svc.UpdateOffset(t.Context(), 2, 1)
+	_, err = svc.Update(t.Context(), 2, new(1.0), nil)
 	testutil.AssertAppError(t, err, http.StatusNotFound, "绑定不存在")
 }
 

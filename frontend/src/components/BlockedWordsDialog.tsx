@@ -1,14 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import {
-  FlaskConicalIcon,
-  ListPlusIcon,
-  Loader2Icon,
-  PlusIcon,
-  SearchIcon,
-  Trash2Icon,
-  XIcon,
-} from 'lucide-react'
+import { FlaskConicalIcon, ListPlusIcon, Loader2Icon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import {
@@ -20,6 +12,7 @@ import {
   type BlockedWordKind,
 } from '@/api/blocked-words'
 import { ErrorNote } from '@/components/ErrorNote'
+import { SearchInput } from '@/components/SearchInput'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -56,10 +49,14 @@ export default function BlockedWordsDialog({
   /** 当前所在集的 ID，用于一键试测屏蔽词 */
   defaultEpisodeId?: number
 }) {
+  const inputRef = useRef<HTMLInputElement>(null)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* 贴顶显示：列表增删时只有底边动；移动端贴近顶部并按 dvh 限高，避免软键盘遮挡 */}
-      <DialogContent className="top-4 flex max-h-[calc(100dvh-2rem)] translate-y-0 flex-col sm:top-[10vh] sm:max-h-[80dvh] sm:max-w-lg">
+      <DialogContent
+        initialFocus={inputRef}
+        className="top-4 flex max-h-[calc(100dvh-2rem)] translate-y-0 flex-col sm:top-[10vh] sm:max-h-[80dvh] sm:max-w-lg"
+      >
         <DialogHeader>
           <DialogTitle>屏蔽词</DialogTitle>
           <DialogDescription>
@@ -67,7 +64,7 @@ export default function BlockedWordsDialog({
             输出，播放器下次取弹幕时生效。保存的弹幕不受影响，删掉屏蔽词后照常输出。
           </DialogDescription>
         </DialogHeader>
-        <AddBlockedWordForm open={open} defaultEpisodeId={defaultEpisodeId} />
+        <AddBlockedWordForm inputRef={inputRef} defaultEpisodeId={defaultEpisodeId} />
         <BlockedWordList />
       </DialogContent>
     </Dialog>
@@ -76,40 +73,28 @@ export default function BlockedWordsDialog({
 
 /** 单条录入（支持回车连录不失焦）、按集试测与批量导入 */
 function AddBlockedWordForm({
-  open,
+  inputRef,
   defaultEpisodeId,
 }: {
-  open: boolean
+  inputRef: RefObject<HTMLInputElement | null>
   defaultEpisodeId?: number
 }) {
   const reload = useReloadBlockedWords()
-  const inputRef = useRef<HTMLInputElement>(null)
   const [kind, setKind] = useState<BlockedWordKind>('keyword')
   const [pattern, setPattern] = useState('')
   const [batchOpen, setBatchOpen] = useState(false)
   const [batchText, setBatchText] = useState('')
   const [testOpen, setTestOpen] = useState(false)
-  const [syncedEpId, setSyncedEpId] = useState(defaultEpisodeId)
   const [episodeIdText, setEpisodeIdText] = useState(
     defaultEpisodeId ? String(defaultEpisodeId) : '',
   )
-  if (syncedEpId !== defaultEpisodeId) {
-    setSyncedEpId(defaultEpisodeId)
-    if (defaultEpisodeId) setEpisodeIdText(String(defaultEpisodeId))
-  }
-
-  useEffect(() => {
-    if (open && !batchOpen) {
-      queueMicrotask(() => inputRef.current?.focus())
-    }
-  }, [open, batchOpen])
 
   const create = useMutation({
     mutationFn: ({ k, p }: { k: BlockedWordKind; p: string }) => createBlockedWord(k, p),
     onSuccess: (word) => {
       toast.success(`已添加屏蔽词「${word.pattern}」`)
       setPattern('')
-      queueMicrotask(() => inputRef.current?.focus())
+      inputRef.current?.focus()
       return reload()
     },
   })
@@ -206,6 +191,7 @@ function AddBlockedWordForm({
           <div className="flex items-center gap-2">
             <Input
               ref={inputRef}
+              autoFocus
               aria-label="屏蔽词"
               className={cn('min-w-0 flex-1', kind === 'regex' && 'font-mono')}
               placeholder={placeholders[kind]}
@@ -357,26 +343,14 @@ function BlockedWordList() {
       {restore.error && <ErrorNote onClose={restore.reset}>{restore.error.message}</ErrorNote>}
       {data.length > 0 && (
         <div className="flex items-center gap-2">
-          <div className="relative min-w-0 flex-1">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              aria-label="搜索屏蔽词"
-              placeholder="搜索已添加的屏蔽词"
-              className={cn('h-7 pl-7 text-xs', search && 'pr-7')}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            {search && (
-              <button
-                type="button"
-                aria-label="清除搜索"
-                onClick={() => setSearch('')}
-                className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-              >
-                <XIcon className="size-3" />
-              </button>
-            )}
-          </div>
+          <SearchInput
+            size="sm"
+            containerClassName="min-w-0 flex-1"
+            aria-label="搜索屏蔽词"
+            placeholder="搜索已添加的屏蔽词"
+            value={search}
+            onValueChange={setSearch}
+          />
           <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
             {q ? `${filtered.length} / ${data.length} 条` : `共 ${data.length} 条`}
           </span>

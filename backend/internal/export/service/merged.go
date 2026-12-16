@@ -53,36 +53,38 @@ func loadMergedPipeline(ctx context.Context, q *dao.Queries, requested *chconver
 	return mergedPipeline{blocklist: bl, mode: mode}, nil
 }
 
+type mergedBinding struct {
+	id     int64
+	offset float64
+}
+
 // mergedEpisodeDanmaku 按与弹弹 API 相同的处理顺序（偏移校正 → 屏蔽词 → 跨源去重 → 字形简繁转换）生成一集合并后的弹幕。
-func mergedEpisodeDanmaku(ctx context.Context, q *dao.Queries, episodeID int64, p mergedPipeline) ([]danmaku.Danmaku, error) {
-	bindings, err := q.ListBindingsByEpisode(ctx, episodeID)
-	if err != nil {
-		return nil, fmt.Errorf("list bindings of episode %d: %w", episodeID, err)
-	}
+func mergedEpisodeDanmaku(ctx context.Context, q *dao.Queries, bindings []mergedBinding, p mergedPipeline) ([]danmaku.Danmaku, error) {
 	if len(bindings) == 0 {
 		return nil, nil
 	}
+	bindingIDs := make([]int64, len(bindings))
+	for i, b := range bindings {
+		bindingIDs[i] = b.id
+	}
+	rows, err := q.ListDanmakuByBindings(ctx, bindingIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list danmaku of bindings %v: %w", bindingIDs, err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	byBinding := make(map[int64][]danmaku.Danmaku, len(bindings))
+	for _, r := range rows {
+		byBinding[r.BindingID] = append(byBinding[r.BindingID], danmakuFromRow(r.Platform, r.SourceID, r.TimeMs, r.Mode, r.Color, r.Text))
+	}
 	tracks := make([]danmaku.Track, 0, len(bindings))
 	for _, b := range bindings {
-		rows, err := q.ListDanmakuByBinding(ctx, b.ID)
-		if err != nil {
-			return nil, fmt.Errorf("list danmaku of binding %d: %w", b.ID, err)
-		}
-		if len(rows) == 0 {
+		items := byBinding[b.id]
+		if len(items) == 0 {
 			continue
 		}
-		items := make([]danmaku.Danmaku, len(rows))
-		for i, r := range rows {
-			items[i] = danmaku.Danmaku{
-				Platform: danmaku.Platform(r.Platform),
-				SourceID: r.SourceID,
-				TimeMs:   r.TimeMs,
-				Mode:     danmaku.Mode(r.Mode),
-				Color:    uint32(r.Color),
-				Text:     r.Text,
-			}
-		}
-		tracks = append(tracks, danmaku.Track{BindingID: b.ID, Offset: b.Offset, Items: items})
+		tracks = append(tracks, danmaku.Track{BindingID: b.id, Offset: b.offset, Items: items})
 	}
 	if len(tracks) == 0 {
 		return nil, nil

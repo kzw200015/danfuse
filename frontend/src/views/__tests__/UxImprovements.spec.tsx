@@ -21,7 +21,6 @@ import {
   listBindingFiles,
   refetchSeason,
   updateBinding,
-  updateBindingOffset,
 } from '@/api/bindings'
 import {
   batchCreateBlockedWords,
@@ -178,7 +177,10 @@ describe('体验优化端到端交互', () => {
       expect.objectContaining({ refresh: false }),
     )
 
-    // 点击刷新合集 -> refresh: true
+    // 初始展示基于已保存条目的本地预览提示
+    expect(form.getByText(/基于已保存条目本地预览/)).toBeInTheDocument()
+
+    // 点击刷新合集 -> refresh: true，刷新完成后不再标注本地预览
     fireEvent.click(form.getByRole('button', { name: '刷新合集' }))
     await waitFor(() =>
       expect(previewCollectionEdit).toHaveBeenCalledWith(
@@ -186,6 +188,7 @@ describe('体验优化端到端交互', () => {
         expect.objectContaining({ refresh: true }),
       ),
     )
+    await waitFor(() => expect(form.queryByText(/基于已保存条目本地预览/)).not.toBeInTheDocument())
 
     // 修改链接未重新预览 -> 保存禁用并提示
     fireEvent.change(form.getByRole('textbox', { name: '合集的链接' }), {
@@ -304,9 +307,9 @@ describe('体验优化端到端交互', () => {
       ],
       next: null,
     })
-    vi.mocked(updateBindingOffset).mockImplementation(async (id, offset) => {
+    vi.mocked(updateBinding).mockImplementation(async (id, patch) => {
       const b = all[0]!.seasons[0]!.episodes[0]!.bindings.find((x) => x.id === id)!
-      b.offset = offset
+      if (patch.offset !== undefined) b.offset = patch.offset
       return b
     })
     vi.mocked(createBlockedWord).mockResolvedValue({
@@ -337,7 +340,7 @@ describe('体验优化端到端交互', () => {
     const targetInput = dialog.getByRole('textbox', { name: '目标本地时间' })
     fireEvent.change(targetInput, { target: { value: '1:20' } })
     fireEvent.click(dialog.getByRole('button', { name: '应用偏移' }))
-    await waitFor(() => expect(updateBindingOffset).toHaveBeenCalledWith(1, -10))
+    await waitFor(() => expect(updateBinding).toHaveBeenCalledWith(1, { offset: -10 }))
 
     // 快捷屏蔽
     const blockButtons = dialog.getAllByRole('button', { name: '快捷屏蔽' })
@@ -370,7 +373,7 @@ describe('体验优化端到端交互', () => {
     fireEvent.click(await screen.findByRole('button', { name: '设置' }))
     const dialog = within(await screen.findByRole('dialog'))
 
-    fireEvent.click(dialog.getByRole('button', { name: '深色' }))
+    fireEvent.click(await dialog.findByRole('button', { name: '深色' }))
     expect(document.documentElement.classList.contains('dark')).toBe(true)
     expect(localStorage.getItem('theme')).toBe('dark')
 
@@ -531,9 +534,9 @@ describe('体验优化端到端交互', () => {
       items: [{ timeMs: 281, mode: 1, color: 0xffffff, text: '5' }],
       next: null,
     })
-    vi.mocked(updateBindingOffset).mockImplementation(async (id, offset) => {
+    vi.mocked(updateBinding).mockImplementation(async (id, patch) => {
       const b = all[0]!.seasons[0]!.episodes[0]!.bindings.find((x) => x.id === id)!
-      b.offset = offset
+      if (patch.offset !== undefined) b.offset = patch.offset
       return b
     })
 
@@ -556,6 +559,6 @@ describe('体验优化端到端交互', () => {
     const applyBtn = dialog.getByRole('button', { name: '应用偏移' })
     expect(applyBtn).toBeEnabled()
     fireEvent.click(applyBtn)
-    await waitFor(() => expect(updateBindingOffset).toHaveBeenCalledWith(2, 5))
+    await waitFor(() => expect(updateBinding).toHaveBeenCalledWith(2, { offset: 5 }))
   })
 })

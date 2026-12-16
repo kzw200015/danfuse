@@ -104,6 +104,9 @@ type AuthChecker interface {
 // 超时由适配器按 Upstream 返回。
 const FetchTimeout = 25 * time.Second
 
+// RateLimitBackoff 后台拉取或追更补建遇平台限流时的短退避时长，避免直接冷却整个检查周期。
+const RateLimitBackoff = 20 * time.Minute
+
 // Display 弹幕源在管理界面上的展示：链接和标签。
 type Display struct {
 	URL   string // 空串表示没有网页链接；例如 https://www.bilibili.com/video/BV1xx411c7XX?p=2

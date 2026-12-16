@@ -29,6 +29,41 @@ func (q *Queries) GetSeason(ctx context.Context, id int64) (GetSeasonRow, error)
 	return i, err
 }
 
+const listBindingsBySeason = `-- name: ListBindingsBySeason :many
+SELECT b.episode_id, b.id, b."offset"
+FROM bindings b
+JOIN episodes e ON e.id = b.episode_id
+WHERE e.season_id = $1 AND b.danmaku_count > 0
+ORDER BY b.episode_id, b.id
+`
+
+type ListBindingsBySeasonRow struct {
+	EpisodeID int64
+	ID        int64
+	Offset    float64
+}
+
+// 一季全部有弹幕的绑定，按集与创建顺序：供合并导出一季按集分组复用，消除每集一次绑定查询。
+func (q *Queries) ListBindingsBySeason(ctx context.Context, seasonID int64) ([]ListBindingsBySeasonRow, error) {
+	rows, err := q.db.Query(ctx, listBindingsBySeason, seasonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBindingsBySeasonRow
+	for rows.Next() {
+		var i ListBindingsBySeasonRow
+		if err := rows.Scan(&i.EpisodeID, &i.ID, &i.Offset); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEpisodesBySeason = `-- name: ListEpisodesBySeason :many
 SELECT id, number
 FROM episodes

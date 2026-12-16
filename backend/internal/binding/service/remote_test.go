@@ -282,8 +282,8 @@ func TestRefetch(t *testing.T) {
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
 	svc, pool := newBindingService(t, adapter, testenv.SlogTo(&logs))
 	id := createS1(t, svc)
-	if _, err := svc.UpdateOffset(t.Context(), id, 1.5); err != nil {
-		t.Fatalf("UpdateOffset: %v", err)
+	if _, err := svc.Update(t.Context(), id, new(1.5), nil); err != nil {
+		t.Fatalf("Update offset: %v", err)
 	}
 	closed := source.Fetched{Title: "关闭了弹幕的视频", Duration: new(1418)}
 
@@ -611,8 +611,8 @@ func TestRefetchKeepsOffset(t *testing.T) {
 		errc <- err
 	}()
 	waitFetching(t, adapter, errc)
-	if _, err := svc.UpdateOffset(t.Context(), id, 3.5); err != nil {
-		t.Fatalf("UpdateOffset: %v", err)
+	if _, err := svc.Update(t.Context(), id, new(3.5), nil); err != nil {
+		t.Fatalf("Update offset: %v", err)
 	}
 	close(adapter.release)
 

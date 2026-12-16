@@ -11,6 +11,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
+	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 // Get 季绑定的详情：季绑定的 JSON，加上各条目按补建的语义派生的结果（不删除槽位），以及没有条目对到、绑定还留着的槽位。
@@ -87,6 +88,7 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 		return nil, fmt.Errorf("list season bindings of series %d: %w", seriesID, err)
 	}
 	views := make(map[int64][]View) // 季 ID → 这一季的季绑定
+	var collectionRows []dao.GetSeasonBindingSummaryRow
 	for _, row := range rows {
 		summaryRow := dao.GetSeasonBindingSummaryRow(row)
 		v, err := s.view(summaryRow)
@@ -94,43 +96,146 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 			return nil, err
 		}
 		if v.CollectionView != nil {
-			pending, err := s.countPendingCollectionItems(ctx, summaryRow)
-			if err != nil {
-				return nil, err
-			}
-			v.PendingItemCount = pending
+			collectionRows = append(collectionRows, summaryRow)
 		}
 		views[row.SeasonBinding.SeasonID] = append(views[row.SeasonBinding.SeasonID], v)
+	}
+	if len(collectionRows) > 0 {
+		pendingByID, err := s.countPendingCollectionItemsBatch(ctx, collectionRows)
+		if err != nil {
+			return nil, err
+		}
+		for seasonID, list := range views {
+			for i := range list {
+				if list[i].CollectionView != nil {
+					list[i].PendingItemCount = pendingByID[list[i].ID]
+				}
+			}
+			views[seasonID] = list
+		}
 	}
 	return views, nil
 }
 
-// countPendingCollectionItems 计算合集季绑定当前待补建（新建或替换）的条目数，与 Get 详情口径完全一致。
-func (s *Service) countPendingCollectionItems(ctx context.Context, row dao.GetSeasonBindingSummaryRow) (int32, error) {
-	sb := row.SeasonBinding
-	rule, err := formRule(sb)
+// countPendingCollectionItemsBatch 批量计算多个合集季绑定当前待补建（新建或替换）的条目数，与 Get 详情口径完全一致。
+func (s *Service) countPendingCollectionItemsBatch(ctx context.Context, rows []dao.GetSeasonBindingSummaryRow) (map[int64]int32, error) {
+	sbIDs := make([]int64, len(rows))
+	for i, r := range rows {
+		sbIDs[i] = r.SeasonBinding.ID
+	}
+	itemRows, err := s.q.ListSeasonBindingItemsBySeasonBindings(ctx, sbIDs)
 	if err != nil {
-		return 0, err
+		return nil, fmt.Errorf("list items of season bindings: %w", err)
 	}
-	itemRows, err := s.q.ListSeasonBindingItems(ctx, sb.ID)
-	if err != nil {
-		return 0, fmt.Errorf("list items of season binding %d: %w", sb.ID, err)
+	itemsBySB := make(map[int64][]dao.SeasonBindingCollectionItem, len(rows))
+	for _, it := range itemRows {
+		itemsBySB[it.SeasonBindingID] = append(itemsBySB[it.SeasonBindingID], it)
 	}
-	if len(itemRows) == 0 {
-		return 0, nil
-	}
-	episodes, err := episodeSlots(ctx, s.q, sb.SeasonID, &sb.ID, *row.Adapter)
-	if err != nil {
-		return 0, err
-	}
-	r := Derive(collectionEntries(storedCollection(row.NumberedByRule, itemRows), rule), formMapping(sb), episodes)
-	var pending int32
-	for _, it := range r.Items {
-		if it.Status == StatusCreate || it.Status == StatusReplace {
-			pending++
+
+	var activeSBIDs, seasonIDs []int64
+	seenSeason := make(map[int64]bool)
+	for _, r := range rows {
+		if len(itemsBySB[r.SeasonBinding.ID]) == 0 {
+			continue
+		}
+		activeSBIDs = append(activeSBIDs, r.SeasonBinding.ID)
+		if sid := r.SeasonBinding.SeasonID; !seenSeason[sid] {
+			seenSeason[sid] = true
+			seasonIDs = append(seasonIDs, sid)
 		}
 	}
-	return pending, nil
+	pendingByID := make(map[int64]int32, len(rows))
+	if len(activeSBIDs) == 0 {
+		for _, r := range rows {
+			if _, err := formRule(r.SeasonBinding); err != nil {
+				return nil, err
+			}
+		}
+		return pendingByID, nil
+	}
+
+	slotRows, err := s.q.ListSeasonEpisodeSlotsBySeasons(ctx, dao.ListSeasonEpisodeSlotsBySeasonsParams{
+		SeasonIds:        seasonIDs,
+		SeasonBindingIds: activeSBIDs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list episode slots of seasons: %w", err)
+	}
+	occupiedRows, err := s.q.ListSeasonOccupiedSourcesBySeasons(ctx, seasonIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list occupied sources of seasons: %w", err)
+	}
+
+	episodesBySeason := make(map[int64]map[int]int64, len(seasonIDs))
+	slotsBySB := make(map[int64]map[int]Slot, len(activeSBIDs))
+	for _, sr := range slotRows {
+		eps := episodesBySeason[sr.SeasonID]
+		if eps == nil {
+			eps = make(map[int]int64)
+			episodesBySeason[sr.SeasonID] = eps
+		}
+		eps[int(sr.Number)] = sr.ID
+		if sr.BindingID != nil && sr.SeasonBindingID != nil {
+			slots := slotsBySB[*sr.SeasonBindingID]
+			if slots == nil {
+				slots = make(map[int]Slot)
+				slotsBySB[*sr.SeasonBindingID] = slots
+			}
+			slots[int(sr.Number)] = slotFromBinding(*sr.BindingID, sr.BindingFileSetID, sr.BindingRef, sr.BindingTitle, sr.BindingStatus)
+		}
+	}
+
+	occupiedBySeason := make(map[int64][]dao.ListSeasonOccupiedSourcesBySeasonsRow, len(seasonIDs))
+	for _, o := range occupiedRows {
+		occupiedBySeason[o.SeasonID] = append(occupiedBySeason[o.SeasonID], o)
+	}
+
+	for _, row := range rows {
+		sb := row.SeasonBinding
+		rule, err := formRule(sb)
+		if err != nil {
+			return nil, err
+		}
+		items := itemsBySB[sb.ID]
+		if len(items) == 0 {
+			continue
+		}
+		baseEps := episodesBySeason[sb.SeasonID]
+		episodes := make(map[int]Episode, len(baseEps))
+		sbSlots := slotsBySB[sb.ID]
+		for num, epID := range baseEps {
+			ep := Episode{ID: epID}
+			if slot, ok := sbSlots[num]; ok {
+				sCopy := slot
+				ep.Slot = &sCopy
+			}
+			episodes[num] = ep
+		}
+		adapter := *row.Adapter
+		for _, o := range occupiedBySeason[sb.SeasonID] {
+			if o.Adapter != adapter {
+				continue
+			}
+			if o.SeasonBindingID != nil && *o.SeasonBindingID == sb.ID {
+				continue
+			}
+			ep := episodes[int(o.Number)]
+			if ep.Occupied == nil {
+				ep.Occupied = make(map[string]bool)
+			}
+			ep.Occupied[source.CanonicalRef(o.Ref)] = true
+			episodes[int(o.Number)] = ep
+		}
+		res := Derive(collectionEntries(storedCollection(row.NumberedByRule, items), rule), formMapping(sb), episodes)
+		var pending int32
+		for _, it := range res.Items {
+			if it.Status == StatusCreate || it.Status == StatusReplace {
+				pending++
+			}
+		}
+		pendingByID[sb.ID] = pending
+	}
+	return pendingByID, nil
 }
 
 // SetFollow 开关追更（只有合集的季绑定有），不删绑定、不拿租约；打开时随即在后台补建一次（正在补建时不另起一轮）。
@@ -147,7 +252,7 @@ func (s *Service) SetFollow(ctx context.Context, id int64, follow bool) (Detail,
 		return Detail{}, errSeasonBindingNotFound
 	}
 	if follow {
-		s.startBackfill(ctx, id)
+		s.startBackfill(ctx, id, nil)
 	}
 	return s.Get(ctx, id)
 }
@@ -161,7 +266,7 @@ func (s *Service) Backfill(ctx context.Context, id int64) (Detail, error) {
 	}
 	switch row.SeasonBinding.Kind {
 	case KindCollection:
-		err = s.trigger(ctx, id)
+		err = s.trigger(ctx, id, nil)
 	case KindFolder:
 		err = s.backfillFolder(ctx, row.SeasonBinding)
 	default:
@@ -249,7 +354,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		locked, err := lockSeasonBinding(ctx, q, row.SeasonBinding.SeasonID, id)
 		if err != nil {
@@ -267,8 +372,4 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 		}
 		return s.bindings.DeleteFileSetsInTx(ctx, tx, fileSetIDs)
 	})
-	if err == nil {
-		s.deletePendingSnapshot(id)
-	}
-	return err
 }

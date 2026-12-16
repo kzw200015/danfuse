@@ -90,14 +90,16 @@ type updateSeasonBindingOffsetRequest struct {
 	Value         *float64                 `json:"value"`         // 秒，正负一天以内
 	UpdateDefault *bool                    `json:"updateDefault"` // 默认 true
 	ApplyToSlots  *bool                    `json:"applyToSlots"`  // 默认 true
+
+	update service.OffsetUpdate
 }
 
 func (r *updateSeasonBindingOffsetRequest) Validate() error {
-	r.Mode = service.OffsetUpdateMode(strings.TrimSpace(string(r.Mode)))
-	if r.Mode == "" {
-		r.Mode = service.OffsetModeSet
+	mode := service.OffsetUpdateMode(strings.TrimSpace(string(r.Mode)))
+	if mode == "" {
+		mode = service.OffsetModeSet
 	}
-	if r.Mode != service.OffsetModeSet && r.Mode != service.OffsetModeDelta {
+	if mode != service.OffsetModeSet && mode != service.OffsetModeDelta {
 		return request.InvalidParam("mode 只能为 set 或 delta")
 	}
 	if r.Value == nil {
@@ -107,11 +109,16 @@ func (r *updateSeasonBindingOffsetRequest) Validate() error {
 	if !ok {
 		return request.InvalidParam("偏移必须在正负一天以内")
 	}
-	r.Value = &normalized
 	updateDefault := r.UpdateDefault == nil || *r.UpdateDefault
 	applyToSlots := r.ApplyToSlots == nil || *r.ApplyToSlots
 	if !updateDefault && !applyToSlots {
 		return request.InvalidParam("请至少选择更新默认偏移或应用到已有绑定")
+	}
+	r.update = service.OffsetUpdate{
+		Mode:          mode,
+		Value:         normalized,
+		UpdateDefault: updateDefault,
+		ApplyToSlots:  applyToSlots,
 	}
 	return nil
 }
@@ -126,12 +133,7 @@ func (h *Handler) UpdateOffset(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	detail, err := h.svc.UpdateOffset(r.Context(), id, service.OffsetUpdate{
-		Mode:          req.Mode,
-		Value:         *req.Value,
-		UpdateDefault: req.UpdateDefault == nil || *req.UpdateDefault,
-		ApplyToSlots:  req.ApplyToSlots == nil || *req.ApplyToSlots,
-	})
+	detail, err := h.svc.UpdateOffset(r.Context(), id, req.update)
 	if err != nil {
 		return err
 	}

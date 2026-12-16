@@ -110,17 +110,12 @@ func (s *Service) describe(r dao.GetBindingRow) (View, error) {
 	return v, nil
 }
 
-// UpdateOffset 改偏移（秒，正数表示弹幕延后），单条语句，content_version 不变。取值范围由调用方校验。
-func (s *Service) UpdateOffset(ctx context.Context, id int64, offset float64) (View, error) {
-	return s.Update(ctx, id, &offset, nil)
-}
-
 // Update 部分更新绑定的偏移和/或标题（content_version 不变）：
 //   - offset 任意绑定都可修改；
 //   - title 仅允许用于独立文件绑定（kind = 'file' 且 season_binding_id IS NULL），远端绑定返回 400，季绑定建出的返回 409。
 func (s *Service) Update(ctx context.Context, id int64, offset *float64, title *string) (View, error) {
 	if title == nil && offset != nil {
-		if _, err := s.q.UpdateBindingOffset(ctx, dao.UpdateBindingOffsetParams{ID: id, Offset: *offset}); err != nil {
+		if _, err := s.q.UpdateBinding(ctx, dao.UpdateBindingParams{ID: id, BindingOffset: offset}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return View{}, errBindingNotFound
 			}
@@ -144,13 +139,14 @@ func (s *Service) Update(ctx context.Context, id int64, offset *float64, title *
 			if err := checkNotBuilt(ctx, q, locked.ID, locked.SeasonBindingID); err != nil {
 				return err
 			}
-			if _, err := q.UpdateBindingTitle(ctx, dao.UpdateBindingTitleParams{ID: id, Title: *title}); err != nil {
-				return fmt.Errorf("update title of binding %d: %w", id, err)
-			}
 		}
-		if offset != nil {
-			if _, err := q.UpdateBindingOffset(ctx, dao.UpdateBindingOffsetParams{ID: id, Offset: *offset}); err != nil {
-				return fmt.Errorf("update offset of binding %d: %w", id, err)
+		if offset != nil || title != nil {
+			if _, err := q.UpdateBinding(ctx, dao.UpdateBindingParams{
+				ID:            id,
+				BindingOffset: offset,
+				Title:         title,
+			}); err != nil {
+				return fmt.Errorf("update binding %d: %w", id, err)
 			}
 		}
 		return nil

@@ -68,38 +68,8 @@ export default function EpisodePanel({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [movie, navigate, nextEpisode, path, prevEpisode, season.id, series.id])
 
-  const episodeNavActions = !movie && (prevEpisode || nextEpisode) && (
-    <div className="flex items-center gap-0.5">
-      {prevEpisode ? (
-        <Link
-          to={path(series.id, season.id, prevEpisode.id)}
-          aria-label="上一集"
-          title={`上一集：第 ${prevEpisode.number} 集（Alt+↑）`}
-          className={buttonVariants({ variant: 'outline', size: 'icon-xs' })}
-        >
-          <ChevronLeftIcon className="size-3.5" />
-        </Link>
-      ) : (
-        <Button variant="outline" size="icon-xs" aria-label="上一集" disabled>
-          <ChevronLeftIcon className="size-3.5" />
-        </Button>
-      )}
-      {nextEpisode ? (
-        <Link
-          to={path(series.id, season.id, nextEpisode.id)}
-          aria-label="下一集"
-          title={`下一集：第 ${nextEpisode.number} 集（Alt+↓）`}
-          className={buttonVariants({ variant: 'outline', size: 'icon-xs' })}
-        >
-          <ChevronRightIcon className="size-3.5" />
-        </Link>
-      ) : (
-        <Button variant="outline" size="icon-xs" aria-label="下一集" disabled>
-          <ChevronRightIcon className="size-3.5" />
-        </Button>
-      )}
-    </div>
-  )
+  const toEpisode = (episodeId: number) => path(series.id, season.id, episodeId)
+  const hasEpisodeNav = !movie && Boolean(prevEpisode || nextEpisode)
 
   return (
     <div>
@@ -110,7 +80,17 @@ export default function EpisodePanel({
           backTo={path(series.id, season.id)}
           backLabel={`${series.title} · ${seasonLabel(season)}`}
           title={`第 ${episode.number} 集`}
-          actions={episodeNavActions}
+          actions={
+            hasEpisodeNav && (
+              <EpisodeNavButtons
+                prev={prevEpisode}
+                next={nextEpisode}
+                toEpisode={toEpisode}
+                iconOnly
+                className="flex items-center gap-0.5"
+              />
+            )
+          }
           className="lg:hidden"
         />
       )}
@@ -138,39 +118,13 @@ export default function EpisodePanel({
               </div>
             )}
           </div>
-          {!movie && (prevEpisode || nextEpisode) && (
-            <div className="hidden items-center gap-1 lg:flex">
-              {prevEpisode ? (
-                <Link
-                  to={path(series.id, season.id, prevEpisode.id)}
-                  title={`上一集：第 ${prevEpisode.number} 集（Alt+↑）`}
-                  className={buttonVariants({ variant: 'outline', size: 'xs' })}
-                >
-                  <ChevronLeftIcon className="size-3.5" />
-                  上一集
-                </Link>
-              ) : (
-                <Button variant="outline" size="xs" disabled>
-                  <ChevronLeftIcon className="size-3.5" />
-                  上一集
-                </Button>
-              )}
-              {nextEpisode ? (
-                <Link
-                  to={path(series.id, season.id, nextEpisode.id)}
-                  title={`下一集：第 ${nextEpisode.number} 集（Alt+↓）`}
-                  className={buttonVariants({ variant: 'outline', size: 'xs' })}
-                >
-                  下一集
-                  <ChevronRightIcon className="size-3.5" />
-                </Link>
-              ) : (
-                <Button variant="outline" size="xs" disabled>
-                  下一集
-                  <ChevronRightIcon className="size-3.5" />
-                </Button>
-              )}
-            </div>
+          {hasEpisodeNav && (
+            <EpisodeNavButtons
+              prev={prevEpisode}
+              next={nextEpisode}
+              toEpisode={toEpisode}
+              className="hidden items-center gap-1 lg:flex"
+            />
           )}
         </div>
 
@@ -249,6 +203,74 @@ export default function EpisodePanel({
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+/** 上一集 / 下一集切换按钮（移动端仅图标，桌面端带文字） */
+function EpisodeNavButtons({
+  prev,
+  next,
+  toEpisode,
+  iconOnly = false,
+  className,
+}: {
+  prev?: Episode
+  next?: Episode
+  toEpisode: (episodeId: number) => string
+  iconOnly?: boolean
+  className?: string
+}) {
+  const size = iconOnly ? 'icon-xs' : 'xs'
+  const items = [
+    {
+      ep: prev,
+      label: '上一集',
+      shortcut: 'Alt+↑',
+      content: (
+        <>
+          <ChevronLeftIcon className="size-3.5" />
+          {!iconOnly && '上一集'}
+        </>
+      ),
+    },
+    {
+      ep: next,
+      label: '下一集',
+      shortcut: 'Alt+↓',
+      content: (
+        <>
+          {!iconOnly && '下一集'}
+          <ChevronRightIcon className="size-3.5" />
+        </>
+      ),
+    },
+  ]
+  return (
+    <div className={className}>
+      {items.map(({ ep, label, shortcut, content }) =>
+        ep ? (
+          <Link
+            key={label}
+            to={toEpisode(ep.id)}
+            aria-label={iconOnly ? label : undefined}
+            title={`${label}：第 ${ep.number} 集（${shortcut}）`}
+            className={buttonVariants({ variant: 'outline', size })}
+          >
+            {content}
+          </Link>
+        ) : (
+          <Button
+            key={label}
+            variant="outline"
+            size={size}
+            aria-label={iconOnly ? label : undefined}
+            disabled
+          >
+            {content}
+          </Button>
+        ),
+      )}
     </div>
   )
 }

@@ -121,22 +121,19 @@ func decodeElem(platform danmaku.Platform, p, text string) (danmaku.Danmaku, boo
 //   - 正文：去掉非法的 UTF-8 字节和 NUL（PostgreSQL 的 text 存不了），以及 XML 1.0 不允许的字符（导出的 XML 要能被
 //     严格的解析器打开），其余原样保留；去掉空白后为空的丢弃。
 func NewDanmaku(platform danmaku.Platform, id int64, timeMs int32, mode int64, color uint64, text string) (danmaku.Danmaku, bool) {
-	if id == 0 {
+	if id == 0 || mode != int64(int(mode)) {
+		return danmaku.Danmaku{}, false
+	}
+	parsedMode, ok := danmaku.ParseMode(int(mode))
+	if !ok {
 		return danmaku.Danmaku{}, false
 	}
 	d := danmaku.Danmaku{
 		Platform: platform,
 		SourceID: strconv.FormatInt(id, 10),
 		TimeMs:   timeMs,
+		Mode:     parsedMode,
 		Color:    uint32(color & 0xFFFFFF),
-	}
-	switch mode {
-	case 1, 2, 3:
-		d.Mode = danmaku.ModeScroll
-	case 4, 5, 6:
-		d.Mode = danmaku.Mode(mode)
-	default:
-		return danmaku.Danmaku{}, false
 	}
 	d.Text = danmaku.CleanText(text)
 	if strings.TrimSpace(d.Text) == "" {

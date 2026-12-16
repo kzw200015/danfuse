@@ -11,6 +11,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -98,11 +99,15 @@ func (s *Service) CreateFileSlotInTx(ctx context.Context, tx pgx.Tx, b FileSlot)
 func (s *Service) SetSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.Tx, seasonBindingID int64, offset float64) error {
 	normalized, ok := danmaku.NormalizeOffset(offset)
 	if !ok {
-		return errOffsetOutOfRange
+		return apierr.ErrBadRequest.WithMessage("偏移须在正负一天以内")
 	}
 	q := s.q.WithTx(tx)
-	if _, err := q.LockSeasonBindingSlotBindings(ctx, &seasonBindingID); err != nil {
+	rows, err := q.LockSeasonBindingSlotBindings(ctx, &seasonBindingID)
+	if err != nil {
 		return fmt.Errorf("lock slot bindings of season binding %d: %w", seasonBindingID, err)
+	}
+	if len(rows) == 0 {
+		return nil
 	}
 	if err := q.SetSeasonBindingSlotOffsets(ctx, dao.SetSeasonBindingSlotOffsetsParams{
 		SeasonBindingID: seasonBindingID,

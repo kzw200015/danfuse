@@ -94,15 +94,12 @@ const searchSeasons = `-- name: SearchSeasons :many
 SELECT se.id, se.number, s.type, s.title, s.original_title, s.year
 FROM seasons se
 JOIN series s ON s.id = se.series_id
-WHERE ($1::text IS NULL OR se.search_vector @@ $1::text::tsquery)
+WHERE se.search_vector @@ $1::text::tsquery
   AND ($2::bigint IS NULL OR s.tmdb_id = $2::bigint)
   AND ($3::int IS NULL OR se.number = $3::int)
   AND ($4::int IS NULL
     OR EXISTS (SELECT 1 FROM episodes e WHERE e.season_id = se.id AND e.number = $4::int))
-ORDER BY CASE
-             WHEN $1::text IS NULL THEN 0::real
-             ELSE ts_rank('{0.1, 0.33, 0.67, 1.0}'::real[], se.search_vector, $1::text::tsquery)
-         END DESC,
+ORDER BY ts_rank('{0.1, 0.33, 0.67, 1.0}'::real[], se.search_vector, $1::text::tsquery) DESC,
          char_length(s.title),
          EXISTS (SELECT 1
                  FROM bindings b
@@ -116,7 +113,7 @@ LIMIT $5
 `
 
 type SearchSeasonsParams struct {
-	Query   *string
+	Query   string
 	TmdbID  *int64
 	Season  *int32
 	Episode *int32
@@ -132,7 +129,8 @@ type SearchSeasonsRow struct {
 	Year          *int32
 }
 
-// 目录搜索，query 是 Go 拼好的 tsquery 文本（fulltext.Query）；提供了 tmdb_id 时允许按 tmdb_id 精确过滤（可不带 query）。
+// 目录搜索，query 是 Go 拼好的非空 tsquery 文本（fulltext.Query），保证命中 search_vector GIN 索引；
+// 提供了 tmdb_id 时叠加精确过滤。
 // 排序全在这里：ts_rank 降序 → 剧名短的在前 → 已有弹幕绑定的季优先 → 年份降序，无年份最后 → 剧 id → 季号，特别篇最后。
 // 调用方多取一条，用来判断后面还有没有。
 // 给了 season 时只要这个季号的季，给了 episode 时只要有这个集号的季，都在截断之前过滤。
@@ -151,6 +149,75 @@ func (q *Queries) SearchSeasons(ctx context.Context, arg SearchSeasonsParams) ([
 	var items []SearchSeasonsRow
 	for rows.Next() {
 		var i SearchSeasonsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.Type,
+			&i.Title,
+			&i.OriginalTitle,
+			&i.Year,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchSeasonsByTMDBID = `-- name: SearchSeasonsByTMDBID :many
+SELECT se.id, se.number, s.type, s.title, s.original_title, s.year
+FROM seasons se
+JOIN series s ON s.id = se.series_id
+WHERE s.tmdb_id = $1::bigint
+  AND ($2::int IS NULL OR se.number = $2::int)
+  AND ($3::int IS NULL
+    OR EXISTS (SELECT 1 FROM episodes e WHERE e.season_id = se.id AND e.number = $3::int))
+ORDER BY char_length(s.title),
+         EXISTS (SELECT 1
+                 FROM bindings b
+                 JOIN episodes e ON e.id = b.episode_id
+                 WHERE e.season_id = se.id) DESC,
+         s.year DESC NULLS LAST,
+         s.id,
+         se.number = 0,
+         se.number
+LIMIT $4
+`
+
+type SearchSeasonsByTMDBIDParams struct {
+	TmdbID  int64
+	Season  *int32
+	Episode *int32
+	MaxRows int32
+}
+
+type SearchSeasonsByTMDBIDRow struct {
+	ID            int64
+	Number        int32
+	Type          string
+	Title         string
+	OriginalTitle *string
+	Year          *int32
+}
+
+// 按 TMDB ID 精确查找季（无全文检索关键词时使用），列与其余排序规则同 SearchSeasons。
+func (q *Queries) SearchSeasonsByTMDBID(ctx context.Context, arg SearchSeasonsByTMDBIDParams) ([]SearchSeasonsByTMDBIDRow, error) {
+	rows, err := q.db.Query(ctx, searchSeasonsByTMDBID,
+		arg.TmdbID,
+		arg.Season,
+		arg.Episode,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchSeasonsByTMDBIDRow
+	for rows.Next() {
+		var i SearchSeasonsByTMDBIDRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Number,

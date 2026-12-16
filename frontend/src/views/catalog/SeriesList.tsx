@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react'
-import { ListFilterIcon, RadioTowerIcon, SearchIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { useEffect, useMemo, useRef } from 'react'
+import { ListFilterIcon, RadioTowerIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 
+import { SearchInput } from '@/components/SearchInput'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
@@ -45,12 +45,19 @@ export default function SeriesList({
 }) {
   const { pathname } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { keyword, category, filters, sort } = parseCatalogQuery(searchParams)
+  const searchKey = searchParams.toString()
+  const { keyword, category, filters, sort } = useMemo(
+    () => parseCatalogQuery(new URLSearchParams(searchKey)),
+    [searchKey],
+  )
   const path = useCatalogPath()
   const { data, error } = useSeriesList()
   const searchInputRef = useRef<HTMLInputElement>(null)
 
-  const list = data ? filterSeries(data, { keyword, category, ...filters, sort }) : []
+  const list = useMemo(
+    () => (data ? filterSeries(data, { keyword, category, ...filters, sort }) : []),
+    [data, keyword, category, filters, sort],
+  )
 
   const updateQuery = (
     patch: Parameters<typeof updateCatalogSearch>[1],
@@ -90,28 +97,14 @@ export default function SeriesList({
   return (
     <aside className={cn('flex min-h-0 flex-col md:border-r', className)}>
       <div className="flex items-center gap-1 p-2">
-        <div className="relative min-w-0 flex-1">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            ref={searchInputRef}
-            className={cn('pl-8', keyword && 'pr-8')}
-            placeholder="筛选剧名 / 原名（/）"
-            aria-label="筛选剧名或原名"
-            value={keyword}
-            onChange={(e) => updateQuery({ keyword: e.target.value }, { replace: true })}
-          />
-          {keyword && (
-            <button
-              type="button"
-              aria-label="清除搜索"
-              title="清除搜索"
-              onClick={() => updateQuery({ keyword: '' }, { replace: true })}
-              className="absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground coarse:after:absolute coarse:after:-inset-2 coarse:after:content-['']"
-            >
-              <XIcon className="size-3.5" />
-            </button>
-          )}
-        </div>
+        <SearchInput
+          ref={searchInputRef}
+          containerClassName="min-w-0 flex-1"
+          placeholder="筛选剧名 / 原名（/）"
+          aria-label="筛选剧名或原名"
+          value={keyword}
+          onValueChange={(value) => updateQuery({ keyword: value }, { replace: true })}
+        />
         <FiltersPopover
           filters={filters}
           sort={sort}

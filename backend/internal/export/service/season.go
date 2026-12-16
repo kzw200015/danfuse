@@ -35,8 +35,16 @@ func (s *Service) ExportSeason(ctx context.Context, id int64, opts Options, open
 			if err != nil {
 				return err
 			}
+			seasonBindings, err := q.ListBindingsBySeason(ctx, id)
+			if err != nil {
+				return fmt.Errorf("list bindings of season %d: %w", id, err)
+			}
+			bindingsByEpisode := make(map[int64][]mergedBinding)
+			for _, b := range seasonBindings {
+				bindingsByEpisode[b.EpisodeID] = append(bindingsByEpisode[b.EpisodeID], mergedBinding{id: b.ID, offset: b.Offset})
+			}
 			for _, ep := range episodes {
-				items, err := mergedEpisodeDanmaku(ctx, q, ep.ID, pipe)
+				items, err := mergedEpisodeDanmaku(ctx, q, bindingsByEpisode[ep.ID], pipe)
 				if err != nil {
 					return fmt.Errorf("export merged season %d episode %d: %w", id, ep.ID, err)
 				}

@@ -19,8 +19,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/app"
+	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
+	chconverthandler "github.com/kzw200015/danfuse/backend/internal/chconvert/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku/bilifmt"
+	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
@@ -265,5 +268,59 @@ func TestExportBindingNonIntegerSourceID(t *testing.T) {
 	}
 	if items[3].SourceID != "12345" {
 		t.Errorf("规范正整数 source_id = %q, want 12345", items[3].SourceID)
+	}
+}
+
+// TestExportMerged 验证单集与单季的合并导出（?merged=true）应用屏蔽词过滤与简繁转换。
+func TestExportMerged(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	testenv.SeedEpisodes(t, env.Pool)
+	if _, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{
+		testenv.XMLFile("snap1.xml",
+			"10.0,1,25,16777215,1700000000,0,u1,101", "OP 開始了",
+			"20.0,1,25,16777215,1700000000,0,u2,102", "廣告垃圾",
+		),
+		{Name: "snap2.json", Data: []byte(`{"comments":[{"cid":201,"p":"30.5,5,16711680,u3","m":"正片高能"}]}`)},
+	}); err != nil {
+		t.Fatalf("CreateFromFiles: %v", err)
+	}
+	srv := newServer(app.Handlers{
+		BlockWord: blockwordhandler.NewHandler(env.BlockedWords),
+		ChConvert: chconverthandler.NewHandler(env.ChConvert),
+		Export:    exporthandler.NewHandler(env.Export),
+	}, nil)
+
+	call(t, srv, http.MethodPost, "/api/blocked-words", `{"kind":"keyword","pattern":"廣告"}`, http.StatusCreated)
+	call(t, srv, http.MethodPut, "/api/ch-convert", `{"mode":"simplified"}`, http.StatusOK)
+
+	rec := serve(t, srv, http.MethodGet, "/api/episodes/1/export?merged=true", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "application/xml") {
+		t.Fatalf("merged episode export status=%d ct=%q body=%s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+	}
+	xmlBody := rec.Body.String()
+	if strings.Contains(xmlBody, "廣告") || !strings.Contains(xmlBody, "OP 开始了") || !strings.Contains(xmlBody, "正片高能") {
+		t.Errorf("merged episode xml unexpected: %s", xmlBody)
+	}
+
+	recSeason := serve(t, srv, http.MethodGet, "/api/seasons/1/export?merged=true", "")
+	if recSeason.Code != http.StatusOK || !strings.Contains(recSeason.Header().Get("Content-Type"), "application/zip") {
+		t.Fatalf("merged season export status=%d ct=%q", recSeason.Code, recSeason.Header().Get("Content-Type"))
+	}
+	zr, err := zip.NewReader(bytes.NewReader(recSeason.Body.Bytes()), int64(recSeason.Body.Len()))
+	if err != nil || len(zr.File) != 1 || !strings.HasSuffix(zr.File[0].Name, "/S01E01.xml") {
+		t.Fatalf("merged season zip entries unexpected: err=%v files=%d", err, len(zr.File))
+	}
+	rc, err := zr.File[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryBytes, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(entryBytes), "廣告") || !strings.Contains(string(entryBytes), "OP 开始了") {
+		t.Errorf("merged season xml entry unexpected: %s", entryBytes)
 	}
 }

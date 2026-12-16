@@ -57,9 +57,9 @@ func (v collectionRef) encode() source.CollectionRef {
 	return b
 }
 
-// candidate 由合集 ref 构造候选，种类标识就是 ref 的 kind。
-func candidate(v collectionRef) source.CollectionCandidate {
-	return source.CollectionCandidate{Kind: v.Kind, Ref: v.encode()}
+// candidate 由合集 ref 构造候选，种类标识就是 ref 的 kind；col 非 nil 时附带本次已列出的合集以省去重复请求。
+func candidate(v collectionRef, col *source.Collection) source.CollectionCandidate {
+	return source.CollectionCandidate{Kind: v.Kind, Ref: v.encode(), Collection: col}
 }
 
 // ParseCollectionLink 识别季面板贴的链接：
@@ -83,14 +83,7 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 		}
 		return bangumiCandidates(seasonID), nil
 	case targetEpisode:
-		s, err := a.season(ctx, t.id)
-		if err != nil {
-			return nil, err
-		}
-		col := buildBangumiCollection(s)
-		cand := candidate(collectionRef{Kind: collectionBangumi, SeasonID: s.SeasonID})
-		cand.Collection = &col
-		return []source.CollectionCandidate{cand}, nil
+		return a.bangumiByEpisode(ctx, t.id)
 	case targetUGCSeason:
 		return a.ugcSeasonCandidates(ctx, t.id)
 	case targetVideo:
@@ -108,7 +101,17 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 
 // bangumiCandidates 番剧的一季这一个候选。
 func bangumiCandidates(seasonID int64) []source.CollectionCandidate {
-	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionBangumi, SeasonID: seasonID})}
+	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionBangumi, SeasonID: seasonID}, nil)}
+}
+
+// bangumiByEpisode 由番剧单集 epID 反查所在的季并附带该季合集内容，省去紧接的 ListCollection。
+func (a *Adapter) bangumiByEpisode(ctx context.Context, epID int64) ([]source.CollectionCandidate, error) {
+	s, err := a.season(ctx, epID)
+	if err != nil {
+		return nil, err
+	}
+	col := buildBangumiCollection(s)
+	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionBangumi, SeasonID: s.SeasonID}, &col)}, nil
 }
 
 // ugcSeasonCandidates 空间里的合集页这一个候选：请求一次合集的条目列表，取作者的 mid，
@@ -122,7 +125,7 @@ func (a *Adapter) ugcSeasonCandidates(ctx context.Context, seasonID int64) ([]so
 		return nil, sourceError(source.Upstream, fmt.Errorf("合集 %d 的作者 mid 为 %d", seasonID, first.Meta.Mid))
 	}
 	a.putUGCFirstPage(seasonID, first)
-	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: seasonID, Mid: first.Meta.Mid})}, nil
+	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: seasonID, Mid: first.Meta.Mid}, nil)}, nil
 }
 
 // mediaSeason 作品页 md 换算成 season_id。md 不存在时接口照样成功，只是 season_id 为 0，按 NotFound 处理。
@@ -146,27 +149,18 @@ func (a *Adapter) videoCandidates(ctx context.Context, aid int64) ([]source.Coll
 		return nil, err
 	}
 	if ep, ok := redirectEpisode(v.RedirectURL); ok {
-		s, err := a.season(ctx, ep)
-		if err != nil {
-			return nil, err
-		}
-		col := buildBangumiCollection(s)
-		cand := candidate(collectionRef{Kind: collectionBangumi, SeasonID: s.SeasonID})
-		cand.Collection = &col
-		return []source.CollectionCandidate{cand}, nil
+		return a.bangumiByEpisode(ctx, ep)
 	}
 	var candidates []source.CollectionCandidate
 	if len(v.Pages) > 1 {
 		col := buildPagesCollection(aid, v)
-		cand := candidate(collectionRef{Kind: collectionMultiPage, Aid: aid})
-		cand.Collection = &col
-		candidates = append(candidates, cand)
+		candidates = append(candidates, candidate(collectionRef{Kind: collectionMultiPage, Aid: aid}, &col))
 	}
 	if s := v.UGCSeason; s != nil {
 		if s.ID <= 0 || s.Mid <= 0 {
 			return nil, sourceError(source.Upstream, fmt.Errorf("av%d 所在的合集 id 为 %d、作者 mid 为 %d", aid, s.ID, s.Mid))
 		}
-		candidates = append(candidates, candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: s.ID, Mid: s.Mid}))
+		candidates = append(candidates, candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: s.ID, Mid: s.Mid}, nil))
 	}
 	if len(candidates) == 0 {
 		return nil, &source.Error{

@@ -35,7 +35,7 @@ export interface ItemStatusDisplay {
 }
 
 /** 把状态文本里的"第 N 集"渲染成直达该集面板的链接（仅当该集存在时） */
-function StatusContent({
+export function EpisodeStatusLink({
   text,
   episodeNumber,
   episodeLink,
@@ -103,7 +103,7 @@ export function ItemTable({
                     className={cn('whitespace-normal', status.className)}
                     title={status.title}
                   >
-                    <StatusContent
+                    <EpisodeStatusLink
                       text={status.text}
                       episodeNumber={item.episodeNumber}
                       episodeLink={episodeLink}
@@ -120,7 +120,7 @@ export function ItemTable({
                 <TableCell className="text-right">—</TableCell>
                 <TableCell className="whitespace-normal line-through">{slot.title}</TableCell>
                 <TableCell className="whitespace-normal">
-                  <StatusContent
+                  <EpisodeStatusLink
                     text={episodeText(slot.episodeNumber, '删除（没有条目对到这一集）')}
                     episodeNumber={slot.episodeNumber}
                     episodeLink={episodeLink}
@@ -146,7 +146,7 @@ export function ItemTable({
                 <span className="min-w-0 flex-1 font-medium break-all">{item.label}</span>
               </div>
               <div className={cn('pl-0.5 break-words', status.className)} title={status.title}>
-                <StatusContent
+                <EpisodeStatusLink
                   text={status.text}
                   episodeNumber={item.episodeNumber}
                   episodeLink={episodeLink}
@@ -167,7 +167,7 @@ export function ItemTable({
               <span className="min-w-0 flex-1 break-all line-through">{slot.title}</span>
             </div>
             <div>
-              <StatusContent
+              <EpisodeStatusLink
                 text={episodeText(slot.episodeNumber, '删除（没有条目对到这一集）')}
                 episodeNumber={slot.episodeNumber}
                 episodeLink={episodeLink}

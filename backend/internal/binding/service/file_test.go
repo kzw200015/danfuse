@@ -124,7 +124,7 @@ func TestAppendFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.UpdateOffset(t.Context(), created.ID, 2.5); err != nil {
+	if _, err := svc.Update(t.Context(), created.ID, new(2.5), nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -199,8 +199,8 @@ func TestFileBindingKind(t *testing.T) {
 	testutil.AssertAppError(t, err, http.StatusNotFound, "绑定不存在")
 
 	// 偏移、删除两种绑定都能用
-	if _, err := svc.UpdateOffset(t.Context(), file.ID, -1); err != nil {
-		t.Errorf("UpdateOffset: %v", err)
+	if _, err := svc.Update(t.Context(), file.ID, new(-1.0), nil); err != nil {
+		t.Errorf("Update offset: %v", err)
 	}
 	if err := svc.Delete(t.Context(), file.ID); err != nil {
 		t.Errorf("Delete: %v", err)

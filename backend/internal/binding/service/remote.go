@@ -91,9 +91,6 @@ type Saved struct {
 	fetched source.Fetched
 }
 
-// rateLimitBackoff 定时拉取遇平台限流时的短退避时长，避免直接等待完整间隔（默认 12 小时）。
-const rateLimitBackoff = 20 * time.Minute
-
 type remoteInsertParams struct {
 	EpisodeID       int64
 	Adapter         string
@@ -189,7 +186,7 @@ func (s *Service) refetch(ctx context.Context, id int64, replace, scheduled bool
 				return View{}, 0, err
 			}
 		case srcErr.Kind == source.RateLimited:
-			retryAt := time.Now().Add(rateLimitBackoff)
+			retryAt := time.Now().Add(source.RateLimitBackoff)
 			if err := s.recordFetchRateLimited(ctx, b.Binding.ID, &srcErr.Message, retryAt); err != nil {
 				return View{}, 0, err
 			}
@@ -211,25 +208,20 @@ func (s *Service) refetch(ctx context.Context, id int64, replace, scheduled bool
 		if err := lockBinding(ctx, q, id); err != nil {
 			return err
 		}
-		if err := q.RecordRemoteFetch(ctx, dao.RecordRemoteFetchParams{
-			BindingID: id,
-			Title:     fetched.Title,
-			Duration:  durationInt32(fetched.Duration),
-			FetchedAt: fetchedAt,
-		}); err != nil {
-			return fmt.Errorf("record fetch of binding %d: %w", id, err)
-		}
 		var err error
 		updated, added, err = writeDanmaku(ctx, q, id, fetched.Danmaku, replace)
 		if err != nil {
 			return err
 		}
-		if err := q.UpdateRemoteEmptyFetches(ctx, dao.UpdateRemoteEmptyFetchesParams{
+		if err := q.RecordRemoteFetch(ctx, dao.RecordRemoteFetchParams{
 			BindingID: id,
+			Title:     fetched.Title,
+			Duration:  durationInt32(fetched.Duration),
 			Added:     added,
 			Scheduled: scheduled,
+			FetchedAt: fetchedAt,
 		}); err != nil {
-			return fmt.Errorf("update empty fetch count of binding %d: %w", id, err)
+			return fmt.Errorf("record fetch of binding %d: %w", id, err)
 		}
 		return nil
 	})

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { RefreshCwIcon, SearchIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -99,14 +99,12 @@ function CollectionFormBody({
   onClose: () => void
 }) {
   const { data: settings } = useSettings()
-  const linkInputRef = useRef<HTMLInputElement>(null)
   const savedLink = target.kind === 'edit' ? (target.binding.link ?? '').trim() : ''
   const [link, setLink] = useState(savedLink)
   // 提交预览的链接
   const [submitted, setSubmitted] = useState(savedLink)
-  // 显式点击"刷新合集"的序列号，仅触发当次请求携带 refresh=true，后续改规则/集号对应继续复用后端预览缓存
-  const [refreshSeq, setRefreshSeq] = useState(0)
-  const pendingRefreshRef = useRef(false)
+  // 编辑态下是否已成功从远端刷新过合集，避免刷新完成后仍误标「基于已保存条目本地预览」
+  const [refreshedRemote, setRefreshedRemote] = useState(false)
   // 选中的候选；没选时用保存的候选（编辑），只有一个候选时就是它
   const [kind, setKind] = useState<string | null>(null)
   // 新建态追更开关（null 表示未手动改过，随所选候选的 finished 自动取默认）
@@ -115,25 +113,11 @@ function CollectionFormBody({
   const [offsetText, setOffsetText] = useState('0')
   const parsedDefaultOffset = parseOffset(offsetText)
 
-  useEffect(() => {
-    if (target.kind === 'add') {
-      queueMicrotask(() => linkInputRef.current?.focus())
-    }
-  }, [target.kind])
-
   const rules = useRuleDraft(initialRules)
   const linkDirty = link.trim() !== submitted
-  const isLocalPreview = target.kind === 'edit' && submitted === savedLink && refreshSeq === 0
 
-  type PreviewInput = CollectionPreviewForm & { _refreshSeq?: number }
-  const input: PreviewInput | null =
-    submitted && rules.form
-      ? {
-          link: submitted,
-          ...rules.form,
-          ...(refreshSeq > 0 ? { _refreshSeq: refreshSeq } : {}),
-        }
-      : null
+  const input: CollectionPreviewForm | null =
+    submitted && rules.form ? { link: submitted, ...rules.form } : null
 
   const previewKey =
     target.kind === 'edit'
@@ -141,16 +125,19 @@ function CollectionFormBody({
       : seasonBindingKeys.preview('new-collection', target.seasonId)
   const result = useSeasonBindingPreview(
     previewKey,
-    ({ _refreshSeq: _seq, ...form }) => {
-      const refresh = pendingRefreshRef.current
-      pendingRefreshRef.current = false
+    async (form, options) => {
       if (target.kind === 'edit') {
-        return previewCollectionEdit(target.binding.id, { ...form, refresh })
+        const refresh = Boolean(options?.force)
+        const preview = await previewCollectionEdit(target.binding.id, { ...form, refresh })
+        if (refresh) setRefreshedRemote(true)
+        return preview
       }
-      return previewNewCollection(target.seasonId, refresh ? { ...form, refresh: true } : form)
+      return previewNewCollection(target.seasonId, form)
     },
     input,
   )
+  const isFromSavedItems = target.kind === 'edit' && submitted === savedLink && !refreshedRemote
+  const isFastPreview = target.kind === 'edit' && submitted === savedLink && !result.forcing
   const candidates = result.preview?.candidates ?? []
   const selected = selectCandidate(candidates, kind)
   const effectiveFollow =
@@ -190,7 +177,7 @@ function CollectionFormBody({
         }}
       >
         <Input
-          ref={linkInputRef}
+          autoFocus={target.kind === 'add'}
           aria-label="合集的链接"
           placeholder="粘贴合集、番剧链接或分享文本"
           value={link}
@@ -208,10 +195,7 @@ function CollectionFormBody({
               variant="outline"
               disabled={save.isPending}
               title="重新请求远端平台获取最新分集列表"
-              onClick={() => {
-                pendingRefreshRef.current = true
-                setRefreshSeq((c) => c + 1)
-              }}
+              onClick={() => result.forceRefresh()}
             >
               <RefreshCwIcon />
               刷新合集
@@ -259,7 +243,7 @@ function CollectionFormBody({
           )}
           <div className="text-xs text-muted-foreground">
             {selected.sourceLabel} · 共 {selected.items.length} 条{selected.finished && ' · 已完结'}
-            {isLocalPreview && ' · 基于已保存条目本地预览'}
+            {isFromSavedItems && ' · 基于已保存条目本地预览'}
           </div>
           {target.kind === 'edit' && selected.finished && target.binding.follow && (
             <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
@@ -325,16 +309,15 @@ function CollectionFormBody({
         ready={input !== null}
         current={result.current}
         previewError={result.error}
-        waitingText={isLocalPreview ? localWaitingText : remoteWaitingText}
+        waitingText={isFastPreview ? localWaitingText : remoteWaitingText}
         verb={target.kind === 'edit' ? '保存' : '创建'}
         saving={save.isPending}
         saveError={save.error}
         saveDisabledReason={saveDisabledReason}
         onSave={() => {
           if (!input || !selected || linkDirty) return
-          const { _refreshSeq: _seq, refresh: _refresh, ...base } = input
           save.mutate({
-            ...base,
+            ...input,
             collectionKind: selected.collectionKind ?? undefined,
             ...(target.kind === 'add'
               ? {

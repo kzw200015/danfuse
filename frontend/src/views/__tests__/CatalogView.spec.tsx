@@ -24,7 +24,7 @@ import {
   listBindingFiles,
   refetchBinding,
   reparseBinding,
-  updateBindingOffset,
+  updateBinding,
   type Binding,
   type DanmakuPage,
   type RefetchResult,
@@ -747,9 +747,9 @@ describe('维护绑定', () => {
   })
 
   it('偏移：回车或失焦时保存，不合法时在前端拦下', async () => {
-    vi.mocked(updateBindingOffset).mockImplementation(async (id, offset) => {
+    vi.mocked(updateBinding).mockImplementation(async (id, patch) => {
       const b = bindingsOf110().find((x) => x.id === id)!
-      b.offset = offset
+      if (patch.offset !== undefined) b.offset = patch.offset
       return b
     })
     renderRoutes('/catalog/1/11/110')
@@ -759,7 +759,7 @@ describe('维护绑定', () => {
 
     // 没改动：不保存
     fireEvent.blur(input)
-    expect(updateBindingOffset).not.toHaveBeenCalled()
+    expect(updateBinding).not.toHaveBeenCalled()
 
     // 不合法：拦下，提示在卡片下方，输入保留
     fireEvent.change(input, { target: { value: '90000' } })
@@ -767,7 +767,7 @@ describe('维护绑定', () => {
     expect(first.getByRole('alert')).toHaveTextContent(
       '偏移必须是 -86400 到 86400 之间的秒数，小数最多三位',
     )
-    expect(updateBindingOffset).not.toHaveBeenCalled()
+    expect(updateBinding).not.toHaveBeenCalled()
     expect(input).toHaveValue('90000')
     expect(input).toHaveAttribute('aria-invalid', 'true')
 
@@ -776,7 +776,7 @@ describe('维护绑定', () => {
     act(() => input.focus())
     fireEvent.keyDown(input, { key: 'Enter' })
 
-    await waitFor(() => expect(updateBindingOffset).toHaveBeenCalledWith(1, -2.5))
+    await waitFor(() => expect(updateBinding).toHaveBeenCalledWith(1, { offset: -2.5 }))
     expect(await screen.findByText('偏移已改为 -2.5 秒')).toBeInTheDocument()
     expect(first.queryByRole('alert')).not.toBeInTheDocument()
     await waitFor(() =>
@@ -785,9 +785,9 @@ describe('维护绑定', () => {
   })
 
   it('偏移：保留 decimal 数字键盘、聚焦提示正负方向、支持 ± 切换与显式保存', async () => {
-    vi.mocked(updateBindingOffset).mockImplementation(async (id, offset) => {
+    vi.mocked(updateBinding).mockImplementation(async (id, patch) => {
       const b = bindingsOf110().find((x) => x.id === id)!
-      b.offset = offset
+      if (patch.offset !== undefined) b.offset = patch.offset
       return b
     })
     renderRoutes('/catalog/1/11/110')
@@ -802,15 +802,15 @@ describe('维护绑定', () => {
     // 值为 0 时点 ± 变为 "-" 而不是 "-0"
     fireEvent.click(first.getByRole('button', { name: '切换偏移正负号' }))
     expect(input).toHaveValue('-')
-    expect(updateBindingOffset).not.toHaveBeenCalled()
+    expect(updateBinding).not.toHaveBeenCalled()
 
     fireEvent.change(input, { target: { value: '3.5' } })
     fireEvent.click(first.getByRole('button', { name: '切换偏移正负号' }))
     expect(input).toHaveValue('-3.5')
 
     fireEvent.click(first.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(updateBindingOffset).toHaveBeenCalledTimes(1))
-    expect(updateBindingOffset).toHaveBeenCalledWith(1, -3.5)
+    await waitFor(() => expect(updateBinding).toHaveBeenCalledTimes(1))
+    expect(updateBinding).toHaveBeenCalledWith(1, { offset: -3.5 })
   })
 
   it('删除绑定：确认框写明它的弹幕会一起删除，确认后才删除', async () => {

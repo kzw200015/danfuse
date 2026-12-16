@@ -23,6 +23,8 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
+	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/fulltext"
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
 	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
@@ -338,6 +340,54 @@ func TestSearchEpisodesResponse(t *testing.T) {
 	for _, target := range []string{"/dandanplay/api/v2/search/episodes", "/dandanplay/api/v2/search/episodes?tmdbId=1&episode=1"} {
 		_, body := pluginGet(t, srv, target, nil)
 		testutil.AssertJSON(t, body, empty)
+	}
+}
+
+// TestSearchEpisodesTMDBAndBoundPriority 验证弹弹搜索的简繁互搜、有绑定季优先排序以及 tmdbId 精确过滤。
+func TestSearchEpisodesTMDBAndBoundPriority(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	testenv.SeedEpisodes(t, env.Pool)
+
+	vec := fulltext.SearchVector(naming.TypeTV, "進擊的巨人", "", 1, "")
+	if _, err := env.Pool.Exec(t.Context(), `UPDATE series SET title = '進擊的巨人', tmdb_id = 1429 WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Pool.Exec(t.Context(), `UPDATE seasons SET search_vector = $1::tsvector WHERE id = 1`, vec); err != nil {
+		t.Fatal(err)
+	}
+	var unboundSeriesID, unboundSeasonID int64
+	if err := env.Pool.QueryRow(t.Context(), `INSERT INTO series (type, title, tmdb_id) VALUES ('tv', '進擊的巨人', 2429) RETURNING id`).Scan(&unboundSeriesID); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Pool.QueryRow(t.Context(), `INSERT INTO seasons (series_id, number, search_vector) VALUES ($1, 1, $2::tsvector) RETURNING id`, unboundSeriesID, vec).Scan(&unboundSeasonID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Pool.Exec(t.Context(), `INSERT INTO episodes (season_id, number, title) VALUES ($1, 1, '第 1 集')`, unboundSeasonID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{
+		testenv.XMLFile("ep1.xml", "10.0,1,25,16777215,1700000000,0,u1,101", "测试"),
+	}); err != nil {
+		t.Fatalf("CreateFromFiles: %v", err)
+	}
+
+	srv := dandanServer(t, env.Pool, "", nil)
+
+	// 简体关键词命中繁体剧名，且有绑定的季排在同名无绑定季前面
+	animes := searchEpisodes(t, srv, "/dandanplay", "进击")
+	if len(animes) < 2 || animes[0].AnimeID != 1 {
+		t.Fatalf("有绑定的季应排在同名无绑定季前面，got = %+v", animes)
+	}
+
+	// anime + tmdbId 精确过滤
+	recHit, bodyHit := pluginGet(t, srv, "/dandanplay/api/v2/search/episodes?anime=進擊&tmdbId=1429", nil)
+	if recHit.Code != http.StatusOK || !strings.Contains(string(bodyHit), "進擊的巨人") {
+		t.Fatalf("dandan search tmdbId+繁简 got %d %s", recHit.Code, bodyHit)
+	}
+	recMiss, bodyMiss := pluginGet(t, srv, "/dandanplay/api/v2/search/episodes?tmdbId=999999", nil)
+	if recMiss.Code != http.StatusOK || strings.Contains(string(bodyMiss), "進擊的巨人") {
+		t.Fatalf("dandan search wrong tmdbId should be empty: %s", bodyMiss)
 	}
 }
 

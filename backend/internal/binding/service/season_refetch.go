@@ -22,13 +22,6 @@ type SeasonRefetchResult struct {
 // RefetchSeason 按季在后台顺序重新拉取该季下所有（或仅失效）的远端绑定。
 // 单季持租约防并发（正在重拉时返回 409）；无符合条件的绑定时直接返回 queued=0，不拿租约。
 func (s *Service) RefetchSeason(ctx context.Context, seasonID int64, deadOnly bool) (SeasonRefetchResult, error) {
-	exists, err := s.q.SeasonExistsForRefetch(ctx, seasonID)
-	if err != nil {
-		return SeasonRefetchResult{}, fmt.Errorf("check season %d exists: %w", seasonID, err)
-	}
-	if !exists {
-		return SeasonRefetchResult{}, errSeasonNotFound
-	}
 	targets, err := s.q.ListSeasonRemoteBindings(ctx, dao.ListSeasonRemoteBindingsParams{
 		SeasonID: seasonID,
 		DeadOnly: deadOnly,
@@ -37,6 +30,13 @@ func (s *Service) RefetchSeason(ctx context.Context, seasonID int64, deadOnly bo
 		return SeasonRefetchResult{}, fmt.Errorf("list remote bindings of season %d: %w", seasonID, err)
 	}
 	if len(targets) == 0 {
+		exists, err := s.q.SeasonExistsForRefetch(ctx, seasonID)
+		if err != nil {
+			return SeasonRefetchResult{}, fmt.Errorf("check season %d exists: %w", seasonID, err)
+		}
+		if !exists {
+			return SeasonRefetchResult{}, errSeasonNotFound
+		}
 		return SeasonRefetchResult{Queued: 0, Running: false}, nil
 	}
 

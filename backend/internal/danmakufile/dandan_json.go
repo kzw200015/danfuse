@@ -79,7 +79,7 @@ func decodeDandanComment(c dandanJSONComment, fp *danmaku.Fingerprinter) (danmak
 	if err != nil {
 		return danmaku.Danmaku{}, false
 	}
-	mode, ok := mapDandanMode(modeNum)
+	mode, ok := danmaku.ParseMode(modeNum)
 	if !ok {
 		return danmaku.Danmaku{}, false
 	}
@@ -104,19 +104,4 @@ func decodeDandanComment(c dandanJSONComment, fp *danmaku.Fingerprinter) (danmak
 		Color:    uint32(colorNum),
 		Text:     text,
 	}, true
-}
-
-func mapDandanMode(n int) (danmaku.Mode, bool) {
-	switch n {
-	case 1, 2, 3:
-		return danmaku.ModeScroll, true
-	case 4:
-		return danmaku.ModeBottom, true
-	case 5:
-		return danmaku.ModeTop, true
-	case 6:
-		return danmaku.ModeReverse, true
-	default:
-		return 0, false
-	}
 }

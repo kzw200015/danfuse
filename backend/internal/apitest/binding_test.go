@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"testing/synctest"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
@@ -256,6 +258,13 @@ func TestListDanmakuPaginationAndCursorValidation(t *testing.T) {
 		t.Errorf("fromMs=5000: len=%d next=%v, want 5 items and nil next", len(jumped.Items), jumped.Next)
 	}
 
+	// q 关键词检索
+	_, _, searchData := call(t, srv, http.MethodGet, "/api/bindings/5/danmaku?q="+url.QueryEscape("内容_205"), "", http.StatusOK)
+	var searched danmakuPage
+	if err := json.Unmarshal(searchData, &searched); err != nil || len(searched.Items) != 1 || searched.Items[0].Text != "内容_205" {
+		t.Errorf("?q=内容_205 got %s (%v)", searchData, err)
+	}
+
 	b64 := base64.RawURLEncoding.EncodeToString
 	invalidCursors := []string{
 		"1_1",
@@ -329,4 +338,61 @@ func TestBuiltBinding(t *testing.T) {
 	if message, _ := upload(t, srv, "/api/bindings/6/files", []danmakufile.File{danmakuXML("02.xml", "9")}, http.StatusConflict); message != folderMessage {
 		t.Errorf("追加文件：%q, want %q", message, folderMessage)
 	}
+}
+
+// TestRefetchSeasonAPI 验证 POST /api/seasons/{id}/refetch 的限流按源中止与单季租约并发 409。
+func TestRefetchSeasonAPI(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Videos: testenv.FakeVideos("v1", "v2"),
+		}
+		env := testenv.NewWithPool(t, pool, src)
+		testenv.SeedEpisodes(t, pool)
+		_, err := pool.Exec(t.Context(), `
+			WITH ins AS (
+				INSERT INTO bindings (episode_id, kind, title) VALUES
+					(1, 'remote', '弹幕源 v1'),
+					(2, 'remote', '弹幕源 v2')
+				RETURNING id, episode_id, title, created_at
+			)
+			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+			SELECT id, episode_id, 'remote', 'fake',
+				CASE WHEN episode_id = 1 THEN '{"name":"v1"}'::jsonb ELSE '{"name":"v2"}'::jsonb END,
+				1420, created_at, created_at
+			FROM ins;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testenv.RunInBackground(t, env.Bindings)
+
+		srv := newServer(app.Handlers{
+			Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits),
+		}, nil)
+
+		// 第 1 条限流后中止同平台剩余绑定，不拉 v2
+		src.SetFetchErrs(map[string]error{"v1": &source.Error{Kind: source.RateLimited, Message: "限流"}})
+		_, _, refetchData := call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusAccepted)
+		var refetchResp struct {
+			Queued  int  `json:"queued"`
+			Running bool `json:"running"`
+		}
+		if err := json.Unmarshal(refetchData, &refetchResp); err != nil || refetchResp.Queued != 2 || !refetchResp.Running {
+			t.Fatalf("season refetch response = %s (%v)", refetchData, err)
+		}
+		synctest.Wait()
+		if got := src.FetchedNames(); len(got) != 1 {
+			t.Errorf("遇限流后应中止该平台剩余绑定，实际拉取了 %v，want 1 次", got)
+		}
+
+		// 单季租约仍被占用时再次触发返回 409
+		src.SetFetchErrs(nil)
+		src.Gate()
+		call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusAccepted)
+		<-src.Started
+		call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusConflict)
+		close(src.Release)
+		<-src.Started
+		synctest.Wait()
+	})
 }

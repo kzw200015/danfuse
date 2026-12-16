@@ -40,7 +40,7 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 	if err := s.checkSeason(ctx, seasonID); err != nil {
 		return Detail{}, err
 	}
-	r, err := s.resolve(ctx, f.Link, f.CollectionKind)
+	r, err := s.resolve(ctx, f.Link, f.CollectionKind, "", nil)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -85,8 +85,7 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 		return Detail{}, err
 	}
 	s.deletePreviewCache(f.Link)
-	s.putPendingSnapshot(id, r.adapter.ID(), r.ref, r.col)
-	s.startBackfill(ctx, id)
+	s.startBackfill(ctx, id, r.snapshot())
 	return s.Get(ctx, id)
 }
 
@@ -113,7 +112,7 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 	defer lease.Release()       // 出错返回时；写完之后在补建之前就释放
 	leaseCtx := lease.Context() // 租约丢失时随即停下
 
-	r, err := s.resolveWithCurrent(leaseCtx, f.Link, f.CollectionKind, emptyIfNull(sb.Adapter), sb.Ref)
+	r, err := s.resolve(leaseCtx, f.Link, f.CollectionKind, emptyIfNull(sb.Adapter), sb.Ref)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -131,8 +130,7 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 		"season_binding_id", id, "adapter", r.adapter.ID(), "ref", string(r.ref), "removed_bindings", removed)
 	s.deletePreviewCache(f.Link)
 	s.deletePreviewCache(emptyIfNull(sb.Link))
-	s.putPendingSnapshot(id, r.adapter.ID(), r.ref, r.col)
-	s.startBackfill(ctx, id)
+	s.startBackfill(ctx, id, r.snapshot())
 	return s.Get(ctx, id)
 }
 
@@ -192,8 +190,8 @@ func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f Collect
 		return Preview{}, err
 	}
 	if !f.Refresh {
-		if _, _, cached := s.getPreviewCache(f.Link); cached {
-			return s.previewCollection(ctx, sb.SeasonBinding.SeasonID, &sb.SeasonBinding.ID, emptyIfNull(sb.Adapter), sb.Ref, f)
+		if adapter, listed, cached := s.getPreviewCache(f.Link); cached {
+			return s.renderCollectionPreview(ctx, sb.SeasonBinding.SeasonID, &sb.SeasonBinding.ID, emptyIfNull(sb.Adapter), sb.Ref, f, adapter, listed)
 		}
 		if sb.Adapter != nil && strings.TrimSpace(f.Link) == strings.TrimSpace(emptyIfNull(sb.Link)) {
 			if preview, ok, err := s.previewCollectionLocal(ctx, sb, f); err != nil {
@@ -258,6 +256,19 @@ func (s *Service) previewCollection(ctx context.Context, seasonID int64, seasonB
 		}
 		s.putPreviewCache(f.Link, adapter, listed)
 	}
+	return s.renderCollectionPreview(ctx, seasonID, seasonBindingID, savedAdapter, savedRef, f, adapter, listed)
+}
+
+func (s *Service) renderCollectionPreview(
+	ctx context.Context,
+	seasonID int64,
+	seasonBindingID *int64,
+	savedAdapter string,
+	savedRef source.CollectionRef,
+	f CollectionForm,
+	adapter source.CollectionAdapter,
+	listed []listedCandidate,
+) (Preview, error) {
 	episodes, err := episodeSlots(ctx, s.q, seasonID, seasonBindingID, adapter.ID())
 	if err != nil {
 		return Preview{}, err
@@ -275,6 +286,18 @@ type listedCandidate struct {
 	col source.Collection
 }
 
+// fetchCandidateCollection 获取候选合集内容：若识别链接时已顺带拿到合集则直接复用，否则请求适配器列出。
+func fetchCandidateCollection(ctx context.Context, adapter source.CollectionAdapter, c source.CollectionCandidate) (source.Collection, error) {
+	if c.Collection != nil {
+		return *c.Collection, nil
+	}
+	col, err := adapter.ListCollection(ctx, c.Ref)
+	if err != nil {
+		return source.Collection{}, bindingsvc.SourceAPIError(err)
+	}
+	return col, nil
+}
+
 // listCandidates 识别链接、列出每个候选合集，识别与列出共用 source.FetchTimeout。
 // 链接无法识别、不能作为合集绑定为 400；合集不存在为 422；上游故障、限流、超时为 502。
 func (s *Service) listCandidates(ctx context.Context, link string) (source.CollectionAdapter, []listedCandidate, error) {
@@ -286,14 +309,9 @@ func (s *Service) listCandidates(ctx context.Context, link string) (source.Colle
 	}
 	listed := make([]listedCandidate, len(candidates))
 	for i, c := range candidates {
-		var col source.Collection
-		if c.Collection != nil {
-			col = *c.Collection
-		} else {
-			col, err = adapter.ListCollection(netCtx, c.Ref)
-			if err != nil {
-				return nil, nil, bindingsvc.SourceAPIError(err)
-			}
+		col, err := fetchCandidateCollection(netCtx, adapter, c)
+		if err != nil {
+			return nil, nil, err
 		}
 		listed[i] = listedCandidate{CollectionCandidate: c, col: col}
 	}
@@ -329,13 +347,17 @@ type resolved struct {
 	col     source.Collection
 }
 
-// resolve 创建、保存时重新识别链接、按 kind 选候选，再列出合集；识别与列出共用 source.FetchTimeout。
-// 链接无法识别、不能作为合集绑定、选不出候选为 400；合集不存在为 422；上游故障、限流、超时为 502。
-func (s *Service) resolve(ctx context.Context, link, kind string) (resolved, error) {
-	return s.resolveWithCurrent(ctx, link, kind, "", nil)
+func (r resolved) snapshot() *listedSnapshot {
+	return &listedSnapshot{
+		adapter: r.adapter.ID(),
+		ref:     source.CanonicalRef(source.Ref(r.ref)),
+		col:     r.col,
+	}
 }
 
-func (s *Service) resolveWithCurrent(ctx context.Context, link, kind, savedAdapter string, savedRef source.CollectionRef) (resolved, error) {
+// resolve 创建、保存时重新识别链接、按 kind 选候选，再列出合集；识别与列出共用 source.FetchTimeout。
+// 链接无法识别、不能作为合集绑定、选不出候选为 400；合集不存在为 422；上游故障、限流、超时为 502。
+func (s *Service) resolve(ctx context.Context, link, kind, savedAdapter string, savedRef source.CollectionRef) (resolved, error) {
 	netCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
 	defer cancel()
 	adapter, candidates, err := s.sources.ParseCollectionLink(netCtx, link)
@@ -350,14 +372,9 @@ func (s *Service) resolveWithCurrent(ctx context.Context, link, kind, savedAdapt
 	if err != nil {
 		return resolved{}, err
 	}
-	var col source.Collection
-	if chosen.Collection != nil {
-		col = *chosen.Collection
-	} else {
-		col, err = adapter.ListCollection(netCtx, chosen.Ref)
-		if err != nil {
-			return resolved{}, bindingsvc.SourceAPIError(err)
-		}
+	col, err := fetchCandidateCollection(netCtx, adapter, chosen)
+	if err != nil {
+		return resolved{}, err
 	}
 	return resolved{adapter: adapter, ref: chosen.Ref, col: col}, nil
 }

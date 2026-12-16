@@ -59,7 +59,7 @@ func (f *FakeCatalog) List(ctx context.Context, knownPosterTags map[string]strin
 				// 模拟真实目录源按 PosterTag 跳过海报下载
 				if item.Series != nil && item.Series.SourceID != "" && item.Series.PosterTag != "" && item.Series.Poster != nil {
 					cp := *item.Series
-					if knownPosterTags != nil && knownPosterTags[cp.SourceID] == cp.PosterTag {
+					if knownPosterTags[cp.SourceID] == cp.PosterTag {
 						cp.Poster = nil
 						cp.PosterUnchanged = true
 					} else {

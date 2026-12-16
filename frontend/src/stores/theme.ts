@@ -22,7 +22,7 @@ function systemPrefersDark(): boolean {
   )
 }
 
-export function resolveTheme(mode: ThemeMode): ResolvedTheme {
+function resolveTheme(mode: ThemeMode): ResolvedTheme {
   if (mode === 'dark') return 'dark'
   if (mode === 'light') return 'light'
   return systemPrefersDark() ? 'dark' : 'light'
@@ -37,14 +37,11 @@ interface ThemeState {
   theme: ThemeMode
   resolvedTheme: ResolvedTheme
   setTheme: (mode: ThemeMode) => void
-  syncFromSystem: () => void
 }
 
-const initialTheme = readStoredTheme()
-
-export const useThemeStore = create<ThemeState>((set, get) => ({
-  theme: initialTheme,
-  resolvedTheme: resolveTheme(initialTheme),
+export const useThemeStore = create<ThemeState>((set) => ({
+  theme: 'system',
+  resolvedTheme: 'light',
   setTheme: (mode) => {
     try {
       localStorage.setItem(STORAGE_KEY, mode)
@@ -54,12 +51,6 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     const resolved = resolveTheme(mode)
     applyResolvedTheme(resolved)
     set({ theme: mode, resolvedTheme: resolved })
-  },
-  syncFromSystem: () => {
-    const { theme } = get()
-    const resolved = resolveTheme(theme)
-    applyResolvedTheme(resolved)
-    set({ resolvedTheme: resolved })
   },
 }))
 
@@ -75,9 +66,11 @@ export function initTheme() {
   if (mediaListenerBound || typeof window === 'undefined' || !window.matchMedia) return
   mediaListenerBound = true
   const mql = window.matchMedia('(prefers-color-scheme: dark)')
-  mql.addEventListener?.('change', () => {
+  mql.addEventListener?.('change', (e) => {
     if (useThemeStore.getState().theme === 'system') {
-      useThemeStore.getState().syncFromSystem()
+      const next: ResolvedTheme = e.matches ? 'dark' : 'light'
+      applyResolvedTheme(next)
+      useThemeStore.setState({ resolvedTheme: next })
     }
   })
 }

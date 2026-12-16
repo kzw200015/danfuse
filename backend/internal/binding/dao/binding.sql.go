@@ -232,41 +232,23 @@ func (q *Queries) LockEpisode(ctx context.Context, id int64) (int64, error) {
 	return id_2, err
 }
 
-const updateBindingOffset = `-- name: UpdateBindingOffset :one
+const updateBinding = `-- name: UpdateBinding :one
 UPDATE bindings
-SET "offset" = $2
-WHERE id = $1
+SET "offset" = COALESCE($1::double precision, "offset"),
+    title    = COALESCE($2::text, title)
+WHERE id = $3
 RETURNING id
 `
 
-type UpdateBindingOffsetParams struct {
-	ID     int64
-	Offset float64
+type UpdateBindingParams struct {
+	BindingOffset *float64
+	Title         *string
+	ID            int64
 }
 
-// 只改偏移，content_version 不变。
-func (q *Queries) UpdateBindingOffset(ctx context.Context, arg UpdateBindingOffsetParams) (int64, error) {
-	row := q.db.QueryRow(ctx, updateBindingOffset, arg.ID, arg.Offset)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
-}
-
-const updateBindingTitle = `-- name: UpdateBindingTitle :one
-UPDATE bindings
-SET title = $2
-WHERE id = $1
-RETURNING id
-`
-
-type UpdateBindingTitleParams struct {
-	ID    int64
-	Title string
-}
-
-// 仅用于独立文件绑定修改标题，content_version 不变。
-func (q *Queries) UpdateBindingTitle(ctx context.Context, arg UpdateBindingTitleParams) (int64, error) {
-	row := q.db.QueryRow(ctx, updateBindingTitle, arg.ID, arg.Title)
+// 部分更新绑定的偏移和/或标题，未传列保持不变；content_version 不变。
+func (q *Queries) UpdateBinding(ctx context.Context, arg UpdateBindingParams) (int64, error) {
+	row := q.db.QueryRow(ctx, updateBinding, arg.BindingOffset, arg.Title, arg.ID)
 	var id int64
 	err := row.Scan(&id)
 	return id, err

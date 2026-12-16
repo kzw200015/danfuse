@@ -28,9 +28,6 @@ const (
 	triggerSchedule = "schedule" // 追更的扫描
 )
 
-// rateLimitBackoff 追更补建遇平台限流时的短退避时长，避免直接冷却整个检查周期（默认 12 小时）。
-const rateLimitBackoff = 20 * time.Minute
-
 // internalErrorMessage 补建遇到服务器内部错误时存在季绑定、条目上给管理界面看的原因，完整的错误进日志。
 const internalErrorMessage = "服务器内部错误，详见日志"
 
@@ -45,7 +42,7 @@ func (s *Service) Run(ctx context.Context) {
 
 // trigger 请 Run 的循环立即在后台补建一次。正在补建时返回 errBackfillRunning；
 // Run 停止接收（服务正在关闭）时返回 errShuttingDown（503），它包着 background.ErrStopped。
-func (s *Service) trigger(ctx context.Context, id int64) error {
+func (s *Service) trigger(ctx context.Context, id int64, initial *listedSnapshot) error {
 	err := s.loop.Start(ctx, func(ctx context.Context) (background.Task, error) {
 		lease, err := s.tryBackfillLease(ctx, id)
 		if err != nil {
@@ -53,7 +50,7 @@ func (s *Service) trigger(ctx context.Context, id int64) error {
 		}
 		return func(context.Context) {
 			defer lease.Release()
-			s.backfill(lease, id, triggerManual, nil)
+			s.backfill(lease, id, triggerManual, nil, initial)
 		}, nil
 	})
 	if errors.Is(err, background.ErrStopped) {
@@ -64,8 +61,8 @@ func (s *Service) trigger(ctx context.Context, id int64) error {
 
 // startBackfill 创建、保存、打开追更之后随即在后台补建一次：正在补建时不另起一轮；服务正在关闭时不补建，
 // 追更开着的季绑定重启后由扫描接着做。都不是这次请求的错误，只记日志。
-func (s *Service) startBackfill(ctx context.Context, id int64) {
-	err := s.trigger(ctx, id)
+func (s *Service) startBackfill(ctx context.Context, id int64, initial *listedSnapshot) {
+	err := s.trigger(ctx, id, initial)
 	if err != nil && !errors.Is(err, errBackfillRunning) && !errors.Is(err, background.ErrStopped) && ctx.Err() == nil {
 		s.logger.ErrorContext(ctx, "start backfill failed", "season_binding_id", id, "error", err)
 	}
@@ -136,7 +133,7 @@ func (s *Service) scanOne(ctx context.Context, id int64) bool {
 	if len(due) == 0 {
 		return false
 	}
-	s.backfill(lease, id, triggerSchedule, dueReasons(due[0]))
+	s.backfill(lease, id, triggerSchedule, dueReasons(due[0]), nil)
 	return true
 }
 
@@ -202,10 +199,10 @@ type backfillRound struct {
 //
 // trigger、due 只用于日志：due 是追更的扫描触发时到期的原因（dueReasons），手动触发时为 nil。
 // 结束时记一条 "backfill finished"：为什么到期、条目各自停在哪一步、建出了多少弹幕；记下了错误时为 warn 级别。
-func (s *Service) backfill(lease *database.Lease, id int64, trigger string, due []string) {
+func (s *Service) backfill(lease *database.Lease, id int64, trigger string, due []string, initial *listedSnapshot) {
 	ctx := lease.Context()
 	r := &backfillRound{id: id, start: time.Now()}
-	err := s.runBackfill(lease, r)
+	err := s.runBackfill(lease, r, initial)
 	switch {
 	case ctx.Err() != nil:
 		s.logger.Info("backfill interrupted", "season_binding_id", id, "trigger", trigger, "cause", context.Cause(ctx))
@@ -219,7 +216,7 @@ func (s *Service) backfill(lease *database.Lease, id int64, trigger string, due 
 	}
 	var retryAfter *time.Time
 	if r.rateLimited {
-		t := time.Now().Add(rateLimitBackoff)
+		t := time.Now().Add(source.RateLimitBackoff)
 		retryAfter = &t
 	}
 	autoUnfollow := !r.rateLimited && r.lastError == nil && !r.dead && r.finished && r.failed == 0 && r.noEpisode == 0
@@ -268,7 +265,7 @@ func (s *Service) backfill(lease *database.Lease, id int64, trigger string, due 
 
 // runBackfill 一轮补建的步骤 1 到 3。上游错误记在 r 里正常返回；季绑定被删除时返回 errSeasonBindingGone；
 // 其余返回的错误是服务器内部错误。只会遇到合集的季绑定：文件夹的季绑定追更恒为关，立即补建按种类分派。
-func (s *Service) runBackfill(lease *database.Lease, r *backfillRound) error {
+func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *listedSnapshot) error {
 	ctx := lease.Context()
 	row, err := s.getSeasonBinding(ctx, r.id, errSeasonBindingGone)
 	if err != nil {
@@ -283,8 +280,10 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound) error {
 		return err
 	}
 
-	col, reused := s.takePendingSnapshot(r.id, *row.Adapter, row.Ref)
-	if !reused {
+	var col source.Collection
+	if initial != nil && initial.adapter == *row.Adapter && initial.ref == source.CanonicalRef(source.Ref(row.Ref)) {
+		col = initial.col
+	} else {
 		listCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
 		col, err = adapter.ListCollection(listCtx, row.Ref)
 		cancel()

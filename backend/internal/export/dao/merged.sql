@@ -9,3 +9,9 @@ ORDER BY id;
 SELECT mode
 FROM ch_convert_settings
 WHERE id = 1;
+
+-- name: ListDanmakuByBindings :many
+-- 合并导出用：批量读取多个绑定的全部弹幕；danmaku.Merge 会按校正后时间确定性重排，无需数据库排序。
+SELECT binding_id, platform, source_id, time_ms, mode, color, text
+FROM danmaku
+WHERE binding_id = ANY(@binding_ids::bigint[]);

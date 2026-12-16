@@ -8,7 +8,6 @@ import {
   RefreshCwIcon,
   SlidersHorizontalIcon,
 } from 'lucide-react'
-import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { isApiStatus } from '@/api/request'
@@ -20,6 +19,7 @@ import {
   type SeasonBinding,
   type SeasonBindingDetail,
   type SeasonBindingOffsetMode,
+  type UpdateSeasonBindingOffsetInput,
 } from '@/api/season-bindings'
 import type { Season } from '@/api/series'
 import { ConfirmButton } from '@/components/ConfirmButton'
@@ -42,13 +42,13 @@ import { isRunning, useSeasonBinding, useWatchSeasonBinding } from '@/hooks/use-
 import { useReloadSeries } from '@/hooks/use-series'
 import { useSettings } from '@/hooks/use-settings'
 import { followRuleText } from '@/lib/follow'
-import { formatAgo, formatDateTime } from '@/lib/time'
+import { formatDateTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
 import { MAX_OFFSET, parseOffset } from './catalog'
 import { EditCollectionForm } from './CollectionForm'
 import { EditFolderForm } from './FolderForm'
-import { ItemTable, itemStatusClass } from './PreviewTable'
+import { EpisodeStatusLink, ItemTable, itemStatusClass } from './PreviewTable'
 import { episodeText, itemStatusText, mappingHint, seasonBindingName } from './season-binding'
 import { RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
 
@@ -89,18 +89,6 @@ export default function SeasonBindingCard({
   const elapsed = useElapsed(running)
   const watch = useWatchSeasonBinding()
   const reload = useReloadSeries()
-  const path = useCatalogPath()
-
-  const episodeByNumber = useMemo(() => {
-    const map = new Map<number, number>()
-    for (const ep of season.episodes) map.set(ep.number, ep.id)
-    return map
-  }, [season.episodes])
-
-  const episodeLink = (episodeNumber: number) => {
-    const epId = episodeByNumber.get(episodeNumber)
-    return epId === undefined ? undefined : path(seriesId, season.id, epId)
-  }
 
   const follow = useMutation({
     mutationFn: (on: boolean) => setFollow(binding.id, on),
@@ -160,12 +148,7 @@ export default function SeasonBindingCard({
       )}
     >
       <div className="flex items-start gap-2">
-        {collection && (
-          <div className="flex shrink-0 items-center gap-1">
-            <StatusBadge dead={dead} deadTitle={deadCollectionTip} />
-            {dead && <InfoTip label="失效状态说明" content={deadCollectionTip} />}
-          </div>
-        )}
+        {collection && <StatusBadge dead={dead} deadTitle={deadCollectionTip} />}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             {collection?.sourceUrl ? (
@@ -230,12 +213,7 @@ export default function SeasonBindingCard({
         )}
         {collection &&
           (collection.lastCheckedAt ? (
-            <RelativeTime
-              prefix="上次检查"
-              at={collection.lastCheckedAt}
-              formatAgoFn={formatAgo}
-              formatFullFn={formatDateTime}
-            />
+            <RelativeTime prefix="上次检查" at={collection.lastCheckedAt} />
           ) : (
             <span>还没有检查</span>
           ))}
@@ -325,7 +303,9 @@ export default function SeasonBindingCard({
         )}
         条目表
       </button>
-      {expanded && <EntryTable detail={detail} error={detailError} episodeLink={episodeLink} />}
+      {expanded && (
+        <EntryTable detail={detail} error={detailError} seriesId={seriesId} season={season} />
+      )}
 
       {error && <ErrorNote onClose={clearError}>{error}</ErrorNote>}
     </article>
@@ -343,16 +323,13 @@ function BatchOffsetPopover({ binding, disabled }: { binding: SeasonBinding; dis
 
   const parsed = parseOffset(text)
   const save = useMutation({
-    mutationFn: () =>
-      updateSeasonBindingOffset(binding.id, {
-        mode,
-        value: parsed!,
-        updateDefault,
-        applyToSlots,
-      }),
-    onSuccess: (detail) => {
+    mutationFn: (input: UpdateSeasonBindingOffsetInput) =>
+      updateSeasonBindingOffset(binding.id, input),
+    onSuccess: (detail, vars) => {
       toast.success(
-        mode === 'set' ? `已批量设置偏移为 ${parsed} 秒` : `已批量增减偏移 ${parsed} 秒`,
+        vars.mode === 'set'
+          ? `已批量设置偏移为 ${vars.value} 秒`
+          : `已批量增减偏移 ${vars.value} 秒`,
       )
       setOpen(false)
       return watch(detail)
@@ -447,7 +424,10 @@ function BatchOffsetPopover({ binding, disabled }: { binding: SeasonBinding; dis
             type="button"
             size="xs"
             disabled={save.isPending || parsed === null || (!updateDefault && !applyToSlots)}
-            onClick={() => save.mutate()}
+            onClick={() => {
+              if (parsed === null) return
+              save.mutate({ mode, value: parsed, updateDefault, applyToSlots })
+            }}
           >
             {save.isPending && <Loader2Icon className="size-3 animate-spin" />}
             应用
@@ -466,12 +446,26 @@ function BatchOffsetPopover({ binding, disabled }: { binding: SeasonBinding; dis
 function EntryTable({
   detail,
   error,
-  episodeLink,
+  seriesId,
+  season,
 }: {
   detail?: SeasonBindingDetail
   error: Error | null
-  episodeLink: (episodeNumber: number) => string | undefined
+  seriesId: number
+  season: Season
 }) {
+  const path = useCatalogPath()
+  const episodeByNumber = useMemo(() => {
+    const map = new Map<number, number>()
+    for (const ep of season.episodes) map.set(ep.number, ep.id)
+    return map
+  }, [season.episodes])
+
+  const episodeLink = (episodeNumber: number) => {
+    const epId = episodeByNumber.get(episodeNumber)
+    return epId === undefined ? undefined : path(seriesId, season.id, epId)
+  }
+
   if (!detail) {
     return error ? (
       <ErrorNote>{error.message}</ErrorNote>
@@ -504,25 +498,16 @@ function EntryTable({
         >
           <p className="font-medium">没有条目、绑定还留着（{detail.emptySlots.length}）</p>
           <ul>
-            {detail.emptySlots.map((slot) => {
-              const to = episodeLink(slot.episodeNumber)
-              return (
-                <li key={slot.bindingId}>
-                  {to ? (
-                    <>
-                      <Link to={to} className="underline underline-offset-2">
-                        第 {slot.episodeNumber} 集
-                      </Link>
-                      {' · '}
-                      {slot.title}
-                    </>
-                  ) : (
-                    episodeText(slot.episodeNumber, slot.title)
-                  )}
-                  {slot.dead && '（失效）'}
-                </li>
-              )
-            })}
+            {detail.emptySlots.map((slot) => (
+              <li key={slot.bindingId}>
+                <EpisodeStatusLink
+                  text={episodeText(slot.episodeNumber, slot.title)}
+                  episodeNumber={slot.episodeNumber}
+                  episodeLink={episodeLink}
+                />
+                {slot.dead && '（失效）'}
+              </li>
+            ))}
           </ul>
           <p className="mt-1 text-amber-700 dark:text-amber-300">
             {detail.kind === 'collection' ? '合集' : '文件夹'}

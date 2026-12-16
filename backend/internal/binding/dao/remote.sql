@@ -55,8 +55,8 @@ SET last_error  = sqlc.narg(error)::text,
 WHERE binding_id = sqlc.arg(binding_id);
 
 -- name: RecordRemoteFetch :exec
--- 一次拉取成功后更新弹幕源的信息：标题、时长用这次拉取的值覆盖，拉取成功即为 active 并清除 last_error 与 retry_after。
--- 只更新拉取相关的列，不覆盖 offset；计数由 RecordDanmaku 维护。
+-- 一次拉取成功后更新弹幕源的信息与连续无新增计数：标题、时长用这次拉取的值覆盖，拉取成功即为 active 并清除 last_error 与 retry_after；
+-- 有新增弹幕时连续无新增计数归零，定时拉取无新增时递增 1。只更新拉取相关的列，不覆盖 offset；计数由 RecordDanmaku 维护。
 WITH updated_binding AS (
     UPDATE bindings
     SET title = @title
@@ -67,18 +67,13 @@ SET duration                  = sqlc.narg(duration)::int,
     status                    = 'active',
     last_error                = NULL,
     retry_after               = NULL,
-    last_fetched_at           = @fetched_at::timestamptz,
-    fetch_attempted_at        = @fetched_at::timestamptz
-WHERE binding_id = @binding_id;
-
--- name: UpdateRemoteEmptyFetches :exec
--- 一次成功拉取落库后更新连续无新增计数：有新增弹幕归零；定时拉取无新增时递增 1。
-UPDATE binding_remotes
-SET consecutive_empty_fetches = CASE
+    consecutive_empty_fetches = CASE
                                     WHEN @added::bigint > 0 THEN 0
                                     WHEN @scheduled::boolean THEN consecutive_empty_fetches + 1
                                     ELSE consecutive_empty_fetches
-                                END
+                                END,
+    last_fetched_at           = @fetched_at::timestamptz,
+    fetch_attempted_at        = @fetched_at::timestamptz
 WHERE binding_id = @binding_id;
 
 -- name: ListDueScheduledFetches :many

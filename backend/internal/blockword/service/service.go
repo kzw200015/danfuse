@@ -27,7 +27,6 @@ const maxTestSampleCount = 50
 
 // Service 屏蔽词的增删与读取。
 type Service struct {
-	pool     *pgxpool.Pool
 	q        *dao.Queries
 	compiled atomic.Pointer[compiledBlocklist] // 上次编译的结果，屏蔽词没变时直接复用
 }
@@ -39,7 +38,7 @@ type compiledBlocklist struct {
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, q: dao.New(pool)}
+	return &Service{q: dao.New(pool)}
 }
 
 // BlockedWord 管理界面看到的一条屏蔽词。
@@ -88,19 +87,13 @@ func (s *Service) BatchCreate(ctx context.Context, words []danmaku.BlockedWord) 
 	if len(words) == 0 {
 		return res, nil
 	}
-	kinds := make([]string, 0, len(words))
-	patterns := make([]string, 0, len(words))
-	dedupKeys := make([]string, 0, len(words))
-	seen := make(map[string]struct{}, len(words))
-	for _, w := range words {
-		k := string(w.Kind) + "\x00" + w.Key()
-		if _, dup := seen[k]; dup {
-			continue
-		}
-		seen[k] = struct{}{}
-		kinds = append(kinds, string(w.Kind))
-		patterns = append(patterns, w.Pattern)
-		dedupKeys = append(dedupKeys, w.Key())
+	kinds := make([]string, len(words))
+	patterns := make([]string, len(words))
+	dedupKeys := make([]string, len(words))
+	for i, w := range words {
+		kinds[i] = string(w.Kind)
+		patterns[i] = w.Pattern
+		dedupKeys[i] = w.Key()
 	}
 	rows, err := s.q.BatchCreateBlockedWords(ctx, dao.BatchCreateBlockedWordsParams{
 		Kinds:     kinds,
@@ -139,13 +132,6 @@ type TestResult struct {
 
 // Test 针对指定集的全部弹幕试测一条屏蔽词（不入库），返回总数、命中数与前 50 条命中样例。
 func (s *Service) Test(ctx context.Context, w danmaku.BlockedWord, episodeID int64) (TestResult, error) {
-	exists, err := s.q.EpisodeExistsForTest(ctx, episodeID)
-	if err != nil {
-		return TestResult{}, fmt.Errorf("check episode %d: %w", episodeID, err)
-	}
-	if !exists {
-		return TestResult{}, errEpisodeNotFound
-	}
 	bl, err := danmaku.NewBlocklist([]danmaku.BlockedWord{w})
 	if err != nil {
 		return TestResult{}, err
@@ -153,6 +139,16 @@ func (s *Service) Test(ctx context.Context, w danmaku.BlockedWord, episodeID int
 	rows, err := s.q.ListEpisodeDanmakuForTest(ctx, episodeID)
 	if err != nil {
 		return TestResult{}, fmt.Errorf("list episode %d danmaku for blockword test: %w", episodeID, err)
+	}
+	if len(rows) == 0 {
+		exists, err := s.q.EpisodeExistsForTest(ctx, episodeID)
+		if err != nil {
+			return TestResult{}, fmt.Errorf("check episode %d: %w", episodeID, err)
+		}
+		if !exists {
+			return TestResult{}, errEpisodeNotFound
+		}
+		return TestResult{Samples: []TestSample{}}, nil
 	}
 	res := TestResult{Total: len(rows), Samples: []TestSample{}}
 	for _, r := range rows {

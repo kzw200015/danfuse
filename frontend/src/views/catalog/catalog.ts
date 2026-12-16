@@ -42,7 +42,7 @@ export const defaultSeriesFilters: SeriesFilters = {
   unboundOnly: false,
 }
 
-const filterParamMap: {
+export const seriesFilterOptions: {
   key: keyof SeriesFilters
   token: string
   label: string
@@ -55,8 +55,6 @@ const filterParamMap: {
   { key: 'noTmdbIdOnly', token: 'noTmdb', label: '无 TMDB ID', optionLabel: '只看没有 TMDB ID 的' },
 ]
 
-export const seriesFilterOptions = filterParamMap
-
 /** 地址栏里的分类；没有或不认识的值都当作全部 */
 export function parseCategory(search: URLSearchParams): SeriesCategory {
   const type = search.get('type')
@@ -65,10 +63,7 @@ export function parseCategory(search: URLSearchParams): SeriesCategory {
 
 /** 选中某个分类后的查询串：其他查询参数不动，全部时去掉 type */
 export function categorySearch(search: URLSearchParams, category: SeriesCategory) {
-  const next = new URLSearchParams(search)
-  if (category === 'all') next.delete('type')
-  else next.set('type', category)
-  const s = next.toString()
+  const s = updateCatalogSearch(search, { category }).toString()
   return s ? `?${s}` : ''
 }
 
@@ -89,12 +84,9 @@ export function parseCatalogQuery(search: URLSearchParams): {
       .map((t) => t.trim())
       .filter(Boolean),
   )
-  const filters: SeriesFilters = {
-    followingOnly: tokens.has('following'),
-    noTmdbIdOnly: tokens.has('noTmdb'),
-    issuesOnly: tokens.has('issues'),
-    incompleteOnly: tokens.has('incomplete'),
-    unboundOnly: tokens.has('unbound'),
+  const filters: SeriesFilters = { ...defaultSeriesFilters }
+  for (const o of seriesFilterOptions) {
+    filters[o.key] = tokens.has(o.token)
   }
   return { keyword, category, filters, sort }
 }
@@ -123,7 +115,7 @@ export function updateCatalogSearch(
     else next.set('sort', patch.sort)
   }
   if (patch.filters !== undefined) {
-    const active = filterParamMap.filter((f) => patch.filters![f.key]).map((f) => f.token)
+    const active = seriesFilterOptions.filter((f) => patch.filters![f.key]).map((f) => f.token)
     if (active.length > 0) next.set('filter', active.join(','))
     else next.delete('filter')
   }

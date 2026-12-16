@@ -146,12 +146,7 @@ func (a *Adapter) markAuthSuspectInvalid() {
 	if a.client.sessdata == "" {
 		return
 	}
-	now := time.Now().UTC()
-	a.authMu.Lock()
-	a.authHealth = source.AuthHealthInvalid
-	a.authDetail = "最近拉取提示登录失效，请检测或更换 SESSDATA"
-	a.authCheckedAt = &now
-	a.authMu.Unlock()
+	a.setAuthHealth(source.AuthHealthInvalid, "最近拉取提示登录失效，请检测或更换 SESSDATA", time.Now().UTC())
 }
 
 // CheckAuth 按需请求 B 站导航接口校验当前 SESSDATA 是否有效，更新内存态健康状态并返回最新结果。
@@ -162,38 +157,40 @@ func (a *Adapter) CheckAuth(ctx context.Context) (*source.AuthStatus, error) {
 	var nav struct {
 		IsLogin bool `json:"isLogin"`
 	}
-	err := a.client.getJSON(ctx, apiURL+"/x/web-interface/nav", &nav)
+	err := a.client.getJSONDirect(ctx, apiURL+"/x/web-interface/nav", &nav)
 	now := time.Now().UTC()
 	if err != nil {
 		if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired {
-			a.setAuthHealth(source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA", now)
-			return a.AuthStatus(), nil
+			return a.setAuthHealth(source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA", now), nil
 		}
 		return nil, err
 	}
 	if nav.IsLogin {
-		a.setAuthHealth(source.AuthHealthValid, "登录态有效", now)
-	} else {
-		a.setAuthHealth(source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA", now)
+		return a.setAuthHealth(source.AuthHealthValid, "登录态有效", now), nil
 	}
-	return a.AuthStatus(), nil
+	return a.setAuthHealth(source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA", now), nil
 }
 
-func (a *Adapter) setAuthHealth(health source.AuthHealth, detail string, checkedAt time.Time) {
+func (a *Adapter) setAuthHealth(health source.AuthHealth, detail string, checkedAt time.Time) *source.AuthStatus {
+	stored := checkedAt
 	a.authMu.Lock()
 	a.authHealth = health
 	a.authDetail = detail
-	a.authCheckedAt = &checkedAt
+	a.authCheckedAt = &stored
 	a.authMu.Unlock()
+	checkedCopy := checkedAt
+	return &source.AuthStatus{
+		Configured: true,
+		Detail:     detail,
+		Health:     health,
+		CheckedAt:  &checkedCopy,
+	}
 }
 
 func (a *Adapter) putUGCFirstPage(seasonID int64, data archivesData) {
 	now := time.Now()
 	a.ugcPageMu.Lock()
 	defer a.ugcPageMu.Unlock()
-	if a.ugcFirstPages == nil {
-		a.ugcFirstPages = make(map[int64]cachedUGCPage)
-	}
 	for id, item := range a.ugcFirstPages {
 		if now.Sub(item.storedAt) > ugcFirstPageTTL {
 			delete(a.ugcFirstPages, id)

@@ -27,7 +27,7 @@ INSERT INTO bindings (episode_id, kind, title, "offset", season_binding_id)
 VALUES (@episode_id, 'file', @title, @binding_offset::double precision, sqlc.narg(season_binding_id)::bigint)
 RETURNING id;
 
--- name: DeleteFileSetFile :execrows
+-- name: DeleteFileSetFile :exec
 -- 从文件集中删除指定的一份弹幕文件（调用方先加锁并校验非最后一份）。
 DELETE FROM file_set_files
 WHERE file_set_id = @file_set_id

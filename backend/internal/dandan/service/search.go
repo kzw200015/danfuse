@@ -35,29 +35,40 @@ func (d *Service) Search(ctx context.Context, q SearchQuery) (SearchResult, erro
 	if episode == nil {
 		episode = name.Episode
 	}
-	return d.searchWithTMDB(ctx, name, episode, q.TMDBID, q.MaxSeasons)
+	return d.search(ctx, name, episode, q.TMDBID, q.MaxSeasons)
 }
 
-// search 按拆开的名称搜索，episode 为要过滤的集号（nil 为不按集号过滤），供 Match 使用。
-func (d *Service) search(ctx context.Context, name naming.Parsed, episode *int, maxSeasons int) (SearchResult, error) {
-	return d.searchWithTMDB(ctx, name, episode, nil, maxSeasons)
-}
-
-func (d *Service) searchWithTMDB(ctx context.Context, name naming.Parsed, episode *int, tmdbID *int64, maxSeasons int) (SearchResult, error) {
-	var queryPtr *string
-	if q := fulltext.Query(name.Title); q != "" {
-		queryPtr = &q
-	}
-	if queryPtr == nil && tmdbID == nil {
+// search 按拆开的名称搜索，episode 为要过滤的集号（nil 为不按集号过滤），tmdbID 为可选 TMDB ID 过滤，供 Search 与 Match 使用。
+func (d *Service) search(ctx context.Context, name naming.Parsed, episode *int, tmdbID *int64, maxSeasons int) (SearchResult, error) {
+	query := fulltext.Query(name.Title)
+	if query == "" && tmdbID == nil {
 		return SearchResult{}, nil
 	}
-	rows, err := d.q.SearchSeasons(ctx, dao.SearchSeasonsParams{
-		Query:   queryPtr,
-		TmdbID:  tmdbID,
-		Season:  int32Ptr(name.Season),
-		Episode: int32Ptr(episode),
-		MaxRows: int32(maxSeasons + 1),
-	})
+	var (
+		rows []dao.SearchSeasonsRow
+		err  error
+	)
+	if query != "" {
+		rows, err = d.q.SearchSeasons(ctx, dao.SearchSeasonsParams{
+			Query:   query,
+			TmdbID:  tmdbID,
+			Season:  int32Ptr(name.Season),
+			Episode: int32Ptr(episode),
+			MaxRows: int32(maxSeasons + 1),
+		})
+	} else {
+		tmdbRows, qerr := d.q.SearchSeasonsByTMDBID(ctx, dao.SearchSeasonsByTMDBIDParams{
+			TmdbID:  *tmdbID,
+			Season:  int32Ptr(name.Season),
+			Episode: int32Ptr(episode),
+			MaxRows: int32(maxSeasons + 1),
+		})
+		err = qerr
+		rows = make([]dao.SearchSeasonsRow, len(tmdbRows))
+		for i, r := range tmdbRows {
+			rows[i] = dao.SearchSeasonsRow(r)
+		}
+	}
 	if err != nil {
 		return SearchResult{}, fmt.Errorf("search seasons: %w", err)
 	}

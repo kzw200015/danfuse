@@ -147,16 +147,7 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 			return err
 		}
 		if series.PosterErr == nil { // 下载失败时保留旧海报，警告由 syncItem 记
-			if series.PosterUnchanged {
-				// 仅在库中现有海报与标记均一致时跳过；若海报已被清或标记不符，清空标记待下次重新下载
-				if seriesRow.PosterImageID == nil || seriesRow.PosterTag != series.PosterTag {
-					if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{
-						ID: seriesRow.ID, PosterImageID: seriesRow.PosterImageID, PosterTag: "",
-					}); err != nil {
-						return fmt.Errorf("reset poster tag: %w", err)
-					}
-				}
-			} else if err := writePoster(ctx, q, seriesRow.ID, seriesRow.PosterImageID, seriesRow.PosterTag, series.Poster, series.PosterTag); err != nil {
+			if err := writePoster(ctx, q, seriesRow, series); err != nil {
 				return err
 			}
 		}
@@ -267,38 +258,47 @@ func writeSearchVectors(ctx context.Context, q *dao.Queries, seriesID int64, ser
 	return nil
 }
 
-// writePoster 按 sha256 处理一部剧的海报，在这部剧的事务里调用（upsert 已锁住剧这一行）。
-// poster 为 nil 表示目录源里没有图，oldID 是剧现在的海报。每张图只被一部剧引用，换下来的旧图直接删除：
-//   - 与旧图的 sha256 相同：不写；
-//   - 不同（或原来没有海报）：插入新图 → 剧指向新图 → 删除旧图；
-//   - 没有图：清空剧的海报 → 删除旧图。
-func writePoster(ctx context.Context, q *dao.Queries, seriesID int64, oldID *int64, oldTag string, poster *catalog.Image, newTag string) error {
-	if poster == nil {
-		if oldID == nil {
-			if oldTag != "" {
-				if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: nil, PosterTag: ""}); err != nil {
-					return fmt.Errorf("clear poster tag: %w", err)
-				}
+// writePoster 按标记与 sha256 处理一部剧的海报，在这部剧的事务里调用（upsert 已锁住剧这一行）。
+// 每张图只被一部剧引用，换下来的旧图直接删除：
+//   - 目录源标记未变且库内海报与标记一致：跳过；否则清空标记待下次重新下载；
+//   - 没有图：清空剧的海报 → 删除旧图；
+//   - 与旧图的 sha256 相同：仅在标记变更时更新标记；
+//   - 不同（或原来没有海报）：插入新图 → 剧指向新图 → 删除旧图。
+func writePoster(ctx context.Context, q *dao.Queries, seriesRow dao.Series, series catalog.Series) error {
+	seriesID, oldID, oldTag := seriesRow.ID, seriesRow.PosterImageID, seriesRow.PosterTag
+	if series.PosterUnchanged {
+		if (oldID == nil || oldTag != series.PosterTag) && oldTag != "" {
+			if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{
+				ID: seriesID, PosterImageID: oldID, PosterTag: "",
+			}); err != nil {
+				return fmt.Errorf("reset poster tag: %w", err)
 			}
+		}
+		return nil
+	}
+	if series.Poster == nil {
+		if oldID == nil && oldTag == "" {
 			return nil
 		}
 		if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: nil, PosterTag: ""}); err != nil {
 			return fmt.Errorf("set poster: %w", err)
 		}
-		if err := q.DeleteImage(ctx, *oldID); err != nil {
-			return fmt.Errorf("delete poster %d: %w", *oldID, err)
+		if oldID != nil {
+			if err := q.DeleteImage(ctx, *oldID); err != nil {
+				return fmt.Errorf("delete poster %d: %w", *oldID, err)
+			}
 		}
 		return nil
 	}
-	sum := sha256.Sum256(poster.Data)
+	sum := sha256.Sum256(series.Poster.Data)
 	if oldID != nil {
 		oldSum, err := q.GetImageSHA256(ctx, *oldID)
 		if err != nil {
 			return fmt.Errorf("get poster %d: %w", *oldID, err)
 		}
 		if bytes.Equal(oldSum, sum[:]) {
-			if oldTag != newTag {
-				if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: oldID, PosterTag: newTag}); err != nil {
+			if oldTag != series.PosterTag {
+				if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: oldID, PosterTag: series.PosterTag}); err != nil {
 					return fmt.Errorf("update poster tag: %w", err)
 				}
 			}
@@ -306,14 +306,14 @@ func writePoster(ctx context.Context, q *dao.Queries, seriesID int64, oldID *int
 		}
 	}
 	id, err := q.InsertImage(ctx, dao.InsertImageParams{
-		ContentType: poster.ContentType,
-		Data:        poster.Data,
+		ContentType: series.Poster.ContentType,
+		Data:        series.Poster.Data,
 		Sha256:      sum[:],
 	})
 	if err != nil {
 		return fmt.Errorf("insert poster: %w", err)
 	}
-	if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: &id, PosterTag: newTag}); err != nil {
+	if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: &id, PosterTag: series.PosterTag}); err != nil {
 		return fmt.Errorf("set poster: %w", err)
 	}
 	if oldID != nil {

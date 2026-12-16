@@ -4,18 +4,17 @@ import { CheckIcon, Loader2Icon, LockIcon, PencilIcon, XIcon } from 'lucide-reac
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
-import { deleteBinding, updateBinding, updateBindingOffset, type Binding } from '@/api/bindings'
+import { deleteBinding, updateBinding, type Binding } from '@/api/bindings'
 import { bindingExportUrl } from '@/api/export'
 import type { Season } from '@/api/series'
 import { ConfirmButton } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
-import { InfoTip } from '@/components/InfoTip'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { bindingKeys } from '@/hooks/use-bindings'
 import { useReloadSeries } from '@/hooks/use-series'
-import { formatAgo, formatDateTime, formatDuration } from '@/lib/time'
+import { formatDuration } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
 import BindingDanmakuDialog from './BindingDanmakuDialog'
@@ -52,8 +51,7 @@ export default function BindingCard({
   seriesId: number
 }) {
   const [error, setError] = useState<string | null>(null)
-  const [editingTitle, setEditingTitle] = useState(false)
-  const [titleDraft, setTitleDraft] = useState(binding.title)
+  const [titleDraft, setTitleDraft] = useState<string | null>(null)
   const clearError = () => setError(null)
   const showError = (e: Error) => setError(e.message)
   // 卡片显示最新的绑定
@@ -61,7 +59,7 @@ export default function BindingCard({
   const path = useCatalogPath()
 
   const saveOffset = useMutation({
-    mutationFn: (offset: number) => updateBindingOffset(binding.id, offset),
+    mutationFn: (offset: number) => updateBinding(binding.id, { offset }),
     onMutate: clearError,
     onSuccess: ({ offset }) => {
       toast.success(`偏移已改为 ${offset} 秒`)
@@ -74,7 +72,7 @@ export default function BindingCard({
     onMutate: clearError,
     onSuccess: ({ title }) => {
       toast.success(`标题已改为「${title}」`)
-      setEditingTitle(false)
+      setTitleDraft(null)
       return reload()
     },
     onError: showError,
@@ -111,13 +109,14 @@ export default function BindingCard({
   }
 
   function commitTitle() {
+    if (titleDraft === null) return
     const trimmed = titleDraft.trim()
     if (!trimmed) {
       setError('标题不能为空')
       return
     }
     if (trimmed === binding.title) {
-      setEditingTitle(false)
+      setTitleDraft(null)
       return
     }
     saveTitle.mutate(trimmed)
@@ -141,12 +140,9 @@ export default function BindingCard({
       )}
     >
       <div className="flex flex-wrap items-start gap-2">
-        <div className="flex shrink-0 items-center gap-1">
-          <StatusBadge dead={dead} deadTitle={deadBindingTip} />
-          {dead && <InfoTip label="失效状态说明" content={deadBindingTip} />}
-        </div>
+        <StatusBadge dead={dead} deadTitle={deadBindingTip} />
         <div className="min-w-0 flex-1">
-          {editingTitle ? (
+          {titleDraft !== null ? (
             <form
               className="flex items-center gap-1"
               onSubmit={(e) => {
@@ -162,10 +158,7 @@ export default function BindingCard({
                 disabled={saveTitle.isPending}
                 onChange={(e) => setTitleDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setTitleDraft(binding.title)
-                    setEditingTitle(false)
-                  }
+                  if (e.key === 'Escape') setTitleDraft(null)
                 }}
                 autoFocus
               />
@@ -184,10 +177,7 @@ export default function BindingCard({
                 variant="ghost"
                 aria-label="取消改标题"
                 disabled={saveTitle.isPending}
-                onClick={() => {
-                  setTitleDraft(binding.title)
-                  setEditingTitle(false)
-                }}
+                onClick={() => setTitleDraft(null)}
               >
                 <XIcon />
               </Button>
@@ -211,7 +201,6 @@ export default function BindingCard({
                   onClick={() => {
                     clearError()
                     setTitleDraft(binding.title)
-                    setEditingTitle(true)
                   }}
                 >
                   <PencilIcon className="size-3" />
@@ -245,21 +234,9 @@ export default function BindingCard({
           savingOffset={saveOffset.isPending}
           onApplyOffset={(nextOffset) => saveOffset.mutateAsync(nextOffset)}
         />
-        {binding.lastFetchedAt && (
-          <RelativeTime
-            prefix="上次拉取"
-            at={binding.lastFetchedAt}
-            formatAgoFn={formatAgo}
-            formatFullFn={formatDateTime}
-          />
-        )}
+        {binding.lastFetchedAt && <RelativeTime prefix="上次拉取" at={binding.lastFetchedAt} />}
         {showAttemptedAt && binding.fetchAttemptedAt && (
-          <RelativeTime
-            prefix="上次尝试"
-            at={binding.fetchAttemptedAt}
-            formatAgoFn={formatAgo}
-            formatFullFn={formatDateTime}
-          />
+          <RelativeTime prefix="上次尝试" at={binding.fetchAttemptedAt} />
         )}
         {binding.duration !== null && (
           <DurationCompare source={binding.duration} episode={episodeDuration} />

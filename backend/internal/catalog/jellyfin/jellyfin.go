@@ -114,7 +114,7 @@ func (s *Source) items(ctx context.Context, listed []item, knownPosterTags map[s
 			if result.Series != nil {
 				if tag := it.ImageTags["Primary"]; tag != "" {
 					result.Series.PosterTag = tag
-					if knownPosterTags != nil && knownPosterTags[it.ID] == tag {
+					if knownPosterTags[it.ID] == tag {
 						result.Series.PosterUnchanged = true
 					} else {
 						result.Series.Poster, result.Series.PosterErr = s.client.primaryImage(ctx, it.ID)

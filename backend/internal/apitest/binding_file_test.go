@@ -3,6 +3,7 @@ package apitest
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -156,11 +157,46 @@ func TestFileBindingUploadErrors(t *testing.T) {
 			t.Errorf("%s：message = %q, want %q", tt.name, message, tt.wantMessage)
 		}
 	}
-	var n int
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM bindings WHERE kind = 'file'`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
+	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE kind = 'file'`); n != 0 {
 		t.Errorf("建出了 %d 个用弹幕文件建的绑定", n)
 	}
+}
+
+// TestFileBindingTitleAndDeleteFile 验证上传 XML + 弹弹play JSON 创建独立文件绑定后，
+// 可修改标题、按文件 ID 删除单份文件，并在仅剩最后一份文件时拒绝删除（409）。
+func TestFileBindingTitleAndDeleteFile(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	testenv.SeedEpisodes(t, env.Pool)
+	srv := catalogServer(t, env.Pool)
+
+	b, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{
+		testenv.XMLFile("snap1.xml",
+			"10.0,1,25,16777215,1700000000,0,u1,101", "OP 開始了",
+			"20.0,1,25,16777215,1700000000,0,u2,102", "廣告垃圾",
+		),
+		{Name: "snap2.json", Data: []byte(`{"comments":[{"cid":201,"p":"30.5,5,16711680,u3","m":"正片高能"}]}`)},
+	})
+	if err != nil {
+		t.Fatalf("CreateFromFiles(xml+json): %v", err)
+	}
+
+	_, _, data := call(t, srv, http.MethodPatch, fmt.Sprintf("/api/bindings/%d", b.ID), `{"title":"自定义弹幕标题"}`, http.StatusOK)
+	var updated struct {
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(data, &updated); err != nil || updated.Title != "自定义弹幕标题" {
+		t.Fatalf("update title got %s (%v)", data, err)
+	}
+
+	_, _, filesData := call(t, srv, http.MethodGet, fmt.Sprintf("/api/bindings/%d/files", b.ID), "", http.StatusOK)
+	var files []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(filesData, &files); err != nil || len(files) != 2 || files[0].ID == 0 {
+		t.Fatalf("list files got %s (%v)", filesData, err)
+	}
+	call(t, srv, http.MethodDelete, fmt.Sprintf("/api/bindings/%d/files/%d", b.ID, files[1].ID), "", http.StatusOK)
+	call(t, srv, http.MethodDelete, fmt.Sprintf("/api/bindings/%d/files/%d", b.ID, files[0].ID), "", http.StatusConflict)
 }

@@ -21,16 +21,24 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) error {
 	return response.OK(w, words)
 }
 
-type createBlockedWordRequest struct {
+type blockedWordInput struct {
 	Kind    string `json:"kind"` // keyword 关键词、regex 正则
 	Pattern string `json:"pattern"`
+}
+
+func (in blockedWordInput) parse() (danmaku.BlockedWord, error) {
+	return danmaku.ParseBlockedWord(danmaku.BlockedWordKind(in.Kind), in.Pattern)
+}
+
+type createBlockedWordRequest struct {
+	blockedWordInput
 
 	word danmaku.BlockedWord
 }
 
 func (r *createBlockedWordRequest) Validate() error {
 	var err error
-	r.word, err = danmaku.ParseBlockedWord(danmaku.BlockedWordKind(r.Kind), r.Pattern)
+	r.word, err = r.parse()
 	if err != nil {
 		return request.InvalidParam(err.Error())
 	}
@@ -52,10 +60,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 }
 
 type batchBlockedWordsRequest struct {
-	Items []struct {
-		Kind    string `json:"kind"`
-		Pattern string `json:"pattern"`
-	} `json:"items"`
+	Items []blockedWordInput `json:"items"`
 
 	words []danmaku.BlockedWord
 }
@@ -69,7 +74,7 @@ func (r *batchBlockedWordsRequest) Validate() error {
 	}
 	r.words = make([]danmaku.BlockedWord, len(r.Items))
 	for i, it := range r.Items {
-		w, err := danmaku.ParseBlockedWord(danmaku.BlockedWordKind(it.Kind), it.Pattern)
+		w, err := it.parse()
 		if err != nil {
 			return request.InvalidParam(fmt.Sprintf("第 %d 条：%s", i+1, err.Error()))
 		}
@@ -92,8 +97,7 @@ func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request) error {
 }
 
 type testBlockedWordRequest struct {
-	Kind      string `json:"kind"`
-	Pattern   string `json:"pattern"`
+	blockedWordInput
 	EpisodeID *int64 `json:"episodeId"`
 
 	word danmaku.BlockedWord
@@ -103,7 +107,7 @@ func (r *testBlockedWordRequest) Validate() error {
 	if r.EpisodeID == nil || *r.EpisodeID <= 0 {
 		return request.InvalidParam("集 ID 不合法")
 	}
-	w, err := danmaku.ParseBlockedWord(danmaku.BlockedWordKind(r.Kind), r.Pattern)
+	w, err := r.parse()
 	if err != nil {
 		return request.InvalidParam(err.Error())
 	}

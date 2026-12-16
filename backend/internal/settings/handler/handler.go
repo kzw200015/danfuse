@@ -145,9 +145,6 @@ func (h *Handler) Get(w http.ResponseWriter, _ *http.Request) error {
 // 按需检测指定源适配器的登录凭据是否有效（纯内存状态更新，不访问数据库）。
 func (h *Handler) CheckSourceAuth(w http.ResponseWriter, r *http.Request) error {
 	id := request.PathParam(r, "id")
-	if id == "" {
-		return request.InvalidParam("缺少弹幕源 ID")
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), source.FetchTimeout)
 	defer cancel()
 

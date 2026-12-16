@@ -132,24 +132,11 @@ func TestSettings(t *testing.T) {
 }
 
 type fakeCheckableAuthAdapter struct {
-	id    string
-	name  string
-	auth  *source.AuthStatus
+	fakeAuthAdapter
 	check func(context.Context) (*source.AuthStatus, error)
 }
 
 var _ source.AuthChecker = fakeCheckableAuthAdapter{}
-
-func (a fakeCheckableAuthAdapter) ID() string                     { return a.id }
-func (a fakeCheckableAuthAdapter) Name() string                   { return a.name }
-func (a fakeCheckableAuthAdapter) AuthStatus() *source.AuthStatus { return a.auth }
-func (a fakeCheckableAuthAdapter) Describe(source.Ref) (source.Display, error) {
-	return source.Display{}, nil
-}
-
-func (a fakeCheckableAuthAdapter) Fetch(context.Context, source.Ref) (source.Fetched, error) {
-	return source.Fetched{}, nil
-}
 
 func (a fakeCheckableAuthAdapter) CheckAuth(ctx context.Context) (*source.AuthStatus, error) {
 	return a.check(ctx)

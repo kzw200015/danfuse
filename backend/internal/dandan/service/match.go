@@ -25,7 +25,7 @@ func (d *Service) Match(ctx context.Context, name string, maxCandidates int) (Ma
 	if parsed.Episode == nil {
 		return MatchResult{Parsed: parsed}, nil
 	}
-	result, err := d.search(ctx, parsed, parsed.Episode, maxCandidates)
+	result, err := d.search(ctx, parsed, parsed.Episode, nil, maxCandidates)
 	if err != nil {
 		return MatchResult{}, err
 	}

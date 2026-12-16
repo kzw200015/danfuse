@@ -1,5 +1,8 @@
 import {
+  memo,
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -14,7 +17,6 @@ import {
   CrosshairIcon,
   Loader2Icon,
   MessageSquareTextIcon,
-  SearchIcon,
   XIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -23,6 +25,7 @@ import type { Binding, DanmakuItem, DanmakuMode } from '@/api/bindings'
 import { createBlockedWord } from '@/api/blocked-words'
 import { ErrorNote } from '@/components/ErrorNote'
 import { InfoTip } from '@/components/InfoTip'
+import { SearchInput } from '@/components/SearchInput'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -110,108 +113,41 @@ function DanmakuList({
   onApplyOffset?: (offset: number) => Promise<unknown>
 }) {
   const [fromMs, setFromMs] = useState<number | null>(null)
-  const [searchText, setSearchText] = useState('')
   const [submittedSearch, setSubmittedSearch] = useState('')
-  const [syncedOffset, setSyncedOffset] = useState(binding.offset)
-  const [offsetDraft, setOffsetDraft] = useState(String(binding.offset))
-  if (syncedOffset !== binding.offset) {
-    setSyncedOffset(binding.offset)
-    setOffsetDraft(String(binding.offset))
-  }
-  const [alignRef, setAlignRef] = useState<DanmakuItem | null>(null)
-  const [targetTimeText, setTargetTimeText] = useState('')
+  const [alignSelection, setAlignSelection] = useState<{ item: DanmakuItem; seq: number } | null>(
+    null,
+  )
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const submitOffset = async (next: number, closeAlign = false) => {
-    if (!onApplyOffset || savingOffset) return
-    setActionError(null)
-    try {
-      await onApplyOffset(next)
-      if (closeAlign) {
-        setAlignRef(null)
-        setTargetTimeText('')
+  const submitOffset = useCallback(
+    async (next: number, closeAlign = false) => {
+      if (!onApplyOffset || savingOffset) return
+      setActionError(null)
+      try {
+        await onApplyOffset(next)
+        if (closeAlign) setAlignSelection(null)
+      } catch (e) {
+        setActionError(e instanceof Error ? e.message : '保存偏移失败')
       }
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : '保存偏移失败')
-    }
-  }
+    },
+    [onApplyOffset, savingOffset],
+  )
 
-  useEffect(() => {
-    const trimmed = searchText.trim()
-    if (trimmed === submittedSearch) return
-    const timer = setTimeout(() => setSubmittedSearch(trimmed), SEARCH_DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  }, [searchText, submittedSearch])
-
-  const parsedOffset = parseOffset(offsetDraft)
-  const offsetDirty = parsedOffset !== null && parsedOffset !== binding.offset
-
-  const parsedTargetMs = parseTimestamp(targetTimeText)
-  const computedOffset =
-    alignRef && parsedTargetMs !== null
-      ? computeOffsetForTarget(alignRef.timeMs, parsedTargetMs)
-      : null
-  const alignChanged = computedOffset !== null && computedOffset !== binding.offset
+  const handleSelectAlign = useCallback((item: DanmakuItem) => {
+    setAlignSelection((prev) => ({ item, seq: (prev?.seq ?? 0) + 1 }))
+  }, [])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[10rem] flex-1">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            aria-label="搜索弹幕正文"
-            placeholder="搜索弹幕正文（如 OP、片头、台词）"
-            className={cn('h-7 pl-7 text-xs', searchText && 'pr-7')}
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') setSubmittedSearch(searchText.trim())
-            }}
-          />
-          {searchText && (
-            <button
-              type="button"
-              aria-label="清除搜索"
-              onClick={() => {
-                setSearchText('')
-                setSubmittedSearch('')
-              }}
-              className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-            >
-              <XIcon className="size-3" />
-            </button>
-          )}
-        </div>
+        <DanmakuSearchInput submitted={submittedSearch} onSearchChange={setSubmittedSearch} />
         {onApplyOffset && (
-          <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-            <label htmlFor="danmaku-dialog-offset">当前偏移</label>
-            <Input
-              id="danmaku-dialog-offset"
-              aria-label="当前偏移（秒）"
-              className="h-7 w-20 text-right tabular-nums"
-              inputMode="decimal"
-              aria-invalid={parsedOffset === null}
-              value={offsetDraft}
-              disabled={savingOffset}
-              onChange={(e) => setOffsetDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && offsetDirty && parsedOffset !== null && !savingOffset) {
-                  void submitOffset(parsedOffset)
-                }
-              }}
-            />
-            <span>秒</span>
-            {offsetDirty && (
-              <Button
-                type="button"
-                size="xs"
-                disabled={savingOffset}
-                onClick={() => parsedOffset !== null && void submitOffset(parsedOffset)}
-              >
-                应用
-              </Button>
-            )}
-          </div>
+          <DialogOffsetControl
+            key={binding.offset}
+            offset={binding.offset}
+            saving={savingOffset}
+            onSubmit={submitOffset}
+          />
         )}
       </div>
 
@@ -219,66 +155,15 @@ function DanmakuList({
 
       <JumpControls maxTimeMs={binding.maxTimeMs} fromMs={fromMs} onJump={setFromMs} />
 
-      {alignRef && onApplyOffset && (
-        <div
-          aria-label="对轴计算器"
-          className="grid gap-1.5 rounded-md border bg-muted/40 p-2 text-xs"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <span className="min-w-0 flex-1 break-all">
-              对轴参考：
-              <span className="font-medium tabular-nums">{formatTimePrecise(alignRef.timeMs)}</span>
-              「{alignRef.text}」
-            </span>
-            <button
-              type="button"
-              aria-label="关闭对轴"
-              className="text-muted-foreground hover:text-foreground"
-              onClick={() => {
-                setAlignRef(null)
-                setTargetTimeText('')
-              }}
-            >
-              <XIcon className="size-3.5" />
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="align-target-time" className="text-muted-foreground">
-              本地视频应出现于
-            </label>
-            <Input
-              id="align-target-time"
-              aria-label="目标本地时间"
-              className="h-7 w-28 tabular-nums"
-              placeholder="m:ss 或秒"
-              aria-invalid={targetTimeText.trim() !== '' && computedOffset === null}
-              value={targetTimeText}
-              onChange={(e) => setTargetTimeText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && alignChanged && !savingOffset) {
-                  void submitOffset(computedOffset, true)
-                }
-              }}
-            />
-            {alignChanged && (
-              <span className="text-muted-foreground tabular-nums">
-                → 偏移 <strong className="text-foreground">{computedOffset}</strong> 秒
-              </span>
-            )}
-            <Button
-              type="button"
-              size="xs"
-              disabled={savingOffset || !alignChanged}
-              onClick={() => {
-                if (!alignChanged) return
-                void submitOffset(computedOffset, true)
-              }}
-            >
-              {savingOffset && <Loader2Icon className="size-3 animate-spin" />}
-              应用偏移
-            </Button>
-          </div>
-        </div>
+      {alignSelection && onApplyOffset && (
+        <AlignCalculator
+          key={alignSelection.seq}
+          item={alignSelection.item}
+          currentOffset={binding.offset}
+          saving={savingOffset}
+          onClose={() => setAlignSelection(null)}
+          onApply={(next) => void submitOffset(next, true)}
+        />
       )}
 
       <DanmakuTable
@@ -287,12 +172,169 @@ function DanmakuList({
         query={submittedSearch}
         canAlign={Boolean(onApplyOffset)}
         onActionError={setActionError}
-        onSelectAlign={(item) => {
-          setAlignRef(item)
-          const corrected = item.timeMs + Math.round(binding.offset * 1000)
-          setTargetTimeText(corrected >= 0 ? formatTimePrecise(corrected) : '')
+        onSelectAlign={handleSelectAlign}
+      />
+    </div>
+  )
+}
+
+/** 弹幕正文搜索框：输入态留在局部并做 300ms 防抖，避免每次按键重渲染表格 */
+function DanmakuSearchInput({
+  submitted,
+  onSearchChange,
+}: {
+  submitted: string
+  onSearchChange: (q: string) => void
+}) {
+  const [text, setText] = useState(submitted)
+
+  useEffect(() => {
+    const trimmed = text.trim()
+    if (trimmed === submitted) return
+    const timer = setTimeout(() => onSearchChange(trimmed), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [text, submitted, onSearchChange])
+
+  return (
+    <SearchInput
+      size="sm"
+      containerClassName="min-w-[10rem] flex-1"
+      aria-label="搜索弹幕正文"
+      placeholder="搜索弹幕正文（如 OP、片头、台词）"
+      value={text}
+      onValueChange={setText}
+      onClear={() => onSearchChange('')}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') onSearchChange(text.trim())
+      }}
+    />
+  )
+}
+
+/** 弹窗顶部的偏移输入栏：外部偏移变更时通过 key 重置草稿 */
+function DialogOffsetControl({
+  offset,
+  saving,
+  onSubmit,
+}: {
+  offset: number
+  saving: boolean
+  onSubmit: (next: number) => Promise<void>
+}) {
+  const [draft, setDraft] = useState(String(offset))
+  const parsed = parseOffset(draft)
+  const dirty = parsed !== null && parsed !== offset
+
+  return (
+    <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+      <label htmlFor="danmaku-dialog-offset">当前偏移</label>
+      <Input
+        id="danmaku-dialog-offset"
+        aria-label="当前偏移（秒）"
+        className="h-7 w-20 text-right tabular-nums"
+        inputMode="decimal"
+        aria-invalid={parsed === null}
+        value={draft}
+        disabled={saving}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && dirty && parsed !== null && !saving) {
+            void onSubmit(parsed)
+          }
         }}
       />
+      <span>秒</span>
+      {dirty && (
+        <Button
+          type="button"
+          size="xs"
+          disabled={saving}
+          onClick={() => parsed !== null && void onSubmit(parsed)}
+        >
+          应用
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/** 对轴计算器：按参考弹幕源时间与期望本地时间计算新偏移，输入态留在局部 */
+function AlignCalculator({
+  item,
+  currentOffset,
+  saving,
+  onClose,
+  onApply,
+}: {
+  item: DanmakuItem
+  currentOffset: number
+  saving: boolean
+  onClose: () => void
+  onApply: (offset: number) => void
+}) {
+  const [targetTimeText, setTargetTimeText] = useState(() => {
+    const corrected = item.timeMs + Math.round(currentOffset * 1000)
+    return corrected >= 0 ? formatTimePrecise(corrected) : ''
+  })
+
+  const parsedTargetMs = parseTimestamp(targetTimeText)
+  const computedOffset =
+    parsedTargetMs !== null ? computeOffsetForTarget(item.timeMs, parsedTargetMs) : null
+  const alignChanged = computedOffset !== null && computedOffset !== currentOffset
+
+  return (
+    <div aria-label="对轴计算器" className="grid gap-1.5 rounded-md border bg-muted/40 p-2 text-xs">
+      <div className="flex items-start justify-between gap-2">
+        <span className="min-w-0 flex-1 break-all">
+          对轴参考：
+          <span className="font-medium tabular-nums">{formatTimePrecise(item.timeMs)}</span>「
+          {item.text}」
+        </span>
+        <button
+          type="button"
+          aria-label="关闭对轴"
+          className="text-muted-foreground hover:text-foreground"
+          onClick={onClose}
+        >
+          <XIcon className="size-3.5" />
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor="align-target-time" className="text-muted-foreground">
+          本地视频应出现于
+        </label>
+        <Input
+          id="align-target-time"
+          aria-label="目标本地时间"
+          className="h-7 w-28 tabular-nums"
+          placeholder="m:ss 或秒"
+          aria-invalid={targetTimeText.trim() !== '' && computedOffset === null}
+          value={targetTimeText}
+          onChange={(e) => setTargetTimeText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && alignChanged && !saving) {
+              onApply(computedOffset)
+            }
+          }}
+        />
+        {alignChanged && (
+          <span className="text-muted-foreground tabular-nums">
+            → 偏移 <strong className="text-foreground">{computedOffset}</strong> 秒
+          </span>
+        )}
+        <Button
+          type="button"
+          size="xs"
+          disabled={saving || !alignChanged}
+          onClick={() => {
+            if (!alignChanged) return
+            onApply(computedOffset)
+          }}
+        >
+          {saving && <Loader2Icon className="size-3 animate-spin" />}
+          应用偏移
+        </Button>
+      </div>
     </div>
   )
 }
@@ -464,7 +506,7 @@ function formatTimePrecise(ms: number) {
   return `${neg ? '-' : ''}${base}${frac}`
 }
 
-function DanmakuTable({
+const DanmakuTable = memo(function DanmakuTable({
   binding,
   fromMs,
   query,
@@ -496,6 +538,8 @@ function DanmakuTable({
     },
   })
 
+  const items = useMemo(() => data?.pages.flatMap((p) => p.items) ?? [], [data])
+
   if (!data) {
     return (
       <TableBox>
@@ -515,7 +559,6 @@ function DanmakuTable({
     const el = e.currentTarget
     if (el.scrollHeight - el.scrollTop - el.clientHeight < LOAD_MORE_THRESHOLD) loadMore()
   }
-  const items = data.pages.flatMap((p) => p.items)
   if (items.length === 0) {
     return (
       <TableBox>
@@ -571,6 +614,11 @@ function DanmakuTable({
       {error && <ErrorNote>{error.message}</ErrorNote>}
     </TableBox>
   )
+})
+
+async function copyContent(text: string) {
+  if (await copyText(text)) toast.success('已复制弹幕正文')
+  else toast.error('浏览器不允许写剪贴板')
 }
 
 /** 表格所在的区域：占满弹窗剩余高度并在区域内滚动；加载中、出错、没有弹幕的提示也放在这里 */
@@ -595,11 +643,6 @@ function DanmakuRow({
   const color = `#${item.color.toString(16).padStart(6, '0')}`
   const localMs = item.timeMs + offsetMs
   const skipped = localMs < 0
-
-  async function copyContent() {
-    if (await copyText(item.text)) toast.success('已复制弹幕正文')
-    else toast.error('浏览器不允许写剪贴板')
-  }
 
   return (
     <TableRow className={cn(skipped && 'opacity-50')}>
@@ -646,7 +689,7 @@ function DanmakuRow({
             size="icon-xs"
             aria-label="复制正文"
             title="复制正文"
-            onClick={() => void copyContent()}
+            onClick={() => void copyContent(item.text)}
           >
             <CopyIcon className="size-3" />
           </Button>

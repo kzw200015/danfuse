@@ -1,15 +1,15 @@
 import { useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { CopyIcon, Loader2Icon, SearchIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { CopyIcon, Loader2Icon, TriangleAlertIcon } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { triggerSync, type SyncRun, type SyncRunDetail } from '@/api/sync'
 import { ErrorNote } from '@/components/ErrorNote'
+import { SearchInput } from '@/components/SearchInput'
 import { RunStatusIcon } from '@/components/SyncStatus'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import {
   Table,
@@ -336,26 +336,14 @@ function WarningList({ run }: { run: SyncRunDetail }) {
           复制全部警告
         </Button>
       </div>
-      <div className="relative">
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          aria-label="筛选警告"
-          placeholder="筛选警告关键词"
-          className={cn('h-7 pl-7 text-xs', filter && 'pr-7')}
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
-        {filter && (
-          <button
-            type="button"
-            aria-label="清除警告筛选"
-            onClick={() => setFilter('')}
-            className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-          >
-            <XIcon className="size-3" />
-          </button>
-        )}
-      </div>
+      <SearchInput
+        size="sm"
+        aria-label="筛选警告"
+        placeholder="筛选警告关键词"
+        clearLabel="清除警告筛选"
+        value={filter}
+        onValueChange={setFilter}
+      />
       {visible.length === 0 ? (
         <p className="text-xs text-muted-foreground">没有匹配的警告</p>
       ) : (

@@ -13,6 +13,17 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 )
 
+func getEpisode(ctx context.Context, q *dao.Queries, id int64) (dao.GetEpisodeRow, error) {
+	ep, err := q.GetEpisode(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return dao.GetEpisodeRow{}, errEpisodeNotFound
+	}
+	if err != nil {
+		return dao.GetEpisodeRow{}, fmt.Errorf("get episode %d: %w", id, err)
+	}
+	return ep, nil
+}
+
 // ExportEpisode 导出一集：
 //   - 默认（opts.Merged == false）：输出一个 zip（episodeZipName），平铺各绑定的原始 <绑定标题>.xml；
 //   - 合并模式（opts.Merged == true）：输出经偏移校正、屏蔽词过滤、跨源去重及简繁转换后的单份 <剧名> S01E03.xml（电影为 <片名>.xml）。
@@ -23,18 +34,23 @@ func (s *Service) ExportEpisode(ctx context.Context, id int64, opts Options, ope
 		var filename string
 		var items []danmaku.Danmaku
 		err := s.snapshot(ctx, func(q *dao.Queries) error {
-			ep, err := q.GetEpisode(ctx, id)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errEpisodeNotFound
-			}
+			ep, err := getEpisode(ctx, q, id)
 			if err != nil {
-				return fmt.Errorf("get episode %d: %w", id, err)
+				return err
 			}
 			pipe, err := loadMergedPipeline(ctx, q, opts.ChConvert)
 			if err != nil {
 				return err
 			}
-			items, err = mergedEpisodeDanmaku(ctx, q, id, pipe)
+			bindingRows, err := q.ListBindingsByEpisode(ctx, id)
+			if err != nil {
+				return fmt.Errorf("list bindings of episode %d: %w", id, err)
+			}
+			bindings := make([]mergedBinding, len(bindingRows))
+			for i, b := range bindingRows {
+				bindings[i] = mergedBinding{id: b.ID, offset: b.Offset}
+			}
+			items, err = mergedEpisodeDanmaku(ctx, q, bindings, pipe)
 			if err != nil {
 				return fmt.Errorf("export merged episode %d: %w", id, err)
 			}
@@ -54,12 +70,9 @@ func (s *Service) ExportEpisode(ctx context.Context, id int64, opts Options, ope
 	}
 
 	return s.snapshot(ctx, func(q *dao.Queries) error {
-		ep, err := q.GetEpisode(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errEpisodeNotFound
-		}
+		ep, err := getEpisode(ctx, q, id)
 		if err != nil {
-			return fmt.Errorf("get episode %d: %w", id, err)
+			return err
 		}
 		a := newArchive(episodeZipName(ep.SeriesTitle, naming.SeriesType(ep.SeriesType), ep.SeasonNumber, ep.EpisodeNumber), open)
 		if err := addEpisode(ctx, q, a, "", id); err != nil {

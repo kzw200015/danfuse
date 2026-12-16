@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { LinkIcon, Loader2Icon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -24,12 +24,7 @@ export default function AddLinkBindingForm({
   onClose: () => void
 }) {
   const reload = useReloadSeries()
-  const inputRef = useRef<HTMLInputElement>(null)
   const [link, setLink] = useState('')
-
-  useEffect(() => {
-    queueMicrotask(() => inputRef.current?.focus())
-  }, [])
 
   const create = useMutation({
     mutationFn: (url: string) => createBinding(episodeId, url),
@@ -53,7 +48,7 @@ export default function AddLinkBindingForm({
       >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <Input
-            ref={inputRef}
+            autoFocus
             aria-label="弹幕源链接"
             placeholder="粘贴视频、番剧链接或分享文本"
             value={link}

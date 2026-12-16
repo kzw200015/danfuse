@@ -231,31 +231,40 @@ func (q *Queries) MarkBindingRemoteDead(ctx context.Context, arg MarkBindingRemo
 const recordRemoteFetch = `-- name: RecordRemoteFetch :exec
 WITH updated_binding AS (
     UPDATE bindings
-    SET title = $4
-    WHERE id = $3
+    SET title = $6
+    WHERE id = $5
 )
 UPDATE binding_remotes
 SET duration                  = $1::int,
     status                    = 'active',
     last_error                = NULL,
     retry_after               = NULL,
-    last_fetched_at           = $2::timestamptz,
-    fetch_attempted_at        = $2::timestamptz
-WHERE binding_id = $3
+    consecutive_empty_fetches = CASE
+                                    WHEN $2::bigint > 0 THEN 0
+                                    WHEN $3::boolean THEN consecutive_empty_fetches + 1
+                                    ELSE consecutive_empty_fetches
+                                END,
+    last_fetched_at           = $4::timestamptz,
+    fetch_attempted_at        = $4::timestamptz
+WHERE binding_id = $5
 `
 
 type RecordRemoteFetchParams struct {
 	Duration  *int32
+	Added     int64
+	Scheduled bool
 	FetchedAt time.Time
 	BindingID int64
 	Title     string
 }
 
-// 一次拉取成功后更新弹幕源的信息：标题、时长用这次拉取的值覆盖，拉取成功即为 active 并清除 last_error 与 retry_after。
-// 只更新拉取相关的列，不覆盖 offset；计数由 RecordDanmaku 维护。
+// 一次拉取成功后更新弹幕源的信息与连续无新增计数：标题、时长用这次拉取的值覆盖，拉取成功即为 active 并清除 last_error 与 retry_after；
+// 有新增弹幕时连续无新增计数归零，定时拉取无新增时递增 1。只更新拉取相关的列，不覆盖 offset；计数由 RecordDanmaku 维护。
 func (q *Queries) RecordRemoteFetch(ctx context.Context, arg RecordRemoteFetchParams) error {
 	_, err := q.db.Exec(ctx, recordRemoteFetch,
 		arg.Duration,
+		arg.Added,
+		arg.Scheduled,
 		arg.FetchedAt,
 		arg.BindingID,
 		arg.Title,
@@ -337,26 +346,4 @@ func (q *Queries) SeasonExistsForRefetch(ctx context.Context, id int64) (bool, e
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
-}
-
-const updateRemoteEmptyFetches = `-- name: UpdateRemoteEmptyFetches :exec
-UPDATE binding_remotes
-SET consecutive_empty_fetches = CASE
-                                    WHEN $1::bigint > 0 THEN 0
-                                    WHEN $2::boolean THEN consecutive_empty_fetches + 1
-                                    ELSE consecutive_empty_fetches
-                                END
-WHERE binding_id = $3
-`
-
-type UpdateRemoteEmptyFetchesParams struct {
-	Added     int64
-	Scheduled bool
-	BindingID int64
-}
-
-// 一次成功拉取落库后更新连续无新增计数：有新增弹幕归零；定时拉取无新增时递增 1。
-func (q *Queries) UpdateRemoteEmptyFetches(ctx context.Context, arg UpdateRemoteEmptyFetchesParams) error {
-	_, err := q.db.Exec(ctx, updateRemoteEmptyFetches, arg.Added, arg.Scheduled, arg.BindingID)
-	return err
 }

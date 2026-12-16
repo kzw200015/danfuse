@@ -54,3 +54,48 @@ func (q *Queries) ListBlockedWords(ctx context.Context) ([]ListBlockedWordsRow, 
 	}
 	return items, nil
 }
+
+const listDanmakuByBindings = `-- name: ListDanmakuByBindings :many
+SELECT binding_id, platform, source_id, time_ms, mode, color, text
+FROM danmaku
+WHERE binding_id = ANY($1::bigint[])
+`
+
+type ListDanmakuByBindingsRow struct {
+	BindingID int64
+	Platform  string
+	SourceID  string
+	TimeMs    int32
+	Mode      int16
+	Color     int32
+	Text      string
+}
+
+// 合并导出用：批量读取多个绑定的全部弹幕；danmaku.Merge 会按校正后时间确定性重排，无需数据库排序。
+func (q *Queries) ListDanmakuByBindings(ctx context.Context, bindingIds []int64) ([]ListDanmakuByBindingsRow, error) {
+	rows, err := q.db.Query(ctx, listDanmakuByBindings, bindingIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDanmakuByBindingsRow
+	for rows.Next() {
+		var i ListDanmakuByBindingsRow
+		if err := rows.Scan(
+			&i.BindingID,
+			&i.Platform,
+			&i.SourceID,
+			&i.TimeMs,
+			&i.Mode,
+			&i.Color,
+			&i.Text,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

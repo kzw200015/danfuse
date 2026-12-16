@@ -27,7 +27,7 @@ func (q *Queries) AddFileSetFileCount(ctx context.Context, arg AddFileSetFileCou
 	return err
 }
 
-const deleteFileSetFile = `-- name: DeleteFileSetFile :execrows
+const deleteFileSetFile = `-- name: DeleteFileSetFile :exec
 DELETE FROM file_set_files
 WHERE file_set_id = $1
   AND id = $2
@@ -39,12 +39,9 @@ type DeleteFileSetFileParams struct {
 }
 
 // 从文件集中删除指定的一份弹幕文件（调用方先加锁并校验非最后一份）。
-func (q *Queries) DeleteFileSetFile(ctx context.Context, arg DeleteFileSetFileParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteFileSetFile, arg.FileSetID, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DeleteFileSetFile(ctx context.Context, arg DeleteFileSetFileParams) error {
+	_, err := q.db.Exec(ctx, deleteFileSetFile, arg.FileSetID, arg.ID)
+	return err
 }
 
 const deleteFileSets = `-- name: DeleteFileSets :exec

@@ -87,7 +87,7 @@ func (a *Adapter) resolve(ctx context.Context, link string) (target, error) {
 		return parseURL(u), nil
 	}
 	var to *url.URL
-	err := a.client.retry(ctx, func() (err error) {
+	err := a.client.retry(ctx, false, func() (err error) {
 		to, err = a.client.location(ctx, short)
 		return err
 	})

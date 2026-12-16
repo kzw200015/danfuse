@@ -172,7 +172,16 @@ func statusError(target string, resp *http.Response) *source.Error {
 
 // getJSON 请求 JSON 接口，code 为 0 时把 data（pgc 接口为 result）解进 out。
 func (c *client) getJSON(ctx context.Context, target string, out any) error {
-	err := c.retry(ctx, func() error {
+	return c.fetchJSON(ctx, target, out, true)
+}
+
+// getJSONDirect 请求 JSON 接口但不触发运行期 onAuthRequired 回调，供 CheckAuth 主动探活使用。
+func (c *client) getJSONDirect(ctx context.Context, target string, out any) error {
+	return c.fetchJSON(ctx, target, out, false)
+}
+
+func (c *client) fetchJSON(ctx context.Context, target string, out any, notifyAuth bool) error {
+	return c.retry(ctx, notifyAuth, func() error {
 		body, _, err := c.get(ctx, target, false)
 		if err != nil {
 			return err
@@ -186,16 +195,12 @@ func (c *client) getJSON(ctx context.Context, target string, out any) error {
 		}
 		return nil
 	})
-	if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired && c.onAuthRequired != nil {
-		c.onAuthRequired()
-	}
-	return err
 }
 
 // getBinary 请求二进制接口（seg.so、XML）：带重试，响应为 JSON 时按 B 站业务错误归类；
 // allowNotModified 且收到 304 时跳过 decode 并返回 nil。
 func (c *client) getBinary(ctx context.Context, target string, allowNotModified bool, decode func([]byte) error) error {
-	err := c.retry(ctx, func() error {
+	return c.retry(ctx, true, func() error {
 		body, isJSON, err := c.get(ctx, target, allowNotModified)
 		switch {
 		case err != nil:
@@ -207,10 +212,6 @@ func (c *client) getBinary(ctx context.Context, target string, allowNotModified 
 		}
 		return decode(body)
 	})
-	if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired && c.onAuthRequired != nil {
-		c.onAuthRequired()
-	}
-	return err
 }
 
 // decodeEnvelope 解析 B 站 JSON 接口的统一结构 {code, message, data}，返回 data；pgc 接口的 data 叫 result。
@@ -253,6 +254,12 @@ func binaryError(target string, body []byte) error {
 	return err
 }
 
-func (c *client) retry(ctx context.Context, attempt func() error) error {
-	return source.Retry(ctx, c.logger, "bilibili request failed", c.retryDelay, attempt)
+func (c *client) retry(ctx context.Context, notifyAuth bool, attempt func() error) error {
+	err := source.Retry(ctx, c.logger, "bilibili request failed", c.retryDelay, attempt)
+	if notifyAuth && c.onAuthRequired != nil {
+		if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired {
+			c.onAuthRequired()
+		}
+	}
+	return err
 }

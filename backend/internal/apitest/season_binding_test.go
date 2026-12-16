@@ -608,3 +608,64 @@ func TestSeasonBindingAPIErrors(t *testing.T) {
 		})
 	})
 }
+
+// TestSeasonBindingOffsetAPI 验证合集季绑定创建时继承 defaultOffset，以及 PATCH /api/season-bindings/{id}/offset
+// 的批量叠加更新与越界整体拒绝（400 且原值不变）。
+func TestSeasonBindingOffsetAPI(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{
+				"c1": {
+					Title: "合集",
+					Items: []source.CollectionItem{
+						{Ref: source.Ref(`{"name":"v1"}`), Number: 1, Label: "第 1 集"},
+						{Ref: source.Ref(`{"name":"v2"}`), Number: 2, Label: "第 2 集"},
+					},
+				},
+			},
+			Videos: testenv.FakeVideos("v1", "v2"),
+		}
+		env := testenv.NewWithPool(t, pool, src)
+		testenv.SeedEpisodes(t, pool)
+		testenv.RunInBackground(t, env.SeasonBindings)
+
+		srv := newServer(app.Handlers{
+			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, uploadLimits),
+		}, nil)
+
+		_, _, createdData := call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection",
+			`{"link":"list/c1","episodePatterns":["(\\d+)"],"mappingFrom":1,"mappingTo":1,"defaultOffset":10}`, http.StatusCreated)
+		var created struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.Unmarshal(createdData, &created); err != nil || created.ID == 0 {
+			t.Fatalf("create season binding: %s (%v)", createdData, err)
+		}
+		synctest.Wait()
+		if got := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE season_binding_id = $1`, created.ID); got != 2 {
+			t.Fatalf("补建槽位绑定数 = %d, want 2", got)
+		}
+
+		// delta +2.5 成功，默认偏移与槽位偏移同步变为 12.5
+		_, _, offsetData := call(t, srv, http.MethodPatch, fmt.Sprintf("/api/season-bindings/%d/offset", created.ID),
+			`{"mode":"delta","value":2.5,"updateDefault":true,"applyToSlots":true}`, http.StatusOK)
+		var offsetDetail struct {
+			DefaultOffset float64 `json:"defaultOffset"`
+		}
+		if err := json.Unmarshal(offsetData, &offsetDetail); err != nil || offsetDetail.DefaultOffset != 12.5 {
+			t.Fatalf("delta offset got %s (%v)", offsetData, err)
+		}
+
+		// 越界 delta +86400 整体拒绝 400 且槽位偏移保持 12.5
+		call(t, srv, http.MethodPatch, fmt.Sprintf("/api/season-bindings/%d/offset", created.ID),
+			`{"mode":"delta","value":86400,"updateDefault":false,"applyToSlots":true}`, http.StatusBadRequest)
+		var slotOffset float64
+		if err := pool.QueryRow(t.Context(), `SELECT "offset" FROM bindings WHERE season_binding_id = $1 ORDER BY id LIMIT 1`, created.ID).Scan(&slotOffset); err != nil {
+			t.Fatal(err)
+		}
+		if slotOffset != 12.5 {
+			t.Errorf("越界拒绝后槽位偏移应保持 12.5，got %v", slotOffset)
+		}
+	})
+}

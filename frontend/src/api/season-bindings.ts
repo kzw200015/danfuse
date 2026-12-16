@@ -1,4 +1,4 @@
-import { request, slowRequestTimeout, uploadRequestTimeout } from './request'
+import { request, slowRequestTimeout, uploadProgressConfig, uploadRequestTimeout } from './request'
 
 export type SeasonBindingStatus = 'active' | 'dead'
 
@@ -271,8 +271,7 @@ function folderRequest(
     data,
     // 一季的文件可能有上百 MB，带文件时不设超时；不带时后端只按保存的条目重新解析
     timeout: files ? uploadRequestTimeout : slowRequestTimeout,
-    onUploadProgress: (e: { progress?: number; loaded: number; total?: number }) =>
-      onProgress?.(e.progress ?? (e.total ? e.loaded / e.total : 0)),
+    ...uploadProgressConfig(onProgress),
   }
 }
 

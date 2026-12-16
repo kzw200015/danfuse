@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -244,7 +245,11 @@ func (s *Service) Reparse(ctx context.Context, id int64) (View, error) {
 		if err := lockBinding(ctx, q, id); err != nil {
 			return err
 		}
-		files, added, err = reparseFileSetInTx(ctx, q, id, fileSetID)
+		list, err := q.ListFileSetFiles(ctx, fileSetID)
+		if err != nil {
+			return fmt.Errorf("list files of file set %d: %w", fileSetID, err)
+		}
+		files, added, err = reparseFileSetInTx(ctx, q, id, list)
 		return err
 	})
 	if err != nil {
@@ -277,30 +282,20 @@ func (s *Service) DeleteFile(ctx context.Context, bindingID, fileID int64) (View
 		if err != nil {
 			return fmt.Errorf("list files of file set %d: %w", fileSetID, err)
 		}
-		found := false
-		for _, f := range list {
-			if f.ID == fileID {
-				found = true
-				break
-			}
-		}
-		if !found {
+		idx := slices.IndexFunc(list, func(f dao.ListFileSetFilesRow) bool { return f.ID == fileID })
+		if idx < 0 {
 			return apierr.ErrNotFound.WithMessage("弹幕文件不存在")
 		}
 		if len(list) <= 1 {
 			return apierr.ErrConflict.WithMessage("至少保留一份弹幕文件；要移除请直接删除绑定")
 		}
-		n, err := q.DeleteFileSetFile(ctx, dao.DeleteFileSetFileParams{FileSetID: fileSetID, ID: fileID})
-		if err != nil {
+		if err := q.DeleteFileSetFile(ctx, dao.DeleteFileSetFileParams{FileSetID: fileSetID, ID: fileID}); err != nil {
 			return fmt.Errorf("delete file %d from file set %d: %w", fileID, fileSetID, err)
-		}
-		if n == 0 {
-			return apierr.ErrNotFound.WithMessage("弹幕文件不存在")
 		}
 		if err := q.AddFileSetFileCount(ctx, dao.AddFileSetFileCountParams{ID: fileSetID, Files: -1}); err != nil {
 			return fmt.Errorf("decrement file count of file set %d: %w", fileSetID, err)
 		}
-		files, added, err = reparseFileSetInTx(ctx, q, bindingID, fileSetID)
+		files, added, err = reparseFileSetInTx(ctx, q, bindingID, slices.Delete(list, idx, idx+1))
 		return err
 	})
 	if err != nil {
@@ -310,13 +305,9 @@ func (s *Service) DeleteFile(ctx context.Context, bindingID, fileID int64) (View
 	return s.view(ctx, bindingID)
 }
 
-func reparseFileSetInTx(ctx context.Context, q *dao.Queries, bindingID, fileSetID int64) (files int, added int64, err error) {
+func reparseFileSetInTx(ctx context.Context, q *dao.Queries, bindingID int64, list []dao.ListFileSetFilesRow) (files int, added int64, err error) {
 	if err := q.DeleteDanmaku(ctx, bindingID); err != nil {
 		return 0, 0, fmt.Errorf("delete danmaku of binding %d: %w", bindingID, err)
-	}
-	list, err := q.ListFileSetFiles(ctx, fileSetID)
-	if err != nil {
-		return 0, 0, fmt.Errorf("list files of file set %d: %w", fileSetID, err)
 	}
 	var latest int32
 	for _, f := range list {
