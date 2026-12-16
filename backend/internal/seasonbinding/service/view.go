@@ -37,12 +37,12 @@ type CollectionView struct {
 	NumberedByRule   bool       `json:"numberedByRule"`
 	Finished         bool       `json:"finished"` // 平台返回的合集完结状态
 	Follow           bool       `json:"follow"`
-	Status           string     `json:"status"`          // active | dead
-	LastError        *string    `json:"lastError"`       // 上次检查结束时的错误
-	LastCheckedAt    *time.Time `json:"lastCheckedAt"`   // 上次检查的开始时间
-	Running          bool       `json:"running"`         // 正在补建
-	FailedItemCount  int32      `json:"failedItemCount"` // 上次补建失败的条目数
-	PendingItemCount int32      `json:"pendingItemCount,omitempty"`
+	Status           string     `json:"status"`           // active | dead
+	LastError        *string    `json:"lastError"`        // 上次检查结束时的错误
+	LastCheckedAt    *time.Time `json:"lastCheckedAt"`    // 上次检查的开始时间
+	Running          bool       `json:"running"`          // 正在补建
+	FailedItemCount  int32      `json:"failedItemCount"`  // 上次补建失败的条目数
+	PendingItemCount int32      `json:"pendingItemCount"` // 当前待补建（新建或替换）的条目数
 }
 
 // FolderView 只属于文件夹的季绑定的字段。

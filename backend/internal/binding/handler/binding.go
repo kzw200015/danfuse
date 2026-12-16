@@ -1,17 +1,14 @@
 package handler
 
 import (
-	"math"
 	"net/http"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
-
-// maxOffset 偏移绝对值的上限，秒（一天）。
-const maxOffset = 86400
 
 // maxBindingTitleLen 独立文件绑定标题的字符上限。
 const maxBindingTitleLen = 200
@@ -25,8 +22,12 @@ func (r *updateBindingRequest) Validate() error {
 	if r.Offset == nil && r.Title == nil {
 		return request.InvalidParam("没有要修改的内容")
 	}
-	if r.Offset != nil && math.Abs(*r.Offset) > maxOffset {
-		return request.InvalidParam("偏移必须是 -86400 到 86400 之间的秒数")
+	if r.Offset != nil {
+		normalized, ok := danmaku.NormalizeOffset(*r.Offset)
+		if !ok {
+			return request.InvalidParam("偏移必须是 -86400 到 86400 之间的秒数")
+		}
+		r.Offset = &normalized
 	}
 	if r.Title != nil {
 		trimmed := strings.TrimSpace(*r.Title)

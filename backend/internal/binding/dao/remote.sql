@@ -38,12 +38,20 @@ SET status                    = 'dead',
 WHERE binding_id = sqlc.arg(binding_id);
 
 -- name: RecordRemoteFetchAttempt :exec
--- 拉取失败（弹幕源不存在之外的上游错误、限流）：记录尝试拉取时间、失败原因以及可选的限流短退避截止时间；
+-- 拉取失败（弹幕源不存在与限流之外的上游错误）：记录尝试拉取时间与失败原因，并清除残留的限流短退避；
 -- 不递增连续无新增计数。单条语句，不锁绑定；绑定已被删除时什么都不做。
 UPDATE binding_remotes
 SET fetch_attempted_at = sqlc.arg(attempted_at)::timestamptz,
     last_error         = sqlc.narg(error)::text,
-    retry_after        = sqlc.narg(retry_after)::timestamptz
+    retry_after        = NULL
+WHERE binding_id = sqlc.arg(binding_id);
+
+-- name: RecordRemoteFetchRateLimited :exec
+-- 拉取遇平台限流：仅写入失败原因与短退避截止时间 retry_after，不覆盖 fetch_attempted_at，
+-- 避免污染常规拉取尝试历史展示，也不递增连续无新增计数。
+UPDATE binding_remotes
+SET last_error  = sqlc.narg(error)::text,
+    retry_after = sqlc.arg(retry_after)::timestamptz
 WHERE binding_id = sqlc.arg(binding_id);
 
 -- name: RecordRemoteFetch :exec

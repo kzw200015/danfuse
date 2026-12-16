@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,9 +13,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
-
-// MaxOffsetSeconds 偏移允许的最大绝对值（正负一天，秒）。
-const MaxOffsetSeconds = 86400
 
 // 供季绑定与目录领域调用的事务内方法：文件集（file_sets / file_set_files）的创建与回收，
 // 以及季绑定在各集槽位上的写/删（一个季绑定在一集上至多建出一个绑定，唯一约束 (season_binding_id, episode_id)）。
@@ -100,13 +96,17 @@ func (s *Service) CreateFileSlotInTx(ctx context.Context, tx pgx.Tx, b FileSlot)
 
 // SetSeasonBindingSlotOffsetsInTx 在调用方已锁季与季绑定的事务内，将该季绑定全部槽位绑定偏移统一设为 offset。
 func (s *Service) SetSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.Tx, seasonBindingID int64, offset float64) error {
+	normalized, ok := danmaku.NormalizeOffset(offset)
+	if !ok {
+		return errOffsetOutOfRange
+	}
 	q := s.q.WithTx(tx)
 	if _, err := q.LockSeasonBindingSlotBindings(ctx, &seasonBindingID); err != nil {
 		return fmt.Errorf("lock slot bindings of season binding %d: %w", seasonBindingID, err)
 	}
 	if err := q.SetSeasonBindingSlotOffsets(ctx, dao.SetSeasonBindingSlotOffsetsParams{
 		SeasonBindingID: seasonBindingID,
-		BindingOffset:   roundOffset(offset),
+		BindingOffset:   normalized,
 	}); err != nil {
 		return fmt.Errorf("set slot offsets of season binding %d: %w", seasonBindingID, err)
 	}
@@ -114,7 +114,7 @@ func (s *Service) SetSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.Tx
 }
 
 // DeltaSeasonBindingSlotOffsetsInTx 在调用方已锁季与季绑定的事务内，将该季绑定全部槽位绑定偏移统一叠加 delta；
-// 只要任一槽位叠加后超出 [-MaxOffsetSeconds, MaxOffsetSeconds]，立即拒绝并返回 400。
+// 只要任一槽位叠加后超出 [-danmaku.MaxOffsetSeconds, danmaku.MaxOffsetSeconds]，立即拒绝并返回 400。
 func (s *Service) DeltaSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.Tx, seasonBindingID int64, delta float64) error {
 	q := s.q.WithTx(tx)
 	rows, err := q.LockSeasonBindingSlotBindings(ctx, &seasonBindingID)
@@ -127,8 +127,8 @@ func (s *Service) DeltaSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.
 	ids := make([]int64, len(rows))
 	offsets := make([]float64, len(rows))
 	for i, r := range rows {
-		next := roundOffset(r.Offset + delta)
-		if math.IsNaN(next) || math.IsInf(next, 0) || next < -MaxOffsetSeconds || next > MaxOffsetSeconds {
+		next, ok := danmaku.NormalizeOffset(r.Offset + delta)
+		if !ok {
 			return errOffsetOutOfRange
 		}
 		ids[i] = r.ID
@@ -141,14 +141,6 @@ func (s *Service) DeltaSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.
 		return fmt.Errorf("delta slot offsets of season binding %d: %w", seasonBindingID, err)
 	}
 	return nil
-}
-
-func roundOffset(v float64) float64 {
-	r := math.Round(v*1000) / 1000
-	if r == 0 {
-		return 0 // 避免 -0
-	}
-	return r
 }
 
 // DeleteSlotsInTx 在季绑定的写入事务里删掉它在这些集上的槽位（建出的绑定，弹幕与子表行随之级联删除）：

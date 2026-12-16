@@ -111,7 +111,8 @@ func bangumiCandidates(seasonID int64) []source.CollectionCandidate {
 	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionBangumi, SeasonID: seasonID})}
 }
 
-// ugcSeasonCandidates 空间里的合集页这一个候选：请求一次合集的条目列表，取作者的 mid。
+// ugcSeasonCandidates 空间里的合集页这一个候选：请求一次合集的条目列表，取作者的 mid，
+// 并短时暂存第 1 页供紧接的 ListCollection 一次性复用，避免立刻重拉同一接口。
 func (a *Adapter) ugcSeasonCandidates(ctx context.Context, seasonID int64) ([]source.CollectionCandidate, error) {
 	first, err := a.archives(ctx, seasonID, 1)
 	if err != nil {
@@ -120,6 +121,7 @@ func (a *Adapter) ugcSeasonCandidates(ctx context.Context, seasonID int64) ([]so
 	if first.Meta.Mid <= 0 {
 		return nil, sourceError(source.Upstream, fmt.Errorf("合集 %d 的作者 mid 为 %d", seasonID, first.Meta.Mid))
 	}
+	a.putUGCFirstPage(seasonID, first)
 	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: seasonID, Mid: first.Meta.Mid})}, nil
 }
 
@@ -231,9 +233,13 @@ func episodeNumber(title string) (int, bool) {
 }
 
 func (a *Adapter) listUGCSeason(ctx context.Context, seasonID int64) (source.Collection, error) {
-	first, err := a.archives(ctx, seasonID, 1)
-	if err != nil {
-		return source.Collection{}, err
+	first, ok := a.takeUGCFirstPage(seasonID)
+	if !ok {
+		var err error
+		first, err = a.archives(ctx, seasonID, 1)
+		if err != nil {
+			return source.Collection{}, err
+		}
 	}
 	entries := first.Archives
 	for page := 2; len(entries) < first.Page.Total && page <= maxArchivePages; page++ {

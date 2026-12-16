@@ -153,7 +153,7 @@ func TestListBySeries(t *testing.T) {
 		}{
 			{"folder", "星海旅人", 2, []string{"entryCount"}},
 			{"collection", "某番剧", 1, []string{
-				"adapter", "failedItemCount", "finished", "follow", "lastCheckedAt", "lastError", "link", "numberedByRule", "running", "sourceLabel", "sourceUrl", "status",
+				"adapter", "failedItemCount", "finished", "follow", "lastCheckedAt", "lastError", "link", "numberedByRule", "pendingItemCount", "running", "sourceLabel", "sourceUrl", "status",
 			}},
 		} {
 			v := views[1][i]

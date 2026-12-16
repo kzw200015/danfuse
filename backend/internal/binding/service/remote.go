@@ -190,11 +190,11 @@ func (s *Service) refetch(ctx context.Context, id int64, replace, scheduled bool
 			}
 		case srcErr.Kind == source.RateLimited:
 			retryAt := time.Now().Add(rateLimitBackoff)
-			if err := s.recordFetchAttempt(ctx, b.Binding.ID, &srcErr.Message, &retryAt); err != nil {
+			if err := s.recordFetchRateLimited(ctx, b.Binding.ID, &srcErr.Message, retryAt); err != nil {
 				return View{}, 0, err
 			}
 		default:
-			if err := s.recordFetchAttempt(ctx, b.Binding.ID, &srcErr.Message, nil); err != nil {
+			if err := s.recordFetchAttempt(ctx, b.Binding.ID, &srcErr.Message); err != nil {
 				return View{}, 0, err
 			}
 		}
@@ -267,15 +267,26 @@ func (s *Service) markDead(ctx context.Context, bindingID int64, adapterID strin
 	return nil
 }
 
-// recordFetchAttempt 拉取失败（弹幕源不存在之外）时记下尝试拉取的时间、原因与可选短退避，单条语句；绑定已被删除时什么都不做。
-func (s *Service) recordFetchAttempt(ctx context.Context, id int64, message *string, retryAfter *time.Time) error {
+// recordFetchAttempt 拉取失败（弹幕源不存在与限流之外）时记下尝试拉取的时间与原因，单条语句；绑定已被删除时什么都不做。
+func (s *Service) recordFetchAttempt(ctx context.Context, id int64, message *string) error {
 	if err := s.q.RecordRemoteFetchAttempt(ctx, dao.RecordRemoteFetchAttemptParams{
 		BindingID:   id,
 		AttemptedAt: time.Now(),
 		Error:       message,
-		RetryAfter:  retryAfter,
 	}); err != nil {
 		return fmt.Errorf("record fetch attempt of binding %d: %w", id, err)
+	}
+	return nil
+}
+
+// recordFetchRateLimited 拉取遇限流时只写入原因与短退避截止时间，不覆盖 fetch_attempted_at。
+func (s *Service) recordFetchRateLimited(ctx context.Context, id int64, message *string, retryAfter time.Time) error {
+	if err := s.q.RecordRemoteFetchRateLimited(ctx, dao.RecordRemoteFetchRateLimitedParams{
+		BindingID:  id,
+		Error:      message,
+		RetryAfter: retryAfter,
+	}); err != nil {
+		return fmt.Errorf("record rate limit backoff of binding %d: %w", id, err)
 	}
 	return nil
 }

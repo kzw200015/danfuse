@@ -20,6 +20,7 @@ import {
   categorySearch,
   defaultSeriesFilters,
   filterSeries,
+  isEditableTarget,
   parseCatalogQuery,
   seriesCategories,
   seriesFilterOptions,
@@ -61,16 +62,7 @@ export default function SeriesList({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
-      const target = e.target as HTMLElement | null
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return
-      }
+      if (isEditableTarget(e.target)) return
       if (!searchInputRef.current || searchInputRef.current.offsetParent === null) return
       e.preventDefault()
       searchInputRef.current.focus()
@@ -218,7 +210,6 @@ export default function SeriesList({
           <ul className="min-h-0 flex-1 overflow-y-auto">
             {list.map((s) => {
               const selected = s.id === selectedId
-              const totalIssues = s.deadBindingCount + s.seasonBindingErrorCount
               return (
                 <li key={s.id}>
                   <Link
@@ -270,7 +261,6 @@ export default function SeriesList({
                           {s.seasonBindingErrorCount} 季异常
                         </div>
                       )}
-                      {totalIssues === 0 && null}
                     </div>
                   </Link>
                 </li>

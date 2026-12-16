@@ -1,17 +1,15 @@
 package handler
 
 import (
-	"math"
 	"net/http"
 	"strings"
 
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 )
-
-const maxOffsetSeconds = 86400
 
 const invalidMapping = "集号对应必须是不小于 0 的整数"
 
@@ -88,29 +86,28 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 }
 
 type updateSeasonBindingOffsetRequest struct {
-	Mode          string   `json:"mode"`          // "set"（默认）| "delta"
-	Value         *float64 `json:"value"`         // 秒，正负一天以内
-	UpdateDefault *bool    `json:"updateDefault"` // 默认 true
-	ApplyToSlots  *bool    `json:"applyToSlots"`  // 默认 true
+	Mode          service.OffsetUpdateMode `json:"mode"`          // "set"（默认）| "delta"
+	Value         *float64                 `json:"value"`         // 秒，正负一天以内
+	UpdateDefault *bool                    `json:"updateDefault"` // 默认 true
+	ApplyToSlots  *bool                    `json:"applyToSlots"`  // 默认 true
 }
 
 func (r *updateSeasonBindingOffsetRequest) Validate() error {
-	r.Mode = strings.TrimSpace(r.Mode)
+	r.Mode = service.OffsetUpdateMode(strings.TrimSpace(string(r.Mode)))
 	if r.Mode == "" {
-		r.Mode = "set"
+		r.Mode = service.OffsetModeSet
 	}
-	if r.Mode != "set" && r.Mode != "delta" {
+	if r.Mode != service.OffsetModeSet && r.Mode != service.OffsetModeDelta {
 		return request.InvalidParam("mode 只能为 set 或 delta")
 	}
-	if r.Value == nil || math.IsNaN(*r.Value) || math.IsInf(*r.Value, 0) ||
-		*r.Value < -maxOffsetSeconds || *r.Value > maxOffsetSeconds {
+	if r.Value == nil {
 		return request.InvalidParam("偏移必须在正负一天以内")
 	}
-	rounded := math.Round(*r.Value*1000) / 1000
-	if rounded == 0 {
-		rounded = 0
+	normalized, ok := danmaku.NormalizeOffset(*r.Value)
+	if !ok {
+		return request.InvalidParam("偏移必须在正负一天以内")
 	}
-	r.Value = &rounded
+	r.Value = &normalized
 	updateDefault := r.UpdateDefault == nil || *r.UpdateDefault
 	applyToSlots := r.ApplyToSlots == nil || *r.ApplyToSlots
 	if !updateDefault && !applyToSlots {

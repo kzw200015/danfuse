@@ -46,7 +46,7 @@ func toSourceAuthSettings(auth *source.AuthStatus) *sourceAuthSettings {
 	return &sourceAuthSettings{
 		Configured: auth.Configured,
 		Detail:     auth.Detail,
-		Health:     auth.Health,
+		Health:     string(auth.Health),
 		CheckedAt:  auth.CheckedAt,
 		Checkable:  auth.Checkable,
 	}

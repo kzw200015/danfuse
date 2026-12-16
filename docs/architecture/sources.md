@@ -10,8 +10,9 @@
   - 可选能力接口（均嵌入 `Adapter`）：
     - `source.LinkResolver`：`ParseLink(ctx, link)`（集面板贴链接得到弹幕源 ref）。
     - `source.CollectionAdapter`：`ParseCollectionLink(ctx, link)`（识别季面板的链接给出候选）、`ListCollection(ctx, ref)`（按合集 ref 列出条目）、`DescribeCollection(ref)`（生成展示的链接和标签，允许 `Display.URL` 为空串）。
-    - `source.AuthReporter`：`AuthStatus() *AuthStatus`，三态表达凭据状态——返回 `nil` 表示无需凭据，否则返回 `Configured` 与可选 `Detail`。
-  - `source.Registry`：`Get(id)` 取适配器，`GetCollection(id)` 取支持合集的适配器，`ParseLink` / `ParseCollectionLink` 仅依次询问实现了对应能力接口的适配器（均不认识时返回 `InvalidLink``"无法识别的链接"`），`Descriptors()` 汇总所有已注册适配器的能力清单与凭据状态供设置接口使用。
+    - `source.AuthReporter`：`AuthStatus() *AuthStatus`，三态表达凭据状态——返回 `nil` 表示无需凭据，否则返回 `Configured`、可选 `Detail` 以及内存态健康状态 `Health`（`""` / `"valid"` / `"invalid"`）与 `CheckedAt`。
+    - `source.AuthChecker`（嵌入 `AuthReporter`）：`CheckAuth(ctx) (*AuthStatus, error)`，支持经 `POST /api/sources/{id}/auth-check` 按需探测凭据有效性（纯内存态，不入库）。
+  - `source.Registry`：`Get(id)` 取适配器，`GetCollection(id)` 取支持合集的适配器，`ParseLink` / `ParseCollectionLink` 仅依次询问实现了对应能力接口的适配器（原文均不认识时自动从分享文本提取首个 HTTP(S) URL 再询问一次，仍不认识返回 `InvalidLink``"无法识别的链接"`），`CheckAuth(ctx, id)` 收口按需凭据探测，`Descriptors()` 汇总所有已注册适配器的能力清单与凭据状态供设置接口使用。
   - 源适配器只适用于按 ref 能重新拉取的远端弹幕源，弹幕文件不实现它。
 - 合集 ref（`source.CollectionRef`）与弹幕源 ref 是两种类型；合集条目的弹幕源 ref 与单集绑定同一套格式，所以手动绑过的同一个弹幕源能被认出来。
 - 集号对应（`seasonbinding.Mapping`）、集号规则（`seasonbinding.EpisodeRule`）、条目的整理（`seasonbinding.NumberItems`）是 `internal/seasonbinding` 根包里的纯计算，不在适配器或 `source` 包里做：
@@ -36,7 +37,7 @@
 
 ## 弹幕文件（ADR 0004、0012、0013）
 
-- 上传的弹幕文件建绑定，不实现 `source.Adapter`。`danmakufile` 纯计算包以格式注册表（`Format` 接口与 `Registry`、`NewRegistry`）组织：每种格式声明名称、`Extensions()`（小写带前导点）与 `Parse(data)`，当前内置 `biliXMLFormat`（`"bilibili-xml"`，`.xml`，调用 `bilifmt.Decode(data, danmaku.PlatformNone)`）。
+- 上传的弹幕文件建绑定，不实现 `source.Adapter`。`danmakufile` 纯计算包以格式注册表（`Format` 接口与 `Registry`、`NewRegistry`）组织：每种格式声明名称、`Extensions()`（小写带前导点）与 `Parse(data)`，当前内置 `biliXMLFormat`（`"bilibili-xml"`，`.xml`，调用 `bilifmt.Decode(data, danmaku.PlatformNone)`）与 `dandanJSONFormat`（`"dandanplay-json"`，`.json`，解析弹弹play `comments` JSON，统一产出 `danmaku.PlatformNone`）。
   - `danmakufile.Extensions()` 返回去重并按首次出现顺序排列的支持扩展名清单（传给按季上传、`settings` 接口与前端）。
   - `Parse` / `ParseAll` 按文件扩展名优先将匹配格式排在前面尝试，未命中时回退尝试其余已注册格式的内容探测；第一个成功者胜出，全部失败则返回 `*danmakufile.Error`（不返回部分弹幕）；无论何种格式，解析产出的弹幕一律为 `danmaku.PlatformNone`。
   - 业务在 `internal/binding/service/file.go`（在集上上传的创建、追加文件、重新解析、文件列表）。

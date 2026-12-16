@@ -481,3 +481,26 @@ func TestInvalidCollectionRef(t *testing.T) {
 		t.Errorf("不应请求上游，请求了 %q", got)
 	}
 }
+
+// TestUGCSeasonFirstPageReused 解析投稿合集链接后紧接 ListCollection，复用第 1 页不再重复请求 archives-*-1。
+func TestUGCSeasonFirstPageReused(t *testing.T) {
+	fake := newFake(t, map[string][]response{
+		"archives-8597253-1": {ewcArchives(t)},
+		testView:             {collectionView(t, 1)},
+	})
+	a := fake.adapter()
+	cands, err := a.ParseCollectionLink(t.Context(), "https://space.bilibili.com/50329118/lists/8597253?type=season")
+	if err != nil || len(cands) != 1 {
+		t.Fatalf("ParseCollectionLink = (%+v, %v)", cands, err)
+	}
+	col, err := a.ListCollection(t.Context(), cands[0].Ref)
+	if err != nil {
+		t.Fatalf("ListCollection: %v", err)
+	}
+	if col.Title != "2026EWC" || len(col.Items) == 0 {
+		t.Fatalf("unexpected collection: %+v", col)
+	}
+	if got := fake.requested(); !slices.Equal(got, []string{"archives-8597253-1", testView}) {
+		t.Errorf("请求列表 = %q, want 仅请求 1 次 archives-8597253-1 和 1 次 view", got)
+	}
+}

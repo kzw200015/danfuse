@@ -106,7 +106,7 @@ func TestAutoUnfollowAndLocalPreviewAndRateLimitBackoff(t *testing.T) {
 
 			// 批量 delta 偏移并同步更新默认偏移
 			if _, err := env.svc.UpdateOffset(t.Context(), d.ID, service.OffsetUpdate{
-				Mode: "delta", Value: -1.5, UpdateDefault: true, ApplyToSlots: true,
+				Mode: service.OffsetModeDelta, Value: -1.5, UpdateDefault: true, ApplyToSlots: true,
 			}); err != nil {
 				t.Fatalf("UpdateOffset delta: %v", err)
 			}
@@ -149,6 +149,70 @@ func TestAutoUnfollowAndLocalPreviewAndRateLimitBackoff(t *testing.T) {
 
 			if got := env.get(d.ID); got.BindingCount != 2 {
 				t.Errorf("短退避后 BindingCount = %d, want 2", got.BindingCount)
+			}
+		})
+	})
+
+	t.Run("新建预览与编辑刷新后调规则复用缓存不重复请求远端，摘要返回准确待补建数", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			src := &testenv.FakeCollector{
+				Collections: map[string]source.Collection{
+					"cache": {
+						Title: "缓存番",
+						Items: []source.CollectionItem{entry("e1", 1), entry("e2", 2)},
+					},
+				},
+				Videos: testenv.FakeVideos("e1", "e2"),
+				FetchErrs: map[string]error{
+					"e2": &source.Error{Kind: source.Upstream, Message: "临时上游故障"},
+				},
+			}
+			env := newSeasonEnv(t, pool, src, 1, 2)
+
+			// 1. 新建预览连续调整映射，只请求 1 次远端
+			f1 := collectionForm("list/cache")
+			if _, err := env.svc.PreviewNewCollection(t.Context(), 1, f1); err != nil {
+				t.Fatalf("PreviewNewCollection #1: %v", err)
+			}
+			f2 := collectionForm("list/cache")
+			f2.Mapping.From = 2
+			if _, err := env.svc.PreviewNewCollection(t.Context(), 1, f2); err != nil {
+				t.Fatalf("PreviewNewCollection #2: %v", err)
+			}
+			if src.ListCount() != 1 {
+				t.Errorf("新建预览调映射应命中缓存，ListCount = %d, want 1", src.ListCount())
+			}
+
+			// 2. 创建后 e2 失败，摘要 ListBySeries 应同时给出 FailedItemCount=1 与 PendingItemCount=1
+			d := env.createWith(collectionForm("list/cache"))
+			synctest.Wait()
+			bySeries, err := env.svc.ListBySeries(t.Context(), 1)
+			if err != nil {
+				t.Fatalf("ListBySeries: %v", err)
+			}
+			list := bySeries[1]
+			if len(list) != 1 || list[0].FailedItemCount != 1 || list[0].PendingItemCount != 1 {
+				t.Fatalf("折叠态摘要计数不符：%+v", list)
+			}
+
+			// 3. 编辑态点刷新（Refresh=true）请求 1 次远端，随后再调规则（Refresh=false）复用缓存不重拉
+			beforeRefresh := src.ListCount()
+			rf := collectionForm("list/cache")
+			rf.Refresh = true
+			if _, err := env.svc.PreviewCollectionEdit(t.Context(), d.ID, rf); err != nil {
+				t.Fatalf("PreviewCollectionEdit refresh: %v", err)
+			}
+			if src.ListCount() != beforeRefresh+1 {
+				t.Fatalf("显式刷新应请求远端，ListCount = %d, want %d", src.ListCount(), beforeRefresh+1)
+			}
+			rf.Refresh = false
+			rf.Mapping.From = 2
+			if _, err := env.svc.PreviewCollectionEdit(t.Context(), d.ID, rf); err != nil {
+				t.Fatalf("PreviewCollectionEdit after refresh: %v", err)
+			}
+			if src.ListCount() != beforeRefresh+1 {
+				t.Errorf("刷新后调规则应复用缓存，ListCount = %d, want %d", src.ListCount(), beforeRefresh+1)
 			}
 		})
 	})

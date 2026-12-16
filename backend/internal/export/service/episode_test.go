@@ -1,10 +1,13 @@
 package service_test
 
 import (
+	"bytes"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
+	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/export/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
@@ -146,5 +149,44 @@ func TestExportEpisodeNothingToExport(t *testing.T) {
 			return io.Discard
 		})
 		testutil.AssertAppError(t, err, http.StatusNotFound, tt.message)
+	}
+}
+
+// TestExportEpisodeMergedChConvertOverride 合并导出的可选 chConvert 参数按需覆盖全局策略（包括策略为 none 或 simplified 时）。
+func TestExportEpisodeMergedChConvertOverride(t *testing.T) {
+	t.Parallel()
+	svc, pool := newService(t)
+	insertBinding(t, pool, 1, "B1", 0, danmaku.Danmaku{
+		SourceID: "1", TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "OP 開始了",
+	})
+
+	exportMerged := func(mode *chconvert.Mode) string {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := svc.ExportEpisode(t.Context(), 1, service.Options{Merged: true, ChConvert: mode}, func(string) io.Writer {
+			return &buf
+		}); err != nil {
+			t.Fatalf("ExportEpisode(merged): %v", err)
+		}
+		return buf.String()
+	}
+
+	// 全局策略为 none 时：默认保留原文；传 chConvert=1 覆盖为简体
+	if _, err := pool.Exec(t.Context(), `UPDATE ch_convert_settings SET mode = 'none'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := exportMerged(nil); !strings.Contains(got, "OP 開始了") {
+		t.Errorf("policy=none 默认应保留原文，got %s", got)
+	}
+	if got := exportMerged(new(chconvert.ModeSimplified)); !strings.Contains(got, "OP 开始了") {
+		t.Errorf("policy=none 显式 chConvert=1 应转为简体，got %s", got)
+	}
+
+	// 全局策略为 simplified 时：传 chConvert=0 覆盖为保留原文
+	if _, err := pool.Exec(t.Context(), `UPDATE ch_convert_settings SET mode = 'simplified'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := exportMerged(new(chconvert.ModeNone)); !strings.Contains(got, "OP 開始了") {
+		t.Errorf("policy=simplified 显式 chConvert=0 应保留原文，got %s", got)
 	}
 }

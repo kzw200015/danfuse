@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/jackc/pgx/v5"
 
-	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
@@ -89,13 +88,49 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 	}
 	views := make(map[int64][]View) // 季 ID → 这一季的季绑定
 	for _, row := range rows {
-		v, err := s.view(dao.GetSeasonBindingSummaryRow(row))
+		summaryRow := dao.GetSeasonBindingSummaryRow(row)
+		v, err := s.view(summaryRow)
 		if err != nil {
 			return nil, err
+		}
+		if v.CollectionView != nil {
+			pending, err := s.countPendingCollectionItems(ctx, summaryRow)
+			if err != nil {
+				return nil, err
+			}
+			v.PendingItemCount = pending
 		}
 		views[row.SeasonBinding.SeasonID] = append(views[row.SeasonBinding.SeasonID], v)
 	}
 	return views, nil
+}
+
+// countPendingCollectionItems 计算合集季绑定当前待补建（新建或替换）的条目数，与 Get 详情口径完全一致。
+func (s *Service) countPendingCollectionItems(ctx context.Context, row dao.GetSeasonBindingSummaryRow) (int32, error) {
+	sb := row.SeasonBinding
+	rule, err := formRule(sb)
+	if err != nil {
+		return 0, err
+	}
+	itemRows, err := s.q.ListSeasonBindingItems(ctx, sb.ID)
+	if err != nil {
+		return 0, fmt.Errorf("list items of season binding %d: %w", sb.ID, err)
+	}
+	if len(itemRows) == 0 {
+		return 0, nil
+	}
+	episodes, err := episodeSlots(ctx, s.q, sb.SeasonID, &sb.ID, *row.Adapter)
+	if err != nil {
+		return 0, err
+	}
+	r := Derive(collectionEntries(storedCollection(row.NumberedByRule, itemRows), rule), formMapping(sb), episodes)
+	var pending int32
+	for _, it := range r.Items {
+		if it.Status == StatusCreate || it.Status == StatusReplace {
+			pending++
+		}
+	}
+	return pending, nil
 }
 
 // SetFollow 开关追更（只有合集的季绑定有），不删绑定、不拿租约；打开时随即在后台补建一次（正在补建时不另起一轮）。
@@ -138,12 +173,20 @@ func (s *Service) Backfill(ctx context.Context, id int64) (Detail, error) {
 	return s.Get(ctx, id)
 }
 
+// OffsetUpdateMode 季绑定批量改偏移的模式。
+type OffsetUpdateMode string
+
+const (
+	OffsetModeSet   OffsetUpdateMode = "set"
+	OffsetModeDelta OffsetUpdateMode = "delta"
+)
+
 // OffsetUpdate 季绑定批量修改偏移的参数。
 type OffsetUpdate struct {
-	Mode          string  // "set" | "delta"
-	Value         float64 // 目标偏移或增量（秒）
-	UpdateDefault bool    // 是否同步更新季绑定的 defaultOffset
-	ApplyToSlots  bool    // 是否应用到全部已建槽位绑定
+	Mode          OffsetUpdateMode // OffsetModeSet | OffsetModeDelta
+	Value         float64          // 目标偏移或增量（秒）
+	UpdateDefault bool             // 是否同步更新季绑定的 defaultOffset
+	ApplyToSlots  bool             // 是否应用到全部已建槽位绑定
 }
 
 // UpdateOffset 批量调整季绑定的默认偏移与全部已建槽位绑定偏移（单事务，任一槽位叠加越界则整体拒绝返回 400）。
@@ -160,21 +203,18 @@ func (s *Service) UpdateOffset(ctx context.Context, id int64, p OffsetUpdate) (D
 		}
 		nextDefault := sb.DefaultOffset
 		if p.UpdateDefault {
-			if p.Mode == "delta" {
-				nextDefault = math.Round((sb.DefaultOffset+p.Value)*1000) / 1000
-			} else {
-				nextDefault = math.Round(p.Value*1000) / 1000
+			raw := p.Value
+			if p.Mode == OffsetModeDelta {
+				raw = sb.DefaultOffset + p.Value
 			}
-			if nextDefault == 0 {
-				nextDefault = 0
-			}
-			if math.IsNaN(nextDefault) || math.IsInf(nextDefault, 0) ||
-				nextDefault < -bindingsvc.MaxOffsetSeconds || nextDefault > bindingsvc.MaxOffsetSeconds {
+			normalized, ok := danmaku.NormalizeOffset(raw)
+			if !ok {
 				return apierr.ErrBadRequest.WithMessage("默认偏移超出正负一天范围")
 			}
+			nextDefault = normalized
 		}
 		if p.ApplyToSlots {
-			if p.Mode == "delta" {
+			if p.Mode == OffsetModeDelta {
 				if err := s.bindings.DeltaSeasonBindingSlotOffsetsInTx(ctx, tx, id, p.Value); err != nil {
 					return err
 				}
@@ -209,7 +249,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		locked, err := lockSeasonBinding(ctx, q, row.SeasonBinding.SeasonID, id)
 		if err != nil {
@@ -227,4 +267,8 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 		}
 		return s.bindings.DeleteFileSetsInTx(ctx, tx, fileSetIDs)
 	})
+	if err == nil {
+		s.deletePendingSnapshot(id)
+	}
+	return err
 }

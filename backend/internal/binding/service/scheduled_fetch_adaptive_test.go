@@ -99,19 +99,30 @@ func TestScheduledFetchTieredAndConvergenceAndRateLimitBackoff(t *testing.T) {
 			}
 			env := newFetchEnv(t, pool, src)
 			now := time.Now()
-			id := env.bind("rl", now.Add(-time.Hour), now.Add(-testScheduledFetch.Interval))
+			initialAttempted := now.Add(-testScheduledFetch.Interval).UTC().Truncate(time.Microsecond)
+			id := env.bind("rl", now.Add(-time.Hour), initialAttempted)
 
 			time.Sleep(service.ScheduledFetchScanInterval)
 			synctest.Wait()
 			assertFetched(t, "首次触发限流", src, "rl")
 
-			// 验证 last_error 已落库
-			var lastErr *string
-			if err := pool.QueryRow(t.Context(), `SELECT last_error FROM binding_remotes WHERE binding_id = $1`, id).Scan(&lastErr); err != nil {
-				t.Fatalf("query last_error: %v", err)
+			// 验证 last_error 与 retry_after 已落库，且 fetch_attempted_at 未被限流污染
+			var (
+				lastErr     *string
+				attemptedAt time.Time
+				retryAfter  *time.Time
+			)
+			if err := pool.QueryRow(t.Context(), `SELECT last_error, fetch_attempted_at, retry_after FROM binding_remotes WHERE binding_id = $1`, id).Scan(&lastErr, &attemptedAt, &retryAfter); err != nil {
+				t.Fatalf("query rate limit columns: %v", err)
 			}
 			if lastErr == nil || *lastErr != "B 站限流" {
 				t.Errorf("last_error = %v, want B 站限流", lastErr)
+			}
+			if retryAfter == nil {
+				t.Errorf("retry_after = nil, want non-nil short backoff")
+			}
+			if !attemptedAt.UTC().Equal(initialAttempted) {
+				t.Errorf("限流不应覆盖 fetch_attempted_at：got %v, want %v", attemptedAt.UTC(), initialAttempted)
 			}
 
 			// 解除限流，推进 25 分钟（远小于 12 小时）即可重试并清空 last_error

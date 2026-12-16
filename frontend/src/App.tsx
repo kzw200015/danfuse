@@ -1,4 +1,3 @@
-import { useEffect } from 'react'
 import { NavLink, Outlet } from 'react-router'
 
 import SettingsPopover from '@/components/SettingsPopover'
@@ -7,7 +6,6 @@ import { buttonVariants } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { useSettings } from '@/hooks/use-settings'
 import { useLatestSyncRun } from '@/hooks/use-sync-runs'
-import { initTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
 const navItems = [
@@ -19,9 +17,6 @@ export default function App() {
   // 同步状态挂在"同步"导航项上，在这里轮询，不切换页面也能看到；设置在此预热，进入目录面板时已有能力与扩展名清单
   const latestRun = useLatestSyncRun()
   useSettings()
-  useEffect(() => {
-    initTheme()
-  }, [])
 
   return (
     <div className="flex h-dvh flex-col bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-foreground">

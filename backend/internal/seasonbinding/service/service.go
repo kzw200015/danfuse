@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -47,10 +49,23 @@ const (
 // "补建中"以按季绑定的租约（database.LeaseSeasonBackfill）为准，多实例同样成立，季绑定上不存运行状态。
 // 网络请求都在事务之外；写入事务的第一句锁季，再锁季绑定，写一集的绑定之前先锁那一集。不死锁靠先锁季：
 // 删季的第一步也是锁季，两边在这里排队，之后的顺序不必与删季的级联（季 → 集 → 季绑定 → 绑定）一致。
+const (
+	pendingSnapshotTTL = 30 * time.Second
+	previewCacheTTL    = 5 * time.Minute
+	previewCacheLimit  = 32
+)
+
 type listedSnapshot struct {
-	adapter string
-	ref     string // CanonicalRef
-	col     source.Collection
+	adapter  string
+	ref      string // CanonicalRef
+	col      source.Collection
+	storedAt time.Time
+}
+
+type cachedPreview struct {
+	adapter  source.CollectionAdapter
+	listed   []listedCandidate
+	cachedAt time.Time
 }
 
 type Service struct {
@@ -64,6 +79,7 @@ type Service struct {
 
 	snapMu           sync.Mutex
 	pendingSnapshots map[int64]listedSnapshot // 创建/保存后供紧接的补建消费一次，避免 1 秒内重复列合集
+	previewCache     map[string]cachedPreview // 预览结果短时缓存（按链接），调整集号规则/集号对应时零远端请求
 }
 
 func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindingsvc.Service, follow config.Follow, logger *slog.Logger) *Service {
@@ -76,30 +92,95 @@ func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindings
 		logger:           logger,
 		loop:             background.NewLoop(),
 		pendingSnapshots: make(map[int64]listedSnapshot),
+		previewCache:     make(map[string]cachedPreview),
 	}
 }
 
 func (s *Service) putPendingSnapshot(id int64, adapter string, ref source.CollectionRef, col source.Collection) {
+	now := time.Now()
 	s.snapMu.Lock()
+	for k, v := range s.pendingSnapshots {
+		if now.Sub(v.storedAt) > pendingSnapshotTTL {
+			delete(s.pendingSnapshots, k)
+		}
+	}
 	s.pendingSnapshots[id] = listedSnapshot{
-		adapter: adapter,
-		ref:     source.CanonicalRef(source.Ref(ref)),
-		col:     col,
+		adapter:  adapter,
+		ref:      source.CanonicalRef(source.Ref(ref)),
+		col:      col,
+		storedAt: now,
 	}
 	s.snapMu.Unlock()
 }
 
 func (s *Service) takePendingSnapshot(id int64, adapter string, ref source.CollectionRef) (source.Collection, bool) {
+	now := time.Now()
 	s.snapMu.Lock()
 	snap, ok := s.pendingSnapshots[id]
 	if ok {
 		delete(s.pendingSnapshots, id)
 	}
 	s.snapMu.Unlock()
-	if !ok || snap.adapter != adapter || snap.ref != source.CanonicalRef(source.Ref(ref)) {
+	if !ok || now.Sub(snap.storedAt) > pendingSnapshotTTL ||
+		snap.adapter != adapter || snap.ref != source.CanonicalRef(source.Ref(ref)) {
 		return source.Collection{}, false
 	}
 	return snap.col, true
+}
+
+func (s *Service) deletePendingSnapshot(id int64) {
+	s.snapMu.Lock()
+	delete(s.pendingSnapshots, id)
+	s.snapMu.Unlock()
+}
+
+func (s *Service) getPreviewCache(link string) (source.CollectionAdapter, []listedCandidate, bool) {
+	key := strings.TrimSpace(link)
+	now := time.Now()
+	s.snapMu.Lock()
+	entry, ok := s.previewCache[key]
+	if ok && now.Sub(entry.cachedAt) > previewCacheTTL {
+		delete(s.previewCache, key)
+		ok = false
+	}
+	s.snapMu.Unlock()
+	if !ok {
+		return nil, nil, false
+	}
+	return entry.adapter, entry.listed, true
+}
+
+func (s *Service) putPreviewCache(link string, adapter source.CollectionAdapter, listed []listedCandidate) {
+	key := strings.TrimSpace(link)
+	now := time.Now()
+	s.snapMu.Lock()
+	defer s.snapMu.Unlock()
+	for k, v := range s.previewCache {
+		if now.Sub(v.cachedAt) > previewCacheTTL {
+			delete(s.previewCache, k)
+		}
+	}
+	if len(s.previewCache) >= previewCacheLimit {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range s.previewCache {
+			if oldestKey == "" || v.cachedAt.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = v.cachedAt
+			}
+		}
+		if oldestKey != "" {
+			delete(s.previewCache, oldestKey)
+		}
+	}
+	s.previewCache[key] = cachedPreview{adapter: adapter, listed: listed, cachedAt: now}
+}
+
+func (s *Service) deletePreviewCache(link string) {
+	key := strings.TrimSpace(link)
+	s.snapMu.Lock()
+	delete(s.previewCache, key)
+	s.snapMu.Unlock()
 }
 
 // getSeasonBinding 读季绑定连同合集子表信息，不存在时返回 gone（管理 API 为 404，补建时为 errSeasonBindingGone）。

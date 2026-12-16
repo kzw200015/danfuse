@@ -14,10 +14,15 @@ RETURNING id, kind, pattern, created_at;
 DELETE FROM blocked_words
 WHERE id = $1;
 
--- name: CreateBlockedWordIgnoreConflict :one
--- 批量导入屏蔽词时忽略已存在的同类型、同 dedup_key 记录，未冲突时返回新建行。
+-- name: BatchCreateBlockedWords :many
+-- 单条 SQL 批量导入屏蔽词：按数组位置顺序插入并忽略已存在的 (kind, dedup_key)，返回实际新建的行。
 INSERT INTO blocked_words (kind, pattern, dedup_key)
-VALUES ($1, $2, $3)
+SELECT u.kind, u.pattern, u.dedup_key
+FROM (
+    SELECT unnest(@kinds::text[]) AS kind,
+           unnest(@patterns::text[]) AS pattern,
+           unnest(@dedup_keys::text[]) AS dedup_key
+) u
 ON CONFLICT (kind, dedup_key) DO NOTHING
 RETURNING id, kind, pattern, created_at;
 

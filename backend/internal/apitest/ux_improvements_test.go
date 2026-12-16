@@ -3,12 +3,14 @@ package apitest
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
@@ -17,7 +19,11 @@ import (
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
+	"github.com/kzw200015/danfuse/backend/internal/fulltext"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/naming"
+	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
+	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
@@ -26,17 +32,22 @@ func TestUXImprovementsHTTPContracts(t *testing.T) {
 	env := testenv.New(t)
 	testenv.SeedEpisodes(t, env.Pool)
 
-	// 为第 1 部剧补上 TMDB ID 与繁体标题，同时新增一部同名无绑定的剧测试排序与简繁互搜
-	if _, err := env.Pool.Exec(t.Context(), `
-		UPDATE series SET title = '進擊的巨人', tmdb_id = 1429 WHERE id = 1;
-		UPDATE seasons SET search_vector = to_tsvector('simple', '') WHERE id = 1;
-	`); err != nil {
+	// 为第 1 部剧补上 TMDB ID 与繁体标题，同时新增一部同名但无绑定的剧用于验证“有绑定优先排序”
+	vec := fulltext.SearchVector(naming.TypeTV, "進擊的巨人", "", 1, "")
+	if _, err := env.Pool.Exec(t.Context(), `UPDATE series SET title = '進擊的巨人', tmdb_id = 1429 WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
-	// 用真实 Go 迁移重算或同步写入：直接通过写入两部剧走全流程
-	if _, err := env.Pool.Exec(t.Context(), `
-		UPDATE seasons SET search_vector = '''进'':1A ''进击'':1A ''击'':2A ''击的'':2A ''的'':3A ''的巨'':3A ''巨'':4A ''巨人'':4A ''人'':5A ''1'':7A'::tsvector WHERE id = 1;
-	`); err != nil {
+	if _, err := env.Pool.Exec(t.Context(), `UPDATE seasons SET search_vector = $1::tsvector WHERE id = 1`, vec); err != nil {
+		t.Fatal(err)
+	}
+	var unboundSeriesID, unboundSeasonID int64
+	if err := env.Pool.QueryRow(t.Context(), `INSERT INTO series (type, title, tmdb_id) VALUES ('tv', '進擊的巨人', 2429) RETURNING id`).Scan(&unboundSeriesID); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Pool.QueryRow(t.Context(), `INSERT INTO seasons (series_id, number, search_vector) VALUES ($1, 1, $2::tsvector) RETURNING id`, unboundSeriesID, vec).Scan(&unboundSeasonID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Pool.Exec(t.Context(), `INSERT INTO episodes (season_id, number, title) VALUES ($1, 1, '第 1 集')`, unboundSeasonID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -139,7 +150,23 @@ func TestUXImprovementsHTTPContracts(t *testing.T) {
 	call(t, srv, http.MethodDelete, fmt.Sprintf("/api/bindings/%d/files/%d", b.ID, files[1].ID), "", http.StatusOK)
 	call(t, srv, http.MethodDelete, fmt.Sprintf("/api/bindings/%d/files/%d", b.ID, files[0].ID), "", http.StatusConflict)
 
-	// 弹弹 API：简繁互搜 + tmdbId 精确过滤
+	// 弹弹 API：简繁互搜 + 有绑定优先排序 + tmdbId 精确过滤
+	recOrder := serve(t, srv, http.MethodGet, "/dandanplay/api/v2/search/episodes?anime=%E8%BF%9B%E5%87%BB", "")
+	if recOrder.Code != http.StatusOK {
+		t.Fatalf("dandan search order got %d %s", recOrder.Code, recOrder.Body)
+	}
+	var searchResp struct {
+		Animes []struct {
+			AnimeID int64 `json:"animeId"`
+		} `json:"animes"`
+	}
+	if err := json.Unmarshal(recOrder.Body.Bytes(), &searchResp); err != nil || len(searchResp.Animes) < 2 {
+		t.Fatalf("dandan search order response unexpected: %s (%v)", recOrder.Body, err)
+	}
+	if searchResp.Animes[0].AnimeID != 1 {
+		t.Errorf("有绑定的季应排在同名无绑定季前面，got order = %+v", searchResp.Animes)
+	}
+
 	recDandan := serve(t, srv, http.MethodGet, "/dandanplay/api/v2/search/episodes?anime=%E9%80%B2%E6%93%8A&tmdbId=1429", "")
 	if recDandan.Code != http.StatusOK || !strings.Contains(recDandan.Body.String(), "進擊的巨人") {
 		t.Fatalf("dandan search tmdbId+繁简 got %d %s", recDandan.Code, recDandan.Body)
@@ -148,4 +175,117 @@ func TestUXImprovementsHTTPContracts(t *testing.T) {
 	if recMiss.Code != http.StatusOK || strings.Contains(recMiss.Body.String(), "進擊的巨人") {
 		t.Fatalf("dandan search wrong tmdbId should be empty: %s", recMiss.Body)
 	}
+}
+
+func TestSeasonRefetchAndSeasonBindingOffsetHTTPContracts(t *testing.T) {
+	t.Parallel()
+	src := &testenv.FakeCollector{
+		Collections: map[string]source.Collection{
+			"c1": {
+				Title: "合集",
+				Items: []source.CollectionItem{
+					{Ref: source.Ref(`{"name":"v1"}`), Number: 1, Label: "第 1 集"},
+					{Ref: source.Ref(`{"name":"v2"}`), Number: 2, Label: "第 2 集"},
+				},
+			},
+		},
+		Videos: testenv.FakeVideos("v1", "v2"),
+	}
+	env := testenv.New(t, src)
+	testenv.SeedEpisodes(t, env.Pool)
+
+	runCtx, cancelRun := context.WithCancel(t.Context())
+	doneRefetch := make(chan struct{})
+	go func() {
+		defer close(doneRefetch)
+		env.Bindings.Run(runCtx)
+	}()
+	doneSB := make(chan struct{})
+	go func() {
+		defer close(doneSB)
+		env.SeasonBindings.Run(runCtx)
+	}()
+	t.Cleanup(func() {
+		cancelRun()
+		<-doneRefetch
+		<-doneSB
+	})
+
+	srv := newServer(app.Handlers{
+		Binding:       bindinghandler.NewHandler(env.Bindings, config.Defaults().DanmakuFile),
+		SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, config.Defaults().DanmakuFile),
+	}, nil)
+
+	// 1. 创建合集季绑定（初始偏移 10s），等待补建出 2 条槽位绑定
+	_, _, createdData := call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection",
+		`{"link":"list/c1","episodePatterns":["(\\d+)"],"mappingFrom":1,"mappingTo":1,"defaultOffset":10}`, http.StatusCreated)
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(createdData, &created); err != nil || created.ID == 0 {
+		t.Fatalf("create season binding: %s (%v)", createdData, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var count int
+		if err := env.Pool.QueryRow(t.Context(), `SELECT count(*) FROM bindings WHERE season_binding_id = $1`, created.ID).Scan(&count); err == nil && count == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for season binding backfill")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 2. PATCH /api/season-bindings/{id}/offset：delta +2.5 成功；越界 delta +86400 整体拒绝 400 且原值不变
+	_, _, offsetData := call(t, srv, http.MethodPatch, fmt.Sprintf("/api/season-bindings/%d/offset", created.ID),
+		`{"mode":"delta","value":2.5,"updateDefault":true,"applyToSlots":true}`, http.StatusOK)
+	var offsetDetail struct {
+		DefaultOffset float64 `json:"defaultOffset"`
+	}
+	if err := json.Unmarshal(offsetData, &offsetDetail); err != nil || offsetDetail.DefaultOffset != 12.5 {
+		t.Fatalf("delta offset got %s (%v)", offsetData, err)
+	}
+	call(t, srv, http.MethodPatch, fmt.Sprintf("/api/season-bindings/%d/offset", created.ID),
+		`{"mode":"delta","value":86400,"updateDefault":false,"applyToSlots":true}`, http.StatusBadRequest)
+	var slotOffset float64
+	if err := env.Pool.QueryRow(t.Context(), `SELECT "offset" FROM bindings WHERE season_binding_id = $1 ORDER BY id LIMIT 1`, created.ID).Scan(&slotOffset); err != nil {
+		t.Fatal(err)
+	}
+	if slotOffset != 12.5 {
+		t.Errorf("越界拒绝后槽位偏移应保持 12.5，got %v", slotOffset)
+	}
+
+	// 3. POST /api/seasons/{id}/refetch：限流中止（第 1 条限流后不继续拉第 2 条）与单季租约并发 409
+	src.SetFetchErrs(map[string]error{"v1": &source.Error{Kind: source.RateLimited, Message: "限流"}})
+	beforeFetches := len(src.FetchedNames())
+	_, _, refetchData := call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusAccepted)
+	var refetchResp struct {
+		Queued  int  `json:"queued"`
+		Running bool `json:"running"`
+	}
+	if err := json.Unmarshal(refetchData, &refetchResp); err != nil || refetchResp.Queued != 2 || !refetchResp.Running {
+		t.Fatalf("season refetch response = %s (%v)", refetchData, err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for len(src.FetchedNames()) <= beforeFetches {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for season refetch")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// 给后台一小段时间确认已因限流中止而不再拉 v2
+	time.Sleep(100 * time.Millisecond)
+	if got := len(src.FetchedNames()) - beforeFetches; got != 1 {
+		t.Errorf("遇限流后应中止该平台剩余绑定，实际拉取了 %d 次，want 1", got)
+	}
+
+	// 模拟单季租约仍被占用时再次触发应返回 409
+	src.SetFetchErrs(nil)
+	src.Gate()
+	call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusAccepted)
+	<-src.Started
+	call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusConflict)
+	close(src.Release)
+	<-src.Started
 }

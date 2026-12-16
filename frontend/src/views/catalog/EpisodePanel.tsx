@@ -12,7 +12,7 @@ import { formatDuration } from '@/lib/time'
 import AddFileBindingForm from './AddFileBindingForm'
 import AddLinkBindingForm from './AddLinkBindingForm'
 import BindingCard from './BindingCard'
-import { hasDanmaku, seasonLabel, seasonName } from './catalog'
+import { hasDanmaku, isEditableTarget, seasonLabel, seasonName } from './catalog'
 import DeleteButton from './DeleteButton'
 import ExportButton from './ExportButton'
 import { PlatformSearchLinks, SeriesHeader } from './SeriesColumn'
@@ -55,16 +55,7 @@ export default function EpisodePanel({
     if (movie) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
-      const target = e.target as HTMLElement | null
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return
-      }
+      if (isEditableTarget(e.target)) return
       if (e.key === 'ArrowUp' && prevEpisode) {
         e.preventDefault()
         void navigate(path(series.id, season.id, prevEpisode.id))

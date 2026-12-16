@@ -329,9 +329,6 @@ function BlockedWordList() {
       toast.success(`已恢复屏蔽词「${word.pattern}」`)
       return reload()
     },
-    onError: (e) => {
-      toast.error(e.message)
-    },
   })
 
   const remove = useMutation({
@@ -357,6 +354,7 @@ function BlockedWordList() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1.5">
       {remove.error && <ErrorNote onClose={remove.reset}>{remove.error.message}</ErrorNote>}
+      {restore.error && <ErrorNote onClose={restore.reset}>{restore.error.message}</ErrorNote>}
       {data.length > 0 && (
         <div className="flex items-center gap-2">
           <div className="relative min-w-0 flex-1">

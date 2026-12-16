@@ -7,14 +7,14 @@ import {
   Loader2Icon,
 } from 'lucide-react'
 
-import { useAppTheme } from '@/lib/theme'
+import { useThemeStore } from '@/stores/theme'
 
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme } = useAppTheme()
+  const resolvedTheme = useThemeStore((s) => s.resolvedTheme)
 
   return (
     <Sonner
-      theme={theme as ToasterProps['theme']}
+      theme={resolvedTheme}
       className="toaster group"
       icons={{
         success: <CircleCheckIcon className="size-4" />,

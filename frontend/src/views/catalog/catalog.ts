@@ -271,7 +271,7 @@ export function seasonStatusSummary(season: Season) {
   const seasonErrors = season.seasonBindings.reduce(
     (sum, sb) =>
       sb.kind === 'collection'
-        ? sum + (sb.status === 'dead' ? 1 : 0) + (sb.failedItemCount ?? 0)
+        ? sum + (sb.status === 'dead' || sb.lastError !== null ? 1 : 0) + (sb.failedItemCount ?? 0)
         : sum,
     0,
   )
@@ -286,6 +286,18 @@ export function seasonStatusSummary(season: Season) {
     incomplete: total > 0 && stats.bound < total,
     following,
   }
+}
+
+/** 键盘事件目标是否处于文本编辑元素内，全局快捷键应忽略 */
+export function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  return (
+    el.tagName === 'INPUT' ||
+    el.tagName === 'TEXTAREA' ||
+    el.tagName === 'SELECT' ||
+    el.isContentEditable
+  )
 }
 
 /** 这一集有没有可导出的弹幕：至少一个绑定保存了弹幕。导出集、季时没有就禁用按钮，不另发请求 */

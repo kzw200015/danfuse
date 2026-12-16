@@ -41,7 +41,7 @@ import {
 import type { SeriesDetail } from '@/api/series'
 import { checkSourceAuth, getSettings } from '@/api/settings'
 import { triggerSync } from '@/api/sync'
-import { setThemeMode } from '@/lib/theme'
+import { useThemeStore } from '@/stores/theme'
 
 vi.mock('@/api/bindings')
 vi.mock('@/api/blocked-words')
@@ -101,7 +101,7 @@ let all: SeriesDetail[]
 beforeEach(() => {
   all = [makeSeries(), lighthouse()]
   localStorage.clear()
-  setThemeMode('system')
+  useThemeStore.getState().setTheme('system')
   mockRootLayout()
   mockCatalog(() => all)
   vi.mocked(getDefaultEpisodePatterns).mockResolvedValue({ episodePatterns: defaultPatterns })
@@ -353,7 +353,7 @@ describe('体验优化端到端交互', () => {
             id: 'bilibili',
             name: 'B 站',
             capabilities: { link: true, collectionLink: true },
-            auth: { configured: true, health: 'unknown', checkable: true },
+            auth: { configured: true, checkable: true },
           },
         ],
       }),
@@ -418,7 +418,13 @@ describe('体验优化端到端交互', () => {
       target: { value: '词一\n词二\n词一' },
     })
     fireEvent.click(dialog.getByRole('button', { name: /导入 3 条/ }))
-    await waitFor(() => expect(batchCreateBlockedWords).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(batchCreateBlockedWords).toHaveBeenCalledWith([
+        { kind: 'keyword', pattern: '词一' },
+        { kind: 'keyword', pattern: '词二' },
+        { kind: 'keyword', pattern: '词一' },
+      ]),
+    )
 
     // 删除 + 撤销
     fireEvent.click(dialog.getByRole('button', { name: '删除屏蔽词 剧透' }))
@@ -503,5 +509,20 @@ describe('体验优化端到端交互', () => {
     await form.findByRole('region', { name: '预览' })
     expect(form.getByRole('switch', { name: '开启追更' })).toBeChecked()
     expect(form.getByRole('textbox', { name: '默认偏移（秒）' })).toHaveValue('0')
+  })
+
+  it('偏移输入框按 Esc 撤销恢复原值，不触发保存请求', async () => {
+    vi.mocked(updateBinding).mockClear()
+    renderRoutes('/catalog/1/11/110')
+    const [input] = await screen.findAllByRole('textbox', { name: '偏移（秒）' })
+    if (!input) throw new Error('未找到偏移输入框')
+    expect(input).toHaveValue('-5')
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: '15' } })
+    expect(input).toHaveValue('15')
+
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(input).toHaveValue('-5')
+    expect(updateBinding).not.toHaveBeenCalled()
   })
 })

@@ -70,11 +70,20 @@ type LinkResolver interface {
 	ParseLink(ctx context.Context, link string) (Ref, error)
 }
 
+// AuthHealth 源适配器凭据的内存态健康状态。
+type AuthHealth string
+
+const (
+	AuthHealthUnknown AuthHealth = ""
+	AuthHealthValid   AuthHealth = "valid"
+	AuthHealthInvalid AuthHealth = "invalid"
+)
+
 // AuthStatus 源适配器的凭据配置与健康状态。
 type AuthStatus struct {
 	Configured bool
 	Detail     string
-	Health     string     // 可选的内存态健康状态：""（未知）、"valid"（有效）、"invalid"（失效）
+	Health     AuthHealth // 内存态健康状态：""（未知）、"valid"（有效）、"invalid"（失效）
 	CheckedAt  *time.Time // 最近一次健康检测或状态变更时间
 	Checkable  bool       // 是否支持按需检测（由 Registry 自动填充）
 }

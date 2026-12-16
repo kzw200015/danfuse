@@ -10,6 +10,57 @@ import (
 	"time"
 )
 
+const batchCreateBlockedWords = `-- name: BatchCreateBlockedWords :many
+INSERT INTO blocked_words (kind, pattern, dedup_key)
+SELECT u.kind, u.pattern, u.dedup_key
+FROM (
+    SELECT unnest($1::text[]) AS kind,
+           unnest($2::text[]) AS pattern,
+           unnest($3::text[]) AS dedup_key
+) u
+ON CONFLICT (kind, dedup_key) DO NOTHING
+RETURNING id, kind, pattern, created_at
+`
+
+type BatchCreateBlockedWordsParams struct {
+	Kinds     []string
+	Patterns  []string
+	DedupKeys []string
+}
+
+type BatchCreateBlockedWordsRow struct {
+	ID        int64
+	Kind      string
+	Pattern   string
+	CreatedAt time.Time
+}
+
+// 单条 SQL 批量导入屏蔽词：按数组位置顺序插入并忽略已存在的 (kind, dedup_key)，返回实际新建的行。
+func (q *Queries) BatchCreateBlockedWords(ctx context.Context, arg BatchCreateBlockedWordsParams) ([]BatchCreateBlockedWordsRow, error) {
+	rows, err := q.db.Query(ctx, batchCreateBlockedWords, arg.Kinds, arg.Patterns, arg.DedupKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BatchCreateBlockedWordsRow
+	for rows.Next() {
+		var i BatchCreateBlockedWordsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Pattern,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createBlockedWord = `-- name: CreateBlockedWord :one
 INSERT INTO blocked_words (kind, pattern, dedup_key)
 VALUES ($1, $2, $3)
@@ -33,39 +84,6 @@ type CreateBlockedWordRow struct {
 func (q *Queries) CreateBlockedWord(ctx context.Context, arg CreateBlockedWordParams) (CreateBlockedWordRow, error) {
 	row := q.db.QueryRow(ctx, createBlockedWord, arg.Kind, arg.Pattern, arg.DedupKey)
 	var i CreateBlockedWordRow
-	err := row.Scan(
-		&i.ID,
-		&i.Kind,
-		&i.Pattern,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
-const createBlockedWordIgnoreConflict = `-- name: CreateBlockedWordIgnoreConflict :one
-INSERT INTO blocked_words (kind, pattern, dedup_key)
-VALUES ($1, $2, $3)
-ON CONFLICT (kind, dedup_key) DO NOTHING
-RETURNING id, kind, pattern, created_at
-`
-
-type CreateBlockedWordIgnoreConflictParams struct {
-	Kind     string
-	Pattern  string
-	DedupKey string
-}
-
-type CreateBlockedWordIgnoreConflictRow struct {
-	ID        int64
-	Kind      string
-	Pattern   string
-	CreatedAt time.Time
-}
-
-// 批量导入屏蔽词时忽略已存在的同类型、同 dedup_key 记录，未冲突时返回新建行。
-func (q *Queries) CreateBlockedWordIgnoreConflict(ctx context.Context, arg CreateBlockedWordIgnoreConflictParams) (CreateBlockedWordIgnoreConflictRow, error) {
-	row := q.db.QueryRow(ctx, createBlockedWordIgnoreConflict, arg.Kind, arg.Pattern, arg.DedupKey)
-	var i CreateBlockedWordIgnoreConflictRow
 	err := row.Scan(
 		&i.ID,
 		&i.Kind,

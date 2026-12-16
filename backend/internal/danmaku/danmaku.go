@@ -3,6 +3,26 @@
 // 纯计算，不访问数据库和网络，不依赖任何业务包。
 package danmaku
 
+import "math"
+
+// MaxOffsetSeconds 弹幕偏移绝对值的上限（秒，正负一天）。
+const MaxOffsetSeconds = 86400
+
+// NormalizeOffset 校验偏移是否在 [-MaxOffsetSeconds, MaxOffsetSeconds] 内并按毫秒取整（消除 -0）。
+func NormalizeOffset(v float64) (float64, bool) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	rounded := math.Round(v*1000) / 1000
+	if rounded == 0 {
+		rounded = 0
+	}
+	if rounded < -MaxOffsetSeconds || rounded > MaxOffsetSeconds {
+		return 0, false
+	}
+	return rounded, true
+}
+
 // Platform 弹幕所在的平台；空串表示没有平台（用弹幕文件建的绑定）。
 // 取值一经发布不能再改：它参与 cid 计算与跨源去重。
 type Platform string

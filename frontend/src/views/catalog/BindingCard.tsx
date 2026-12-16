@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useIsMutating, useMutation } from '@tanstack/react-query'
 import { CheckIcon, Loader2Icon, LockIcon, PencilIcon, XIcon } from 'lucide-react'
 import { Link } from 'react-router'
@@ -359,6 +359,7 @@ function OffsetInput({
   const inputId = useId()
   const [text, setText] = useState(String(offset))
   const [focused, setFocused] = useState(false)
+  const cancelingRef = useRef(false)
   const parsed = parseOffset(text)
   const dirty = parsed !== null && parsed !== offset
   const invalid = parsed === null && !isIntermediateOffset(text)
@@ -416,6 +417,10 @@ function OffsetInput({
           onChange={(e) => setText(e.target.value)}
           onBlur={() => {
             setFocused(false)
+            if (cancelingRef.current) {
+              cancelingRef.current = false
+              return
+            }
             onCommit(text)
           }}
           onKeyDown={(e) => {
@@ -423,6 +428,7 @@ function OffsetInput({
               e.currentTarget.blur()
             } else if (e.key === 'Escape') {
               e.preventDefault()
+              cancelingRef.current = true
               setText(String(offset))
               e.currentTarget.blur()
             } else if (e.key === 'ArrowUp') {

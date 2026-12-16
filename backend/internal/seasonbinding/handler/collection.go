@@ -1,10 +1,10 @@
 package handler
 
 import (
-	"math"
 	"net/http"
 	"strings"
 
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
@@ -28,15 +28,11 @@ func (f *collectionForm) Validate() error {
 	}
 	f.CollectionKind = strings.TrimSpace(f.CollectionKind)
 	if f.DefaultOffset != nil {
-		v := *f.DefaultOffset
-		if math.IsNaN(v) || math.IsInf(v, 0) || v < -maxOffsetSeconds || v > maxOffsetSeconds {
+		normalized, ok := danmaku.NormalizeOffset(*f.DefaultOffset)
+		if !ok {
 			return request.InvalidParam("默认偏移必须在正负一天以内")
 		}
-		rounded := math.Round(v*1000) / 1000
-		if rounded == 0 {
-			rounded = 0
-		}
-		f.DefaultOffset = &rounded
+		f.DefaultOffset = &normalized
 	}
 	return f.parse()
 }

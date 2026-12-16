@@ -79,7 +79,7 @@ func TestSeasonBindingAPI(t *testing.T) {
 			"id": 1, "seasonId": 1, "kind": "collection", "adapter": "fake", "link": "fakelist/s",
 			"sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
 			"title": "合集 s", "mappingFrom": 1, "mappingTo": 1, "defaultOffset": 0, "numberedByRule": false, "episodePatterns": `+defaultPatterns+`,
-			"finished": false, "follow": true, "status": "active", "lastError": null, "running": false, "bindingCount": 2, "failedItemCount": 0,
+			"finished": false, "follow": true, "status": "active", "lastError": null, "running": false, "bindingCount": 2, "failedItemCount": 0, "pendingItemCount": 0,
 			"items": [
 				{"label": "s1", "number": 1, "episodeNumber": 1, "status": "keep", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},
 				{"label": "s2", "number": 2, "episodeNumber": 2, "status": "keep", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},

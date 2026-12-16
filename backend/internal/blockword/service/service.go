@@ -4,13 +4,11 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/blockword/dao"
@@ -84,46 +82,44 @@ type BatchResult struct {
 	Items   []BlockedWord `json:"items"`
 }
 
-// BatchCreate 在单事务内批量新增屏蔽词，自动忽略本批内重复与库中已存在的规则。
+// BatchCreate 单条 SQL 批量新增屏蔽词，自动忽略本批内重复与库中已存在的规则。
 func (s *Service) BatchCreate(ctx context.Context, words []danmaku.BlockedWord) (BatchResult, error) {
 	res := BatchResult{Items: []BlockedWord{}}
 	if len(words) == 0 {
 		return res, nil
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		seen := make(map[string]struct{}, len(words))
-		for _, w := range words {
-			k := string(w.Kind) + "\x00" + w.Key()
-			if _, dup := seen[k]; dup {
-				res.Skipped++
-				continue
-			}
-			seen[k] = struct{}{}
-			r, err := q.CreateBlockedWordIgnoreConflict(ctx, dao.CreateBlockedWordIgnoreConflictParams{
-				Kind:     string(w.Kind),
-				Pattern:  w.Pattern,
-				DedupKey: w.Key(),
-			})
-			if err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					res.Skipped++
-					continue
-				}
-				return fmt.Errorf("batch create blocked word: %w", err)
-			}
-			res.Created++
-			res.Items = append(res.Items, BlockedWord{
-				ID:        r.ID,
-				Kind:      danmaku.BlockedWordKind(r.Kind),
-				Pattern:   r.Pattern,
-				CreatedAt: r.CreatedAt,
-			})
+	kinds := make([]string, 0, len(words))
+	patterns := make([]string, 0, len(words))
+	dedupKeys := make([]string, 0, len(words))
+	seen := make(map[string]struct{}, len(words))
+	for _, w := range words {
+		k := string(w.Kind) + "\x00" + w.Key()
+		if _, dup := seen[k]; dup {
+			continue
 		}
-		return nil
+		seen[k] = struct{}{}
+		kinds = append(kinds, string(w.Kind))
+		patterns = append(patterns, w.Pattern)
+		dedupKeys = append(dedupKeys, w.Key())
+	}
+	rows, err := s.q.BatchCreateBlockedWords(ctx, dao.BatchCreateBlockedWordsParams{
+		Kinds:     kinds,
+		Patterns:  patterns,
+		DedupKeys: dedupKeys,
 	})
 	if err != nil {
-		return BatchResult{}, err
+		return BatchResult{}, fmt.Errorf("batch create blocked words: %w", err)
+	}
+	res.Created = len(rows)
+	res.Skipped = len(words) - len(rows)
+	res.Items = make([]BlockedWord, len(rows))
+	for i, r := range rows {
+		res.Items[i] = BlockedWord{
+			ID:        r.ID,
+			Kind:      danmaku.BlockedWordKind(r.Kind),
+			Pattern:   r.Pattern,
+			CreatedAt: r.CreatedAt,
+		}
 	}
 	return res, nil
 }

@@ -1,4 +1,4 @@
-import { request } from './request'
+import { request, slowRequestTimeout } from './request'
 
 /** 目录源的配置，不含 API key */
 export interface CatalogSourceSettings {
@@ -33,7 +33,7 @@ export interface SourceCapabilities {
 }
 
 /** 远端弹幕源的凭据健康状态 */
-export type SourceAuthHealth = 'valid' | 'invalid' | 'unknown'
+export type SourceAuthHealth = 'valid' | 'invalid'
 
 /** 远端弹幕源的凭据配置状态 */
 export interface SourceAuth {
@@ -79,5 +79,9 @@ export function getSettings() {
 
 /** 按需检测指定源适配器的登录凭据是否有效（纯内存更新，不触碰数据库） */
 export function checkSourceAuth(sourceId: string) {
-  return request<SourceAuth>({ url: `/sources/${sourceId}/auth-check`, method: 'POST' })
+  return request<SourceAuth>({
+    url: `/sources/${sourceId}/auth-check`,
+    method: 'POST',
+    timeout: slowRequestTimeout,
+  })
 }

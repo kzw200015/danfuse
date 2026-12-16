@@ -84,6 +84,7 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 	if err != nil {
 		return Detail{}, err
 	}
+	s.deletePreviewCache(f.Link)
 	s.putPendingSnapshot(id, r.adapter.ID(), r.ref, r.col)
 	s.startBackfill(ctx, id)
 	return s.Get(ctx, id)
@@ -128,6 +129,8 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 	lease.Release() // 随后的补建才拿得到租约
 	s.logger.InfoContext(ctx, "season binding saved",
 		"season_binding_id", id, "adapter", r.adapter.ID(), "ref", string(r.ref), "removed_bindings", removed)
+	s.deletePreviewCache(f.Link)
+	s.deletePreviewCache(emptyIfNull(sb.Link))
 	s.putPendingSnapshot(id, r.adapter.ID(), r.ref, r.col)
 	s.startBackfill(ctx, id)
 	return s.Get(ctx, id)
@@ -168,7 +171,8 @@ func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, seasonID, id 
 }
 
 // PreviewNewCollection 新建的预览：识别链接、列出每个候选合集，按 f 里的集号规则和集号对应派生（这一季还没有这个季绑定的槽位），
-// 每个候选一组。不看 f.CollectionKind，不写库，不缓存。季不存在为 404，其余错误见 listCandidates。
+// 每个候选一组。未要求刷新（!f.Refresh）时复用近期同链接的短时预览缓存，调规则与集号对应不反复请求远端。
+// 不看 f.CollectionKind，不写库。季不存在为 404，其余错误见 listCandidates。
 func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f CollectionForm) (Preview, error) {
 	if err := s.checkSeason(ctx, seasonID); err != nil {
 		return Preview{}, err
@@ -177,8 +181,9 @@ func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f Co
 }
 
 // PreviewCollectionEdit 编辑的预览：
-//   - 当未要求刷新（!f.Refresh）、链接与当前保存链接一致且库内已有已保存条目时，直接基于库内条目本地派生预览（零远端请求）；
-//   - 否则重新请求远端平台列出全部候选，标出 ref 与保存的合集相同的候选。
+//   - 未要求刷新（!f.Refresh）时：先查近期同链接的短时预览缓存（如刚点过「刷新合集」后继续微调规则），
+//     否则链接与已保存一致且库内有条目时直接基于库内条目本地派生（零远端请求）；
+//   - 要求刷新（f.Refresh）或缓存/本地未命中时，请求远端平台列出全部候选并写入短时预览缓存。
 //
 // 不写库。季绑定不存在为 404，文件夹的季绑定为 400，其余错误见 listCandidates。
 func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f CollectionForm) (Preview, error) {
@@ -186,11 +191,16 @@ func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f Collect
 	if err != nil {
 		return Preview{}, err
 	}
-	if !f.Refresh && sb.Adapter != nil && strings.TrimSpace(f.Link) == strings.TrimSpace(emptyIfNull(sb.Link)) {
-		if preview, ok, err := s.previewCollectionLocal(ctx, sb, f); err != nil {
-			return Preview{}, err
-		} else if ok {
-			return preview, nil
+	if !f.Refresh {
+		if _, _, cached := s.getPreviewCache(f.Link); cached {
+			return s.previewCollection(ctx, sb.SeasonBinding.SeasonID, &sb.SeasonBinding.ID, emptyIfNull(sb.Adapter), sb.Ref, f)
+		}
+		if sb.Adapter != nil && strings.TrimSpace(f.Link) == strings.TrimSpace(emptyIfNull(sb.Link)) {
+			if preview, ok, err := s.previewCollectionLocal(ctx, sb, f); err != nil {
+				return Preview{}, err
+			} else if ok {
+				return preview, nil
+			}
 		}
 	}
 	return s.previewCollection(ctx, sb.SeasonBinding.SeasonID, &sb.SeasonBinding.ID, emptyIfNull(sb.Adapter), sb.Ref, f)
@@ -232,9 +242,21 @@ func (s *Service) previewCollectionLocal(ctx context.Context, sb dao.GetSeasonBi
 }
 
 func (s *Service) previewCollection(ctx context.Context, seasonID int64, seasonBindingID *int64, savedAdapter string, savedRef source.CollectionRef, f CollectionForm) (Preview, error) {
-	adapter, listed, err := s.listCandidates(ctx, f.Link)
-	if err != nil {
-		return Preview{}, err
+	var (
+		adapter source.CollectionAdapter
+		listed  []listedCandidate
+		ok      bool
+		err     error
+	)
+	if !f.Refresh {
+		adapter, listed, ok = s.getPreviewCache(f.Link)
+	}
+	if !ok {
+		adapter, listed, err = s.listCandidates(ctx, f.Link)
+		if err != nil {
+			return Preview{}, err
+		}
+		s.putPreviewCache(f.Link, adapter, listed)
 	}
 	episodes, err := episodeSlots(ctx, s.q, seasonID, seasonBindingID, adapter.ID())
 	if err != nil {

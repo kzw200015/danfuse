@@ -2,10 +2,7 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
@@ -38,15 +35,22 @@ func loadMergedPipeline(ctx context.Context, q *dao.Queries, requested *chconver
 		return mergedPipeline{}, fmt.Errorf("compile blocklist for merged export: %w", err)
 	}
 
-	policy := chconvert.PolicyFollow
-	rawMode, err := q.GetChConvertPolicy(ctx)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return mergedPipeline{}, fmt.Errorf("get ch convert policy for merged export: %w", err)
+	var mode chconvert.Mode
+	if requested != nil {
+		// 合并导出允许调用方通过 chConvert=0|1|2 按需覆盖全局策略
+		mode = *requested
+	} else {
+		rawMode, err := q.GetChConvertPolicy(ctx)
+		if err != nil {
+			return mergedPipeline{}, fmt.Errorf("get ch convert policy for merged export: %w", err)
+		}
+		policy, ok := chconvert.ParsePolicy(rawMode)
+		if !ok {
+			return mergedPipeline{}, fmt.Errorf("invalid ch convert policy %q", rawMode)
+		}
+		mode = policy.Resolve(nil)
 	}
-	if p, ok := chconvert.ParsePolicy(rawMode); ok {
-		policy = p
-	}
-	return mergedPipeline{blocklist: bl, mode: policy.Resolve(requested)}, nil
+	return mergedPipeline{blocklist: bl, mode: mode}, nil
 }
 
 // mergedEpisodeDanmaku 按与弹弹 API 相同的处理顺序（偏移校正 → 屏蔽词 → 跨源去重 → 字形简繁转换）生成一集合并后的弹幕。

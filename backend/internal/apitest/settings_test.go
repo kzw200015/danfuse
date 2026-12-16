@@ -138,6 +138,8 @@ type fakeCheckableAuthAdapter struct {
 	check func(context.Context) (*source.AuthStatus, error)
 }
 
+var _ source.AuthChecker = fakeCheckableAuthAdapter{}
+
 func (a fakeCheckableAuthAdapter) ID() string                     { return a.id }
 func (a fakeCheckableAuthAdapter) Name() string                   { return a.name }
 func (a fakeCheckableAuthAdapter) AuthStatus() *source.AuthStatus { return a.auth }

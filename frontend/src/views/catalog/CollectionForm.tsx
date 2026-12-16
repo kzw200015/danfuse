@@ -104,8 +104,9 @@ function CollectionFormBody({
   const [link, setLink] = useState(savedLink)
   // 提交预览的链接
   const [submitted, setSubmitted] = useState(savedLink)
-  // 编辑态显式点击"刷新合集"的次数，> 0 时以 refresh=true 请求远端最新条目
-  const [refreshCount, setRefreshCount] = useState(0)
+  // 显式点击"刷新合集"的序列号，仅触发当次请求携带 refresh=true，后续改规则/集号对应继续复用后端预览缓存
+  const [refreshSeq, setRefreshSeq] = useState(0)
+  const pendingRefreshRef = useRef(false)
   // 选中的候选；没选时用保存的候选（编辑），只有一个候选时就是它
   const [kind, setKind] = useState<string | null>(null)
   // 新建态追更开关（null 表示未手动改过，随所选候选的 finished 自动取默认）
@@ -122,7 +123,7 @@ function CollectionFormBody({
 
   const rules = useRuleDraft(initialRules)
   const linkDirty = link.trim() !== submitted
-  const isLocalPreview = target.kind === 'edit' && submitted === savedLink && refreshCount === 0
+  const isLocalPreview = target.kind === 'edit' && submitted === savedLink && refreshSeq === 0
 
   type PreviewInput = CollectionPreviewForm & { _refreshSeq?: number }
   const input: PreviewInput | null =
@@ -130,8 +131,7 @@ function CollectionFormBody({
       ? {
           link: submitted,
           ...rules.form,
-          ...(target.kind === 'edit' ? { refresh: refreshCount > 0 } : {}),
-          ...(refreshCount > 0 ? { _refreshSeq: refreshCount } : {}),
+          ...(refreshSeq > 0 ? { _refreshSeq: refreshSeq } : {}),
         }
       : null
 
@@ -141,10 +141,14 @@ function CollectionFormBody({
       : seasonBindingKeys.preview('new-collection', target.seasonId)
   const result = useSeasonBindingPreview(
     previewKey,
-    ({ _refreshSeq: _seq, ...form }) =>
-      target.kind === 'edit'
-        ? previewCollectionEdit(target.binding.id, form)
-        : previewNewCollection(target.seasonId, form),
+    ({ _refreshSeq: _seq, ...form }) => {
+      const refresh = pendingRefreshRef.current
+      pendingRefreshRef.current = false
+      if (target.kind === 'edit') {
+        return previewCollectionEdit(target.binding.id, { ...form, refresh })
+      }
+      return previewNewCollection(target.seasonId, refresh ? { ...form, refresh: true } : form)
+    },
     input,
   )
   const candidates = result.preview?.candidates ?? []
@@ -183,9 +187,6 @@ function CollectionFormBody({
           setKind(null)
           setFollowChoice(null)
           setSubmitted(nextLink)
-          if (target.kind === 'edit' && nextLink !== savedLink) {
-            setRefreshCount((c) => c + 1)
-          }
         }}
       >
         <Input
@@ -207,7 +208,10 @@ function CollectionFormBody({
               variant="outline"
               disabled={save.isPending}
               title="重新请求远端平台获取最新分集列表"
-              onClick={() => setRefreshCount((c) => c + 1)}
+              onClick={() => {
+                pendingRefreshRef.current = true
+                setRefreshSeq((c) => c + 1)
+              }}
             >
               <RefreshCwIcon />
               刷新合集

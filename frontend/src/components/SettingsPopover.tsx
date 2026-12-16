@@ -34,13 +34,14 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { useBlockedWords } from '@/hooks/use-blocked-words'
 import { chConvertKeys, useChConvert } from '@/hooks/use-ch-convert'
+import { useElapsed } from '@/hooks/use-elapsed'
 import { settingsKeys, useSettings } from '@/hooks/use-settings'
 import { copyText } from '@/lib/clipboard'
 import { dandanUrl } from '@/lib/dandan-url'
 import { scheduledFetchRuleText } from '@/lib/follow'
 import { parseId } from '@/lib/route'
-import { useAppTheme } from '@/lib/theme'
 import { formatAgo, formatDateTime, formatSeconds } from '@/lib/time'
+import { useThemeStore } from '@/stores/theme'
 
 /** 目录源种类的显示名 */
 const catalogSourceKinds: Record<string, string> = { jellyfin: 'Jellyfin' }
@@ -50,14 +51,23 @@ const catalogSourceKinds: Record<string, string> = { jellyfin: 'Jellyfin' }
  * 屏蔽词在弹出层里只显示条数，点"管理"关掉弹出层、打开管理的对话框。
  */
 export default function SettingsPopover() {
+  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [managingBlockedWords, setManagingBlockedWords] = useState(false)
   const { episodeId } = useParams()
   const currentEpisodeId = episodeId ? parseId(episodeId) : undefined
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen)
+    if (nextOpen) {
+      // 打开设置弹层时刷新一次设置，以获取运行期自动标记的源凭据健康状态
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.detail })
+    }
+  }
+
   return (
     <>
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger
           render={<Button variant="ghost" size="icon-sm" aria-label="设置" title="设置" />}
         >
@@ -97,7 +107,8 @@ const themeOptions = [
 ] as const
 
 function ThemeControl() {
-  const { theme, setTheme } = useAppTheme()
+  const theme = useThemeStore((s) => s.theme)
+  const setTheme = useThemeStore((s) => s.setTheme)
   return (
     <div role="group" aria-label="外观主题" className="flex flex-wrap gap-1.5">
       {themeOptions.map((opt) => {
@@ -185,10 +196,7 @@ function AuthHealthBadge({ auth }: { auth: SourceAuth }) {
       </Badge>
     )
   }
-  if (auth.health === 'invalid') {
-    return <Badge variant="destructive">疑似失效</Badge>
-  }
-  return <Badge variant="secondary">未检测</Badge>
+  return <Badge variant="destructive">疑似失效</Badge>
 }
 
 function RemoteSourceSection({ source }: { source: SourceSettings }) {
@@ -217,6 +225,7 @@ function RemoteSourceSection({ source }: { source: SourceSettings }) {
       }
     },
   })
+  const checkElapsed = useElapsed(check.isPending)
 
   return (
     <section aria-label={source.name} className="grid gap-1.5">
@@ -234,7 +243,7 @@ function RemoteSourceSection({ source }: { source: SourceSettings }) {
             ) : (
               <RefreshCwIcon className="size-3" />
             )}
-            检测凭据
+            {check.isPending && checkElapsed ? `检测中 ${checkElapsed}` : '检测凭据'}
           </Button>
         )}
       </div>

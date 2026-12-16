@@ -267,26 +267,40 @@ const recordRemoteFetchAttempt = `-- name: RecordRemoteFetchAttempt :exec
 UPDATE binding_remotes
 SET fetch_attempted_at = $1::timestamptz,
     last_error         = $2::text,
-    retry_after        = $3::timestamptz
-WHERE binding_id = $4
+    retry_after        = NULL
+WHERE binding_id = $3
 `
 
 type RecordRemoteFetchAttemptParams struct {
 	AttemptedAt time.Time
 	Error       *string
-	RetryAfter  *time.Time
 	BindingID   int64
 }
 
-// 拉取失败（弹幕源不存在之外的上游错误、限流）：记录尝试拉取时间、失败原因以及可选的限流短退避截止时间；
+// 拉取失败（弹幕源不存在与限流之外的上游错误）：记录尝试拉取时间与失败原因，并清除残留的限流短退避；
 // 不递增连续无新增计数。单条语句，不锁绑定；绑定已被删除时什么都不做。
 func (q *Queries) RecordRemoteFetchAttempt(ctx context.Context, arg RecordRemoteFetchAttemptParams) error {
-	_, err := q.db.Exec(ctx, recordRemoteFetchAttempt,
-		arg.AttemptedAt,
-		arg.Error,
-		arg.RetryAfter,
-		arg.BindingID,
-	)
+	_, err := q.db.Exec(ctx, recordRemoteFetchAttempt, arg.AttemptedAt, arg.Error, arg.BindingID)
+	return err
+}
+
+const recordRemoteFetchRateLimited = `-- name: RecordRemoteFetchRateLimited :exec
+UPDATE binding_remotes
+SET last_error  = $1::text,
+    retry_after = $2::timestamptz
+WHERE binding_id = $3
+`
+
+type RecordRemoteFetchRateLimitedParams struct {
+	Error      *string
+	RetryAfter time.Time
+	BindingID  int64
+}
+
+// 拉取遇平台限流：仅写入失败原因与短退避截止时间 retry_after，不覆盖 fetch_attempted_at，
+// 避免污染常规拉取尝试历史展示，也不递增连续无新增计数。
+func (q *Queries) RecordRemoteFetchRateLimited(ctx context.Context, arg RecordRemoteFetchRateLimitedParams) error {
+	_, err := q.db.Exec(ctx, recordRemoteFetchRateLimited, arg.Error, arg.RetryAfter, arg.BindingID)
 	return err
 }
 

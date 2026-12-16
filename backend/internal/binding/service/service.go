@@ -6,7 +6,8 @@
 //   - danmaku_write.go：把弹幕写进绑定，远端、文件、槽位共用；danmaku_read.go：查看保存的弹幕、读取一集各绑定的弹幕；
 //   - season_slot.go：供季绑定与目录领域调用的事务内方法（CreateFileSetInTx、DeleteFileSetsInTx、
 //     CreateRemoteSlotInTx、CreateFileSlotInTx、DeleteSlotsInTx）；建出的绑定不能单独删除、追加文件；
-//   - scheduled_fetch.go：定时拉取。
+//   - scheduled_fetch.go：定时拉取；
+//   - season_refetch.go：按季批量重新拉取（按季租约防重入、按适配器具限流中止）。
 package service
 
 import (

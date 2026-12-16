@@ -120,6 +120,21 @@ function DanmakuList({
   }
   const [alignRef, setAlignRef] = useState<DanmakuItem | null>(null)
   const [targetTimeText, setTargetTimeText] = useState('')
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const submitOffset = async (next: number, closeAlign = false) => {
+    if (!onApplyOffset || savingOffset) return
+    setActionError(null)
+    try {
+      await onApplyOffset(next)
+      if (closeAlign) {
+        setAlignRef(null)
+        setTargetTimeText('')
+      }
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : '保存偏移失败')
+    }
+  }
 
   useEffect(() => {
     const trimmed = searchText.trim()
@@ -179,8 +194,8 @@ function DanmakuList({
               disabled={savingOffset}
               onChange={(e) => setOffsetDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && offsetDirty && parsedOffset !== null) {
-                  void onApplyOffset(parsedOffset)
+                if (e.key === 'Enter' && offsetDirty && parsedOffset !== null && !savingOffset) {
+                  void submitOffset(parsedOffset)
                 }
               }}
             />
@@ -190,7 +205,7 @@ function DanmakuList({
                 type="button"
                 size="xs"
                 disabled={savingOffset}
-                onClick={() => parsedOffset !== null && void onApplyOffset(parsedOffset)}
+                onClick={() => parsedOffset !== null && void submitOffset(parsedOffset)}
               >
                 应用
               </Button>
@@ -198,6 +213,8 @@ function DanmakuList({
           </div>
         )}
       </div>
+
+      {actionError && <ErrorNote onClose={() => setActionError(null)}>{actionError}</ErrorNote>}
 
       <JumpControls maxTimeMs={binding.maxTimeMs} fromMs={fromMs} onJump={setFromMs} />
 
@@ -237,11 +254,8 @@ function DanmakuList({
               value={targetTimeText}
               onChange={(e) => setTargetTimeText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && computedOffset !== null) {
-                  void onApplyOffset(computedOffset).then(() => {
-                    setAlignRef(null)
-                    setTargetTimeText('')
-                  })
+                if (e.key === 'Enter' && computedOffset !== null && !savingOffset) {
+                  void submitOffset(computedOffset, true)
                 }
               }}
             />
@@ -256,10 +270,7 @@ function DanmakuList({
               disabled={savingOffset || computedOffset === null}
               onClick={() => {
                 if (computedOffset === null) return
-                void onApplyOffset(computedOffset).then(() => {
-                  setAlignRef(null)
-                  setTargetTimeText('')
-                })
+                void submitOffset(computedOffset, true)
               }}
             >
               {savingOffset && <Loader2Icon className="size-3 animate-spin" />}
@@ -274,6 +285,7 @@ function DanmakuList({
         fromMs={fromMs}
         query={submittedSearch}
         canAlign={Boolean(onApplyOffset)}
+        onActionError={setActionError}
         onSelectAlign={(item) => {
           setAlignRef(item)
           const corrected = item.timeMs + Math.round(binding.offset * 1000)
@@ -446,12 +458,14 @@ function DanmakuTable({
   fromMs,
   query,
   canAlign,
+  onActionError,
   onSelectAlign,
 }: {
   binding: Binding
   fromMs: number | null
   query: string
   canAlign: boolean
+  onActionError: (message: string | null) => void
   onSelectAlign: (item: DanmakuItem) => void
 }) {
   const { data, error, hasNextPage, isFetchingNextPage, isPlaceholderData, fetchNextPage } =
@@ -459,12 +473,15 @@ function DanmakuTable({
   const reloadBlockedWords = useReloadBlockedWords()
   const quickBlock = useMutation({
     mutationFn: (text: string) => createBlockedWord('keyword', text),
+    onMutate: () => {
+      onActionError(null)
+    },
     onSuccess: (word) => {
       toast.success(`已加入屏蔽词「${word.pattern}」`)
       return reloadBlockedWords()
     },
     onError: (e) => {
-      toast.error(e.message)
+      onActionError(e.message)
     },
   })
 
