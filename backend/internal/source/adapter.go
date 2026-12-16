@@ -70,10 +70,22 @@ type LinkResolver interface {
 	ParseLink(ctx context.Context, link string) (Ref, error)
 }
 
-// AuthStatus 源适配器的凭据配置状态。
+// AuthHealth 源适配器凭据的内存态健康状态。
+type AuthHealth string
+
+const (
+	AuthHealthUnknown AuthHealth = ""
+	AuthHealthValid   AuthHealth = "valid"
+	AuthHealthInvalid AuthHealth = "invalid"
+)
+
+// AuthStatus 源适配器的凭据配置与健康状态。
 type AuthStatus struct {
 	Configured bool
 	Detail     string
+	Health     AuthHealth // 内存态健康状态：""（未知）、"valid"（有效）、"invalid"（失效）
+	CheckedAt  *time.Time // 最近一次健康检测或状态变更时间
+	Checkable  bool       // 是否支持按需检测（由 Registry 自动填充）
 }
 
 // AuthReporter 上报源适配器凭据配置状态的可选接口；AuthStatus 返回 nil 表示该适配器无需凭据。
@@ -81,10 +93,19 @@ type AuthReporter interface {
 	AuthStatus() *AuthStatus
 }
 
+// AuthChecker 支持按需检测当前凭据有效性的可选接口，由 Registry 统一收口探测。
+type AuthChecker interface {
+	AuthReporter
+	CheckAuth(ctx context.Context) (*AuthStatus, error)
+}
+
 // FetchTimeout 调用方给一次拉取的总时限，创建绑定时也包括解析链接（跟随短链也要联网），季绑定的预览、创建与补建也用它限定
 // 识别链接、列出合集。管理界面这些请求的超时（slowRequestTimeout，35 秒）比它多留出写库和响应的时间，改它时一起改那边。
 // 超时由适配器按 Upstream 返回。
 const FetchTimeout = 25 * time.Second
+
+// RateLimitBackoff 后台拉取或追更补建遇平台限流时的短退避时长，避免直接冷却整个检查周期。
+const RateLimitBackoff = 20 * time.Minute
 
 // Display 弹幕源在管理界面上的展示：链接和标签。
 type Display struct {

@@ -60,11 +60,12 @@ func codeKind(code int) source.Kind {
 // client 对 B 站的所有请求都经过这里：带浏览器 UA 和 Referer，先过全局令牌桶；
 // rate_limited 与 upstream 指数退避后重试，最终把 HTTP 状态码和业务 code 归类成 *source.Error。
 type client struct {
-	http       *http.Client  // 测试里换掉它的 Transport，把请求转给假的 B 站
-	sessdata   string        // 可选的登录凭据，只作为 Cookie 发送，不写日志
-	limiter    *rate.Limiter // 全局令牌桶，所有绑定共用
-	retryDelay time.Duration // 第一次重试前的等待，之后每次翻倍
-	logger     *slog.Logger
+	http           *http.Client  // 测试里换掉它的 Transport，把请求转给假的 B 站
+	sessdata       string        // 可选的登录凭据，只作为 Cookie 发送，不写日志
+	limiter        *rate.Limiter // 全局令牌桶，所有绑定共用
+	retryDelay     time.Duration // 第一次重试前的等待，之后每次翻倍
+	logger         *slog.Logger
+	onAuthRequired func() // 收到 AuthRequired 时的通知回调（标记内存态凭据疑似失效）
 }
 
 // newClient 按 cfg 建出 HTTP 客户端与全局令牌桶；整次拉取的总时限由调用方的 ctx 决定。
@@ -171,7 +172,16 @@ func statusError(target string, resp *http.Response) *source.Error {
 
 // getJSON 请求 JSON 接口，code 为 0 时把 data（pgc 接口为 result）解进 out。
 func (c *client) getJSON(ctx context.Context, target string, out any) error {
-	return c.retry(ctx, func() error {
+	return c.fetchJSON(ctx, target, out, true)
+}
+
+// getJSONDirect 请求 JSON 接口但不触发运行期 onAuthRequired 回调，供 CheckAuth 主动探活使用。
+func (c *client) getJSONDirect(ctx context.Context, target string, out any) error {
+	return c.fetchJSON(ctx, target, out, false)
+}
+
+func (c *client) fetchJSON(ctx context.Context, target string, out any, notifyAuth bool) error {
+	return c.retry(ctx, notifyAuth, func() error {
 		body, _, err := c.get(ctx, target, false)
 		if err != nil {
 			return err
@@ -190,7 +200,7 @@ func (c *client) getJSON(ctx context.Context, target string, out any) error {
 // getBinary 请求二进制接口（seg.so、XML）：带重试，响应为 JSON 时按 B 站业务错误归类；
 // allowNotModified 且收到 304 时跳过 decode 并返回 nil。
 func (c *client) getBinary(ctx context.Context, target string, allowNotModified bool, decode func([]byte) error) error {
-	return c.retry(ctx, func() error {
+	return c.retry(ctx, true, func() error {
 		body, isJSON, err := c.get(ctx, target, allowNotModified)
 		switch {
 		case err != nil:
@@ -244,6 +254,12 @@ func binaryError(target string, body []byte) error {
 	return err
 }
 
-func (c *client) retry(ctx context.Context, attempt func() error) error {
-	return source.Retry(ctx, c.logger, "bilibili request failed", c.retryDelay, attempt)
+func (c *client) retry(ctx context.Context, notifyAuth bool, attempt func() error) error {
+	err := source.Retry(ctx, c.logger, "bilibili request failed", c.retryDelay, attempt)
+	if notifyAuth && c.onAuthRequired != nil {
+		if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired {
+			c.onAuthRequired()
+		}
+	}
+	return err
 }

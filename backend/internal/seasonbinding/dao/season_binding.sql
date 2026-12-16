@@ -23,6 +23,7 @@ SELECT sqlc.embed(sb),
        sbc.ref,
        sbc.link,
        sbc.numbered_by_rule,
+       sbc.finished,
        sbc.follow,
        sbc.status,
        sbc.last_error,
@@ -39,12 +40,14 @@ SELECT sqlc.embed(sb),
        sbc.ref,
        sbc.link,
        sbc.numbered_by_rule,
+       sbc.finished,
        sbc.follow,
        sbc.status,
        sbc.last_error,
        sbc.last_checked_at,
-       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                     AS binding_count,
-       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int AS entry_count,
+       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                                   AS binding_count,
+       (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int AS failed_item_count,
+       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int            AS entry_count,
        EXISTS (SELECT 1
                FROM leases l
                WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
@@ -60,12 +63,14 @@ SELECT sqlc.embed(sb),
        sbc.ref,
        sbc.link,
        sbc.numbered_by_rule,
+       sbc.finished,
        sbc.follow,
        sbc.status,
        sbc.last_error,
        sbc.last_checked_at,
-       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                     AS binding_count,
-       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int AS entry_count,
+       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                                   AS binding_count,
+       (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int AS failed_item_count,
+       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int            AS entry_count,
        EXISTS (SELECT 1
                FROM leases l
                WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
@@ -77,10 +82,17 @@ WHERE se.series_id = sqlc.arg(series_id)
 ORDER BY sb.id;
 
 -- name: SetSeasonBindingFollow :execrows
--- 开关追更（只有合集的季绑定有追更）。不存在、或不是合集的季绑定时没有行。
+-- 开关追更（只有合集的季绑定有追更）；手动开关时同时清掉限流短退避。不存在、或不是合集的季绑定时没有行。
 UPDATE season_binding_collections
-SET follow = @follow
+SET follow      = @follow,
+    retry_after = NULL
 WHERE season_binding_id = @id;
+
+-- name: SetSeasonBindingDefaultOffset :exec
+-- 更新季绑定的默认偏移（调用方已锁住季与季绑定）。
+UPDATE season_bindings
+SET default_offset = @default_offset::double precision
+WHERE id = @id;
 
 -- name: ListFolderEntryFileSetIDs :many
 -- 删除文件夹季绑定前在锁后收集全部条目的 file_set_id，删掉季绑定后交给 binding.Service.DeleteFileSetsInTx 回收。

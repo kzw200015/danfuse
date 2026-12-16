@@ -16,6 +16,45 @@ export const seriesCategories: { value: SeriesCategory; label: string }[] = [
   { value: 'movie', label: '电影' },
 ]
 
+/** 剧列表的排序方式：首播日期（默认）、标题、未绑集数 */
+export type SeriesSort = 'premiere' | 'title' | 'unbound'
+
+export const seriesSorts: { value: SeriesSort; label: string }[] = [
+  { value: 'premiere', label: '首播日期' },
+  { value: 'title', label: '标题' },
+  { value: 'unbound', label: '未绑集数' },
+]
+
+/** 剧列表的筛选条件，同时生效 */
+export interface SeriesFilters {
+  followingOnly: boolean
+  noTmdbIdOnly: boolean
+  issuesOnly: boolean
+  incompleteOnly: boolean
+  unboundOnly: boolean
+}
+
+export const defaultSeriesFilters: SeriesFilters = {
+  followingOnly: false,
+  noTmdbIdOnly: false,
+  issuesOnly: false,
+  incompleteOnly: false,
+  unboundOnly: false,
+}
+
+export const seriesFilterOptions: {
+  key: keyof SeriesFilters
+  token: string
+  label: string
+  optionLabel: string
+}[] = [
+  { key: 'incompleteOnly', token: 'incomplete', label: '未绑完', optionLabel: '只看未绑完' },
+  { key: 'unboundOnly', token: 'unbound', label: '完全未绑定', optionLabel: '只看完全未绑定' },
+  { key: 'issuesOnly', token: 'issues', label: '有失效或异常', optionLabel: '只看有失效或异常' },
+  { key: 'followingOnly', token: 'following', label: '追更中', optionLabel: '只看追更中' },
+  { key: 'noTmdbIdOnly', token: 'noTmdb', label: '无 TMDB ID', optionLabel: '只看没有 TMDB ID 的' },
+]
+
 /** 地址栏里的分类；没有或不认识的值都当作全部 */
 export function parseCategory(search: URLSearchParams): SeriesCategory {
   const type = search.get('type')
@@ -24,18 +63,68 @@ export function parseCategory(search: URLSearchParams): SeriesCategory {
 
 /** 选中某个分类后的查询串：其他查询参数不动，全部时去掉 type */
 export function categorySearch(search: URLSearchParams, category: SeriesCategory) {
-  const next = new URLSearchParams(search)
-  if (category === 'all') next.delete('type')
-  else next.set('type', category)
-  const s = next.toString()
+  const s = updateCatalogSearch(search, { category }).toString()
   return s ? `?${s}` : ''
 }
 
+/** 从 URL 查询参数解析目录列表的全部筛选、搜索与排序状态 */
+export function parseCatalogQuery(search: URLSearchParams): {
+  keyword: string
+  category: SeriesCategory
+  filters: SeriesFilters
+  sort: SeriesSort
+} {
+  const keyword = search.get('q') ?? ''
+  const category = parseCategory(search)
+  const rawSort = search.get('sort')
+  const sort: SeriesSort = rawSort === 'title' || rawSort === 'unbound' ? rawSort : 'premiere'
+  const tokens = new Set(
+    (search.get('filter') ?? '')
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean),
+  )
+  const filters: SeriesFilters = { ...defaultSeriesFilters }
+  for (const o of seriesFilterOptions) {
+    filters[o.key] = tokens.has(o.token)
+  }
+  return { keyword, category, filters, sort }
+}
+
+/** 更新目录列表 URL 查询参数（仅写入非默认值，保持地址简洁） */
+export function updateCatalogSearch(
+  search: URLSearchParams,
+  patch: Partial<{
+    keyword: string
+    category: SeriesCategory
+    filters: SeriesFilters
+    sort: SeriesSort
+  }>,
+): URLSearchParams {
+  const next = new URLSearchParams(search)
+  if (patch.keyword !== undefined) {
+    if (patch.keyword) next.set('q', patch.keyword)
+    else next.delete('q')
+  }
+  if (patch.category !== undefined) {
+    if (patch.category === 'all') next.delete('type')
+    else next.set('type', patch.category)
+  }
+  if (patch.sort !== undefined) {
+    if (patch.sort === 'premiere') next.delete('sort')
+    else next.set('sort', patch.sort)
+  }
+  if (patch.filters !== undefined) {
+    const active = seriesFilterOptions.filter((f) => patch.filters![f.key]).map((f) => f.token)
+    if (active.length > 0) next.set('filter', active.join(','))
+    else next.delete('filter')
+  }
+  return next
+}
+
 /**
- * 按分类、剧名或原名筛选（不区分大小写），followingOnly 时只留追更中的剧（有开着追更的季绑定），
- * noTmdbIdOnly 时只留没有 TMDB ID 的剧；条件同时生效。
- * 按首播日期倒序：没有首播日期的按年份排在那一年有日期的剧后面，年份也没有的排在最后；位置相同的按标题排。
- * 有首播日期时不看年份（电影的年份是制作年份，可能和上映不是同一年）
+ * 按分类、剧名或原名、追更/无 TMDB/异常/未绑完/未绑定筛选，再按指定排序方式排序。
+ * 异常涵盖单集失效绑定和季绑定合集失效/条目补建失败。
  */
 export function filterSeries(
   list: SeriesSummary[],
@@ -44,28 +133,47 @@ export function filterSeries(
     category = 'all',
     followingOnly = false,
     noTmdbIdOnly = false,
+    issuesOnly = false,
+    incompleteOnly = false,
+    unboundOnly = false,
+    sort = 'premiere',
   }: {
     keyword?: string
     category?: SeriesCategory
     followingOnly?: boolean
     noTmdbIdOnly?: boolean
+    issuesOnly?: boolean
+    incompleteOnly?: boolean
+    unboundOnly?: boolean
+    sort?: SeriesSort
   } = {},
 ): SeriesSummary[] {
   const k = keyword.trim().toLowerCase()
+  const comparePremiere = (a: SeriesSummary, b: SeriesSummary) =>
+    sortYear(b) - sortYear(a) ||
+    (b.premiereDate ?? '').localeCompare(a.premiereDate ?? '') ||
+    naturalOrder.compare(a.title, b.title)
+
   return list
     .filter(
       (s) =>
         (category === 'all' || s.type === category) &&
         (!followingOnly || s.following) &&
         (!noTmdbIdOnly || s.tmdbId === null) &&
+        (!issuesOnly || s.deadBindingCount > 0 || s.seasonBindingErrorCount > 0) &&
+        (!incompleteOnly || s.boundEpisodeCount < s.episodeCount) &&
+        (!unboundOnly || s.boundEpisodeCount === 0) &&
         (!k || s.title.toLowerCase().includes(k) || !!s.originalTitle?.toLowerCase().includes(k)),
     )
-    .toSorted(
-      (a, b) =>
-        sortYear(b) - sortYear(a) ||
-        (b.premiereDate ?? '').localeCompare(a.premiereDate ?? '') ||
-        naturalOrder.compare(a.title, b.title),
-    )
+    .toSorted((a, b) => {
+      if (sort === 'title') return naturalOrder.compare(a.title, b.title)
+      if (sort === 'unbound') {
+        const unboundA = Math.max(0, a.episodeCount - a.boundEpisodeCount)
+        const unboundB = Math.max(0, b.episodeCount - b.boundEpisodeCount)
+        return unboundB - unboundA || comparePremiere(a, b)
+      }
+      return comparePremiere(a, b)
+    })
 }
 
 /** 排序用的年份：首播日期的年份，没有首播日期时取年份，都没有时排在最后 */
@@ -148,6 +256,42 @@ export function bindingStats(episodes: Episode[]) {
   }
 }
 
+/** 一季的状态摘要（用于多季标签的紧凑状态指示与提示） */
+export function seasonStatusSummary(season: Season) {
+  const stats = bindingStats(season.episodes)
+  const total = season.episodes.length
+  const seasonErrors = season.seasonBindings.reduce(
+    (sum, sb) =>
+      sb.kind === 'collection'
+        ? sum + (sb.status === 'dead' || sb.lastError !== null ? 1 : 0) + (sb.failedItemCount ?? 0)
+        : sum,
+    0,
+  )
+  const following = season.seasonBindings.some((sb) => sb.kind === 'collection' && sb.follow)
+  const issueCount = stats.dead + seasonErrors
+  return {
+    bound: stats.bound,
+    total,
+    dead: stats.dead,
+    seasonErrors,
+    issueCount,
+    incomplete: total > 0 && stats.bound < total,
+    following,
+  }
+}
+
+/** 键盘事件目标是否处于文本编辑元素内，全局快捷键应忽略 */
+export function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  return (
+    el.tagName === 'INPUT' ||
+    el.tagName === 'TEXTAREA' ||
+    el.tagName === 'SELECT' ||
+    el.isContentEditable
+  )
+}
+
 /** 这一集有没有可导出的弹幕：至少一个绑定保存了弹幕。导出集、季时没有就禁用按钮，不另发请求 */
 export function hasDanmaku(episode: Episode) {
   return episode.bindings.some((b) => b.danmakuCount > 0)
@@ -204,14 +348,26 @@ export function parseOffset(text: string) {
 const MAX_TIME_MS = 2 ** 31 - 1
 
 /**
- * 跳转输入的时间：秒、m:ss 或 h:mm:ss（冒号后的分、秒为 0～59，可省去前导 0），返回毫秒；不合法或超出范围时为 null。
+ * 跳转或对轴输入的时间：秒、m:ss 或 h:mm:ss（冒号后的分、秒为 0～59，可省去前导 0，秒后可带最多 3 位小数），
+ * 返回毫秒；不合法或超出范围时为 null。
  */
 export function parseTimestamp(text: string) {
   const s = text.trim()
-  if (!/^\d+(:[0-5]?\d){0,2}$/.test(s)) return null
-  const seconds = s.split(':').reduce((acc, part) => acc * 60 + Number(part), 0)
-  const ms = seconds * 1000
+  if (!/^\d+(?::[0-5]?\d){0,2}(?:\.\d{1,3})?$/.test(s)) return null
+  const [whole = '', frac = ''] = s.split('.')
+  const seconds = whole.split(':').reduce((acc, part) => acc * 60 + Number(part), 0)
+  const ms = seconds * 1000 + (frac ? Number(frac.padEnd(3, '0')) : 0)
   return ms <= MAX_TIME_MS ? ms : null
+}
+
+/**
+ * 已知一条弹幕的源时间（毫秒）与它在本地视频中应出现的目标时间（毫秒），算出目标偏移（秒，四舍五入至毫秒）。
+ * 超出 [-MAX_OFFSET, MAX_OFFSET] 返回 null。
+ */
+export function computeOffsetForTarget(sourceTimeMs: number, targetLocalTimeMs: number) {
+  const offset = Math.round(targetLocalTimeMs - sourceTimeMs) / 1000
+  if (Math.abs(offset) > MAX_OFFSET) return null
+  return offset === 0 ? 0 : offset
 }
 
 /** 目录页的地址：/catalog[/剧[/季[/集 | /season]]] */

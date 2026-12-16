@@ -23,7 +23,7 @@ WHERE type = $6
   AND title = $7
   AND year IS NOT DISTINCT FROM $8::int
   AND tmdb_id IS NULL
-RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date
+RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date, poster_tag
 `
 
 type AdoptSeriesByNaturalKeyParams struct {
@@ -63,14 +63,16 @@ func (q *Queries) AdoptSeriesByNaturalKey(ctx context.Context, arg AdoptSeriesBy
 		&i.TmdbID,
 		&i.CatalogSourceID,
 		&i.PremiereDate,
+		&i.PosterTag,
 	)
 	return i, err
 }
 
 const insertSeries = `-- name: InsertSeries :one
-INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date
+INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5,
+        $6, $7, $8::timestamptz, $8::timestamptz)
+RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date, poster_tag
 `
 
 type InsertSeriesParams struct {
@@ -81,6 +83,7 @@ type InsertSeriesParams struct {
 	PremiereDate    pgtype.Date
 	TmdbID          *int64
 	CatalogSourceID *string
+	Now             time.Time
 }
 
 func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (Series, error) {
@@ -92,6 +95,7 @@ func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (Ser
 		arg.PremiereDate,
 		arg.TmdbID,
 		arg.CatalogSourceID,
+		arg.Now,
 	)
 	var i Series
 	err := row.Scan(
@@ -106,8 +110,43 @@ func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (Ser
 		&i.TmdbID,
 		&i.CatalogSourceID,
 		&i.PremiereDate,
+		&i.PosterTag,
 	)
 	return i, err
+}
+
+const listKnownPosterTags = `-- name: ListKnownPosterTags :many
+SELECT catalog_source_id, poster_tag
+FROM series
+WHERE catalog_source_id IS NOT NULL
+  AND poster_image_id IS NOT NULL
+  AND poster_tag <> ''
+`
+
+type ListKnownPosterTagsRow struct {
+	CatalogSourceID *string
+	PosterTag       string
+}
+
+// 同步前读取已有海报及标记的剧，供目录源跳过未变海报的重复下载。
+func (q *Queries) ListKnownPosterTags(ctx context.Context) ([]ListKnownPosterTagsRow, error) {
+	rows, err := q.db.Query(ctx, listKnownPosterTags)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListKnownPosterTagsRow
+	for rows.Next() {
+		var i ListKnownPosterTagsRow
+		if err := rows.Scan(&i.CatalogSourceID, &i.PosterTag); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setSeasonSearchVectors = `-- name: SetSeasonSearchVectors :exec
@@ -132,18 +171,20 @@ func (q *Queries) SetSeasonSearchVectors(ctx context.Context, arg SetSeasonSearc
 
 const setSeriesPoster = `-- name: SetSeriesPoster :exec
 UPDATE series
-SET poster_image_id = $2
+SET poster_image_id = $2,
+    poster_tag      = $3
 WHERE id = $1
 `
 
 type SetSeriesPosterParams struct {
 	ID            int64
 	PosterImageID *int64
+	PosterTag     string
 }
 
-// 剧指向新的海报，没有图时为 null。
+// 剧指向新的海报与标记，没有图时 poster_image_id 为 null、poster_tag 为空串。
 func (q *Queries) SetSeriesPoster(ctx context.Context, arg SetSeriesPosterParams) error {
-	_, err := q.db.Exec(ctx, setSeriesPoster, arg.ID, arg.PosterImageID)
+	_, err := q.db.Exec(ctx, setSeriesPoster, arg.ID, arg.PosterImageID, arg.PosterTag)
 	return err
 }
 
@@ -157,7 +198,7 @@ SET title             = $1,
     updated_at        = $6
 WHERE type = $7
   AND tmdb_id = $8::bigint
-RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date
+RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date, poster_tag
 `
 
 type UpdateSeriesByTMDBIDParams struct {
@@ -197,21 +238,24 @@ func (q *Queries) UpdateSeriesByTMDBID(ctx context.Context, arg UpdateSeriesByTM
 		&i.TmdbID,
 		&i.CatalogSourceID,
 		&i.PremiereDate,
+		&i.PosterTag,
 	)
 	return i, err
 }
 
 const upsertEpisodes = `-- name: UpsertEpisodes :one
 WITH written AS (
-    INSERT INTO episodes (season_id, number, title, duration)
+    INSERT INTO episodes (season_id, number, title, duration, created_at, updated_at)
     SELECT $1::bigint,
            unnest($2::int[]),
            nullif(unnest($3::text[]), ''),
-           nullif(unnest($4::int[]), -1)
+           nullif(unnest($4::int[]), -1),
+           $5::timestamptz,
+           $5::timestamptz
     ON CONFLICT (season_id, number) DO UPDATE
     SET title      = excluded.title,
         duration   = excluded.duration,
-        updated_at = $5
+        updated_at = excluded.updated_at
     WHERE (episodes.title, episodes.duration) IS DISTINCT FROM (excluded.title, excluded.duration)
     RETURNING xmax = 0 AS created
 )
@@ -224,10 +268,11 @@ type UpsertEpisodesParams struct {
 	Numbers   []int32
 	Titles    []string
 	Durations []int32
-	UpdatedAt time.Time
+	Now       time.Time
 }
 
 // 一条语句写入一季的集，按自然键 (season_id, number) 匹配：匹配上且标题或时长变了就覆盖，没变的不重写；匹配不上就新增。
+// created_at 与 updated_at 均由应用传入，避免与追更的 last_checked_at 混用数据库与应用两套时钟。
 // 返回新增的集数（新插入的行 xmax 为 0）。标题空串、时长 -1 存为 null。
 // 同一批里集号不能重复（ON CONFLICT DO UPDATE 不能在一条语句里改同一行两次），调用方先去重。
 func (q *Queries) UpsertEpisodes(ctx context.Context, arg UpsertEpisodesParams) (int32, error) {
@@ -236,7 +281,7 @@ func (q *Queries) UpsertEpisodes(ctx context.Context, arg UpsertEpisodesParams) 
 		arg.Numbers,
 		arg.Titles,
 		arg.Durations,
-		arg.UpdatedAt,
+		arg.Now,
 	)
 	var column_1 int32
 	err := row.Scan(&column_1)
@@ -244,19 +289,19 @@ func (q *Queries) UpsertEpisodes(ctx context.Context, arg UpsertEpisodesParams) 
 }
 
 const upsertSeason = `-- name: UpsertSeason :one
-INSERT INTO seasons (series_id, number, title)
-VALUES ($1, $2, $3)
+INSERT INTO seasons (series_id, number, title, created_at, updated_at)
+VALUES ($1, $2, $3, $4::timestamptz, $4::timestamptz)
 ON CONFLICT (series_id, number) DO UPDATE
 SET title      = excluded.title,
-    updated_at = $4
+    updated_at = excluded.updated_at
 RETURNING id, (xmax = 0)::boolean AS created
 `
 
 type UpsertSeasonParams struct {
-	SeriesID  int64
-	Number    int32
-	Title     *string
-	UpdatedAt time.Time
+	SeriesID int64
+	Number   int32
+	Title    *string
+	Now      time.Time
 }
 
 type UpsertSeasonRow struct {
@@ -271,7 +316,7 @@ func (q *Queries) UpsertSeason(ctx context.Context, arg UpsertSeasonParams) (Ups
 		arg.SeriesID,
 		arg.Number,
 		arg.Title,
-		arg.UpdatedAt,
+		arg.Now,
 	)
 	var i UpsertSeasonRow
 	err := row.Scan(&i.ID, &i.Created)

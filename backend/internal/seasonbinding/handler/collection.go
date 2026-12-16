@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
@@ -11,8 +12,11 @@ import (
 
 // collectionForm 合集的表单（和预览）：贴的链接、选的候选，加上集号规则与集号对应。
 type collectionForm struct {
-	Link           string `json:"link"`
-	CollectionKind string `json:"collectionKind"` // 链接只有一个候选时可以不传；预览不看它
+	Link           string   `json:"link"`
+	CollectionKind string   `json:"collectionKind"` // 链接只有一个候选时可以不传；预览不看它
+	Follow         *bool    `json:"follow"`         // 新建时可选指定是否追更，未传默认 true
+	Refresh        bool     `json:"refresh"`        // 编辑预览时为 true 强制刷新远端合集
+	DefaultOffset  *float64 `json:"defaultOffset"`  // 新建时可选默认偏移（秒）
 	ruleForm
 }
 
@@ -23,12 +27,31 @@ func (f *collectionForm) Validate() error {
 		return err
 	}
 	f.CollectionKind = strings.TrimSpace(f.CollectionKind)
+	if f.DefaultOffset != nil {
+		normalized, ok := danmaku.NormalizeOffset(*f.DefaultOffset)
+		if !ok {
+			return request.InvalidParam("默认偏移必须在正负一天以内")
+		}
+		f.DefaultOffset = &normalized
+	}
 	return f.parse()
 }
 
 // form 交给 service 的表单，Validate 之后调用。
 func (f *collectionForm) form() service.CollectionForm {
-	return service.CollectionForm{Link: f.Link, CollectionKind: f.CollectionKind, Mapping: f.mapping, Rule: f.rule}
+	var defaultOffset float64
+	if f.DefaultOffset != nil {
+		defaultOffset = *f.DefaultOffset
+	}
+	return service.CollectionForm{
+		Link:           f.Link,
+		CollectionKind: f.CollectionKind,
+		Mapping:        f.mapping,
+		Rule:           f.rule,
+		Follow:         f.Follow,
+		Refresh:        f.Refresh,
+		DefaultOffset:  defaultOffset,
+	}
 }
 
 // PreviewNewCollection POST /api/seasons/{id}/season-bindings/collection/preview {link, episodePatterns, mappingFrom, mappingTo}

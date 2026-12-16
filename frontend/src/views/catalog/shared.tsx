@@ -1,10 +1,12 @@
 import { useCallback, useState, type ReactNode } from 'react'
-import { ArrowLeftIcon, ExternalLinkIcon, ImageOffIcon } from 'lucide-react'
+import { ArrowLeftIcon, ExternalLinkIcon, ImageOffIcon, InfoIcon } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 
 import { imageUrl } from '@/api/images'
-import { Badge } from '@/components/ui/badge'
+import { Badge, badgeVariants } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { formatAgo, formatDateTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
 import { catalogPath } from './catalog'
@@ -51,11 +53,13 @@ export function DrillHeader({
   backTo,
   backLabel,
   title,
+  actions,
   className,
 }: {
   backTo: string
   backLabel: string
   title?: string
+  actions?: ReactNode
   className?: string
 }) {
   return (
@@ -70,7 +74,7 @@ export function DrillHeader({
         className={buttonVariants({
           variant: 'ghost',
           size: 'sm',
-          className: 'max-w-[60%] shrink-0 px-2',
+          className: 'max-w-[55%] shrink-0 px-2',
         })}
       >
         <ArrowLeftIcon className="shrink-0" />
@@ -79,6 +83,7 @@ export function DrillHeader({
       {title && (
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{title}</span>
       )}
+      {actions && <div className="ml-auto flex shrink-0 items-center gap-0.5">{actions}</div>}
     </div>
   )
 }
@@ -118,16 +123,53 @@ export function NotFound({
   )
 }
 
-/** 绑定、季绑定卡片上的状态：失效标红，悬停时由 deadTitle 说明失效的含义 */
+/** 绑定、季绑定卡片上的状态：失效标红，点击或悬停均可查看失效说明 */
 export function StatusBadge({ dead, deadTitle }: { dead: boolean; deadTitle: string }) {
-  return dead ? (
-    <Badge variant="destructive" title={deadTitle}>
-      失效
-    </Badge>
-  ) : (
-    <Badge variant="outline" className="border-emerald-600/30 text-emerald-700">
-      正常
-    </Badge>
+  if (!dead) {
+    return (
+      <Badge
+        variant="outline"
+        className="border-emerald-600/30 text-emerald-700 dark:text-emerald-400"
+      >
+        正常
+      </Badge>
+    )
+  }
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            title={deadTitle}
+            className={cn(
+              badgeVariants({ variant: 'destructive' }),
+              'cursor-pointer hover:bg-destructive/20 dark:hover:bg-destructive/30',
+            )}
+          />
+        }
+      >
+        失效
+        <InfoIcon data-icon="inline-end" aria-hidden="true" />
+      </PopoverTrigger>
+      <PopoverContent className="w-64 p-2.5 text-xs leading-relaxed">{deadTitle}</PopoverContent>
+    </Popover>
+  )
+}
+
+/** 相对时间：PC 悬停看精确时间，触屏点击可切换精确时间 */
+export function RelativeTime({ prefix, at }: { prefix: string; at: string }) {
+  const [exact, setExact] = useState(false)
+  const full = formatDateTime(at)
+  return (
+    <button
+      type="button"
+      title={full}
+      className="cursor-pointer hover:text-foreground"
+      onClick={() => setExact((v) => !v)}
+    >
+      {prefix} {exact ? full : formatAgo(at)}
+    </button>
   )
 }
 

@@ -108,28 +108,56 @@ export const previewDebounce = 600
 /**
  * 季绑定表单的预览，随表单自动刷新：input 停止变化约 0.6 秒后，以 [...keyPrefix, input] 为查询键调用 preview。
  * 首次挂载时若 input 非空会立即请求，不等防抖；input 为 null 时（表单还不完整）不请求，按内容哈希比较对象。
+ * 调用 forceRefresh 可跳过防抖并以 { force: true } 立即重新请求。
  * 预览不缓存（离开后即丢弃）；重新预览进行中或失败时仍保留上一次成功的 preview，便于对照修改规则。
  * current 表示 preview 是按当前的 input 算出的：防抖中、请求中、失败或 input 为 null 时都为 false，此时不能保存。
  */
 export function useSeasonBindingPreview<T>(
   keyPrefix: QueryKey,
-  preview: (input: T) => Promise<Preview>,
+  preview: (input: T, options?: { force?: boolean }) => Promise<Preview>,
   input: T | null,
 ) {
   const inputKey = hashKey([input])
   // 按内容哈希稳定住引用，避免表单每次渲染新对象时重置防抖计时器
   const [pending, setPending] = useState(() => ({ key: inputKey, value: input }))
   if (pending.key !== inputKey) setPending({ key: inputKey, value: input })
-  const [debounced, setDebounced] = useState(pending)
+  const [debounced, setDebounced] = useState(() => ({
+    key: pending.key,
+    value: pending.value,
+    forceSeq: 0,
+    force: false,
+  }))
   useEffect(() => {
     if (debounced.key === pending.key) return
-    const timer = setTimeout(() => setDebounced(pending), previewDebounce)
+    const timer = setTimeout(
+      () =>
+        setDebounced((prev) => ({
+          key: pending.key,
+          value: pending.value,
+          forceSeq: prev.forceSeq,
+          force: false,
+        })),
+      previewDebounce,
+    )
     return () => clearTimeout(timer)
   }, [pending, debounced.key])
 
+  const forceRefresh = useCallback(() => {
+    if (pending.value === null) return
+    setDebounced((prev) => ({
+      key: pending.key,
+      value: pending.value,
+      forceSeq: prev.forceSeq + 1,
+      force: true,
+    }))
+  }, [pending])
+
   const query = useQuery({
-    queryKey: [...keyPrefix, debounced.value],
-    queryFn: () => preview(debounced.value!),
+    queryKey: debounced.force
+      ? [...keyPrefix, debounced.value, { force: debounced.forceSeq }]
+      : [...keyPrefix, debounced.value],
+    queryFn: () =>
+      debounced.force ? preview(debounced.value!, { force: true }) : preview(debounced.value!),
     enabled: debounced.value !== null,
     gcTime: 0,
     staleTime: Infinity,
@@ -142,5 +170,7 @@ export function useSeasonBindingPreview<T>(
     preview: query.data ?? lastPreview,
     current: settled && query.isSuccess,
     error: settled ? query.error : null,
+    forcing: settled && debounced.force && query.isFetching,
+    forceRefresh,
   }
 }

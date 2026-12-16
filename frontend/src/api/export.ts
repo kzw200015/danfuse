@@ -6,12 +6,12 @@ export function bindingExportUrl(id: number) {
   return `/api/bindings/${id}/export`
 }
 
-/** 一集的导出：zip，每个有弹幕的绑定一份 XML */
-export function episodeExportUrl(id: number) {
-  return `/api/episodes/${id}/export`
+/** 一集的导出：默认原始 zip（每个有弹幕的绑定一份 XML）；merged=true 时直接输出合并后的单份 XML */
+export function episodeExportUrl(id: number, options?: { merged?: boolean }) {
+  return options?.merged ? `/api/episodes/${id}/export?merged=true` : `/api/episodes/${id}/export`
 }
 
-/** 一季的导出：zip，每集一个子目录，每个有弹幕的绑定一份 XML */
-export function seasonExportUrl(id: number) {
-  return `/api/seasons/${id}/export`
+/** 一季的导出：默认原始 zip（每集一个子目录）；merged=true 时每集直接输出合并后的单份 XML */
+export function seasonExportUrl(id: number, options?: { merged?: boolean }) {
+  return options?.merged ? `/api/seasons/${id}/export?merged=true` : `/api/seasons/${id}/export`
 }

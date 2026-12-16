@@ -15,20 +15,21 @@ import (
 
 // SeriesSummary 剧列表里的一部剧：海报的图片 ID、季数、集数与绑定统计。
 type SeriesSummary struct {
-	ID                int64       `json:"id"`
-	Type              string      `json:"type"`
-	Title             string      `json:"title"`
-	OriginalTitle     *string     `json:"originalTitle"`
-	Year              *int32      `json:"year"`
-	PremiereDate      pgtype.Date `json:"premiereDate"` // 2019-04-06 这样只到日，没有时为 null
-	TmdbID            *int64      `json:"tmdbId"`
-	PosterImageID     *int64      `json:"posterImageId"`
-	SeasonCount       int32       `json:"seasonCount"`
-	EpisodeCount      int32       `json:"episodeCount"`
-	BoundEpisodeCount int32       `json:"boundEpisodeCount"`
-	BindingCount      int32       `json:"bindingCount"`
-	DeadBindingCount  int32       `json:"deadBindingCount"`
-	Following         bool        `json:"following"`
+	ID                      int64       `json:"id"`
+	Type                    string      `json:"type"`
+	Title                   string      `json:"title"`
+	OriginalTitle           *string     `json:"originalTitle"`
+	Year                    *int32      `json:"year"`
+	PremiereDate            pgtype.Date `json:"premiereDate"` // 2019-04-06 这样只到日，没有时为 null
+	TmdbID                  *int64      `json:"tmdbId"`
+	PosterImageID           *int64      `json:"posterImageId"`
+	SeasonCount             int32       `json:"seasonCount"`
+	EpisodeCount            int32       `json:"episodeCount"`
+	BoundEpisodeCount       int32       `json:"boundEpisodeCount"`
+	BindingCount            int32       `json:"bindingCount"`
+	DeadBindingCount        int32       `json:"deadBindingCount"`
+	SeasonBindingErrorCount int32       `json:"seasonBindingErrorCount"`
+	Following               bool        `json:"following"`
 }
 
 // ListSeries 全部剧连同海报的图片 ID、季数、集数与绑定统计，不分页：自用规模在几百到一两千部。筛选和排序（按首播日期倒序）由前端做。

@@ -12,6 +12,7 @@ import (
 	"github.com/pressly/goose/v3/lock"
 
 	"github.com/kzw200015/danfuse/backend/db"
+	dbmigrations "github.com/kzw200015/danfuse/backend/db/migrations"
 )
 
 // Migrate 执行所有未应用的 goose 迁移（迁移文件嵌入二进制）。
@@ -34,7 +35,13 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error
 
 	// 基于连接池包装出 *sql.DB 供 goose 使用，关闭它不会关闭底层的 pgxpool
 	sqlDB := stdlib.OpenDBFromPool(pool)
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations, goose.WithLocker(locker))
+	provider, err := goose.NewProvider(
+		goose.DialectPostgres,
+		sqlDB,
+		migrations,
+		goose.WithLocker(locker),
+		goose.WithGoMigrations(dbmigrations.GoMigrations()...),
+	)
 	if err != nil {
 		_ = sqlDB.Close() // 已有更重要的错误要返回，忽略关闭错误
 		return fmt.Errorf("create migration provider: %w", err)

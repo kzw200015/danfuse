@@ -77,6 +77,7 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 
 			if h.Settings != nil {
 				g.Get("/settings", server.Handle(h.Settings.Get))
+				g.Post("/sources/{id}/auth-check", server.Handle(h.Settings.CheckSourceAuth))
 			}
 
 			if h.Catalog != nil {
@@ -98,6 +99,8 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 			if h.BlockWord != nil {
 				g.Get("/blocked-words", server.Handle(h.BlockWord.List))
 				g.Post("/blocked-words", server.Handle(h.BlockWord.Create))
+				g.Post("/blocked-words/batch", server.Handle(h.BlockWord.BatchCreate))
+				g.Post("/blocked-words/test", server.Handle(h.BlockWord.Test))
 				g.Delete("/blocked-words/{id}", server.Handle(h.BlockWord.Delete))
 			}
 
@@ -112,6 +115,7 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 				g.Post("/seasons/{id}/season-bindings/folder/preview", server.Handle(h.SeasonBinding.PreviewNewFolder))
 				g.Get("/season-bindings/{id}", server.Handle(h.SeasonBinding.Get))
 				g.Patch("/season-bindings/{id}", server.Handle(h.SeasonBinding.Update))
+				g.Patch("/season-bindings/{id}/offset", server.Handle(h.SeasonBinding.UpdateOffset))
 				g.Delete("/season-bindings/{id}", server.Handle(h.SeasonBinding.Delete))
 				g.Post("/season-bindings/{id}/backfill", server.Handle(h.SeasonBinding.Backfill))
 				g.Post("/season-bindings/{id}/collection/preview", server.Handle(h.SeasonBinding.PreviewCollectionEdit))
@@ -122,11 +126,13 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 
 			if h.Binding != nil {
 				g.Post("/episodes/{id}/bindings", server.Handle(h.Binding.Create))
+				g.Post("/seasons/{id}/refetch", server.Handle(h.Binding.RefetchSeason))
 				g.Patch("/bindings/{id}", server.Handle(h.Binding.Update))
 				g.Delete("/bindings/{id}", server.Handle(h.Binding.Delete))
 				g.Post("/bindings/{id}/refetch", server.Handle(h.Binding.Refetch))
 				g.Get("/bindings/{id}/danmaku", server.Handle(h.Binding.ListDanmaku))
 				g.Get("/bindings/{id}/files", server.Handle(h.Binding.ListFiles))
+				g.Delete("/bindings/{id}/files/{fileId}", server.Handle(h.Binding.DeleteFile))
 				g.Post("/bindings/{id}/reparse", server.Handle(h.Binding.Reparse))
 			}
 

@@ -83,7 +83,7 @@ func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool) *App {
 	}
 	return &App{
 		server:     server.New(cfg.Server, logger, handlers.Mounts(cfg.Server.MaxBodyBytes), web.FS(), handlers.ServerOptions()),
-		background: []func(context.Context){syncs.Run, seasonBindings.Run, scheduledFetch.Run},
+		background: []func(context.Context){syncs.Run, seasonBindings.Run, scheduledFetch.Run, bindings.Run},
 	}
 }
 

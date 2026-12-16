@@ -27,6 +27,7 @@ SELECT b.id, b.episode_id, b."offset", b.content_version, b.danmaku_count, b.tit
        br.ref,
        br.duration,
        br.status,
+       br.last_error,
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,
@@ -44,6 +45,7 @@ type GetBindingRow struct {
 	Ref              []byte
 	Duration         *int32
 	Status           *string
+	LastError        *string
 	LastFetchedAt    *time.Time
 	FetchAttemptedAt *time.Time
 	FileSetID        *int64
@@ -69,6 +71,7 @@ func (q *Queries) GetBinding(ctx context.Context, id int64) (GetBindingRow, erro
 		&i.Ref,
 		&i.Duration,
 		&i.Status,
+		&i.LastError,
 		&i.LastFetchedAt,
 		&i.FetchAttemptedAt,
 		&i.FileSetID,
@@ -97,6 +100,7 @@ SELECT b.id, b.episode_id, b."offset", b.content_version, b.danmaku_count, b.tit
        br.ref,
        br.duration,
        br.status,
+       br.last_error,
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,
@@ -117,6 +121,7 @@ type ListBindingsBySeriesRow struct {
 	Ref              []byte
 	Duration         *int32
 	Status           *string
+	LastError        *string
 	LastFetchedAt    *time.Time
 	FetchAttemptedAt *time.Time
 	FileSetID        *int64
@@ -148,6 +153,7 @@ func (q *Queries) ListBindingsBySeries(ctx context.Context, seriesID int64) ([]L
 			&i.Ref,
 			&i.Duration,
 			&i.Status,
+			&i.LastError,
 			&i.LastFetchedAt,
 			&i.FetchAttemptedAt,
 			&i.FileSetID,
@@ -226,21 +232,23 @@ func (q *Queries) LockEpisode(ctx context.Context, id int64) (int64, error) {
 	return id_2, err
 }
 
-const updateBindingOffset = `-- name: UpdateBindingOffset :one
+const updateBinding = `-- name: UpdateBinding :one
 UPDATE bindings
-SET "offset" = $2
-WHERE id = $1
+SET "offset" = COALESCE($1::double precision, "offset"),
+    title    = COALESCE($2::text, title)
+WHERE id = $3
 RETURNING id
 `
 
-type UpdateBindingOffsetParams struct {
-	ID     int64
-	Offset float64
+type UpdateBindingParams struct {
+	BindingOffset *float64
+	Title         *string
+	ID            int64
 }
 
-// 只改偏移，content_version 不变。
-func (q *Queries) UpdateBindingOffset(ctx context.Context, arg UpdateBindingOffsetParams) (int64, error) {
-	row := q.db.QueryRow(ctx, updateBindingOffset, arg.ID, arg.Offset)
+// 部分更新绑定的偏移和/或标题，未传列保持不变；content_version 不变。
+func (q *Queries) UpdateBinding(ctx context.Context, arg UpdateBindingParams) (int64, error) {
+	row := q.db.QueryRow(ctx, updateBinding, arg.BindingOffset, arg.Title, arg.ID)
 	var id int64
 	err := row.Scan(&id)
 	return id, err

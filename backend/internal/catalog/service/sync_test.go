@@ -103,8 +103,8 @@ func TestSyncMatchesNaturalKeys(t *testing.T) {
 				VALUES (1, 'remote', 'a', 2, 1500)
 				RETURNING id, episode_id, created_at
 			)
-			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
-			SELECT id, episode_id, 'remote', 'fake', '{"name": "a"}', 101, created_at FROM ins;
+			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+			SELECT id, episode_id, 'remote', 'fake', '{"name": "a"}', 101, created_at, created_at FROM ins;
 			INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
 			VALUES (1, '', '1', 0, 1, 0, '前排'), (1, '', '2', 1500, 1, 0, '来了');`)
 		if err != nil {
@@ -315,6 +315,42 @@ func TestSyncPoster(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSyncSkipsUnchangedPosterByTag(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		s := testenv.TV("星海旅人", new(2023), testenv.Season(1, "", testenv.Episode(1, "启程", 1420)))
+		s.SourceID = "jf-series-1"
+		s.PosterTag = "tag-v1"
+		s.Poster = &catalog.Image{ContentType: "image/jpeg", Data: []byte("poster-bytes-v1")}
+
+		fc := &testenv.FakeCatalog{Items: []catalog.Item{testenv.Item(s)}}
+		syncSvc := testenv.StartSync(t, pool, fc)
+
+		// 第一次同步：下载海报
+		testenv.SyncOnce(t, syncSvc)
+		if fc.PosterDownloads != 1 {
+			t.Fatalf("首次同步 PosterDownloads = %d, want 1", fc.PosterDownloads)
+		}
+
+		// 第二次同步：tag 未变，应跳过下载且保留原图
+		testenv.SyncOnce(t, syncSvc)
+		if fc.PosterDownloads != 1 {
+			t.Errorf("tag 未变时应跳过海报下载，PosterDownloads = %d, want 1", fc.PosterDownloads)
+		}
+
+		// 第三次同步：tag 变更且图变更，应重新下载并回收旧图（不留孤儿图）
+		s.PosterTag = "tag-v2"
+		s.Poster = &catalog.Image{ContentType: "image/jpeg", Data: []byte("poster-bytes-v2")}
+		testenv.SyncOnce(t, syncSvc)
+		if fc.PosterDownloads != 2 {
+			t.Errorf("tag 变更后应重新下载海报，PosterDownloads = %d, want 2", fc.PosterDownloads)
+		}
+		if got := testenv.QueryInt(t, pool, `SELECT count(*) FROM images`); got != 1 {
+			t.Errorf("换图后 images 行数 = %d, want 1（无孤儿图）", got)
+		}
+	})
 }
 
 func TestSyncSkipsInvalidSeries(t *testing.T) {

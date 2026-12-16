@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { SearchIcon } from 'lucide-react'
+import { RefreshCwIcon, SearchIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import {
@@ -14,27 +14,31 @@ import {
   type CollectionSeasonBinding,
   type EpisodeRuleForm,
 } from '@/api/season-bindings'
+import { InfoTip } from '@/components/InfoTip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import {
   seasonBindingKeys,
   useSeasonBindingPreview,
   useWatchSeasonBinding,
 } from '@/hooks/use-season-bindings'
 import { useSettings } from '@/hooks/use-settings'
-import { followCostText } from '@/lib/follow'
+import { followRuleText } from '@/lib/follow'
 import { cn } from '@/lib/utils'
 
+import { MAX_OFFSET, parseOffset } from './catalog'
 import { candidateText, defaultRules, savedRules } from './season-binding'
 import { AddFormFrame, PreviewSection, RuleFields, useRuleDraft } from './SeasonBindingFormParts'
 import { FormFrame, SourceLink } from './shared'
 
 /** 合集预览里正在等的提示：后端要识别链接、请求平台列出合集 */
-const waitingText = '正在列出合集，最长约 25 秒…'
+const remoteWaitingText = '正在列出合集，最长约 25 秒…'
+const localWaitingText = '正在本地计算预览…'
 
 /**
- * 季面板上"绑定合集"展开的表单：贴链接预览（每次都请求平台），有多个候选时先选一个，按集号规则（按规则编号的合集）、
- * 集号对应看保存后的结果，创建后季绑定在后台补建。集号规则、集号对应预填默认规则和 1 = 1，不按合集内容猜
+ * 季面板上"绑定合集"展开的表单：贴链接预览，有多个候选时先选一个，按集号规则、集号对应看保存后的结果；
+ * 支持直接设置追更（已完结默认关闭）与默认偏移，创建后季绑定在后台补建。
  */
 export function AddCollectionForm({
   seasonId,
@@ -57,8 +61,8 @@ export function AddCollectionForm({
 }
 
 /**
- * 合集的季绑定卡片里的编辑：预填保存的链接（若有）、集号规则、集号对应，有链接时打开即预览并选中保存的候选。
- * 没改表单也能保存（保存时删掉没有条目的槽位）
+ * 合集的季绑定卡片里的编辑：预填保存的链接（若有）、集号规则、集号对应。
+ * 链接未改时默认使用已保存条目在本地实时预览；需要拉取平台最新分集时点击"刷新合集"。
  */
 export function EditCollectionForm({
   binding,
@@ -83,8 +87,7 @@ type CollectionTarget =
   | { kind: 'edit'; binding: CollectionSeasonBinding }
 
 /**
- * 表单从上到下：链接与候选、集号规则（按规则编号的合集才有）、集号对应、预览、保存。
- * 链接点"预览"才提交；集号规则、集号对应改了之后约 0.6 秒自动重新预览
+ * 表单从上到下：链接与候选、集号规则（按规则编号的合集才有）、集号对应、新建选项（追更与默认偏移）、预览、保存。
  */
 function CollectionFormBody({
   target,
@@ -96,13 +99,23 @@ function CollectionFormBody({
   onClose: () => void
 }) {
   const { data: settings } = useSettings()
-  const initialLink = target.kind === 'edit' ? (target.binding.link ?? '') : ''
-  const [link, setLink] = useState(initialLink)
+  const savedLink = target.kind === 'edit' ? (target.binding.link ?? '').trim() : ''
+  const [link, setLink] = useState(savedLink)
   // 提交预览的链接
-  const [submitted, setSubmitted] = useState(initialLink.trim())
+  const [submitted, setSubmitted] = useState(savedLink)
+  // 编辑态下是否已成功从远端刷新过合集，避免刷新完成后仍误标「基于已保存条目本地预览」
+  const [refreshedRemote, setRefreshedRemote] = useState(false)
   // 选中的候选；没选时用保存的候选（编辑），只有一个候选时就是它
   const [kind, setKind] = useState<string | null>(null)
+  // 新建态追更开关（null 表示未手动改过，随所选候选的 finished 自动取默认）
+  const [followChoice, setFollowChoice] = useState<boolean | null>(null)
+  // 新建态默认偏移输入
+  const [offsetText, setOffsetText] = useState('0')
+  const parsedDefaultOffset = parseOffset(offsetText)
+
   const rules = useRuleDraft(initialRules)
+  const linkDirty = link.trim() !== submitted
+
   const input: CollectionPreviewForm | null =
     submitted && rules.form ? { link: submitted, ...rules.form } : null
 
@@ -112,14 +125,23 @@ function CollectionFormBody({
       : seasonBindingKeys.preview('new-collection', target.seasonId)
   const result = useSeasonBindingPreview(
     previewKey,
-    (form) =>
-      target.kind === 'edit'
-        ? previewCollectionEdit(target.binding.id, form)
-        : previewNewCollection(target.seasonId, form),
+    async (form, options) => {
+      if (target.kind === 'edit') {
+        const refresh = Boolean(options?.force)
+        const preview = await previewCollectionEdit(target.binding.id, { ...form, refresh })
+        if (refresh) setRefreshedRemote(true)
+        return preview
+      }
+      return previewNewCollection(target.seasonId, form)
+    },
     input,
   )
+  const isFromSavedItems = target.kind === 'edit' && submitted === savedLink && !refreshedRemote
+  const isFastPreview = target.kind === 'edit' && submitted === savedLink && !result.forcing
   const candidates = result.preview?.candidates ?? []
   const selected = selectCandidate(candidates, kind)
+  const effectiveFollow =
+    target.kind === 'add' ? (followChoice ?? !(selected?.finished ?? false)) : target.binding.follow
 
   const watch = useWatchSeasonBinding()
   const save = useMutation({
@@ -135,12 +157,11 @@ function CollectionFormBody({
     },
   })
 
-  const finishedNote =
-    target.kind === 'add'
-      ? `已完结，可以关掉追更${settings ? `：新建的季绑定开着追更，${followCostText(settings.follow)}` : ''}。`
-      : target.binding.follow
-        ? '已完结，可以关掉追更。'
-        : undefined
+  const saveDisabledReason = linkDirty
+    ? '链接已修改，请先点击「预览」确认新合集后再保存'
+    : target.kind === 'add' && parsedDefaultOffset === null
+      ? `默认偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间的秒数`
+      : null
 
   return (
     <>
@@ -148,21 +169,39 @@ function CollectionFormBody({
         className="flex flex-col gap-2 sm:flex-row sm:items-center"
         onSubmit={(e) => {
           e.preventDefault()
+          const nextLink = link.trim()
+          if (!nextLink) return
           setKind(null)
-          setSubmitted(link.trim())
+          setFollowChoice(null)
+          setSubmitted(nextLink)
         }}
       >
         <Input
+          autoFocus={target.kind === 'add'}
           aria-label="合集的链接"
-          placeholder="粘贴合集或番剧链接"
+          placeholder="粘贴合集、番剧链接或分享文本"
           value={link}
           disabled={save.isPending}
           onChange={(e) => setLink(e.target.value)}
         />
-        <Button type="submit" variant="outline" disabled={save.isPending || !link.trim()}>
-          <SearchIcon />
-          预览
-        </Button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button type="submit" variant="outline" disabled={save.isPending || !link.trim()}>
+            <SearchIcon />
+            预览
+          </Button>
+          {target.kind === 'edit' && savedLink && !linkDirty && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={save.isPending}
+              title="重新请求远端平台获取最新分集列表"
+              onClick={() => result.forceRefresh()}
+            >
+              <RefreshCwIcon />
+              刷新合集
+            </Button>
+          )}
+        </div>
       </form>
 
       {candidates.length > 1 && (
@@ -179,11 +218,15 @@ function CollectionFormBody({
                 'rounded-md border px-3 py-2 text-left text-sm hover:bg-muted',
                 c === selected && 'border-primary bg-muted',
               )}
-              onClick={() => setKind(c.collectionKind)}
+              onClick={() => {
+                setKind(c.collectionKind)
+                setFollowChoice(null)
+              }}
             >
               {candidateText(c)}
               <span className="block text-xs text-muted-foreground">
                 {c.sourceLabel}
+                {c.finished && ' · 已完结'}
                 {c.current && ' · 现在保存的'}
               </span>
             </button>
@@ -199,10 +242,13 @@ function CollectionFormBody({
             <span className="font-medium break-all">{selected.title}</span>
           )}
           <div className="text-xs text-muted-foreground">
-            {selected.sourceLabel} · 共 {selected.items.length} 条
+            {selected.sourceLabel} · 共 {selected.items.length} 条{selected.finished && ' · 已完结'}
+            {isFromSavedItems && ' · 基于已保存条目本地预览'}
           </div>
-          {selected.finished && finishedNote && (
-            <p className="mt-1 text-xs text-amber-700">{finishedNote}</p>
+          {target.kind === 'edit' && selected.finished && target.binding.follow && (
+            <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+              已完结，全集补齐后会自动关闭追更，也可手动关闭。
+            </p>
           )}
         </div>
       )}
@@ -217,20 +263,70 @@ function CollectionFormBody({
         />
       )}
 
+      {target.kind === 'add' && selected && (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md border bg-background/60 px-3 py-2 text-xs">
+          <div className="flex items-center gap-1.5">
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <Switch
+                size="sm"
+                checked={effectiveFollow}
+                disabled={save.isPending}
+                onCheckedChange={(on) => setFollowChoice(on)}
+              />
+              开启追更
+            </label>
+            {settings && (
+              <InfoTip
+                label="追更说明"
+                content={`开着时${followRuleText(settings.follow)}。已完结番剧默认关闭，也可以按需开启；全集补齐后会自动关闭。`}
+              />
+            )}
+            {selected.finished && !effectiveFollow && (
+              <span className="text-muted-foreground">（已完结，默认关闭）</span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="collection-default-offset" className="text-muted-foreground">
+              默认偏移
+            </label>
+            <Input
+              id="collection-default-offset"
+              aria-label="默认偏移（秒）"
+              className="h-7 w-20 text-right tabular-nums"
+              inputMode="decimal"
+              aria-invalid={parsedDefaultOffset === null}
+              value={offsetText}
+              disabled={save.isPending}
+              onChange={(e) => setOffsetText(e.target.value)}
+            />
+            <span className="text-muted-foreground">秒</span>
+          </div>
+        </div>
+      )}
+
       <PreviewSection
         candidate={selected}
         ready={input !== null}
         current={result.current}
         previewError={result.error}
-        waitingText={waitingText}
+        waitingText={isFastPreview ? localWaitingText : remoteWaitingText}
         verb={target.kind === 'edit' ? '保存' : '创建'}
         saving={save.isPending}
         saveError={save.error}
-        onSave={() =>
-          input &&
-          selected &&
-          save.mutate({ ...input, collectionKind: selected.collectionKind ?? undefined })
-        }
+        saveDisabledReason={saveDisabledReason}
+        onSave={() => {
+          if (!input || !selected || linkDirty) return
+          save.mutate({
+            ...input,
+            collectionKind: selected.collectionKind ?? undefined,
+            ...(target.kind === 'add'
+              ? {
+                  follow: effectiveFollow,
+                  defaultOffset: parsedDefaultOffset ?? 0,
+                }
+              : {}),
+          })
+        }}
         onDismissSaveError={save.reset}
         onCancel={onClose}
       />

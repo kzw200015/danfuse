@@ -20,7 +20,17 @@ import (
 // syncCatalog 列出目录源的清单，再一部剧一部剧地写入目录。每处理完一部剧（包括跳过的）写入一次进度。
 func (s *SyncService) syncCatalog(lease *database.Lease, run *syncRun) error {
 	ctx := lease.Context()
-	listing, err := s.catalogSource.List(ctx)
+	knownRows, err := s.q.ListKnownPosterTags(ctx)
+	if err != nil {
+		return fmt.Errorf("读取已有海报标记失败：%w", err)
+	}
+	knownPosterTags := make(map[string]string, len(knownRows))
+	for _, r := range knownRows {
+		if r.CatalogSourceID != nil {
+			knownPosterTags[*r.CatalogSourceID] = r.PosterTag
+		}
+	}
+	listing, err := s.catalogSource.List(ctx, knownPosterTags)
 	if err != nil {
 		return err
 	}
@@ -114,10 +124,10 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 
 		for _, season := range series.Seasons {
 			seasonRow, err := q.UpsertSeason(ctx, dao.UpsertSeasonParams{
-				SeriesID:  seriesRow.ID,
-				Number:    int32(season.Number),
-				Title:     nullIfEmpty(season.Title),
-				UpdatedAt: now,
+				SeriesID: seriesRow.ID,
+				Number:   int32(season.Number),
+				Title:    nullIfEmpty(season.Title),
+				Now:      now,
 			})
 			if err != nil {
 				return fmt.Errorf("upsert season %d: %w", season.Number, err)
@@ -137,7 +147,7 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 			return err
 		}
 		if series.PosterErr == nil { // 下载失败时保留旧海报，警告由 syncItem 记
-			if err := writePoster(ctx, q, seriesRow.ID, seriesRow.PosterImageID, series.Poster); err != nil {
+			if err := writePoster(ctx, q, seriesRow, series); err != nil {
 				return err
 			}
 		}
@@ -150,8 +160,8 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 }
 
 // upsertEpisodes 一条语句写入一季的集（见 UpsertEpisodes），返回新增的集数。集号相同的以后出现的为准。
-func upsertEpisodes(ctx context.Context, q *dao.Queries, seasonID int64, episodes []catalog.Episode, updatedAt time.Time) (int32, error) {
-	p := dao.UpsertEpisodesParams{SeasonID: seasonID, UpdatedAt: updatedAt}
+func upsertEpisodes(ctx context.Context, q *dao.Queries, seasonID int64, episodes []catalog.Episode, now time.Time) (int32, error) {
+	p := dao.UpsertEpisodesParams{SeasonID: seasonID, Now: now}
 	index := make(map[int]int, len(episodes)) // 集号 → 在参数数组里的下标
 	for _, ep := range episodes {
 		duration := int32(-1) // 存为 null
@@ -222,6 +232,7 @@ func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, up
 		PremiereDate:    date(series.PremiereDate),
 		TmdbID:          series.TMDBID,
 		CatalogSourceID: nullIfEmpty(series.SourceID),
+		Now:             updatedAt,
 	})
 	if err != nil {
 		return dao.Series{}, false, fmt.Errorf("insert series: %w", err)
@@ -247,39 +258,62 @@ func writeSearchVectors(ctx context.Context, q *dao.Queries, seriesID int64, ser
 	return nil
 }
 
-// writePoster 按 sha256 处理一部剧的海报，在这部剧的事务里调用（upsert 已锁住剧这一行）。
-// poster 为 nil 表示目录源里没有图，oldID 是剧现在的海报。每张图只被一部剧引用，换下来的旧图直接删除：
-//   - 与旧图的 sha256 相同：不写；
-//   - 不同（或原来没有海报）：插入新图 → 剧指向新图 → 删除旧图；
-//   - 没有图：清空剧的海报 → 删除旧图。
-func writePoster(ctx context.Context, q *dao.Queries, seriesID int64, oldID *int64, poster *catalog.Image) error {
-	if poster == nil && oldID == nil {
+// writePoster 按标记与 sha256 处理一部剧的海报，在这部剧的事务里调用（upsert 已锁住剧这一行）。
+// 每张图只被一部剧引用，换下来的旧图直接删除：
+//   - 目录源标记未变且库内海报与标记一致：跳过；否则清空标记待下次重新下载；
+//   - 没有图：清空剧的海报 → 删除旧图；
+//   - 与旧图的 sha256 相同：仅在标记变更时更新标记；
+//   - 不同（或原来没有海报）：插入新图 → 剧指向新图 → 删除旧图。
+func writePoster(ctx context.Context, q *dao.Queries, seriesRow dao.Series, series catalog.Series) error {
+	seriesID, oldID, oldTag := seriesRow.ID, seriesRow.PosterImageID, seriesRow.PosterTag
+	if series.PosterUnchanged {
+		if (oldID == nil || oldTag != series.PosterTag) && oldTag != "" {
+			if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{
+				ID: seriesID, PosterImageID: oldID, PosterTag: "",
+			}); err != nil {
+				return fmt.Errorf("reset poster tag: %w", err)
+			}
+		}
 		return nil
 	}
-	var newID *int64
-	if poster != nil {
-		sum := sha256.Sum256(poster.Data)
+	if series.Poster == nil {
+		if oldID == nil && oldTag == "" {
+			return nil
+		}
+		if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: nil, PosterTag: ""}); err != nil {
+			return fmt.Errorf("set poster: %w", err)
+		}
 		if oldID != nil {
-			oldSum, err := q.GetImageSHA256(ctx, *oldID)
-			if err != nil {
-				return fmt.Errorf("get poster %d: %w", *oldID, err)
-			}
-			if bytes.Equal(oldSum, sum[:]) {
-				return nil
+			if err := q.DeleteImage(ctx, *oldID); err != nil {
+				return fmt.Errorf("delete poster %d: %w", *oldID, err)
 			}
 		}
-		id, err := q.InsertImage(ctx, dao.InsertImageParams{
-			ContentType: poster.ContentType,
-			Data:        poster.Data,
-			Sha256:      sum[:],
-		})
-		if err != nil {
-			return fmt.Errorf("insert poster: %w", err)
-		}
-		newID = &id
+		return nil
 	}
-
-	if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: newID}); err != nil {
+	sum := sha256.Sum256(series.Poster.Data)
+	if oldID != nil {
+		oldSum, err := q.GetImageSHA256(ctx, *oldID)
+		if err != nil {
+			return fmt.Errorf("get poster %d: %w", *oldID, err)
+		}
+		if bytes.Equal(oldSum, sum[:]) {
+			if oldTag != series.PosterTag {
+				if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: oldID, PosterTag: series.PosterTag}); err != nil {
+					return fmt.Errorf("update poster tag: %w", err)
+				}
+			}
+			return nil
+		}
+	}
+	id, err := q.InsertImage(ctx, dao.InsertImageParams{
+		ContentType: series.Poster.ContentType,
+		Data:        series.Poster.Data,
+		Sha256:      sum[:],
+	})
+	if err != nil {
+		return fmt.Errorf("insert poster: %w", err)
+	}
+	if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: &id, PosterTag: series.PosterTag}); err != nil {
 		return fmt.Errorf("set poster: %w", err)
 	}
 	if oldID != nil {

@@ -28,40 +28,53 @@ WHERE type = sqlc.arg(type)
 RETURNING *;
 
 -- name: InsertSeries :one
-INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, created_at, updated_at)
+VALUES (sqlc.arg(type), sqlc.arg(title), sqlc.arg(original_title), sqlc.arg(year), sqlc.arg(premiere_date),
+        sqlc.arg(tmdb_id), sqlc.arg(catalog_source_id), sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz)
 RETURNING *;
 
+-- name: ListKnownPosterTags :many
+-- 同步前读取已有海报及标记的剧，供目录源跳过未变海报的重复下载。
+SELECT catalog_source_id, poster_tag
+FROM series
+WHERE catalog_source_id IS NOT NULL
+  AND poster_image_id IS NOT NULL
+  AND poster_tag <> '';
+
 -- name: SetSeriesPoster :exec
--- 剧指向新的海报，没有图时为 null。
+-- 剧指向新的海报与标记，没有图时 poster_image_id 为 null、poster_tag 为空串。
 UPDATE series
-SET poster_image_id = $2
+SET poster_image_id = $2,
+    poster_tag      = $3
 WHERE id = $1;
 
 -- name: UpsertSeason :one
 -- 按自然键 (series_id, number) 写入一季：匹配上就用目录源的数据覆盖键以外的字段，匹配不上就新增。
 -- created 表示这一行是这次新增的：新插入的行 xmax 为 0，ON CONFLICT DO UPDATE 更新过的行不为 0。
-INSERT INTO seasons (series_id, number, title)
-VALUES ($1, $2, $3)
+INSERT INTO seasons (series_id, number, title, created_at, updated_at)
+VALUES (sqlc.arg(series_id), sqlc.arg(number), sqlc.arg(title), sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz)
 ON CONFLICT (series_id, number) DO UPDATE
 SET title      = excluded.title,
-    updated_at = $4
+    updated_at = excluded.updated_at
 RETURNING id, (xmax = 0)::boolean AS created;
 
 -- name: UpsertEpisodes :one
 -- 一条语句写入一季的集，按自然键 (season_id, number) 匹配：匹配上且标题或时长变了就覆盖，没变的不重写；匹配不上就新增。
+-- created_at 与 updated_at 均由应用传入，避免与追更的 last_checked_at 混用数据库与应用两套时钟。
 -- 返回新增的集数（新插入的行 xmax 为 0）。标题空串、时长 -1 存为 null。
 -- 同一批里集号不能重复（ON CONFLICT DO UPDATE 不能在一条语句里改同一行两次），调用方先去重。
 WITH written AS (
-    INSERT INTO episodes (season_id, number, title, duration)
+    INSERT INTO episodes (season_id, number, title, duration, created_at, updated_at)
     SELECT @season_id::bigint,
            unnest(@numbers::int[]),
            nullif(unnest(@titles::text[]), ''),
-           nullif(unnest(@durations::int[]), -1)
+           nullif(unnest(@durations::int[]), -1),
+           @now::timestamptz,
+           @now::timestamptz
     ON CONFLICT (season_id, number) DO UPDATE
     SET title      = excluded.title,
         duration   = excluded.duration,
-        updated_at = @updated_at
+        updated_at = excluded.updated_at
     WHERE (episodes.title, episodes.duration) IS DISTINCT FROM (excluded.title, excluded.duration)
     RETURNING xmax = 0 AS created
 )

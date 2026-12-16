@@ -1,7 +1,7 @@
 // Package fulltext 目录搜索的分词：在 Go 里生成 tsvector 和 tsquery 的文本，写入和查询都不经过
 // PostgreSQL 的分词器，与数据库的 locale 无关，也不需要扩展。纯计算，不依赖任何业务包。
 //
-// 清洗为 NFKC 再转小写；按字符类别切成拉丁字母串、数字串、中日韩字符串（汉字、假名、谚文），
+// 清洗为 NFKC、繁体字形转简体再转小写；按字符类别切成拉丁字母串、数字串、中日韩字符串（汉字、假名、谚文），
 // 其余字符都是分隔符，字母与数字相接处也切开（overlord2 → overlord、2）。
 // 建索引时中日韩字符串产出单字和相邻两字，查询时长度 ≥ 2 的只用相邻两字：输入标题里连续的一段（两字以上）
 // 就能命中，不依赖词典。字母串、数字串整串为一个词，整词匹配，不做前缀。
@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 )
 
@@ -149,7 +150,7 @@ func SameWords(a, b string) bool {
 }
 
 func clean(s string) []rune {
-	return []rune(strings.ToLower(norm.NFKC.String(s)))
+	return []rune(strings.ToLower(chconvert.Convert(chconvert.ModeSimplified, norm.NFKC.String(s))))
 }
 
 type class int

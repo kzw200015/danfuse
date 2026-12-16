@@ -11,6 +11,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -30,6 +31,7 @@ type RemoteSlot struct {
 	SeasonBindingID, EpisodeID int64
 	Adapter                    string
 	Ref                        []byte
+	Offset                     float64
 	Fetched                    source.Fetched
 	CreatedAt                  time.Time // 建出时间，也是拉取时间；定时拉取按它算窗口
 }
@@ -38,6 +40,7 @@ type RemoteSlot struct {
 type FileSlot struct {
 	SeasonBindingID, EpisodeID, FileSetID int64
 	Title                                 string            // 条目名称
+	Offset                                float64           // 初始偏移，继承自季绑定的默认偏移
 	Danmaku                               []danmaku.Danmaku // 条目的各份文件经 danmakufile.Parse 解析、合并后的弹幕
 }
 
@@ -68,6 +71,7 @@ func (s *Service) CreateRemoteSlotInTx(ctx context.Context, tx pgx.Tx, b RemoteS
 		EpisodeID:       b.EpisodeID,
 		Adapter:         b.Adapter,
 		Ref:             b.Ref,
+		Offset:          b.Offset,
 		SeasonBindingID: &b.SeasonBindingID,
 		CreatedAt:       b.CreatedAt,
 	}, b.Fetched, ErrEpisodeGone)
@@ -84,10 +88,64 @@ func (s *Service) CreateFileSlotInTx(ctx context.Context, tx pgx.Tx, b FileSlot)
 	_, _, err := insertFileBinding(ctx, q, fileInsertParams{
 		EpisodeID:       b.EpisodeID,
 		Title:           b.Title,
+		Offset:          b.Offset,
 		SeasonBindingID: &b.SeasonBindingID,
 		FileSetID:       b.FileSetID,
 	}, b.Danmaku)
 	return err
+}
+
+// SetSeasonBindingSlotOffsetsInTx 在调用方已锁季与季绑定的事务内，将该季绑定全部槽位绑定偏移统一设为 offset。
+func (s *Service) SetSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.Tx, seasonBindingID int64, offset float64) error {
+	normalized, ok := danmaku.NormalizeOffset(offset)
+	if !ok {
+		return apierr.ErrBadRequest.WithMessage("偏移须在正负一天以内")
+	}
+	q := s.q.WithTx(tx)
+	rows, err := q.LockSeasonBindingSlotBindings(ctx, &seasonBindingID)
+	if err != nil {
+		return fmt.Errorf("lock slot bindings of season binding %d: %w", seasonBindingID, err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	if err := q.SetSeasonBindingSlotOffsets(ctx, dao.SetSeasonBindingSlotOffsetsParams{
+		SeasonBindingID: seasonBindingID,
+		BindingOffset:   normalized,
+	}); err != nil {
+		return fmt.Errorf("set slot offsets of season binding %d: %w", seasonBindingID, err)
+	}
+	return nil
+}
+
+// DeltaSeasonBindingSlotOffsetsInTx 在调用方已锁季与季绑定的事务内，将该季绑定全部槽位绑定偏移统一叠加 delta；
+// 只要任一槽位叠加后超出 [-danmaku.MaxOffsetSeconds, danmaku.MaxOffsetSeconds]，立即拒绝并返回 400。
+func (s *Service) DeltaSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.Tx, seasonBindingID int64, delta float64) error {
+	q := s.q.WithTx(tx)
+	rows, err := q.LockSeasonBindingSlotBindings(ctx, &seasonBindingID)
+	if err != nil {
+		return fmt.Errorf("lock slot bindings of season binding %d: %w", seasonBindingID, err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(rows))
+	offsets := make([]float64, len(rows))
+	for i, r := range rows {
+		next, ok := danmaku.NormalizeOffset(r.Offset + delta)
+		if !ok {
+			return errOffsetOutOfRange
+		}
+		ids[i] = r.ID
+		offsets[i] = next
+	}
+	if err := q.UpdateSlotOffsetsBatch(ctx, dao.UpdateSlotOffsetsBatchParams{
+		Ids:     ids,
+		Offsets: offsets,
+	}); err != nil {
+		return fmt.Errorf("delta slot offsets of season binding %d: %w", seasonBindingID, err)
+	}
+	return nil
 }
 
 // DeleteSlotsInTx 在季绑定的写入事务里删掉它在这些集上的槽位（建出的绑定，弹幕与子表行随之级联删除）：

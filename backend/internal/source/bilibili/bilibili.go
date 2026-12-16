@@ -18,10 +18,13 @@ package bilibili
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
+	"sync"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -67,9 +70,26 @@ func (v ref) encode() source.Ref {
 	return b
 }
 
+type cachedUGCPage struct {
+	data     archivesData
+	storedAt time.Time
+}
+
+const ugcFirstPageTTL = 30 * time.Second
+
 type Adapter struct {
 	client           *client
 	fetchConcurrency int // 拉取一个弹幕源时同时进行的请求数：分段与 XML 一起算
+
+	// 内存态 SESSDATA 健康状态（不入库，遵守 ADR 0013）
+	authMu        sync.RWMutex
+	authHealth    source.AuthHealth
+	authDetail    string
+	authCheckedAt *time.Time
+
+	// 投稿合集解析链接后供紧接的 ListCollection 一次性复用第 1 页，避免 1 秒内重拉同一接口
+	ugcPageMu     sync.Mutex
+	ugcFirstPages map[int64]cachedUGCPage
 }
 
 var (
@@ -77,11 +97,18 @@ var (
 	_ source.LinkResolver      = (*Adapter)(nil)
 	_ source.CollectionAdapter = (*Adapter)(nil)
 	_ source.AuthReporter      = (*Adapter)(nil)
+	_ source.AuthChecker       = (*Adapter)(nil)
 )
 
 // New 不连 B 站。同一个进程里只应有一个 Adapter：令牌桶在它里面，所有绑定共用。
 func New(cfg config.Bilibili, logger *slog.Logger) *Adapter {
-	return &Adapter{client: newClient(cfg, logger), fetchConcurrency: cfg.FetchConcurrency}
+	a := &Adapter{
+		client:           newClient(cfg, logger),
+		fetchConcurrency: cfg.FetchConcurrency,
+		ugcFirstPages:    make(map[int64]cachedUGCPage),
+	}
+	a.client.onAuthRequired = a.markAuthSuspectInvalid
+	return a
 }
 
 // ID 存入 binding_remotes.adapter，一经发布不能再改。
@@ -90,15 +117,100 @@ func (a *Adapter) ID() string { return "bilibili" }
 // Name 展示给用户的来源名称。
 func (a *Adapter) Name() string { return "B 站" }
 
-// AuthStatus 上报 SESSDATA 凭据是否配置；未配置时适配器仍正常工作，只是弹幕可能不全。
+// AuthStatus 上报 SESSDATA 凭据是否配置及内存态健康状态；未配置时适配器仍正常工作，只是弹幕可能不全。
 func (a *Adapter) AuthStatus() *source.AuthStatus {
-	if a.client.sessdata != "" {
-		return &source.AuthStatus{Configured: true}
+	if a.client.sessdata == "" {
+		return &source.AuthStatus{
+			Configured: false,
+			Detail:     "以未登录的身份拉取，弹幕可能不全",
+		}
+	}
+	a.authMu.RLock()
+	health, detail, checkedAt := a.authHealth, a.authDetail, a.authCheckedAt
+	a.authMu.RUnlock()
+	var checkedCopy *time.Time
+	if checkedAt != nil {
+		t := *checkedAt
+		checkedCopy = &t
 	}
 	return &source.AuthStatus{
-		Configured: false,
-		Detail:     "以未登录的身份拉取，弹幕可能不全",
+		Configured: true,
+		Detail:     detail,
+		Health:     health,
+		CheckedAt:  checkedCopy,
 	}
+}
+
+// markAuthSuspectInvalid 在运行中收到 AuthRequired 且已配置 SESSDATA 时自动标记凭据疑似失效。
+func (a *Adapter) markAuthSuspectInvalid() {
+	if a.client.sessdata == "" {
+		return
+	}
+	a.setAuthHealth(source.AuthHealthInvalid, "最近拉取提示登录失效，请检测或更换 SESSDATA", time.Now().UTC())
+}
+
+// CheckAuth 按需请求 B 站导航接口校验当前 SESSDATA 是否有效，更新内存态健康状态并返回最新结果。
+func (a *Adapter) CheckAuth(ctx context.Context) (*source.AuthStatus, error) {
+	if a.client.sessdata == "" {
+		return a.AuthStatus(), nil
+	}
+	var nav struct {
+		IsLogin bool `json:"isLogin"`
+	}
+	err := a.client.getJSONDirect(ctx, apiURL+"/x/web-interface/nav", &nav)
+	now := time.Now().UTC()
+	if err != nil {
+		if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired {
+			return a.setAuthHealth(source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA", now), nil
+		}
+		return nil, err
+	}
+	if nav.IsLogin {
+		return a.setAuthHealth(source.AuthHealthValid, "登录态有效", now), nil
+	}
+	return a.setAuthHealth(source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA", now), nil
+}
+
+func (a *Adapter) setAuthHealth(health source.AuthHealth, detail string, checkedAt time.Time) *source.AuthStatus {
+	stored := checkedAt
+	a.authMu.Lock()
+	a.authHealth = health
+	a.authDetail = detail
+	a.authCheckedAt = &stored
+	a.authMu.Unlock()
+	checkedCopy := checkedAt
+	return &source.AuthStatus{
+		Configured: true,
+		Detail:     detail,
+		Health:     health,
+		CheckedAt:  &checkedCopy,
+	}
+}
+
+func (a *Adapter) putUGCFirstPage(seasonID int64, data archivesData) {
+	now := time.Now()
+	a.ugcPageMu.Lock()
+	defer a.ugcPageMu.Unlock()
+	for id, item := range a.ugcFirstPages {
+		if now.Sub(item.storedAt) > ugcFirstPageTTL {
+			delete(a.ugcFirstPages, id)
+		}
+	}
+	a.ugcFirstPages[seasonID] = cachedUGCPage{data: data, storedAt: now}
+}
+
+func (a *Adapter) takeUGCFirstPage(seasonID int64) (archivesData, bool) {
+	now := time.Now()
+	a.ugcPageMu.Lock()
+	defer a.ugcPageMu.Unlock()
+	item, ok := a.ugcFirstPages[seasonID]
+	if ok {
+		delete(a.ugcFirstPages, seasonID)
+	}
+	if !ok || now.Sub(item.storedAt) > ugcFirstPageTTL {
+		return archivesData{}, false
+	}
+	return item.data, true
 }
 
 // Describe 投稿显示由 aid 算出的 BV 号，分 P 不是第 1 个时加上 P 几；番剧显示 ep 号。

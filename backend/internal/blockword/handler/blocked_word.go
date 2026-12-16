@@ -1,12 +1,15 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
+
+const maxBatchBlockedWords = 500
 
 // List GET /api/blocked-words
 // 全部屏蔽词，新加的在前。
@@ -18,16 +21,24 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) error {
 	return response.OK(w, words)
 }
 
-type createBlockedWordRequest struct {
+type blockedWordInput struct {
 	Kind    string `json:"kind"` // keyword 关键词、regex 正则
 	Pattern string `json:"pattern"`
+}
+
+func (in blockedWordInput) parse() (danmaku.BlockedWord, error) {
+	return danmaku.ParseBlockedWord(danmaku.BlockedWordKind(in.Kind), in.Pattern)
+}
+
+type createBlockedWordRequest struct {
+	blockedWordInput
 
 	word danmaku.BlockedWord
 }
 
 func (r *createBlockedWordRequest) Validate() error {
 	var err error
-	r.word, err = danmaku.ParseBlockedWord(danmaku.BlockedWordKind(r.Kind), r.Pattern)
+	r.word, err = r.parse()
 	if err != nil {
 		return request.InvalidParam(err.Error())
 	}
@@ -46,6 +57,75 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return response.Created(w, word)
+}
+
+type batchBlockedWordsRequest struct {
+	Items []blockedWordInput `json:"items"`
+
+	words []danmaku.BlockedWord
+}
+
+func (r *batchBlockedWordsRequest) Validate() error {
+	if len(r.Items) == 0 {
+		return request.InvalidParam("请至少输入一条屏蔽词")
+	}
+	if len(r.Items) > maxBatchBlockedWords {
+		return request.InvalidParam(fmt.Sprintf("单次最多批量添加 %d 条屏蔽词", maxBatchBlockedWords))
+	}
+	r.words = make([]danmaku.BlockedWord, len(r.Items))
+	for i, it := range r.Items {
+		w, err := it.parse()
+		if err != nil {
+			return request.InvalidParam(fmt.Sprintf("第 %d 条：%s", i+1, err.Error()))
+		}
+		r.words[i] = w
+	}
+	return nil
+}
+
+// BatchCreate POST /api/blocked-words/batch {items: [{kind, pattern}]}
+func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request) error {
+	req, err := request.BindJSON[batchBlockedWordsRequest](r)
+	if err != nil {
+		return err
+	}
+	res, err := h.svc.BatchCreate(r.Context(), req.words)
+	if err != nil {
+		return err
+	}
+	return response.OK(w, res)
+}
+
+type testBlockedWordRequest struct {
+	blockedWordInput
+	EpisodeID *int64 `json:"episodeId"`
+
+	word danmaku.BlockedWord
+}
+
+func (r *testBlockedWordRequest) Validate() error {
+	if r.EpisodeID == nil || *r.EpisodeID <= 0 {
+		return request.InvalidParam("集 ID 不合法")
+	}
+	w, err := r.parse()
+	if err != nil {
+		return request.InvalidParam(err.Error())
+	}
+	r.word = w
+	return nil
+}
+
+// Test POST /api/blocked-words/test {kind, pattern, episodeId}
+func (h *Handler) Test(w http.ResponseWriter, r *http.Request) error {
+	req, err := request.BindJSON[testBlockedWordRequest](r)
+	if err != nil {
+		return err
+	}
+	res, err := h.svc.Test(r.Context(), req.word, *req.EpisodeID)
+	if err != nil {
+		return err
+	}
+	return response.OK(w, res)
 }
 
 // Delete DELETE /api/blocked-words/{id}

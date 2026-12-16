@@ -26,13 +26,12 @@
   1. `bindings.danmaku_count` 等于该绑定实际的 `danmaku` 条数；
   2. `bindings.max_time_ms` 等于 `GREATEST(0, max(danmaku.time_ms))`；
   3. 1:1 `bindings` ↔ `binding_remotes`（`kind = 'remote'`）或 `binding_file_sources`（`kind = 'file'`），且不存在跨 `kind` 子表行；
-  4. `binding_remotes.created_at` 等于对应 `bindings.created_at`；
-  5. 1:1 `season_bindings` ↔ `season_binding_collections`（`kind = 'collection'`）；`kind = 'folder'` 没有 `season_binding_collections` 行、没有 `season_binding_collection_items` 行，且至少有一个 `season_binding_folder_entries` 行；
-  6. 带 `season_binding_id` 的槽位绑定：所属集属于对应季绑定的季，`(b.kind = 'remote') = (sb.kind = 'collection')`，且文件槽位在 `binding_file_sources` 中引用的 `file_set_id` 必须属于同一个 `season_binding_id` 的某个文件夹条目；
-  7. `file_sets.file_count` 等于实际的 `file_set_files` 行数且至少为 1；
-  8. 不存在孤立的 `file_sets`（每条均被 `binding_file_sources` 或 `season_binding_folder_entries` 引用）；
-  9. 独立文件绑定（`season_binding_id IS NULL`）的 `file_set` 不与文件夹条目或其他独立绑定共享；
-  10. `images` 表里没有不被任何剧引用的孤儿图片。
+  4. 1:1 `season_bindings` ↔ `season_binding_collections`（`kind = 'collection'`）；`kind = 'folder'` 没有 `season_binding_collections` 行、没有 `season_binding_collection_items` 行，且至少有一个 `season_binding_folder_entries` 行；
+  5. 带 `season_binding_id` 的槽位绑定：所属集属于对应季绑定的季，`(b.kind = 'remote') = (sb.kind = 'collection')`，且文件槽位在 `binding_file_sources` 中引用的 `file_set_id` 必须属于同一个 `season_binding_id` 的某个文件夹条目；
+  6. `file_sets.file_count` 等于实际的 `file_set_files` 行数且至少为 1；
+  7. 不存在孤立的 `file_sets`（每条均被 `binding_file_sources` 或 `season_binding_folder_entries` 引用）；
+  8. 独立文件绑定（`season_binding_id IS NULL`）的 `file_set` 不与文件夹条目或其他独立绑定共享；
+  9. `images` 表里没有不被任何剧引用的孤儿图片。
 
   绑定测试由 `newBindingService` 在每个用例结束时检查，气泡里的测试由 `testenv.SyncTest` 检查。
 

@@ -35,11 +35,11 @@ type episode struct {
 	EpisodeTitle string `json:"episodeTitle"`
 }
 
-// SearchEpisodes GET search/episodes?anime=&episode=
+// SearchEpisodes GET search/episodes?anime=&episode=&tmdbId=
 // anime 的规则见 searchKeyword，其中写明的季号、集号只要这一季、这一集（naming.Parse）。episode 为正整数时
-// 只保留这一集，优先于 anime 里写明的集号；其他值（包括 C1、S1、O1 这样的格式）忽略。没有给 episode 时，
-// 协议把 anime 里空格后面的数字当作集号，这里不这样做：没有标注的数字分不出是标题的一部分、季号还是集号。
-// 最多返回 50 季，被截断时 hasMore 为 true。tmdbId 忽略。插件自动匹配时取 animes[0]，再按数组下标取集。
+// 只保留这一集，优先于 anime 里写明的集号；其他值（包括 C1、S1、O1 这样的格式）忽略。
+// tmdbId 为正整数时精确过滤对应剧的季（可与 anime/episode 组合，也可省略 anime 单独按 tmdbId 查询）；其他值忽略。
+// 最多返回 50 季，被截断时 hasMore 为 true。插件自动匹配时取 animes[0]，再按数组下标取集。
 func (h *Handler) SearchEpisodes(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()
 	resp := searchEpisodesResponse{responseBase: succeeded, Animes: []anime{}}
@@ -49,12 +49,24 @@ func (h *Handler) SearchEpisodes(w http.ResponseWriter, r *http.Request) error {
 	if n, err := strconv.Atoi(query.Get("episode")); err == nil && n > 0 {
 		episode = &n
 	}
-	if !ok {
+	var tmdbID *int64
+	if n, err := strconv.ParseInt(strings.TrimSpace(query.Get("tmdbId")), 10, 64); err == nil && n > 0 {
+		tmdbID = &n
+	}
+	if !ok && tmdbID == nil {
 		logSearch(r, start, "search/episodes", keyword, episode, 0, false)
 		return response.JSON(w, http.StatusOK, resp)
 	}
+	if !ok {
+		keyword = ""
+	}
 
-	result, err := h.svc.Search(r.Context(), service.SearchQuery{Keyword: keyword, MaxSeasons: maxSeasons, Episode: episode})
+	result, err := h.svc.Search(r.Context(), service.SearchQuery{
+		Keyword:    keyword,
+		MaxSeasons: maxSeasons,
+		Episode:    episode,
+		TMDBID:     tmdbID,
+	})
 	if err != nil {
 		return serverError(w, r, err, searchEpisodesResponse{responseBase: failed, Animes: []anime{}})
 	}

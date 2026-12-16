@@ -42,7 +42,7 @@ func (s *Service) Run(ctx context.Context) {
 
 // trigger 请 Run 的循环立即在后台补建一次。正在补建时返回 errBackfillRunning；
 // Run 停止接收（服务正在关闭）时返回 errShuttingDown（503），它包着 background.ErrStopped。
-func (s *Service) trigger(ctx context.Context, id int64) error {
+func (s *Service) trigger(ctx context.Context, id int64, initial *listedSnapshot) error {
 	err := s.loop.Start(ctx, func(ctx context.Context) (background.Task, error) {
 		lease, err := s.tryBackfillLease(ctx, id)
 		if err != nil {
@@ -50,7 +50,7 @@ func (s *Service) trigger(ctx context.Context, id int64) error {
 		}
 		return func(context.Context) {
 			defer lease.Release()
-			s.backfill(lease, id, triggerManual, nil)
+			s.backfill(lease, id, triggerManual, nil, initial)
 		}, nil
 	})
 	if errors.Is(err, background.ErrStopped) {
@@ -61,8 +61,8 @@ func (s *Service) trigger(ctx context.Context, id int64) error {
 
 // startBackfill 创建、保存、打开追更之后随即在后台补建一次：正在补建时不另起一轮；服务正在关闭时不补建，
 // 追更开着的季绑定重启后由扫描接着做。都不是这次请求的错误，只记日志。
-func (s *Service) startBackfill(ctx context.Context, id int64) {
-	err := s.trigger(ctx, id)
+func (s *Service) startBackfill(ctx context.Context, id int64, initial *listedSnapshot) {
+	err := s.trigger(ctx, id, initial)
 	if err != nil && !errors.Is(err, errBackfillRunning) && !errors.Is(err, background.ErrStopped) && ctx.Err() == nil {
 		s.logger.ErrorContext(ctx, "start backfill failed", "season_binding_id", id, "error", err)
 	}
@@ -133,7 +133,7 @@ func (s *Service) scanOne(ctx context.Context, id int64) bool {
 	if len(due) == 0 {
 		return false
 	}
-	s.backfill(lease, id, triggerSchedule, dueReasons(due[0]))
+	s.backfill(lease, id, triggerSchedule, dueReasons(due[0]), nil)
 	return true
 }
 
@@ -147,6 +147,7 @@ func dueReasons(d dao.ListDueSeasonBindingsRow) []string {
 		{"never_checked", d.NeverChecked},
 		{"interval_due", d.IntervalDue},
 		{"new_episodes", d.NewEpisodes},
+		{"retry_due", d.RetryDue},
 	} {
 		if r.ok {
 			reasons = append(reasons, r.name)
@@ -158,14 +159,21 @@ func dueReasons(d dao.ListDueSeasonBindingsRow) []string {
 // dueParams 按现在的时间和追更的检查周期（follow.check_interval）判定追更是否到期的参数；
 // id 不为 nil 时只判定这一个季绑定。
 func (s *Service) dueParams(id *int64) dao.ListDueSeasonBindingsParams {
-	return dao.ListDueSeasonBindingsParams{ID: id, DueBefore: time.Now().Add(-s.follow.CheckInterval)}
+	now := time.Now()
+	return dao.ListDueSeasonBindingsParams{
+		ID:        id,
+		Now:       now,
+		DueBefore: now.Add(-s.follow.CheckInterval),
+	}
 }
 
 // backfillRound 一轮补建的进度与结果。
 type backfillRound struct {
-	id       int64
-	start    time.Time // 这一轮的开始时间，结束时写为上次检查时间
-	seasonID int64     // 读到季绑定之后才有
+	id            int64
+	start         time.Time // 这一轮的开始时间，结束时写为上次检查时间
+	seasonID      int64     // 读到季绑定之后才有
+	defaultOffset float64   // 季绑定默认偏移，新建或替换槽位时继承
+	finished      bool      // 本轮列出的合集是否已完结
 
 	items        int   // 列出的合集条目数
 	created      int   // 新建的绑定
@@ -191,10 +199,10 @@ type backfillRound struct {
 //
 // trigger、due 只用于日志：due 是追更的扫描触发时到期的原因（dueReasons），手动触发时为 nil。
 // 结束时记一条 "backfill finished"：为什么到期、条目各自停在哪一步、建出了多少弹幕；记下了错误时为 warn 级别。
-func (s *Service) backfill(lease *database.Lease, id int64, trigger string, due []string) {
+func (s *Service) backfill(lease *database.Lease, id int64, trigger string, due []string, initial *listedSnapshot) {
 	ctx := lease.Context()
 	r := &backfillRound{id: id, start: time.Now()}
-	err := s.runBackfill(lease, r)
+	err := s.runBackfill(lease, r, initial)
 	switch {
 	case ctx.Err() != nil:
 		s.logger.Info("backfill interrupted", "season_binding_id", id, "trigger", trigger, "cause", context.Cause(ctx))
@@ -206,9 +214,20 @@ func (s *Service) backfill(lease *database.Lease, id int64, trigger string, due 
 		s.logger.Error("backfill failed", "season_binding_id", id, "error", err)
 		r.lastError = new(internalErrorMessage)
 	}
+	var retryAfter *time.Time
+	if r.rateLimited {
+		t := time.Now().Add(source.RateLimitBackoff)
+		retryAfter = &t
+	}
+	autoUnfollow := !r.rateLimited && r.lastError == nil && !r.dead && r.finished && r.failed == 0 && r.noEpisode == 0
 	err = lease.InTx(ctx, func(tx pgx.Tx) error {
 		return s.q.WithTx(tx).FinishSeasonBindingCheck(ctx, dao.FinishSeasonBindingCheckParams{
-			ID: id, CheckedAt: r.start, Error: r.lastError, Dead: r.dead,
+			ID:           id,
+			CheckedAt:    r.start,
+			Error:        r.lastError,
+			RetryAfter:   retryAfter,
+			Dead:         r.dead,
+			AutoUnfollow: autoUnfollow,
 		})
 	})
 	if err != nil {
@@ -239,13 +258,14 @@ func (s *Service) backfill(lease *database.Lease, id int64, trigger string, due 
 		slog.Int64("danmaku_added", r.danmakuAdded),
 		slog.Bool("rate_limited", r.rateLimited),
 		slog.Bool("dead", r.dead),
+		slog.Bool("auto_unfollow", autoUnfollow),
 		slog.String("error", emptyIfNull(r.lastError)),
 	)
 }
 
 // runBackfill 一轮补建的步骤 1 到 3。上游错误记在 r 里正常返回；季绑定被删除时返回 errSeasonBindingGone；
 // 其余返回的错误是服务器内部错误。只会遇到合集的季绑定：文件夹的季绑定追更恒为关，立即补建按种类分派。
-func (s *Service) runBackfill(lease *database.Lease, r *backfillRound) error {
+func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *listedSnapshot) error {
 	ctx := lease.Context()
 	row, err := s.getSeasonBinding(ctx, r.id, errSeasonBindingGone)
 	if err != nil {
@@ -260,24 +280,30 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound) error {
 		return err
 	}
 
-	listCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
-	col, err := adapter.ListCollection(listCtx, row.Ref)
-	cancel()
-	if err != nil {
-		srcErr, ok := errors.AsType[*source.Error](err)
-		if !ok {
-			return err
+	var col source.Collection
+	if initial != nil && initial.adapter == *row.Adapter && initial.ref == source.CanonicalRef(source.Ref(row.Ref)) {
+		col = initial.col
+	} else {
+		listCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
+		col, err = adapter.ListCollection(listCtx, row.Ref)
+		cancel()
+		if err != nil {
+			srcErr, ok := errors.AsType[*source.Error](err)
+			if !ok {
+				return err
+			}
+			r.lastError, r.dead, r.rateLimited = &srcErr.Message, srcErr.Kind == source.NotFound, srcErr.Kind == source.RateLimited
+			return nil
 		}
-		r.lastError, r.dead, r.rateLimited = &srcErr.Message, srcErr.Kind == source.NotFound, srcErr.Kind == source.RateLimited
-		return nil
 	}
+	r.finished = col.Finished
 
 	var plan Result
 	err = lease.InTx(ctx, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		// 表单在锁住季绑定的那一句里读：保存表单的事务要么已经提交、这里读到新的表单，要么等这个事务提交
 		listed, err := q.RecordCollectionListed(ctx, dao.RecordCollectionListedParams{
-			ID: r.id, Title: col.Title, NumberedByRule: col.NumberedByRule,
+			ID: r.id, Title: col.Title, NumberedByRule: col.NumberedByRule, Finished: col.Finished,
 		})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -286,6 +312,7 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound) error {
 			return fmt.Errorf("record season binding %d listed: %w", r.id, err)
 		}
 		form := dao.SeasonBinding(listed)
+		r.defaultOffset = form.DefaultOffset
 		if err := saveItems(ctx, q, r.id, col); err != nil {
 			return err
 		}
@@ -379,7 +406,7 @@ func (s *Service) saveSlot(lease *database.Lease, r *backfillRound, adapterID st
 		}
 		var err error
 		saved, err = s.bindings.CreateRemoteSlotInTx(ctx, tx, bindingsvc.RemoteSlot{
-			SeasonBindingID: r.id, EpisodeID: it.EpisodeID, Adapter: adapterID, Ref: ref, Fetched: fetched, CreatedAt: now,
+			SeasonBindingID: r.id, EpisodeID: it.EpisodeID, Adapter: adapterID, Ref: ref, Offset: r.defaultOffset, Fetched: fetched, CreatedAt: now,
 		})
 		if err != nil {
 			return err

@@ -37,13 +37,48 @@ func (f *fakeFormat) Parse(data []byte) ([]danmaku.Danmaku, error) {
 
 func TestExtensions(t *testing.T) {
 	got := Extensions()
-	if diff := cmp.Diff([]string{".xml"}, got); diff != "" {
+	if diff := cmp.Diff([]string{".xml", ".json"}, got); diff != "" {
 		t.Fatalf("Extensions() (-want +got):\n%s", diff)
 	}
 	// 返回切片副本，修改不影响默认注册表
 	got[0] = ".mutated"
-	if diff := cmp.Diff([]string{".xml"}, Extensions()); diff != "" {
+	if diff := cmp.Diff([]string{".xml", ".json"}, Extensions()); diff != "" {
 		t.Errorf("Extensions() mutated default registry (-want +got):\n%s", diff)
+	}
+}
+
+func TestDandanJSONFormat(t *testing.T) {
+	raw := []byte(`{
+		"count": 3,
+		"comments": [
+			{"cid": 1001, "p": "12.5,1,16777215,[BiliBili]u1", "m": "前排打卡"},
+			{"cid": 0, "p": "20.25,5,16711680,[Gamer]u2", "m": "高能预警"},
+			{"cid": 0, "p": "20.25,5,16711680,[Gamer]u3", "m": "高能预警"},
+			{"cid": 1002, "p": "-1,1,16777215,u4", "m": "负时间忽略"},
+			{"cid": 1003, "p": "5,1,16777215,u5", "m": "   "}
+		]
+	}`)
+	items, err := Parse("ep01.json", raw)
+	if err != nil {
+		t.Fatalf("Parse(ep01.json) err = %v", err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("len(items) = %d, want 3: %+v", len(items), items)
+	}
+	for i, it := range items {
+		if it.Platform != danmaku.PlatformNone {
+			t.Errorf("items[%d].Platform = %q, want PlatformNone", i, it.Platform)
+		}
+	}
+	if items[0].SourceID != "1001" || items[0].TimeMs != 12500 || items[0].Mode != danmaku.ModeScroll || items[0].Color != 0xFFFFFF {
+		t.Errorf("items[0] = %+v", items[0])
+	}
+	if !strings.HasPrefix(items[1].SourceID, "fp:") || !strings.HasPrefix(items[2].SourceID, "fp:") || items[1].SourceID == items[2].SourceID {
+		t.Errorf("无 cid 同批同位弹幕应生成不同确定性指纹：%q vs %q", items[1].SourceID, items[2].SourceID)
+	}
+	// 非弹弹play JSON 应明确拒绝
+	if _, err := Parse("other.json", []byte(`{"foo":"bar"}`)); err == nil {
+		t.Errorf("expected error for non-dandanplay json")
 	}
 }
 

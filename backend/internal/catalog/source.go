@@ -18,8 +18,10 @@ import (
 // Source 目录源适配。
 type Source interface {
 	// List 列出配置的所有媒体库里要同步的剧，只列清单，不取季和集。
+	// knownPosterTags 是目录里已有剧的 catalog_source_id -> poster_tag 快照（可为 nil）；
+	// 适配器发现目录源里的海报标记与之一致时可跳过下载，并将 Series.PosterUnchanged 置为 true。
 	// 配置的媒体库都不可用、或请求失败时返回 *Error，这次同步失败。
-	List(ctx context.Context) (Listing, error)
+	List(ctx context.Context, knownPosterTags map[string]string) (Listing, error)
 	// Link 由目录源 ID（Series.SourceID）生成目录源里这部剧的页面，纯计算，不联网。
 	Link(sourceID string) Link
 }
@@ -74,16 +76,18 @@ type Item struct {
 //   - Poster 与 PosterErr 都为 nil：目录源里没有图，清空这部剧的海报；
 //   - PosterErr 不为 nil：下载失败（*Error），保留现有海报并记警告。
 type Series struct {
-	Type          naming.SeriesType
-	Title         string
-	OriginalTitle string // 空串存为 null
-	Year          *int
-	PremiereDate  *time.Time // 首播日期，只用年月日（UTC 零点），目录源没给时为 nil；不参与身份
-	TMDBID        *int64     // TMDB 上的编号（电视剧和电影各有一套），目录源没给或给的不合法时为 nil
-	SourceID      string     // 目录源 ID，只用来生成 Link，不参与身份；空串存为 null
-	Poster        *Image
-	PosterErr     error
-	Seasons       []Season
+	Type            naming.SeriesType
+	Title           string
+	OriginalTitle   string // 空串存为 null
+	Year            *int
+	PremiereDate    *time.Time // 首播日期，只用年月日（UTC 零点），目录源没给时为 nil；不参与身份
+	TMDBID          *int64     // TMDB 上的编号（电视剧和电影各有一套），目录源没给或给的不合法时为 nil
+	SourceID        string     // 目录源 ID，只用来生成 Link，不参与身份；空串存为 null
+	PosterTag       string     // 目录源给的海报标记（如 Jellyfin ImageTags["Primary"]），用于跳过未变海报的重复下载
+	PosterUnchanged bool       // true 表示适配器已按 PosterTag 确认海报未变并跳过下载，写库阶段保留现有海报不动
+	Poster          *Image
+	PosterErr       error
+	Seasons         []Season
 }
 
 type Season struct {

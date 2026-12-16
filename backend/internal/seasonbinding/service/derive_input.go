@@ -83,6 +83,17 @@ func fileSetSource(fileSetID int64) string {
 	return strconv.FormatInt(fileSetID, 10)
 }
 
+// slotFromBinding 由查询行的绑定列构造槽位。
+func slotFromBinding(bindingID int64, fileSetID *int64, ref []byte, title, status *string) Slot {
+	slot := Slot{BindingID: bindingID, Title: emptyIfNull(title), Dead: emptyIfNull(status) == "dead"}
+	if fileSetID != nil {
+		slot.Source = fileSetSource(*fileSetID)
+	} else {
+		slot.Source = source.CanonicalRef(ref)
+	}
+	return slot
+}
+
 // episodeSlots 派生的输入 episodes（键为集号）：一季的全部集，连同季绑定 seasonBindingID 在各集的槽位
 // （为 nil 时，例如新建的预览，没有槽位）；adapter 不为空（合集）时另查各集上别的绑定占用的、这个适配器的弹幕源。
 // 远端绑定的弹幕源为规范化的 ref，文件绑定的为 file_set_id。
@@ -95,12 +106,7 @@ func episodeSlots(ctx context.Context, q *dao.Queries, seasonID int64, seasonBin
 	for _, r := range rows {
 		ep := Episode{ID: r.ID}
 		if r.BindingID != nil {
-			slot := Slot{BindingID: *r.BindingID, Title: emptyIfNull(r.BindingTitle), Dead: emptyIfNull(r.BindingStatus) == "dead"}
-			if r.BindingFileSetID != nil {
-				slot.Source = fileSetSource(*r.BindingFileSetID)
-			} else {
-				slot.Source = source.CanonicalRef(r.BindingRef)
-			}
+			slot := slotFromBinding(*r.BindingID, r.BindingFileSetID, r.BindingRef, r.BindingTitle, r.BindingStatus)
 			ep.Slot = &slot
 		}
 		episodes[int(r.Number)] = ep

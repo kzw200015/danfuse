@@ -65,8 +65,8 @@ func seedCatalog(t *testing.T, pool *pgxpool.Pool) {
 			(1, 'remote', '弹幕源 b', 0, 0, 0),      -- 绑定 2
 			(3, 'remote', '弹幕源 c', 0, 0, 0),      -- 绑定 3
 			(4, 'remote', '弹幕源 d', -2, 0, 0);     -- 绑定 4
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, created_at)
-		SELECT b.id, b.episode_id, 'remote', 'fake', v.ref, v.duration, v.status, b.created_at
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, last_fetched_at, fetch_attempted_at)
+		SELECT b.id, b.episode_id, 'remote', 'fake', v.ref, v.duration, v.status, '2026-01-01T00:00:00Z'::timestamptz, '2026-01-01T00:00:00Z'::timestamptz
 		FROM bindings b
 		JOIN (VALUES
 			(1::bigint, '{"name": "a"}'::jsonb, 1440, 'active'),
@@ -97,13 +97,13 @@ func TestListSeries(t *testing.T) {
 	testutil.AssertJSON(t, data, `[
 		{"id": 1, "type": "tv", "title": "星海旅人", "originalTitle": "Star Voyager", "year": 2019, "premiereDate": "2019-04-06", "tmdbId": 60735,
 		 "posterImageId": 1, "seasonCount": 3, "episodeCount": 3,
-		 "boundEpisodeCount": 2, "bindingCount": 3, "deadBindingCount": 2, "following": false},
+		 "boundEpisodeCount": 2, "bindingCount": 3, "deadBindingCount": 2, "seasonBindingErrorCount": 0, "following": false},
 		{"id": 2, "type": "movie", "title": "长夜灯塔", "originalTitle": null, "year": 2020, "premiereDate": null, "tmdbId": null,
 		 "posterImageId": null, "seasonCount": 1, "episodeCount": 1,
-		 "boundEpisodeCount": 1, "bindingCount": 1, "deadBindingCount": 0, "following": false},
+		 "boundEpisodeCount": 1, "bindingCount": 1, "deadBindingCount": 0, "seasonBindingErrorCount": 0, "following": false},
 		{"id": 3, "type": "tv", "title": "空无一季", "originalTitle": null, "year": null, "premiereDate": null, "tmdbId": null,
 		 "posterImageId": null, "seasonCount": 0, "episodeCount": 0,
-		 "boundEpisodeCount": 0, "bindingCount": 0, "deadBindingCount": 0, "following": false}
+		 "boundEpisodeCount": 0, "bindingCount": 0, "deadBindingCount": 0, "seasonBindingErrorCount": 0, "following": false}
 	]`)
 }
 
@@ -126,16 +126,19 @@ func TestGetSeries(t *testing.T) {
 				{"id": 2, "number": 0, "title": null, "seasonBindings": [], "episodes": [
 					{"id": 3, "number": 1, "title": null, "duration": null, "bindings": [
 						{"id": 3, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/c", "sourceLabel": "假弹幕源 c",
-						 "title": "弹幕源 c", "duration": 600, "offset": 0, "status": "dead", "contentVersion": 0, "danmakuCount": 0, "maxTimeMs": 0, "seasonBindingId": null, "lastFetchedAt": null}
+						 "title": "弹幕源 c", "duration": 600, "offset": 0, "status": "dead", "contentVersion": 0, "danmakuCount": 0, "maxTimeMs": 0, "seasonBindingId": null,
+						 "lastFetchedAt": "2026-01-01T00:00:00Z", "fetchAttemptedAt": "2026-01-01T00:00:00Z", "lastError": null}
 					]}
 				]},
 				{"id": 1, "number": 1, "title": "第 1 季", "seasonBindings": [], "episodes": [
 					{"id": 2, "number": 1, "title": "启程", "duration": 1420, "bindings": []},
 					{"id": 1, "number": 2, "title": "归航", "duration": 1440, "bindings": [
 						{"id": 1, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
-						 "title": "弹幕源 a", "duration": 1440, "offset": 1.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null, "lastFetchedAt": null},
+						 "title": "弹幕源 a", "duration": 1440, "offset": 1.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null,
+						 "lastFetchedAt": "2026-01-01T00:00:00Z", "fetchAttemptedAt": "2026-01-01T00:00:00Z", "lastError": null},
 						{"id": 2, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/b", "sourceLabel": "假弹幕源 b",
-						 "title": "弹幕源 b", "duration": 1380, "offset": 0, "status": "dead", "contentVersion": 0, "danmakuCount": 0, "maxTimeMs": 0, "seasonBindingId": null, "lastFetchedAt": null}
+						 "title": "弹幕源 b", "duration": 1380, "offset": 0, "status": "dead", "contentVersion": 0, "danmakuCount": 0, "maxTimeMs": 0, "seasonBindingId": null,
+						 "lastFetchedAt": "2026-01-01T00:00:00Z", "fetchAttemptedAt": "2026-01-01T00:00:00Z", "lastError": null}
 					]}
 				]},
 				{"id": 3, "number": 2, "title": "第 2 季", "seasonBindings": [], "episodes": []}
@@ -148,7 +151,8 @@ func TestGetSeries(t *testing.T) {
 				{"id": 4, "number": 1, "title": null, "seasonBindings": [], "episodes": [
 					{"id": 4, "number": 1, "title": null, "duration": 5400, "bindings": [
 						{"id": 4, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/d", "sourceLabel": "假弹幕源 d",
-						 "title": "弹幕源 d", "duration": 5400, "offset": -2, "status": "active", "contentVersion": 0, "danmakuCount": 0, "maxTimeMs": 0, "seasonBindingId": null, "lastFetchedAt": null}
+						 "title": "弹幕源 d", "duration": 5400, "offset": -2, "status": "active", "contentVersion": 0, "danmakuCount": 0, "maxTimeMs": 0, "seasonBindingId": null,
+						 "lastFetchedAt": "2026-01-01T00:00:00Z", "fetchAttemptedAt": "2026-01-01T00:00:00Z", "lastError": null}
 					]}
 				]}
 			]

@@ -1,13 +1,13 @@
 -- name: InsertSeasonBinding :one
 -- 合集的季绑定主表行。同一季可以多次绑定同一个合集。
-INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns)
-VALUES (@season_id, 'collection', @title, @mapping_from::int, @mapping_to::int, @episode_patterns::text[])
+INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns, default_offset)
+VALUES (@season_id, 'collection', @title, @mapping_from::int, @mapping_to::int, @episode_patterns::text[], @default_offset::double precision)
 RETURNING id;
 
 -- name: InsertSeasonBindingCollection :exec
 -- 合集的季绑定子表行；link 空串由调用方规整为 NULL。
-INSERT INTO season_binding_collections (season_binding_id, kind, adapter, ref, link, numbered_by_rule)
-VALUES (@season_binding_id, 'collection', @adapter::text, @ref::jsonb, sqlc.narg(link)::text, @numbered_by_rule::boolean);
+INSERT INTO season_binding_collections (season_binding_id, kind, adapter, ref, link, numbered_by_rule, finished, follow)
+VALUES (@season_binding_id, 'collection', @adapter::text, @ref::jsonb, sqlc.narg(link)::text, @numbered_by_rule::boolean, @finished::boolean, @follow::boolean);
 
 -- name: UpsertSeasonBindingItems :exec
 -- 写入一次列出的结果，各数组按下标一一对应，ref 是 JSON 文本。number 是平台给的集号，为 -1 时存为 null
@@ -43,7 +43,9 @@ updated_col AS (
     UPDATE season_binding_collections
     SET status           = 'active',
         last_error       = NULL,
-        numbered_by_rule = @numbered_by_rule::boolean
+        retry_after      = NULL,
+        numbered_by_rule = @numbered_by_rule::boolean,
+        finished         = @finished::boolean
     WHERE season_binding_id = (SELECT id FROM updated_sb)
     RETURNING season_binding_id
 )
@@ -68,7 +70,9 @@ SET adapter          = @adapter::text,
     ref              = @ref::jsonb,
     link             = sqlc.narg(link)::text,
     numbered_by_rule = @numbered_by_rule::boolean,
+    finished         = @finished::boolean,
     status           = 'active',
     last_error       = NULL,
+    retry_after      = NULL,
     last_checked_at  = CASE WHEN adapter = @adapter::text AND ref = @ref::jsonb THEN last_checked_at END
 WHERE season_binding_id = @id;

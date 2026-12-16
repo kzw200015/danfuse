@@ -32,6 +32,7 @@ type Series struct {
 	TmdbID          *int64
 	CatalogSourceID *string
 	PremiereDate    pgtype.Date
+	PosterTag       string
 }
 
 type SyncRun struct {

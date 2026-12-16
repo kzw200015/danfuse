@@ -4,7 +4,7 @@ package db
 
 import "embed"
 
-// Migrations 内嵌整个 migrations 目录，goose 只读取其中以版本号开头的 .sql、.go 文件。
+// Migrations 内嵌 migrations 目录下的 SQL 迁移文件；Go 数据迁移经 migrations.GoMigrations 注册给 goose。
 //
-//go:embed migrations
+//go:embed migrations/*.sql
 var Migrations embed.FS

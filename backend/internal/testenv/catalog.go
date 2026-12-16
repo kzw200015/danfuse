@@ -21,6 +21,11 @@ type FakeCatalog struct {
 	ListErr  error         // List 直接返回这个错误
 	FailAt   int           // 大于 0 时，第 FailAt 项（从 1 数起）改为产出请求失败的错误 ErrSourceRequest
 	Gate     chan struct{} // 不为 nil 时，每产出一项之前等一次放行
+
+	// KnownPosterTags 记录最近一次 List 收到的已有海报标记快照，供测试验证跳过海报下载。
+	KnownPosterTags map[string]string
+	// PosterDownloads 记录 FakeCatalog 实际“下载”（未跳过）海报的次数。
+	PosterDownloads int
 }
 
 var _ catalog.Source = (*FakeCatalog)(nil)
@@ -28,7 +33,8 @@ var _ catalog.Source = (*FakeCatalog)(nil)
 // ErrSourceRequest FakeCatalog 在第 FailAt 项产出的错误。
 var ErrSourceRequest = &catalog.Error{Message: "目录源请求失败", Err: errors.New("GET /Items: 500 Internal Server Error")}
 
-func (f *FakeCatalog) List(ctx context.Context) (catalog.Listing, error) {
+func (f *FakeCatalog) List(ctx context.Context, knownPosterTags map[string]string) (catalog.Listing, error) {
+	f.KnownPosterTags = knownPosterTags
 	if f.ListErr != nil {
 		return catalog.Listing{}, f.ListErr
 	}
@@ -49,6 +55,17 @@ func (f *FakeCatalog) List(ctx context.Context) (catalog.Listing, error) {
 				if i+1 == f.FailAt {
 					yield(catalog.Item{}, ErrSourceRequest)
 					return
+				}
+				// 模拟真实目录源按 PosterTag 跳过海报下载
+				if item.Series != nil && item.Series.SourceID != "" && item.Series.PosterTag != "" && item.Series.Poster != nil {
+					cp := *item.Series
+					if knownPosterTags[cp.SourceID] == cp.PosterTag {
+						cp.Poster = nil
+						cp.PosterUnchanged = true
+					} else {
+						f.PosterDownloads++
+					}
+					item.Series = &cp
 				}
 				if !yield(item, nil) {
 					return

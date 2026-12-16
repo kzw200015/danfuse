@@ -27,6 +27,23 @@ func (q *Queries) AddFileSetFileCount(ctx context.Context, arg AddFileSetFileCou
 	return err
 }
 
+const deleteFileSetFile = `-- name: DeleteFileSetFile :exec
+DELETE FROM file_set_files
+WHERE file_set_id = $1
+  AND id = $2
+`
+
+type DeleteFileSetFileParams struct {
+	FileSetID int64
+	ID        int64
+}
+
+// 从文件集中删除指定的一份弹幕文件（调用方先加锁并校验非最后一份）。
+func (q *Queries) DeleteFileSetFile(ctx context.Context, arg DeleteFileSetFileParams) error {
+	_, err := q.db.Exec(ctx, deleteFileSetFile, arg.FileSetID, arg.ID)
+	return err
+}
+
 const deleteFileSets = `-- name: DeleteFileSets :exec
 DELETE FROM file_sets
 WHERE id = ANY($1::bigint[])
@@ -69,20 +86,26 @@ func (q *Queries) InsertBindingFileSource(ctx context.Context, arg InsertBinding
 }
 
 const insertFileBinding = `-- name: InsertFileBinding :one
-INSERT INTO bindings (episode_id, kind, title, season_binding_id)
-VALUES ($1, 'file', $2, $3::bigint)
+INSERT INTO bindings (episode_id, kind, title, "offset", season_binding_id)
+VALUES ($1, 'file', $2, $3::double precision, $4::bigint)
 RETURNING id
 `
 
 type InsertFileBindingParams struct {
 	EpisodeID       int64
 	Title           string
+	BindingOffset   float64
 	SeasonBindingID *int64
 }
 
 // 插入用弹幕文件建出的绑定（单集上传或季绑定文件夹槽位），随后写入 binding_file_sources 与弹幕。
 func (q *Queries) InsertFileBinding(ctx context.Context, arg InsertFileBindingParams) (int64, error) {
-	row := q.db.QueryRow(ctx, insertFileBinding, arg.EpisodeID, arg.Title, arg.SeasonBindingID)
+	row := q.db.QueryRow(ctx, insertFileBinding,
+		arg.EpisodeID,
+		arg.Title,
+		arg.BindingOffset,
+		arg.SeasonBindingID,
+	)
 	var id int64
 	err := row.Scan(&id)
 	return id, err

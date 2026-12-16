@@ -45,6 +45,42 @@ func (q *Queries) ListSeasonBindingItems(ctx context.Context, seasonBindingID in
 	return items, nil
 }
 
+const listSeasonBindingItemsBySeasonBindings = `-- name: ListSeasonBindingItemsBySeasonBindings :many
+SELECT season_binding_id, ref, position, number, label, last_error, last_error_at
+FROM season_binding_collection_items
+WHERE season_binding_id = ANY($1::bigint[])
+ORDER BY season_binding_id, "position"
+`
+
+// 批量读取多个合集季绑定上次列出的结果，按季绑定与合集内顺序排列。
+func (q *Queries) ListSeasonBindingItemsBySeasonBindings(ctx context.Context, seasonBindingIds []int64) ([]SeasonBindingCollectionItem, error) {
+	rows, err := q.db.Query(ctx, listSeasonBindingItemsBySeasonBindings, seasonBindingIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SeasonBindingCollectionItem
+	for rows.Next() {
+		var i SeasonBindingCollectionItem
+		if err := rows.Scan(
+			&i.SeasonBindingID,
+			&i.Ref,
+			&i.Position,
+			&i.Number,
+			&i.Label,
+			&i.LastError,
+			&i.LastErrorAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSeasonEpisodeSlots = `-- name: ListSeasonEpisodeSlots :many
 SELECT e.id,
        e.number,
@@ -106,6 +142,72 @@ func (q *Queries) ListSeasonEpisodeSlots(ctx context.Context, arg ListSeasonEpis
 	return items, nil
 }
 
+const listSeasonEpisodeSlotsBySeasons = `-- name: ListSeasonEpisodeSlotsBySeasons :many
+SELECT e.season_id,
+       e.id,
+       e.number,
+       b.season_binding_id,
+       b.id            AS binding_id,
+       br.ref          AS binding_ref,
+       bfs.file_set_id AS binding_file_set_id,
+       b.title         AS binding_title,
+       br.status       AS binding_status
+FROM episodes e
+LEFT JOIN bindings b ON b.episode_id = e.id AND b.season_binding_id = ANY($1::bigint[])
+LEFT JOIN binding_remotes br ON br.binding_id = b.id
+LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
+WHERE e.season_id = ANY($2::bigint[])
+ORDER BY e.season_id, e.number
+`
+
+type ListSeasonEpisodeSlotsBySeasonsParams struct {
+	SeasonBindingIds []int64
+	SeasonIds        []int64
+}
+
+type ListSeasonEpisodeSlotsBySeasonsRow struct {
+	SeasonID         int64
+	ID               int64
+	Number           int32
+	SeasonBindingID  *int64
+	BindingID        *int64
+	BindingRef       []byte
+	BindingFileSetID *int64
+	BindingTitle     *string
+	BindingStatus    *string
+}
+
+// 批量读取多个季的全部集，连同指定季绑定在各集的槽位（没有槽位时绑定列为 null）。
+func (q *Queries) ListSeasonEpisodeSlotsBySeasons(ctx context.Context, arg ListSeasonEpisodeSlotsBySeasonsParams) ([]ListSeasonEpisodeSlotsBySeasonsRow, error) {
+	rows, err := q.db.Query(ctx, listSeasonEpisodeSlotsBySeasons, arg.SeasonBindingIds, arg.SeasonIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSeasonEpisodeSlotsBySeasonsRow
+	for rows.Next() {
+		var i ListSeasonEpisodeSlotsBySeasonsRow
+		if err := rows.Scan(
+			&i.SeasonID,
+			&i.ID,
+			&i.Number,
+			&i.SeasonBindingID,
+			&i.BindingID,
+			&i.BindingRef,
+			&i.BindingFileSetID,
+			&i.BindingTitle,
+			&i.BindingStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSeasonOccupiedSources = `-- name: ListSeasonOccupiedSources :many
 SELECT e.number, br.ref
 FROM episodes e
@@ -140,6 +242,49 @@ func (q *Queries) ListSeasonOccupiedSources(ctx context.Context, arg ListSeasonO
 	for rows.Next() {
 		var i ListSeasonOccupiedSourcesRow
 		if err := rows.Scan(&i.Number, &i.Ref); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSeasonOccupiedSourcesBySeasons = `-- name: ListSeasonOccupiedSourcesBySeasons :many
+SELECT e.season_id, e.number, b.season_binding_id, br.adapter, br.ref
+FROM episodes e
+JOIN bindings b ON b.episode_id = e.id
+JOIN binding_remotes br ON br.binding_id = b.id
+WHERE e.season_id = ANY($1::bigint[])
+`
+
+type ListSeasonOccupiedSourcesBySeasonsRow struct {
+	SeasonID        int64
+	Number          int32
+	SeasonBindingID *int64
+	Adapter         string
+	Ref             []byte
+}
+
+// 批量读取多个季各集上的远端绑定，用于在内存中按 (season_id, adapter) 排除指定季绑定后汇总已占用弹幕源。
+func (q *Queries) ListSeasonOccupiedSourcesBySeasons(ctx context.Context, seasonIds []int64) ([]ListSeasonOccupiedSourcesBySeasonsRow, error) {
+	rows, err := q.db.Query(ctx, listSeasonOccupiedSourcesBySeasons, seasonIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSeasonOccupiedSourcesBySeasonsRow
+	for rows.Next() {
+		var i ListSeasonOccupiedSourcesBySeasonsRow
+		if err := rows.Scan(
+			&i.SeasonID,
+			&i.Number,
+			&i.SeasonBindingID,
+			&i.Adapter,
+			&i.Ref,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

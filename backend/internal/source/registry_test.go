@@ -254,3 +254,24 @@ func TestRegistryDescriptors(t *testing.T) {
 		}
 	})
 }
+
+func TestRegistryExtractURLFromShareText(t *testing.T) {
+	a := newFakeLinker("https")
+	r := NewRegistry(a)
+
+	gotAdapter, ref, err := r.ParseLink(t.Context(), "【星海旅人 第1集】 https://b23.tv/abc123，快来看！")
+	if err != nil {
+		t.Fatalf("ParseLink(share text) err = %v", err)
+	}
+	if gotAdapter != a || string(ref) != `"//b23.tv/abc123"` {
+		t.Errorf("ParseLink = (%v, %s), want (https, \"//b23.tv/abc123\")", gotAdapter, ref)
+	}
+
+	gotColAdapter, cands, err := r.ParseCollectionLink(t.Context(), "分享合集：https://b23.tv/abc123）")
+	if err != nil {
+		t.Fatalf("ParseCollectionLink(share text) err = %v", err)
+	}
+	if gotColAdapter != a || len(cands) != 1 || string(cands[0].Ref) != `"//b23.tv/abc123"` {
+		t.Errorf("ParseCollectionLink = (%v, %+v)", gotColAdapter, cands)
+	}
+}

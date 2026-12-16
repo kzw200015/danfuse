@@ -18,8 +18,8 @@ func TestCommentsMultiPlatformInSingleBinding(t *testing.T) {
 	_, err := env.Pool.Exec(t.Context(), `
 		INSERT INTO bindings (episode_id, kind, title, "offset", danmaku_count) VALUES
 			(1, 'remote', '多平台聚合', 1.0, 4);
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, created_at) VALUES
-			(1, 1, 'remote', 'multi', '{"id": 1}', 1420, 'active', now());
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, last_fetched_at, fetch_attempted_at) VALUES
+			(1, 1, 'remote', 'multi', '{"id": 1}', 1420, 'active', now(), now());
 		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES
 			(1, 'bilibili', '101', 1000, 1, 16777215, 'B站弹幕'),
 			(1, '', 'fp:abc-1', 1000, 4, 0, '无平台指纹'),

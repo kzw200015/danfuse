@@ -85,3 +85,21 @@ func (h *Handler) ListFiles(w http.ResponseWriter, r *http.Request) error {
 	}
 	return response.OK(w, files)
 }
+
+// DeleteFile DELETE /api/bindings/{id}/files/{fileId}
+// 从独立文件绑定中删除单份弹幕文件并按剩余文件重新解析，返回更新后的绑定；最后一份拒绝删除（409）。
+func (h *Handler) DeleteFile(w http.ResponseWriter, r *http.Request) error {
+	id, err := request.PathID(r, "id", "绑定 ID 不合法")
+	if err != nil {
+		return err
+	}
+	fileID, err := request.PathID(r, "fileId", "文件 ID 不合法")
+	if err != nil {
+		return err
+	}
+	binding, err := h.svc.DeleteFile(r.Context(), id, fileID)
+	if err != nil {
+		return err
+	}
+	return response.OK(w, binding)
+}

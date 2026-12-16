@@ -63,8 +63,8 @@ func TestSeasonBindingAPI(t *testing.T) {
 		_, _, data = call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection",
 			`{"link": " fakelist/s ", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": `+defaultPatterns+`}`, http.StatusCreated)
 		wantFields := []string{
-			"adapter", "bindingCount", "createdAt", "emptySlots", "episodePatterns", "follow", "id", "items", "kind", "lastCheckedAt", "lastError",
-			"link", "mappingFrom", "mappingTo", "numberedByRule", "running", "seasonId", "sourceLabel", "sourceUrl", "status", "title",
+			"adapter", "bindingCount", "createdAt", "defaultOffset", "emptySlots", "episodePatterns", "failedItemCount", "finished", "follow", "id", "items", "kind", "lastCheckedAt", "lastError",
+			"link", "mappingFrom", "mappingTo", "numberedByRule", "pendingItemCount", "running", "seasonId", "sourceLabel", "sourceUrl", "status", "title",
 		}
 		if diff := cmp.Diff(wantFields, slices.Sorted(maps.Keys(decodeObject(t, data)))); diff != "" {
 			t.Errorf("季绑定的字段 (-want +got):\n%s", diff)
@@ -78,8 +78,8 @@ func TestSeasonBindingAPI(t *testing.T) {
 		testutil.AssertJSON(t, detail, `{
 			"id": 1, "seasonId": 1, "kind": "collection", "adapter": "fake", "link": "fakelist/s",
 			"sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
-			"title": "合集 s", "mappingFrom": 1, "mappingTo": 1, "numberedByRule": false, "episodePatterns": `+defaultPatterns+`,
-			"follow": true, "status": "active", "lastError": null, "running": false, "bindingCount": 2,
+			"title": "合集 s", "mappingFrom": 1, "mappingTo": 1, "defaultOffset": 0, "numberedByRule": false, "episodePatterns": `+defaultPatterns+`,
+			"finished": false, "follow": true, "status": "active", "lastError": null, "running": false, "bindingCount": 2, "failedItemCount": 0, "pendingItemCount": 0,
 			"items": [
 				{"label": "s1", "number": 1, "episodeNumber": 1, "status": "keep", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},
 				{"label": "s2", "number": 2, "episodeNumber": 2, "status": "keep", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},
@@ -236,9 +236,23 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 			`{"link": "fakelist/s", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": `+patterns+`}`, http.StatusCreated)
 		synctest.Wait()
 
-		// 编辑的预览：改集号对应，第 2 集的条目改对到第 1 集，替换那里的绑定；第 2 集的槽位保存后删除
+		// 编辑的预览：链接未变且未传 refresh 时基于已保存条目本地预览；传 refresh=true 时重新请求平台
 		shifted := `{"link": "fakelist/s", "mappingFrom": 2, "mappingTo": 1, "episodePatterns": ` + patterns + `}`
 		_, _, data = call(t, srv, http.MethodPost, "/api/season-bindings/1/collection/preview", shifted, http.StatusOK)
+		testutil.AssertJSON(t, data, `{"candidates": [{
+			"collectionKind": null, "title": "合集 s", "sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
+			"finished": false, "numberedByRule": false, "current": true,
+			"items": [
+				{"label": "s1", "number": 1, "episodeNumber": null, "status": "beforeStart", "reason": null, "replaces": null},
+				{"label": "s2", "number": 2, "episodeNumber": 1, "status": "replace", "reason": null,
+				 "replaces": {"episodeNumber": 1, "bindingId": 5, "title": "弹幕源 s1", "dead": false}},
+				{"label": "ssp", "number": null, "episodeNumber": null, "status": "unmatched", "reason": "平台没有给出整数集号", "replaces": null}
+			],
+			"removed": [{"episodeNumber": 2, "bindingId": 6, "title": "弹幕源 s2", "dead": false}],
+			"summary": {"create": 0, "replace": 1, "remove": 1, "keep": 0}
+		}]}`)
+		shiftedRefresh := `{"link": "fakelist/s", "refresh": true, "mappingFrom": 2, "mappingTo": 1, "episodePatterns": ` + patterns + `}`
+		_, _, data = call(t, srv, http.MethodPost, "/api/season-bindings/1/collection/preview", shiftedRefresh, http.StatusOK)
 		testutil.AssertJSON(t, data, `{"candidates": [{
 			"collectionKind": "list", "title": "合集 s", "sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
 			"finished": false, "numberedByRule": false, "current": true,
@@ -330,7 +344,7 @@ func TestFolderSeasonBindingAPI(t *testing.T) {
 			map[string]string{"form": `{` + folderRules(1) + `}`}, http.StatusCreated)
 		detail := decodeObject(t, data)
 		wantFields := []string{
-			"bindingCount", "createdAt", "emptySlots", "entryCount", "episodePatterns", "id", "items", "kind",
+			"bindingCount", "createdAt", "defaultOffset", "emptySlots", "entryCount", "episodePatterns", "id", "items", "kind",
 			"mappingFrom", "mappingTo", "seasonId", "title",
 		}
 		if diff := cmp.Diff(wantFields, slices.Sorted(maps.Keys(detail))); diff != "" {
@@ -339,7 +353,7 @@ func TestFolderSeasonBindingAPI(t *testing.T) {
 		popTime(t, detail, "createdAt")
 		testutil.AssertJSON(t, detail, `{
 			"id": 1, "seasonId": 1, "kind": "folder", "title": "来自新世界",
-			"episodePatterns": `+jsonString(seasonbinding.DefaultEpisodeRule().Patterns())+`, "mappingFrom": 1, "mappingTo": 1,
+			"episodePatterns": `+jsonString(seasonbinding.DefaultEpisodeRule().Patterns())+`, "mappingFrom": 1, "mappingTo": 1, "defaultOffset": 0,
 			"bindingCount": 2, "entryCount": 3,
 			"items": [
 				{"label": "来自新世界 / 01", "number": 1, "episodeNumber": 1, "status": "keep", "reason": null, "replaces": null,
@@ -489,7 +503,7 @@ func TestFolderSeasonBindingAPIErrors(t *testing.T) {
 				http.StatusBadRequest, "目录最多两层（文件夹 / 子目录 / 文件），这份文件超出了：星海旅人/1/a/1.xml",
 			},
 			{"没有文件夹", create, []danmakufile.File{danmakuXML("1.xml", "1")}, form, http.StatusBadRequest, "文件路径不合法：1.xml"},
-			{"扩展名不在支持清单", create, []danmakufile.File{danmakuXML("星海旅人/1/1.ass", "1")}, form, http.StatusBadRequest, "不支持的弹幕文件格式（仅支持 .xml）：星海旅人/1/1.ass"},
+			{"扩展名不在支持清单", create, []danmakufile.File{danmakuXML("星海旅人/1/1.ass", "1")}, form, http.StatusBadRequest, "不支持的弹幕文件格式（仅支持 .xml、.json）：星海旅人/1/1.ass"},
 			{
 				"文件夹名不一致", create,
 				[]danmakufile.File{danmakuXML("星海旅人/1/1.xml", "1"), danmakuXML("别的/2.xml", "1")},
@@ -511,7 +525,7 @@ func TestFolderSeasonBindingAPIErrors(t *testing.T) {
 				"解析失败", create,
 				[]danmakufile.File{danmakuXML("星海旅人/1.xml", "1"), {Name: "星海旅人/2/坏.xml", Data: []byte("<i><d")}},
 				form,
-				http.StatusUnprocessableEntity, "无法识别「星海旅人/2/坏.xml」：不支持的弹幕文件格式或文件不完整（支持：.xml）",
+				http.StatusUnprocessableEntity, "无法识别「星海旅人/2/坏.xml」：不支持的弹幕文件格式或文件不完整（支持：.xml、.json）",
 			},
 		} {
 			if message, _ := sendMultipart(t, srv, http.MethodPost, tt.target, tt.files, tt.fields, tt.wantStatus); message != tt.wantMessage {
@@ -592,5 +606,66 @@ func TestSeasonBindingAPIErrors(t *testing.T) {
 			{http.MethodDelete, "/api/season-bindings/0", "", http.StatusBadRequest, "季绑定 ID 不合法"},
 			{http.MethodDelete, "/api/season-bindings/99", "", http.StatusNotFound, "季绑定不存在"},
 		})
+	})
+}
+
+// TestSeasonBindingOffsetAPI 验证合集季绑定创建时继承 defaultOffset，以及 PATCH /api/season-bindings/{id}/offset
+// 的批量叠加更新与越界整体拒绝（400 且原值不变）。
+func TestSeasonBindingOffsetAPI(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{
+				"c1": {
+					Title: "合集",
+					Items: []source.CollectionItem{
+						{Ref: source.Ref(`{"name":"v1"}`), Number: 1, Label: "第 1 集"},
+						{Ref: source.Ref(`{"name":"v2"}`), Number: 2, Label: "第 2 集"},
+					},
+				},
+			},
+			Videos: testenv.FakeVideos("v1", "v2"),
+		}
+		env := testenv.NewWithPool(t, pool, src)
+		testenv.SeedEpisodes(t, pool)
+		testenv.RunInBackground(t, env.SeasonBindings)
+
+		srv := newServer(app.Handlers{
+			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, uploadLimits),
+		}, nil)
+
+		_, _, createdData := call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection",
+			`{"link":"list/c1","episodePatterns":["(\\d+)"],"mappingFrom":1,"mappingTo":1,"defaultOffset":10}`, http.StatusCreated)
+		var created struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.Unmarshal(createdData, &created); err != nil || created.ID == 0 {
+			t.Fatalf("create season binding: %s (%v)", createdData, err)
+		}
+		synctest.Wait()
+		if got := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE season_binding_id = $1`, created.ID); got != 2 {
+			t.Fatalf("补建槽位绑定数 = %d, want 2", got)
+		}
+
+		// delta +2.5 成功，默认偏移与槽位偏移同步变为 12.5
+		_, _, offsetData := call(t, srv, http.MethodPatch, fmt.Sprintf("/api/season-bindings/%d/offset", created.ID),
+			`{"mode":"delta","value":2.5,"updateDefault":true,"applyToSlots":true}`, http.StatusOK)
+		var offsetDetail struct {
+			DefaultOffset float64 `json:"defaultOffset"`
+		}
+		if err := json.Unmarshal(offsetData, &offsetDetail); err != nil || offsetDetail.DefaultOffset != 12.5 {
+			t.Fatalf("delta offset got %s (%v)", offsetData, err)
+		}
+
+		// 越界 delta +86400 整体拒绝 400 且槽位偏移保持 12.5
+		call(t, srv, http.MethodPatch, fmt.Sprintf("/api/season-bindings/%d/offset", created.ID),
+			`{"mode":"delta","value":86400,"updateDefault":false,"applyToSlots":true}`, http.StatusBadRequest)
+		var slotOffset float64
+		if err := pool.QueryRow(t.Context(), `SELECT "offset" FROM bindings WHERE season_binding_id = $1 ORDER BY id LIMIT 1`, created.ID).Scan(&slotOffset); err != nil {
+			t.Fatal(err)
+		}
+		if slotOffset != 12.5 {
+			t.Errorf("越界拒绝后槽位偏移应保持 12.5，got %v", slotOffset)
+		}
 	})
 }

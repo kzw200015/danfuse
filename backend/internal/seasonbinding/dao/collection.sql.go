@@ -28,8 +28,8 @@ func (q *Queries) DeleteStaleSeasonBindingItems(ctx context.Context, arg DeleteS
 }
 
 const insertSeasonBinding = `-- name: InsertSeasonBinding :one
-INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns)
-VALUES ($1, 'collection', $2, $3::int, $4::int, $5::text[])
+INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns, default_offset)
+VALUES ($1, 'collection', $2, $3::int, $4::int, $5::text[], $6::double precision)
 RETURNING id
 `
 
@@ -39,6 +39,7 @@ type InsertSeasonBindingParams struct {
 	MappingFrom     int32
 	MappingTo       int32
 	EpisodePatterns []string
+	DefaultOffset   float64
 }
 
 // 合集的季绑定主表行。同一季可以多次绑定同一个合集。
@@ -49,6 +50,7 @@ func (q *Queries) InsertSeasonBinding(ctx context.Context, arg InsertSeasonBindi
 		arg.MappingFrom,
 		arg.MappingTo,
 		arg.EpisodePatterns,
+		arg.DefaultOffset,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -56,8 +58,8 @@ func (q *Queries) InsertSeasonBinding(ctx context.Context, arg InsertSeasonBindi
 }
 
 const insertSeasonBindingCollection = `-- name: InsertSeasonBindingCollection :exec
-INSERT INTO season_binding_collections (season_binding_id, kind, adapter, ref, link, numbered_by_rule)
-VALUES ($1, 'collection', $2::text, $3::jsonb, $4::text, $5::boolean)
+INSERT INTO season_binding_collections (season_binding_id, kind, adapter, ref, link, numbered_by_rule, finished, follow)
+VALUES ($1, 'collection', $2::text, $3::jsonb, $4::text, $5::boolean, $6::boolean, $7::boolean)
 `
 
 type InsertSeasonBindingCollectionParams struct {
@@ -66,6 +68,8 @@ type InsertSeasonBindingCollectionParams struct {
 	Ref             []byte
 	Link            *string
 	NumberedByRule  bool
+	Finished        bool
+	Follow          bool
 }
 
 // 合集的季绑定子表行；link 空串由调用方规整为 NULL。
@@ -76,6 +80,8 @@ func (q *Queries) InsertSeasonBindingCollection(ctx context.Context, arg InsertS
 		arg.Ref,
 		arg.Link,
 		arg.NumberedByRule,
+		arg.Finished,
+		arg.Follow,
 	)
 	return err
 }
@@ -85,17 +91,19 @@ WITH updated_sb AS (
     UPDATE season_bindings
     SET title = $1
     WHERE id = $2
-    RETURNING id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind
+    RETURNING id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind, default_offset
 ),
 updated_col AS (
     UPDATE season_binding_collections
     SET status           = 'active',
         last_error       = NULL,
-        numbered_by_rule = $3::boolean
+        retry_after      = NULL,
+        numbered_by_rule = $3::boolean,
+        finished         = $4::boolean
     WHERE season_binding_id = (SELECT id FROM updated_sb)
     RETURNING season_binding_id
 )
-SELECT updated_sb.id, updated_sb.season_id, updated_sb.title, updated_sb.mapping_from, updated_sb.mapping_to, updated_sb.created_at, updated_sb.episode_patterns, updated_sb.kind
+SELECT updated_sb.id, updated_sb.season_id, updated_sb.title, updated_sb.mapping_from, updated_sb.mapping_to, updated_sb.created_at, updated_sb.episode_patterns, updated_sb.kind, updated_sb.default_offset
 FROM updated_sb
 JOIN updated_col ON updated_col.season_binding_id = updated_sb.id
 `
@@ -104,6 +112,7 @@ type RecordCollectionListedParams struct {
 	Title          string
 	ID             int64
 	NumberedByRule bool
+	Finished       bool
 }
 
 type RecordCollectionListedRow struct {
@@ -115,12 +124,18 @@ type RecordCollectionListedRow struct {
 	CreatedAt       time.Time
 	EpisodePatterns []string
 	Kind            string
+	DefaultOffset   float64
 }
 
 // 一次列出成功：按"先主表 season_bindings、后子表 season_binding_collections"锁序（与删除路径一致，避免并发死锁），
 // 更新合集标题，恢复为正常、清掉错误并更新是否按集号规则编号，返回更新后的季绑定主表行。季绑定已被删除时没有行。
 func (q *Queries) RecordCollectionListed(ctx context.Context, arg RecordCollectionListedParams) (RecordCollectionListedRow, error) {
-	row := q.db.QueryRow(ctx, recordCollectionListed, arg.Title, arg.ID, arg.NumberedByRule)
+	row := q.db.QueryRow(ctx, recordCollectionListed,
+		arg.Title,
+		arg.ID,
+		arg.NumberedByRule,
+		arg.Finished,
+	)
 	var i RecordCollectionListedRow
 	err := row.Scan(
 		&i.ID,
@@ -131,6 +146,7 @@ func (q *Queries) RecordCollectionListed(ctx context.Context, arg RecordCollecti
 		&i.CreatedAt,
 		&i.EpisodePatterns,
 		&i.Kind,
+		&i.DefaultOffset,
 	)
 	return i, err
 }
@@ -138,21 +154,23 @@ func (q *Queries) RecordCollectionListed(ctx context.Context, arg RecordCollecti
 const saveCollectionForm = `-- name: SaveCollectionForm :exec
 WITH updated_sb AS (
     UPDATE season_bindings
-    SET title            = $6,
-        mapping_from     = $7::int,
-        mapping_to       = $8::int,
-        episode_patterns = $9::text[]
-    WHERE id = $5
+    SET title            = $7,
+        mapping_from     = $8::int,
+        mapping_to       = $9::int,
+        episode_patterns = $10::text[]
+    WHERE id = $6
 )
 UPDATE season_binding_collections
 SET adapter          = $1::text,
     ref              = $2::jsonb,
     link             = $3::text,
     numbered_by_rule = $4::boolean,
+    finished         = $5::boolean,
     status           = 'active',
     last_error       = NULL,
+    retry_after      = NULL,
     last_checked_at  = CASE WHEN adapter = $1::text AND ref = $2::jsonb THEN last_checked_at END
-WHERE season_binding_id = $5
+WHERE season_binding_id = $6
 `
 
 type SaveCollectionFormParams struct {
@@ -160,6 +178,7 @@ type SaveCollectionFormParams struct {
 	Ref             []byte
 	Link            *string
 	NumberedByRule  bool
+	Finished        bool
 	ID              int64
 	Title           string
 	MappingFrom     int32
@@ -176,6 +195,7 @@ func (q *Queries) SaveCollectionForm(ctx context.Context, arg SaveCollectionForm
 		arg.Ref,
 		arg.Link,
 		arg.NumberedByRule,
+		arg.Finished,
 		arg.ID,
 		arg.Title,
 		arg.MappingFrom,

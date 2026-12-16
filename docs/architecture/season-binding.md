@@ -20,9 +20,9 @@
 ## 数据
 
 - `season_bindings` 公共主表与形态扩展子表（ADR 0012）：
-  - `season_bindings` 只保留两种共用的表单列：`season_id`、`kind`（`collection` / `folder`）、标题（`title`）、集号规则（`episode_patterns`）、集号对应（`mapping_from`/`mapping_to`）、`created_at`，并建立 `(id, kind)` 唯一约束供子表复合外键引用。
+  - `season_bindings` 只保留两种共用的表单列：`season_id`、`kind`（`collection` / `folder`）、标题（`title`）、集号规则（`episode_patterns`）、集号对应（`mapping_from`/`mapping_to`）、默认偏移（`default_offset`，新建或替换槽位绑定时继承，亦可通过 `PATCH /api/season-bindings/{id}/offset` 批量设定或叠加）、`created_at`，并建立 `(id, kind)` 唯一约束供子表复合外键引用。
   - 没有按季、合集的唯一约束：同一个合集可以在一季绑定多次（ADR 0011），同一个文件夹也可以在一季上传多次。`season_id` 上是普通索引。
-  - 合集子表 `season_binding_collections`（主键 `season_binding_id`，复合外键 `(season_binding_id, kind)` 指向 `season_bindings` 级联删除，`CHECK (kind = 'collection')`）：保存 `adapter`、`ref`、可空的 `link`（贴的链接原样保存只用来编辑时预填，空串规整为 `NULL` 以兼容未来无链接合集，合集以 `ref` 为准）、`numbered_by_rule`、`follow`、`status`、`last_error`、`last_checked_at`。
+  - 合集子表 `season_binding_collections`（主键 `season_binding_id`，复合外键 `(season_binding_id, kind)` 指向 `season_bindings` 级联删除，`CHECK (kind = 'collection')`）：保存 `adapter`、`ref`、可空的 `link`（贴的链接原样保存只用来编辑时预填，空串规整为 `NULL` 以兼容未来无链接合集，合集以 `ref` 为准）、`numbered_by_rule`、`finished`（平台完结标志）、`follow`、`status`、`last_error`、`last_checked_at`、`retry_after`（补建遇限流时的 20 分钟短退避截止时间）。
 - `season_binding_collection_items` 是合集上次列出的结果，不是表单。外键指向 `season_binding_collections (season_binding_id) ON DELETE CASCADE`，主键 `(season_binding_id, ref)`。`saveItems` 每次列出成功后按规范化的 ref 去重、增改，删掉不在了的。`number` 只存平台给的集号，按规则编号的合集为空，读取时再按季绑定现在的集号规则编号。`last_error`、`last_error_at` 是条目上次补建失败的原因，补建成功、或撞上同源约束跳过后清掉。条目的状态读取时现算，不存储。
 - 文件夹的表单是 `season_binding_folder_entries`（复合外键 `(season_binding_id, kind)` 指向 `season_bindings` 级联删除，`CHECK (kind = 'folder')`）与统一文件集 `file_sets` / `file_set_files`：
   - 条目名称 `label` 不带文件夹名（子目录名，或去掉扩展名的文件名），唯一约束 `(season_binding_id, label)`。
@@ -78,10 +78,11 @@
 
 ### 合集
 
+- **预览与复用**：新建预览与编辑刷新结果写入短时内存预览缓存，调整集号规则或集号对应时直接本地派生，不重复请求远端；编辑态未要求刷新（`refresh=false`）且链接未变时直接基于库内已保存条目本地派生；创建/保存后将本次列出的快照短时暂存供紧接的首次补建消费一次。
 - **创建**（`CreateCollection`）：
   1. 在事务之外由 `resolve` 识别链接、按 `collectionKind` 选候选（`chooseCandidate`）、列出合集，识别与列出共用 `source.FetchTimeout`。
-  2. 事务里锁季，插入季绑定，保存这次列出的结果。
-  3. 触发后台补建，返回 201 和详情。新建的季绑定开着追更。
+  2. 事务里锁季，插入季绑定（支持显式指定 `follow` 与 `defaultOffset`），保存这次列出的结果与 `finished` 状态。
+  3. 触发后台补建，返回 201 和详情。补建完成且合集已完结（`finished=true`）、无错误、无限流、非失效且无本地缺集（`noEpisode=0`）时自动关闭追更（`follow=false`）。
 - **保存表单**（`SaveCollection`）：
   1. 拿这个季绑定的补建租约（`tryBackfillLease`），拿不到返回 409"正在补建或保存，稍后再试"。持有到写入提交，期间用租约的 ctx。
   2. 由 `resolve` 重新识别链接、选候选、列出合集。删除以这次列出的结果为准，不和预览核对。

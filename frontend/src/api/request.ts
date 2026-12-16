@@ -41,6 +41,16 @@ export const slowRequestTimeout = 35_000
 /** 上传弹幕文件不设超时：要传多久取决于网速和文件大小（单集默认最多 50 MB、按季最多 200 MB），服务端默认也不限 */
 export const uploadRequestTimeout = 0
 
+/** 上传进度回调转成 Axios 配置（进度范围 0～1） */
+export function uploadProgressConfig(
+  onProgress?: (progress: number) => void,
+): Pick<AxiosRequestConfig, 'onUploadProgress'> {
+  if (!onProgress) return {}
+  return {
+    onUploadProgress: (e) => onProgress(e.progress ?? (e.total ? e.loaded / e.total : 0)),
+  }
+}
+
 export const http = axios.create({
   baseURL: '/api',
   timeout: 15_000,

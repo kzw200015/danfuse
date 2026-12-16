@@ -89,13 +89,12 @@ func SyncTest(t *testing.T, f func(t *testing.T, pool *pgxpool.Pool)) {
 //  1. bindings.danmaku_count == count(danmaku)
 //  2. bindings.max_time_ms == GREATEST(0, max(danmaku.time_ms))
 //  3. 1:1 bindings <-> binding_remotes / binding_file_sources 且不跨 kind
-//  4. binding_remotes.created_at = bindings.created_at
-//  5. 1:1 season_bindings <-> season_binding_collections；folder 无 collection 子表、无 collection_items 且 >= 1 folder_entries
-//  6. 槽位绑定同季同类型，且文件槽位的 file_set_id 指向同 season_binding_id 的文件夹条目
-//  7. file_sets.file_count == count(file_set_files) 且 >= 1
-//  8. 无孤立 file_sets（每条均被 binding_file_sources 或 season_binding_folder_entries 引用）
-//  9. 独立文件绑定的 file_set 不与文件夹条目或其他独立绑定共享
-//  10. images 表里没有不被任何剧引用的图片
+//  4. 1:1 season_bindings <-> season_binding_collections；folder 无 collection 子表、无 collection_items 且 >= 1 folder_entries
+//  5. 槽位绑定同季同类型，且文件槽位的 file_set_id 指向同 season_binding_id 的文件夹条目
+//  6. file_sets.file_count == count(file_set_files) 且 >= 1
+//  7. 无孤立 file_sets（每条均被 binding_file_sources 或 season_binding_folder_entries 引用）
+//  8. 独立文件绑定的 file_set 不与文件夹条目或其他独立绑定共享
+//  9. images 表里没有不被任何剧引用的图片
 func AssertInvariants(t testing.TB, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background() // 在 t.Cleanup 里调用时 t.Context() 已经取消
@@ -144,11 +143,6 @@ func AssertInvariants(t testing.TB, pool *pgxpool.Pool) {
 			LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
 			WHERE (b.kind = 'remote' AND (br.binding_id IS NULL OR bfs.binding_id IS NOT NULL))
 			   OR (b.kind = 'file' AND (bfs.binding_id IS NULL OR br.binding_id IS NOT NULL))`},
-		{"远端绑定 %v 的 binding_remotes.created_at 与 bindings.created_at 不一致", `
-			SELECT br.binding_id
-			FROM binding_remotes br
-			JOIN bindings b ON b.id = br.binding_id
-			WHERE br.created_at <> b.created_at`},
 		{"合集季绑定 %v 缺少 season_binding_collections 子表行", `
 			SELECT sb.id
 			FROM season_bindings sb

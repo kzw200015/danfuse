@@ -192,19 +192,21 @@ async function openCollectionForm(link: string) {
 }
 
 /** 季面板右上角"导出 XML"的提示 */
-const seasonExportTitle =
-  '导出这一季各集的弹幕（zip，每集一个子目录、每个绑定一份 XML，按偏移校正）'
+const seasonExportTitle = '导出这一季各集的弹幕（可选原始按绑定拆分或合并每集单 XML）'
 
 describe('季面板', () => {
-  it('右上角两个添加按钮：表单在卡片列表上方展开，同一时间只展开一个；取消后收起', async () => {
+  it('右上角两个添加按钮：表单在卡片列表上方展开，可直接切换另一种表单；取消后收起', async () => {
     renderRoutes('/catalog/1/11')
     expect(await screen.findByRole('heading', { name: '季绑定（1）' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '上传弹幕文件夹' }))
 
     const form = await screen.findByRole('region', { name: '上传弹幕文件夹' })
-    expect(screen.getByRole('button', { name: '绑定合集' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '上传弹幕文件夹' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '上传弹幕文件夹' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: '绑定合集' })).toBeEnabled()
     // 在卡片列表上方
     expect(
       form.compareDocumentPosition(await screen.findByRole('article', { name: '星海旅人 第一季' })),
@@ -217,7 +219,7 @@ describe('季面板', () => {
     expect(screen.getByRole('button', { name: '绑定合集' })).toBeEnabled()
   })
 
-  it('右上角"导出 XML"：这一季有弹幕时链接到导出接口由浏览器直接下载，整季都没有时禁用', async () => {
+  it('右上角"导出 ZIP"：这一季有弹幕时可选原始 ZIP 或合并 ZIP，整季都没有时禁用', async () => {
     all[0]!.seasons.push(
       {
         id: 12,
@@ -240,11 +242,15 @@ describe('季面板', () => {
     const { router } = renderRoutes('/catalog/1/11')
 
     // 第 1 集的绑定有弹幕，第 2 集没有绑定
-    const link = await screen.findByTitle(seasonExportTitle)
-    expect(link).toHaveRole('link')
-    expect(link).toHaveTextContent('导出 XML')
-    expect(link).toHaveAttribute('href', '/api/seasons/11/export')
-    expect(link).toHaveAttribute('download')
+    const trigger = await screen.findByTitle(seasonExportTitle)
+    expect(trigger).toHaveTextContent('导出 ZIP')
+    fireEvent.click(trigger)
+    const rawLink = await screen.findByRole('link', { name: /原始导出（ZIP）/ })
+    expect(rawLink).toHaveAttribute('href', '/api/seasons/11/export')
+    expect(rawLink).toHaveAttribute('download')
+    const mergedLink = screen.getByRole('link', { name: /合并导出（ZIP）/ })
+    expect(mergedLink).toHaveAttribute('href', '/api/seasons/11/export?merged=true')
+    expect(mergedLink).toHaveAttribute('download')
 
     // 绑定都没有弹幕
     await act(() => router.navigate('/catalog/1/12'))
@@ -286,13 +292,11 @@ describe('季面板', () => {
     expect(await screen.findByRole('button', { name: '绑定合集' })).toBeInTheDocument()
   })
 
-  it('电影没有季面板，也就没有季的"导出 XML"，只有集面板的', async () => {
+  it('电影没有季面板，也就没有季的"导出 ZIP"，只有集面板的', async () => {
     all[1]!.seasons[0]!.episodes[0]!.bindings = [binding(5)]
     renderRoutes('/catalog/2')
 
-    expect(
-      await screen.findByRole('link', { name: '导出 XML', description: /这一集/ }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '导出弹幕' })).toBeInTheDocument()
     expect(screen.queryByTitle(seasonExportTitle)).not.toBeInTheDocument()
   })
 })
@@ -349,10 +353,9 @@ describe('绑定合集', () => {
       'href',
       'https://www.bilibili.com/bangumi/play/ss36429',
     )
-    expect(form.getByText('B 站番剧 ss36429 · 共 3 条')).toBeInTheDocument()
-    expect(
-      await form.findByText('已完结，可以关掉追更：新建的季绑定开着追更，每 12 小时检查一次合集。'),
-    ).toBeInTheDocument()
+    expect(form.getByText('B 站番剧 ss36429 · 共 3 条 · 已完结')).toBeInTheDocument()
+    // 已完结默认关闭追更
+    expect(form.getByRole('switch', { name: '开启追更' })).not.toBeChecked()
     // 番剧的集号由平台给出，没有集号规则
     expect(form.queryByRole('group', { name: '集号规则' })).not.toBeInTheDocument()
     expect(tags(form)).toEqual(['新建 0', '替换 0', '删除 0', '保留 0'])
@@ -409,6 +412,8 @@ describe('绑定合集', () => {
         episodePatterns: defaultPatterns,
         mappingFrom: 13,
         mappingTo: 1,
+        follow: false,
+        defaultOffset: 0,
       }),
     )
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
@@ -512,6 +517,8 @@ describe('绑定合集', () => {
         episodePatterns: ['第(\\d+)集$'],
         mappingFrom: 1,
         mappingTo: 1,
+        follow: true,
+        defaultOffset: 0,
       }),
     )
   })
@@ -570,6 +577,7 @@ describe('编辑合集的季绑定', () => {
         episodePatterns: defaultPatterns,
         mappingFrom: 1,
         mappingTo: 1,
+        refresh: false,
       }),
     )
     await form.findByRole('region', { name: '预览' })
@@ -626,7 +634,7 @@ describe('编辑合集的季绑定', () => {
 
     const dialog = within(await screen.findByRole('alertdialog'))
     expect(dialog.getByText('第 2 集 · 旧的 PV')).toBeInTheDocument()
-    expect(dialog.getByText(/偏移归零/)).toBeInTheDocument()
+    expect(dialog.getByText(/默认偏移初始化/)).toBeInTheDocument()
     expect(dialog.getByText('第 1 集 · 弹幕源 1 → 第1话 重新投稿')).toBeInTheDocument()
     expect(saveCollection).not.toHaveBeenCalled()
     act(() => fireEvent.click(dialog.getByRole('button', { name: '保存' })))
@@ -1095,7 +1103,7 @@ it('剧列表：追更中的剧带标记，可以只看追更中', async () => {
   fireEvent.click(toggle)
 
   expect(toggle).toBeChecked()
-  expect(list.getByText('1 部')).toBeInTheDocument()
+  expect(list.getByText('1 / 2 部')).toBeInTheDocument()
   expect(list.queryByRole('link', { name: /长夜灯塔/ })).not.toBeInTheDocument()
 
   fireEvent.click(toggle)

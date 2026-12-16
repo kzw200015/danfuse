@@ -15,6 +15,7 @@ import {
   type PickedFolder,
 } from '@/api/season-bindings'
 import { ErrorNote } from '@/components/ErrorNote'
+import { InfoTip } from '@/components/InfoTip'
 import { Progress } from '@/components/ui/progress'
 import { useElapsed } from '@/hooks/use-elapsed'
 import {
@@ -105,7 +106,8 @@ function FolderFormBody({
   const [picked, setPicked] = useState<Picked | null>(null)
   const [pickError, setPickError] = useState<string | null>(null)
   // 正在计算选好的文件的哈希（本地计算，不是请求）；计算期间不能再选
-  const [hashing, setHashing] = useState(false)
+  const [hashProgress, setHashProgress] = useState<{ done: number; total: number } | null>(null)
+  const hashing = hashProgress !== null
   const rules = useRuleDraft(initialRules)
 
   let previewInput: FolderPreviewInput | null = null
@@ -175,14 +177,16 @@ function FolderFormBody({
       return
     }
     setPickError(null)
-    setHashing(true)
+    const totalFiles = grouped.entries.reduce((sum, e) => sum + e.files.length, 0)
+    setHashProgress({ done: 0, total: totalFiles })
     try {
       const { folder, entries, ignored } = grouped
-      setPicked({ folder, entries, ignored, hashes: await hashEntries(entries) })
+      const hashes = await hashEntries(entries, (done, total) => setHashProgress({ done, total }))
+      setPicked({ folder, entries, ignored, hashes })
     } catch (e) {
       setPickError(e instanceof Error ? e.message : String(e))
     } finally {
-      setHashing(false)
+      setHashProgress(null)
     }
   }
 
@@ -224,7 +228,15 @@ function FolderFormBody({
               onChange={(e) => void pick(takeFiles(e.target))}
             />
           </label>
-          {hashing && <span className="text-xs text-muted-foreground">正在计算文件哈希…</span>}
+          <InfoTip
+            label="文件夹结构说明"
+            content="支持最多两层结构：顶层直接放弹幕文件（每份文件对应一个条目），或每个一级子目录放同一集的多份弹幕文件（子目录名为条目名）；不支持的扩展名自动忽略，不支持三级及以上子目录。"
+          />
+          {hashProgress && (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              校验中 {hashProgress.done}/{hashProgress.total}…
+            </span>
+          )}
           {picked && (
             <span className="text-xs">
               已选：{picked.folder}（{picked.entries.length} 个条目

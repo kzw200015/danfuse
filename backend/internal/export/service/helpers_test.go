@@ -58,8 +58,8 @@ func insertBinding(t *testing.T, pool *pgxpool.Pool, episodeID int64, title stri
 			return err
 		}
 		if _, err := tx.Exec(t.Context(), `
-			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
-			VALUES ($1, $2, 'remote', 'fake', jsonb_build_object('name', gen_random_uuid()), 1420, $3)`,
+			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+			VALUES ($1, $2, 'remote', 'fake', jsonb_build_object('name', gen_random_uuid()), 1420, $3, $3)`,
 			id, episodeID, now); err != nil {
 			return err
 		}

@@ -2,7 +2,9 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
@@ -77,6 +79,61 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	detail, err := h.svc.SetFollow(r.Context(), id, *req.Follow)
+	if err != nil {
+		return err
+	}
+	return response.OK(w, detail)
+}
+
+type updateSeasonBindingOffsetRequest struct {
+	Mode          service.OffsetUpdateMode `json:"mode"`          // "set"（默认）| "delta"
+	Value         *float64                 `json:"value"`         // 秒，正负一天以内
+	UpdateDefault *bool                    `json:"updateDefault"` // 默认 true
+	ApplyToSlots  *bool                    `json:"applyToSlots"`  // 默认 true
+
+	update service.OffsetUpdate
+}
+
+func (r *updateSeasonBindingOffsetRequest) Validate() error {
+	mode := service.OffsetUpdateMode(strings.TrimSpace(string(r.Mode)))
+	if mode == "" {
+		mode = service.OffsetModeSet
+	}
+	if mode != service.OffsetModeSet && mode != service.OffsetModeDelta {
+		return request.InvalidParam("mode 只能为 set 或 delta")
+	}
+	if r.Value == nil {
+		return request.InvalidParam("偏移必须在正负一天以内")
+	}
+	normalized, ok := danmaku.NormalizeOffset(*r.Value)
+	if !ok {
+		return request.InvalidParam("偏移必须在正负一天以内")
+	}
+	updateDefault := r.UpdateDefault == nil || *r.UpdateDefault
+	applyToSlots := r.ApplyToSlots == nil || *r.ApplyToSlots
+	if !updateDefault && !applyToSlots {
+		return request.InvalidParam("请至少选择更新默认偏移或应用到已有绑定")
+	}
+	r.update = service.OffsetUpdate{
+		Mode:          mode,
+		Value:         normalized,
+		UpdateDefault: updateDefault,
+		ApplyToSlots:  applyToSlots,
+	}
+	return nil
+}
+
+// UpdateOffset PATCH /api/season-bindings/{id}/offset {mode, value, updateDefault, applyToSlots}
+func (h *Handler) UpdateOffset(w http.ResponseWriter, r *http.Request) error {
+	id, err := request.PathID(r, "id", "季绑定 ID 不合法")
+	if err != nil {
+		return err
+	}
+	req, err := request.BindJSON[updateSeasonBindingOffsetRequest](r)
+	if err != nil {
+		return err
+	}
+	detail, err := h.svc.UpdateOffset(r.Context(), id, req.update)
 	if err != nil {
 		return err
 	}

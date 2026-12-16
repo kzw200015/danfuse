@@ -15,29 +15,32 @@ WHERE season_binding_id = sqlc.arg(season_binding_id)
   AND ref = sqlc.arg(ref);
 
 -- name: FinishSeasonBindingCheck :exec
--- 一次检查结束（正常结束，或因错误、限流结束）：上次检查时间写为这一轮的开始时间，记下结束时的错误（没有时为 null）。
--- dead 时标为失效（列出合集时合集已不存在）。
+-- 一次检查结束（正常结束，或因错误、限流结束）：上次检查时间写为这一轮的开始时间，记下结束时的错误（没有时为 null）
+-- 与可选的限流短退避截止时间；dead 时标为失效；auto_unfollow 为 true 时自动关闭追更（已完结且全集无错无缺补齐）。
 UPDATE season_binding_collections
 SET last_checked_at = sqlc.arg(checked_at)::timestamptz,
     last_error      = sqlc.narg(error),
-    status          = CASE WHEN sqlc.arg(dead)::boolean THEN 'dead' ELSE status END
+    retry_after     = sqlc.narg(retry_after)::timestamptz,
+    status          = CASE WHEN sqlc.arg(dead)::boolean THEN 'dead' ELSE status END,
+    follow          = CASE WHEN sqlc.arg(auto_unfollow)::boolean THEN false ELSE follow END
 WHERE season_binding_id = sqlc.arg(id);
 
 -- name: ListDueSeasonBindings :many
 -- 追更的扫描：追更开着、并且满足以下任一条件的合集季绑定，按上次检查时间从早到晚，每个条件各是一列（到期的原因，记进日志）：
 --   never_checked 从没检查过；interval_due 距上次检查已满一个检查周期（due_before = 现在 - 检查周期）；
---   new_episodes 这一季里有集的建出时间晚于上次检查时间。
+--   new_episodes 这一季里有集的建出时间晚于上次检查时间；retry_due 上次限流短退避已到期。
 -- 检查周期由调用方按配置传入，时间规则只写在 service 里。仅扫描合集子表（跳过文件夹季绑定）。
 -- id 不为空时只看这一个季绑定：扫描拿到它的租约之后再确认一次仍然到期。
-SELECT id, never_checked, interval_due, new_episodes
+SELECT id, never_checked, interval_due, new_episodes, retry_due
 FROM (SELECT sb.id,
              sbc.last_checked_at,
              (sbc.last_checked_at IS NULL)::boolean AS never_checked,
              COALESCE(sbc.last_checked_at <= sqlc.arg(due_before)::timestamptz, false)::boolean AS interval_due,
-             EXISTS (SELECT 1 FROM episodes e WHERE e.season_id = sb.season_id AND e.created_at > sbc.last_checked_at) AS new_episodes
+             EXISTS (SELECT 1 FROM episodes e WHERE e.season_id = sb.season_id AND e.created_at > sbc.last_checked_at) AS new_episodes,
+             (sbc.retry_after IS NOT NULL AND sbc.retry_after <= sqlc.arg(now)::timestamptz)::boolean AS retry_due
       FROM season_bindings sb
       JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
       WHERE sbc.follow
         AND (sqlc.narg(id)::bigint IS NULL OR sb.id = sqlc.narg(id)::bigint)) d
-WHERE never_checked OR interval_due OR new_episodes
+WHERE never_checked OR interval_due OR new_episodes OR retry_due
 ORDER BY last_checked_at NULLS FIRST, id;

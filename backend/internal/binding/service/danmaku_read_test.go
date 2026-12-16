@@ -98,7 +98,7 @@ func listAllDanmaku(t *testing.T, svc *service.Service, id int64, fromMs *int32)
 	var cursors []string
 	after := ""
 	for {
-		page, err := svc.ListDanmaku(t.Context(), id, fromMs, after)
+		page, err := svc.ListDanmaku(t.Context(), id, fromMs, after, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +117,7 @@ func TestListDanmakuErrors(t *testing.T) {
 	svc, _ := newBindingService(t, &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}, testenv.Logger(t))
 	id := createS1(t, svc)
 
-	_, err := svc.ListDanmaku(t.Context(), 99, nil, "")
+	_, err := svc.ListDanmaku(t.Context(), 99, nil, "", "")
 	testutil.AssertAppError(t, err, http.StatusNotFound, "绑定不存在")
 
 	b64 := base64.RawURLEncoding.EncodeToString
@@ -140,13 +140,13 @@ func TestListDanmakuErrors(t *testing.T) {
 		"1_1", // 旧格式游标
 	}
 	for _, cursor := range invalidCursors {
-		_, err := svc.ListDanmaku(t.Context(), id, nil, cursor)
+		_, err := svc.ListDanmaku(t.Context(), id, nil, cursor, "")
 		testutil.AssertAppError(t, err, http.StatusBadRequest, "游标不合法")
 	}
 
 	// t=0, p="" 是合法游标（从该位置之后继续，剩 SourceID "20", "30"）
 	validZero := b64([]byte(`{"t":0,"p":"","s":"10"}`))
-	page, err := svc.ListDanmaku(t.Context(), id, nil, validZero)
+	page, err := svc.ListDanmaku(t.Context(), id, nil, validZero, "")
 	if err != nil {
 		t.Fatalf("合法游标 t=0, p=\"\" 报错：%v", err)
 	}
@@ -177,10 +177,10 @@ func TestEpisodeTracks(t *testing.T) {
 			(1, 'remote', 'B 站番剧', 10, 3),           -- 绑定 2：失效
 			(1, 'remote', '没有注册的适配器', -2.5, 2),  -- 绑定 3：未知适配器、无平台与字符串 ID
 			(1, 'file', '弹幕文件', 0, 1);              -- 绑定 4
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, created_at) VALUES
-			(1, 1, 'remote', 'bilibili', '{"aid": 1}', 1420, 'active', now()),
-			(2, 1, 'remote', 'bilibili', '{"epId": 2}', 1422, 'dead', now()),
-			(3, 1, 'remote', 'gone', '{"id": "local"}', NULL, 'active', now());
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, last_fetched_at, fetch_attempted_at) VALUES
+			(1, 1, 'remote', 'bilibili', '{"aid": 1}', 1420, 'active', now(), now()),
+			(2, 1, 'remote', 'bilibili', '{"epId": 2}', 1422, 'dead', now(), now()),
+			(3, 1, 'remote', 'gone', '{"id": "local"}', NULL, 'active', now(), now());
 		INSERT INTO file_sets (file_count) VALUES (1);
 		INSERT INTO binding_file_sources (binding_id, kind, file_set_id) VALUES (4, 'file', 1);
 		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES

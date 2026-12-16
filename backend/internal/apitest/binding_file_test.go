@@ -3,6 +3,7 @@ package apitest
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -72,7 +73,7 @@ func TestFileBinding(t *testing.T) {
 	testutil.AssertJSON(t, data, `{
 		"id": 5, "kind": "file", "adapter": null, "sourceUrl": null, "sourceLabel": "弹幕文件 · 2 份",
 		"title": "20130709", "duration": null, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 3, "maxTimeMs": 1500,
-		"lastFetchedAt": null, "seasonBindingId": null
+		"lastFetchedAt": null, "fetchAttemptedAt": null, "lastError": null, "seasonBindingId": null
 	}`)
 
 	// 追加文件：已有的跳过
@@ -98,7 +99,7 @@ func TestFileBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(files) != 3 || string(files[0]["name"]) != `"20130709.xml"` || string(files[2]["name"]) != `"20150111.xml"` ||
-		len(files[0]) != 3 || files[0]["size"] == nil || files[0]["uploadedAt"] == nil {
+		len(files[0]) != 4 || files[0]["id"] == nil || files[0]["size"] == nil || files[0]["uploadedAt"] == nil {
 		t.Errorf("文件列表 = %s", data)
 	}
 
@@ -146,7 +147,7 @@ func TestFileBindingUploadErrors(t *testing.T) {
 		{
 			"认不出", "/api/episodes/2/file-bindings",
 			[]danmakufile.File{danmakuXML("1.xml", "1"), {Name: "README.html", Data: []byte("<html></html>")}},
-			http.StatusUnprocessableEntity, "无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml）",
+			http.StatusUnprocessableEntity, "无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml、.json）",
 		},
 		{"集不存在", "/api/episodes/99/file-bindings", []danmakufile.File{danmakuXML("1.xml", "1")}, http.StatusNotFound, "集不存在"},
 		{"集 ID 不合法", "/api/episodes/0/file-bindings", []danmakufile.File{danmakuXML("1.xml", "1")}, http.StatusBadRequest, "集 ID 不合法"},
@@ -156,11 +157,46 @@ func TestFileBindingUploadErrors(t *testing.T) {
 			t.Errorf("%s：message = %q, want %q", tt.name, message, tt.wantMessage)
 		}
 	}
-	var n int
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM bindings WHERE kind = 'file'`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
+	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE kind = 'file'`); n != 0 {
 		t.Errorf("建出了 %d 个用弹幕文件建的绑定", n)
 	}
+}
+
+// TestFileBindingTitleAndDeleteFile 验证上传 XML + 弹弹play JSON 创建独立文件绑定后，
+// 可修改标题、按文件 ID 删除单份文件，并在仅剩最后一份文件时拒绝删除（409）。
+func TestFileBindingTitleAndDeleteFile(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	testenv.SeedEpisodes(t, env.Pool)
+	srv := catalogServer(t, env.Pool)
+
+	b, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{
+		testenv.XMLFile("snap1.xml",
+			"10.0,1,25,16777215,1700000000,0,u1,101", "OP 開始了",
+			"20.0,1,25,16777215,1700000000,0,u2,102", "廣告垃圾",
+		),
+		{Name: "snap2.json", Data: []byte(`{"comments":[{"cid":201,"p":"30.5,5,16711680,u3","m":"正片高能"}]}`)},
+	})
+	if err != nil {
+		t.Fatalf("CreateFromFiles(xml+json): %v", err)
+	}
+
+	_, _, data := call(t, srv, http.MethodPatch, fmt.Sprintf("/api/bindings/%d", b.ID), `{"title":"自定义弹幕标题"}`, http.StatusOK)
+	var updated struct {
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(data, &updated); err != nil || updated.Title != "自定义弹幕标题" {
+		t.Fatalf("update title got %s (%v)", data, err)
+	}
+
+	_, _, filesData := call(t, srv, http.MethodGet, fmt.Sprintf("/api/bindings/%d/files", b.ID), "", http.StatusOK)
+	var files []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(filesData, &files); err != nil || len(files) != 2 || files[0].ID == 0 {
+		t.Fatalf("list files got %s (%v)", filesData, err)
+	}
+	call(t, srv, http.MethodDelete, fmt.Sprintf("/api/bindings/%d/files/%d", b.ID, files[1].ID), "", http.StatusOK)
+	call(t, srv, http.MethodDelete, fmt.Sprintf("/api/bindings/%d/files/%d", b.ID, files[0].ID), "", http.StatusConflict)
 }

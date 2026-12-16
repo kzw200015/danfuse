@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -46,6 +49,24 @@ const (
 // "补建中"以按季绑定的租约（database.LeaseSeasonBackfill）为准，多实例同样成立，季绑定上不存运行状态。
 // 网络请求都在事务之外；写入事务的第一句锁季，再锁季绑定，写一集的绑定之前先锁那一集。不死锁靠先锁季：
 // 删季的第一步也是锁季，两边在这里排队，之后的顺序不必与删季的级联（季 → 集 → 季绑定 → 绑定）一致。
+const (
+	previewCacheTTL   = 5 * time.Minute
+	previewCacheLimit = 32
+)
+
+// listedSnapshot 创建/保存后随本次触发透传给紧接补建的合集快照，避免重复列合集。
+type listedSnapshot struct {
+	adapter string
+	ref     string // CanonicalRef
+	col     source.Collection
+}
+
+type cachedPreview struct {
+	adapter  source.CollectionAdapter
+	listed   []listedCandidate
+	cachedAt time.Time
+}
+
 type Service struct {
 	pool     *pgxpool.Pool // 开事务，拿按季绑定的租约
 	q        *dao.Queries
@@ -54,18 +75,71 @@ type Service struct {
 	follow   config.Follow       // 追更的时间规则
 	logger   *slog.Logger
 	loop     *background.Loop // Run 的循环：追更的扫描与手动触发，进行中的扫描和补建
+
+	previewMu    sync.Mutex
+	previewCache map[string]cachedPreview // 预览结果短时缓存（按链接），调整集号规则/集号对应时零远端请求
 }
 
 func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindingsvc.Service, follow config.Follow, logger *slog.Logger) *Service {
 	return &Service{
-		pool:     pool,
-		q:        dao.New(pool),
-		sources:  sources,
-		bindings: bindings,
-		follow:   follow,
-		logger:   logger,
-		loop:     background.NewLoop(),
+		pool:         pool,
+		q:            dao.New(pool),
+		sources:      sources,
+		bindings:     bindings,
+		follow:       follow,
+		logger:       logger,
+		loop:         background.NewLoop(),
+		previewCache: make(map[string]cachedPreview),
 	}
+}
+
+func (s *Service) getPreviewCache(link string) (source.CollectionAdapter, []listedCandidate, bool) {
+	key := strings.TrimSpace(link)
+	now := time.Now()
+	s.previewMu.Lock()
+	entry, ok := s.previewCache[key]
+	if ok && now.Sub(entry.cachedAt) > previewCacheTTL {
+		delete(s.previewCache, key)
+		ok = false
+	}
+	s.previewMu.Unlock()
+	if !ok {
+		return nil, nil, false
+	}
+	return entry.adapter, entry.listed, true
+}
+
+func (s *Service) putPreviewCache(link string, adapter source.CollectionAdapter, listed []listedCandidate) {
+	key := strings.TrimSpace(link)
+	now := time.Now()
+	s.previewMu.Lock()
+	defer s.previewMu.Unlock()
+	for k, v := range s.previewCache {
+		if now.Sub(v.cachedAt) > previewCacheTTL {
+			delete(s.previewCache, k)
+		}
+	}
+	if len(s.previewCache) >= previewCacheLimit {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range s.previewCache {
+			if oldestKey == "" || v.cachedAt.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = v.cachedAt
+			}
+		}
+		if oldestKey != "" {
+			delete(s.previewCache, oldestKey)
+		}
+	}
+	s.previewCache[key] = cachedPreview{adapter: adapter, listed: listed, cachedAt: now}
+}
+
+func (s *Service) deletePreviewCache(link string) {
+	key := strings.TrimSpace(link)
+	s.previewMu.Lock()
+	delete(s.previewCache, key)
+	s.previewMu.Unlock()
 }
 
 // getSeasonBinding 读季绑定连同合集子表信息，不存在时返回 gone（管理 API 为 404，补建时为 errSeasonBindingGone）。

@@ -181,6 +181,8 @@ func sampleName(r *http.Request) string {
 		return "short-" + r.Host + "-" + strings.ReplaceAll(strings.Trim(r.URL.Path, "/"), "/", "_")
 	case r.Host == "comment.bilibili.com":
 		return "xml-" + strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), ".xml")
+	case r.URL.Path == "/x/web-interface/nav":
+		return "nav"
 	case r.URL.Path == viewPath:
 		return "view-" + q.Get("aid")
 	case r.URL.Path == pgcPath && q.Has("season_id"):
@@ -247,6 +249,8 @@ func (f *fakeBilibili) checkRequest(r *http.Request) {
 		}
 	case r.Host != "api.bilibili.com":
 		t.Errorf("不应请求 %s", r.Host)
+	case r.URL.Path == "/x/web-interface/nav":
+		want = url.Values{}
 	case r.URL.Path == viewPath:
 		want = url.Values{"aid": {q.Get("aid")}}
 		if !number.MatchString(q.Get("aid")) {

@@ -19,6 +19,7 @@ SELECT sqlc.embed(b),
        br.ref,
        br.duration,
        br.status,
+       br.last_error,
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,
@@ -48,11 +49,12 @@ LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
 WHERE b.id = $1
 FOR UPDATE OF b;
 
--- name: UpdateBindingOffset :one
--- 只改偏移，content_version 不变。
+-- name: UpdateBinding :one
+-- 部分更新绑定的偏移和/或标题，未传列保持不变；content_version 不变。
 UPDATE bindings
-SET "offset" = $2
-WHERE id = $1
+SET "offset" = COALESCE(sqlc.narg(binding_offset)::double precision, "offset"),
+    title    = COALESCE(sqlc.narg(title)::text, title)
+WHERE id = @id
 RETURNING id;
 
 -- name: DeleteBindingByID :exec
@@ -67,6 +69,7 @@ SELECT sqlc.embed(b),
        br.ref,
        br.duration,
        br.status,
+       br.last_error,
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,

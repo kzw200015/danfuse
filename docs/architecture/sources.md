@@ -10,8 +10,9 @@
   - 可选能力接口（均嵌入 `Adapter`）：
     - `source.LinkResolver`：`ParseLink(ctx, link)`（集面板贴链接得到弹幕源 ref）。
     - `source.CollectionAdapter`：`ParseCollectionLink(ctx, link)`（识别季面板的链接给出候选）、`ListCollection(ctx, ref)`（按合集 ref 列出条目）、`DescribeCollection(ref)`（生成展示的链接和标签，允许 `Display.URL` 为空串）。
-    - `source.AuthReporter`：`AuthStatus() *AuthStatus`，三态表达凭据状态——返回 `nil` 表示无需凭据，否则返回 `Configured` 与可选 `Detail`。
-  - `source.Registry`：`Get(id)` 取适配器，`GetCollection(id)` 取支持合集的适配器，`ParseLink` / `ParseCollectionLink` 仅依次询问实现了对应能力接口的适配器（均不认识时返回 `InvalidLink``"无法识别的链接"`），`Descriptors()` 汇总所有已注册适配器的能力清单与凭据状态供设置接口使用。
+    - `source.AuthReporter`：`AuthStatus() *AuthStatus`，三态表达凭据状态——返回 `nil` 表示无需凭据，否则返回 `Configured`、可选 `Detail` 以及内存态健康状态 `Health`（`""` / `"valid"` / `"invalid"`）与 `CheckedAt`。
+    - `source.AuthChecker`（嵌入 `AuthReporter`）：`CheckAuth(ctx) (*AuthStatus, error)`，支持经 `POST /api/sources/{id}/auth-check` 按需探测凭据有效性（纯内存态，不入库）。
+  - `source.Registry`：`Get(id)` 取适配器，`GetCollection(id)` 取支持合集的适配器，`ParseLink` / `ParseCollectionLink` 仅依次询问实现了对应能力接口的适配器（原文均不认识时自动从分享文本提取首个 HTTP(S) URL 再询问一次，仍不认识返回 `InvalidLink``"无法识别的链接"`），`CheckAuth(ctx, id)` 收口按需凭据探测，`Descriptors()` 汇总所有已注册适配器的能力清单与凭据状态供设置接口使用。
   - 源适配器只适用于按 ref 能重新拉取的远端弹幕源，弹幕文件不实现它。
 - 合集 ref（`source.CollectionRef`）与弹幕源 ref 是两种类型；合集条目的弹幕源 ref 与单集绑定同一套格式，所以手动绑过的同一个弹幕源能被认出来。
 - 集号对应（`seasonbinding.Mapping`）、集号规则（`seasonbinding.EpisodeRule`）、条目的整理（`seasonbinding.NumberItems`）是 `internal/seasonbinding` 根包里的纯计算，不在适配器或 `source` 包里做：
@@ -24,11 +25,11 @@
 ## 弹幕存储、表结构与配置
 
 - **绑定主表与形态子表（ADR 0012）**：
-  - `bindings` 只保留公共列（`id`、`episode_id`、`season_binding_id`、`kind`、`title`、`offset`、`danmaku_count`、`max_time_ms`、`content_version`、`created_at`），`kind` 区分 `'remote'` 与 `'file'`（不再有 `'link'` 或 `entry_id`），建有 `(id, kind)`、`(id, episode_id, kind)`、`(season_binding_id, episode_id)` 唯一约束与 `bindings_episode_id_idx`。
-  - `binding_remotes`（主键 `binding_id`）存放远端专属列：`episode_id`、`kind`（`CHECK (kind = 'remote')`）、`adapter`、`ref`、可空的 `duration`、`status`（`active` / `dead`）、`last_fetched_at`、`fetch_attempted_at`、`created_at`（建有 `binding_remotes_created_at_idx`）；通过复合外键 `(binding_id, episode_id, kind)` 指向 `bindings`（级联删除），并在本表建立同源唯一约束 `(episode_id, adapter, ref)`。两步插入时若第二步撞上同源约束返回 0 行，立即删除刚插入的 `bindings` 主表行再返回 `ErrSourceBound`，不留孤儿主表行。
+  - `bindings` 只保留公共列（`id`、`episode_id`、`season_binding_id`、`kind`、`title`、`offset`、`danmaku_count`、`max_time_ms`、`content_version`、`created_at`），`kind` 区分 `'remote'` 与 `'file'`（不再有 `'link'` 或 `entry_id`），建有 `(id, kind)`、`(id, episode_id, kind)`、`(season_binding_id, episode_id)` 唯一约束、`bindings_episode_id_idx` 与部分索引 `bindings_remote_created_at_idx`（`ON (created_at) WHERE kind = 'remote'`）。
+  - `binding_remotes`（主键 `binding_id`）存放远端专属列：`episode_id`、`kind`（`CHECK (kind = 'remote')`）、`adapter`、`ref`、可空的 `duration`、`status`（`active` / `dead`）、非空的 `last_fetched_at` 与 `fetch_attempted_at`；通过复合外键 `(binding_id, episode_id, kind)` 指向 `bindings`（级联删除），并在本表建立同源唯一约束 `(episode_id, adapter, ref)`。两步插入时若第二步撞上同源约束返回 0 行，立即删除刚插入的 `bindings` 主表行再返回 `ErrSourceBound`，不留孤儿主表行。
   - `binding_file_sources`（主键 `binding_id`）存放 `kind`（`CHECK (kind = 'file')`）与 `file_set_id`（外键指向 `file_sets`，`ON DELETE RESTRICT`，建有 `binding_file_sources_file_set_id_idx`），通过复合外键 `(binding_id, kind)` 指向 `bindings`（级联删除）。
 - **逐条平台与文本 ID（ADR 0013）**：
-  - `danmaku` 表含 `platform text NOT NULL DEFAULT ''` 与 `source_id text NOT NULL`，主键为 `(binding_id, platform, source_id)`。单平台适配器统一填入对应 `danmaku.Platform`（如 B 站为 `danmaku.PlatformBilibili`），多平台外部弹幕库按每条来源分别填写，上传的弹幕文件一律为 `danmaku.PlatformNone`（`""`）。
+  - `danmaku` 表含 `platform text NOT NULL DEFAULT ''` 与 `source_id text NOT NULL`，主键为 `(binding_id, platform, source_id)`，并建有 `danmaku_binding_id_time_ms_idx`（`ON (binding_id, time_ms)`）支撑弹幕游标分页与导出有序读取。单平台适配器统一填入对应 `danmaku.Platform`（如 B 站为 `danmaku.PlatformBilibili`），多平台外部弹幕库按每条来源分别填写，上传的弹幕文件一律为 `danmaku.PlatformNone`（`""`）。
   - 对于没有原生 ID 的平台或文件格式，使用 `danmaku.Fingerprint` / `danmaku.Fingerprinter` 按 `(timeMs, mode, color, text, 同批同位出现序号)` 计算 `"fp:" + hex` 确定性内容指纹，与正整数原生 ID 隔离（禁止使用行号）。
 - **配置与设置接口**：
   - 远端源配置统一归组在 `sources` 命名空间下（如 `sources.bilibili.*`，环境变量 `DANFUSE_SOURCES_BILIBILI_*`），不保留旧顶层 `bilibili:` 别名；配置加载时 `UnmarshalExact` 拒绝 YAML 旧顶层 `bilibili` 键，且显式扫描环境变量拦截非空的旧 `DANFUSE_BILIBILI_*` 前缀。
@@ -36,7 +37,7 @@
 
 ## 弹幕文件（ADR 0004、0012、0013）
 
-- 上传的弹幕文件建绑定，不实现 `source.Adapter`。`danmakufile` 纯计算包以格式注册表（`Format` 接口与 `Registry`、`NewRegistry`）组织：每种格式声明名称、`Extensions()`（小写带前导点）与 `Parse(data)`，当前内置 `biliXMLFormat`（`"bilibili-xml"`，`.xml`，调用 `bilifmt.Decode(data, danmaku.PlatformNone)`）。
+- 上传的弹幕文件建绑定，不实现 `source.Adapter`。`danmakufile` 纯计算包以格式注册表（`Format` 接口与 `Registry`、`NewRegistry`）组织：每种格式声明名称、`Extensions()`（小写带前导点）与 `Parse(data)`，当前内置 `biliXMLFormat`（`"bilibili-xml"`，`.xml`，调用 `bilifmt.Decode(data, danmaku.PlatformNone)`）与 `dandanJSONFormat`（`"dandanplay-json"`，`.json`，解析弹弹play `comments` JSON，统一产出 `danmaku.PlatformNone`）。
   - `danmakufile.Extensions()` 返回去重并按首次出现顺序排列的支持扩展名清单（传给按季上传、`settings` 接口与前端）。
   - `Parse` / `ParseAll` 按文件扩展名优先将匹配格式排在前面尝试，未命中时回退尝试其余已注册格式的内容探测；第一个成功者胜出，全部失败则返回 `*danmakufile.Error`（不返回部分弹幕）；无论何种格式，解析产出的弹幕一律为 `danmaku.PlatformNone`。
   - 业务在 `internal/binding/service/file.go`（在集上上传的创建、追加文件、重新解析、文件列表）。

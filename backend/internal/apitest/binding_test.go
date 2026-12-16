@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"testing/synctest"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
@@ -30,9 +32,10 @@ func TestCreateBinding(t *testing.T) {
 	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": " fake/x "}`, http.StatusCreated)
 	binding := decodeObject(t, data)
 	popTime(t, binding, "lastFetchedAt") // 这次拉取的时间
+	popTime(t, binding, "fetchAttemptedAt")
 	testutil.AssertJSON(t, binding, `{
 		"id": 5, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/x", "sourceLabel": "假弹幕源 x",
-		"title": "弹幕源 x", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null
+		"title": "弹幕源 x", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "lastError": null, "seasonBindingId": null
 	}`)
 
 	assertAPIErrors(t, srv, []apiError{
@@ -72,9 +75,10 @@ func TestCreateBindingNullableDurationAndSourceURL(t *testing.T) {
 	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": "nodur/x"}`, http.StatusCreated)
 	binding := decodeObject(t, data)
 	popTime(t, binding, "lastFetchedAt")
+	popTime(t, binding, "fetchAttemptedAt")
 	testutil.AssertJSON(t, binding, `{
 		"id": 5, "kind": "remote", "adapter": "nodur", "sourceUrl": null, "sourceLabel": "假弹幕源 x",
-		"title": "无时长无网页源", "duration": null, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 1, "maxTimeMs": 500, "seasonBindingId": null
+		"title": "无时长无网页源", "duration": null, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 1, "maxTimeMs": 500, "lastError": null, "seasonBindingId": null
 	}`)
 }
 
@@ -86,8 +90,8 @@ func TestRefetchBinding(t *testing.T) {
 		INSERT INTO bindings (episode_id, kind, title) VALUES
 			(2, 'remote', '弹幕源 gone'), -- 绑定 5：弹幕源已不存在
 			(2, 'remote', '弹幕源 down'); -- 绑定 6：拉取时接口异常
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
-		SELECT b.id, b.episode_id, 'remote', 'fake', v.ref, 1420, b.created_at
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+		SELECT b.id, b.episode_id, 'remote', 'fake', v.ref, 1420, b.created_at, b.created_at
 		FROM bindings b
 		JOIN (VALUES
 			(5::bigint, '{"name": "gone"}'::jsonb),
@@ -107,11 +111,11 @@ func TestRefetchBinding(t *testing.T) {
 		// 没传 clear 时为重新拉取：绑定 1 已有原始 ID 为 1、2 的两条弹幕，没有新弹幕；偏移不变
 		{"/api/bindings/1/refetch", `{}`, "0", `{
 			"id": 1, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
-			"title": "弹幕源 a", "duration": 1418, "offset": 1.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null}`},
+			"title": "弹幕源 a", "duration": 1418, "offset": 1.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "lastError": null, "seasonBindingId": null}`},
 		// 失效的绑定 2 清空后重新拉取：新增条数为总条数，恢复正常
 		{"/api/bindings/2/refetch", `{"clear": true}`, "2", `{
 			"id": 2, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/b", "sourceLabel": "假弹幕源 b",
-			"title": "弹幕源 b", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null}`},
+			"title": "弹幕源 b", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "lastError": null, "seasonBindingId": null}`},
 	} {
 		_, _, data := call(t, srv, http.MethodPost, tt.target, tt.body, http.StatusOK)
 		result := decodeObject(t, data)
@@ -120,6 +124,7 @@ func TestRefetchBinding(t *testing.T) {
 		}
 		binding := decodeObject(t, result["binding"])
 		popTime(t, binding, "lastFetchedAt") // 这次拉取的时间
+		popTime(t, binding, "fetchAttemptedAt")
 		testutil.AssertJSON(t, binding, tt.wantBinding)
 	}
 
@@ -142,7 +147,8 @@ func TestUpdateBinding(t *testing.T) {
 	_, _, data := call(t, srv, http.MethodPatch, "/api/bindings/1", `{"offset": -12.5}`, http.StatusOK)
 	testutil.AssertJSON(t, data, `{
 		"id": 1, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
-		"title": "弹幕源 a", "duration": 1440, "offset": -12.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null, "lastFetchedAt": null
+		"title": "弹幕源 a", "duration": 1440, "offset": -12.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null,
+		"lastFetchedAt": "2026-01-01T00:00:00Z", "fetchAttemptedAt": "2026-01-01T00:00:00Z", "lastError": null
 	}`)
 	// 上下限本身是合法的
 	for _, offset := range []string{"86400", "-86400"} {
@@ -156,8 +162,8 @@ func TestUpdateBinding(t *testing.T) {
 	assertAPIErrors(t, srv, []apiError{
 		{http.MethodPatch, "/api/bindings/1", `{"offset": 86400.5}`, http.StatusBadRequest, invalidOffset},
 		{http.MethodPatch, "/api/bindings/1", `{"offset": -86401}`, http.StatusBadRequest, invalidOffset},
-		{http.MethodPatch, "/api/bindings/1", `{}`, http.StatusBadRequest, invalidOffset},
-		{http.MethodPatch, "/api/bindings/1", `{"offset": null}`, http.StatusBadRequest, invalidOffset},
+		{http.MethodPatch, "/api/bindings/1", `{}`, http.StatusBadRequest, "没有要修改的内容"},
+		{http.MethodPatch, "/api/bindings/1", `{"offset": null}`, http.StatusBadRequest, "没有要修改的内容"},
 		// JSON 写不出 NaN 和无穷大；超出 float64 范围的数解析失败
 		{http.MethodPatch, "/api/bindings/1", `{"offset": 1e999}`, http.StatusBadRequest, "请求参数错误"},
 		{http.MethodPatch, "/api/bindings/1", `{"offset": "1"}`, http.StatusBadRequest, "请求参数错误"},
@@ -192,8 +198,8 @@ func TestListDanmakuPaginationAndCursorValidation(t *testing.T) {
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO bindings (episode_id, kind, title, danmaku_count, max_time_ms)
 		VALUES (2, 'remote', '多平台分页', 205, 5000); -- 绑定 5
-		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, created_at)
-		SELECT 5, 2, 'remote', 'fake', '{"name":"page"}'::jsonb, created_at FROM bindings WHERE id = 5;
+		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, last_fetched_at, fetch_attempted_at)
+		SELECT 5, 2, 'remote', 'fake', '{"name":"page"}'::jsonb, created_at, created_at FROM bindings WHERE id = 5;
 		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
 		SELECT 5,
 			CASE WHEN g % 2 = 0 THEN 'plat_特殊:1' ELSE 'bilibili' END,
@@ -252,6 +258,13 @@ func TestListDanmakuPaginationAndCursorValidation(t *testing.T) {
 		t.Errorf("fromMs=5000: len=%d next=%v, want 5 items and nil next", len(jumped.Items), jumped.Next)
 	}
 
+	// q 关键词检索
+	_, _, searchData := call(t, srv, http.MethodGet, "/api/bindings/5/danmaku?q="+url.QueryEscape("内容_205"), "", http.StatusOK)
+	var searched danmakuPage
+	if err := json.Unmarshal(searchData, &searched); err != nil || len(searched.Items) != 1 || searched.Items[0].Text != "内容_205" {
+		t.Errorf("?q=内容_205 got %s (%v)", searchData, err)
+	}
+
 	b64 := base64.RawURLEncoding.EncodeToString
 	invalidCursors := []string{
 		"1_1",
@@ -297,8 +310,8 @@ func TestBuiltBinding(t *testing.T) {
 			RETURNING id, episode_id, kind, created_at
 		),
 		ins_remote AS (
-			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, created_at)
-			SELECT id, episode_id, 'remote', 'fake', '{"name": "s1"}'::jsonb, 1420, created_at
+			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+			SELECT id, episode_id, 'remote', 'fake', '{"name": "s1"}'::jsonb, 1420, created_at, created_at
 			FROM ins WHERE kind = 'remote'
 		)
 		INSERT INTO binding_file_sources (binding_id, kind, file_set_id)
@@ -314,7 +327,7 @@ func TestBuiltBinding(t *testing.T) {
 		t.Errorf("改偏移之后 = %s", data)
 	}
 	_, _, data = call(t, srv, http.MethodGet, "/api/bindings/6/files", "", http.StatusOK)
-	testutil.AssertJSON(t, data, fmt.Sprintf(`[{"name": "01.xml", "size": %d, "uploadedAt": null}]`, len(file.Data)))
+	testutil.AssertJSON(t, data, fmt.Sprintf(`[{"id": 1, "name": "01.xml", "size": %d, "uploadedAt": null}]`, len(file.Data)))
 
 	const collectionMessage = "这个绑定由季绑定「合集 s」建出，不能单独删除或追加文件；要改，去季面板编辑季绑定"
 	const folderMessage = "这个绑定由季绑定「星海旅人」建出，不能单独删除或追加文件；要改，去季面板编辑季绑定"
@@ -325,4 +338,61 @@ func TestBuiltBinding(t *testing.T) {
 	if message, _ := upload(t, srv, "/api/bindings/6/files", []danmakufile.File{danmakuXML("02.xml", "9")}, http.StatusConflict); message != folderMessage {
 		t.Errorf("追加文件：%q, want %q", message, folderMessage)
 	}
+}
+
+// TestRefetchSeasonAPI 验证 POST /api/seasons/{id}/refetch 的限流按源中止与单季租约并发 409。
+func TestRefetchSeasonAPI(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Videos: testenv.FakeVideos("v1", "v2"),
+		}
+		env := testenv.NewWithPool(t, pool, src)
+		testenv.SeedEpisodes(t, pool)
+		_, err := pool.Exec(t.Context(), `
+			WITH ins AS (
+				INSERT INTO bindings (episode_id, kind, title) VALUES
+					(1, 'remote', '弹幕源 v1'),
+					(2, 'remote', '弹幕源 v2')
+				RETURNING id, episode_id, title, created_at
+			)
+			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+			SELECT id, episode_id, 'remote', 'fake',
+				CASE WHEN episode_id = 1 THEN '{"name":"v1"}'::jsonb ELSE '{"name":"v2"}'::jsonb END,
+				1420, created_at, created_at
+			FROM ins;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testenv.RunInBackground(t, env.Bindings)
+
+		srv := newServer(app.Handlers{
+			Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits),
+		}, nil)
+
+		// 第 1 条限流后中止同平台剩余绑定，不拉 v2
+		src.SetFetchErrs(map[string]error{"v1": &source.Error{Kind: source.RateLimited, Message: "限流"}})
+		_, _, refetchData := call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusAccepted)
+		var refetchResp struct {
+			Queued  int  `json:"queued"`
+			Running bool `json:"running"`
+		}
+		if err := json.Unmarshal(refetchData, &refetchResp); err != nil || refetchResp.Queued != 2 || !refetchResp.Running {
+			t.Fatalf("season refetch response = %s (%v)", refetchData, err)
+		}
+		synctest.Wait()
+		if got := src.FetchedNames(); len(got) != 1 {
+			t.Errorf("遇限流后应中止该平台剩余绑定，实际拉取了 %v，want 1 次", got)
+		}
+
+		// 单季租约仍被占用时再次触发返回 409
+		src.SetFetchErrs(nil)
+		src.Gate()
+		call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusAccepted)
+		<-src.Started
+		call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusConflict)
+		close(src.Release)
+		<-src.Started
+		synctest.Wait()
+	})
 }

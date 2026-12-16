@@ -1,10 +1,24 @@
 import { Fragment, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CopyIcon, SettingsIcon } from 'lucide-react'
+import {
+  CopyIcon,
+  Loader2Icon,
+  MonitorIcon,
+  MoonIcon,
+  RefreshCwIcon,
+  SettingsIcon,
+  SunIcon,
+} from 'lucide-react'
+import { useParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { updateChConvert, type ChConvertMode } from '@/api/ch-convert'
-import type { Settings, SourceAuth, SourceSettings } from '@/api/settings'
+import {
+  checkSourceAuth,
+  type Settings,
+  type SourceAuth,
+  type SourceSettings,
+} from '@/api/settings'
 import BlockedWordsDialog from '@/components/BlockedWordsDialog'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Badge } from '@/components/ui/badge'
@@ -20,9 +34,14 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { useBlockedWords } from '@/hooks/use-blocked-words'
 import { chConvertKeys, useChConvert } from '@/hooks/use-ch-convert'
-import { useSettings } from '@/hooks/use-settings'
+import { useElapsed } from '@/hooks/use-elapsed'
+import { settingsKeys, useSettings } from '@/hooks/use-settings'
+import { copyText } from '@/lib/clipboard'
 import { dandanUrl } from '@/lib/dandan-url'
-import { formatSeconds } from '@/lib/time'
+import { scheduledFetchRuleText } from '@/lib/follow'
+import { parseId } from '@/lib/route'
+import { formatAgo, formatDateTime, formatSeconds } from '@/lib/time'
+import { useThemeStore } from '@/stores/theme'
 
 /** 目录源种类的显示名 */
 const catalogSourceKinds: Record<string, string> = { jellyfin: 'Jellyfin' }
@@ -32,11 +51,23 @@ const catalogSourceKinds: Record<string, string> = { jellyfin: 'Jellyfin' }
  * 屏蔽词在弹出层里只显示条数，点"管理"关掉弹出层、打开管理的对话框。
  */
 export default function SettingsPopover() {
+  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [managingBlockedWords, setManagingBlockedWords] = useState(false)
+  const { episodeId } = useParams()
+  const currentEpisodeId = episodeId ? parseId(episodeId) : undefined
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen)
+    if (nextOpen) {
+      // 打开设置弹层时刷新一次设置，以获取运行期自动标记的源凭据健康状态
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.detail })
+    }
+  }
+
   return (
     <>
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger
           render={<Button variant="ghost" size="icon-sm" aria-label="设置" title="设置" />}
         >
@@ -49,7 +80,7 @@ export default function SettingsPopover() {
           <PopoverHeader>
             <PopoverTitle>设置</PopoverTitle>
             <PopoverDescription>
-              屏蔽词与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效
+              外观、屏蔽词与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效
             </PopoverDescription>
           </PopoverHeader>
           <SettingsContent
@@ -60,8 +91,43 @@ export default function SettingsPopover() {
           />
         </PopoverContent>
       </Popover>
-      <BlockedWordsDialog open={managingBlockedWords} onOpenChange={setManagingBlockedWords} />
+      <BlockedWordsDialog
+        open={managingBlockedWords}
+        onOpenChange={setManagingBlockedWords}
+        defaultEpisodeId={currentEpisodeId}
+      />
     </>
+  )
+}
+
+const themeOptions = [
+  { value: 'light', label: '浅色', icon: SunIcon },
+  { value: 'dark', label: '深色', icon: MoonIcon },
+  { value: 'system', label: '跟随系统', icon: MonitorIcon },
+] as const
+
+function ThemeControl() {
+  const theme = useThemeStore((s) => s.theme)
+  const setTheme = useThemeStore((s) => s.setTheme)
+  return (
+    <div role="group" aria-label="外观主题" className="flex flex-wrap gap-1.5">
+      {themeOptions.map((opt) => {
+        const Icon = opt.icon
+        const selected = theme === opt.value
+        return (
+          <Button
+            key={opt.value}
+            size="xs"
+            variant={selected ? 'secondary' : 'outline'}
+            aria-pressed={selected}
+            onClick={() => setTheme(opt.value)}
+          >
+            <Icon className="size-3.5" />
+            {opt.label}
+          </Button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -71,6 +137,11 @@ function SettingsContent({ onManageBlockedWords }: { onManageBlockedWords: () =>
   if (!data) return <p className="text-xs text-muted-foreground">加载中…</p>
   return (
     <div className="grid gap-3">
+      <section className="grid gap-1.5">
+        <h3 className="text-sm font-medium">外观</h3>
+        <ThemeControl />
+      </section>
+      <Separator />
       <section className="grid gap-1.5">
         <h3 className="text-sm font-medium">弹弹 API 地址</h3>
         <DandanUrl token={data.dandanplayToken} />
@@ -85,11 +156,7 @@ function SettingsContent({ onManageBlockedWords }: { onManageBlockedWords: () =>
         <h3 className="text-sm font-medium">弹幕源</h3>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
           <dt className="text-muted-foreground">定时拉取</dt>
-          <dd>
-            {data.scheduledFetch.window > 0
-              ? `绑定建出后 ${formatSeconds(data.scheduledFetch.window)}内，每 ${formatSeconds(data.scheduledFetch.interval)}重新拉取一次`
-              : '关闭'}
-          </dd>
+          <dd>{scheduledFetchRuleText(data.scheduledFetch)}</dd>
         </dl>
       </section>
       <Separator />
@@ -117,15 +184,69 @@ function formatSourceAuth(auth: SourceAuth): string {
   return auth.detail ? `${status}，${auth.detail}` : status
 }
 
+function AuthHealthBadge({ auth }: { auth: SourceAuth }) {
+  if (!auth.configured || !auth.health) return null
+  if (auth.health === 'valid') {
+    return (
+      <Badge
+        variant="outline"
+        className="border-emerald-600/30 text-emerald-700 dark:text-emerald-400"
+      >
+        有效
+      </Badge>
+    )
+  }
+  return <Badge variant="destructive">疑似失效</Badge>
+}
+
 function RemoteSourceSection({ source }: { source: SourceSettings }) {
+  const queryClient = useQueryClient()
   const caps = [
     source.capabilities.link && '单集链接',
     source.capabilities.collectionLink && '合集链接',
   ].filter((c): c is string => Boolean(c))
 
+  const check = useMutation({
+    mutationFn: () => checkSourceAuth(source.id),
+    onSuccess: (nextAuth) => {
+      queryClient.setQueryData<Settings | undefined>(settingsKeys.detail, (prev) => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          sources: prev.sources.map((s) => (s.id === source.id ? { ...s, auth: nextAuth } : s)),
+        }
+      })
+      if (nextAuth.health === 'valid') {
+        toast.success(`${source.name}凭据有效`)
+      } else if (nextAuth.health === 'invalid') {
+        toast.error(nextAuth.detail || `${source.name}凭据已失效`)
+      } else {
+        toast.info(nextAuth.detail || '已完成检测')
+      }
+    },
+  })
+  const checkElapsed = useElapsed(check.isPending)
+
   return (
     <section aria-label={source.name} className="grid gap-1.5">
-      <h3 className="text-sm font-medium">{source.name}</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">{source.name}</h3>
+        {source.auth?.configured && source.auth.checkable && (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={check.isPending}
+            onClick={() => check.mutate()}
+          >
+            {check.isPending ? (
+              <Loader2Icon className="size-3 animate-spin" />
+            ) : (
+              <RefreshCwIcon className="size-3" />
+            )}
+            {check.isPending && checkElapsed ? `检测中 ${checkElapsed}` : '检测凭据'}
+          </Button>
+        )}
+      </div>
       {(caps.length > 0 || source.auth !== null) && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
           {caps.length > 0 && (
@@ -137,11 +258,25 @@ function RemoteSourceSection({ source }: { source: SourceSettings }) {
           {source.auth !== null && (
             <>
               <dt className="text-muted-foreground">凭据</dt>
-              <dd>{formatSourceAuth(source.auth)}</dd>
+              <dd className="grid gap-1">
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <AuthHealthBadge auth={source.auth} />
+                  <span>{formatSourceAuth(source.auth)}</span>
+                </span>
+                {source.auth.checkedAt && (
+                  <span
+                    className="text-[11px] text-muted-foreground"
+                    title={formatDateTime(source.auth.checkedAt)}
+                  >
+                    上次检测 {formatAgo(source.auth.checkedAt)}
+                  </span>
+                )}
+              </dd>
             </>
           )}
         </dl>
       )}
+      {check.error && <ErrorNote onClose={check.reset}>{check.error.message}</ErrorNote>}
     </section>
   )
 }
@@ -207,7 +342,7 @@ function ChConvertControl() {
       </div>
       <p className="text-xs text-muted-foreground">
         遵循客户端时按请求参数 chConvert
-        决定；选其他项时强制覆盖客户端参数，仅转换字形，不影响已保存的弹幕和导出
+        决定；选其他项时强制覆盖客户端参数并作用于合并导出，仅转换字形，不影响已保存的弹幕与原始导出
       </p>
       {error && <ErrorNote>{error.message}</ErrorNote>}
       {update.error && <ErrorNote onClose={update.reset}>{update.error.message}</ErrorNote>}
@@ -222,17 +357,7 @@ function DandanUrl({ token }: { token: string | null }) {
 
   async function copy() {
     setCopyFailed(false)
-    // 剪贴板只在 https 或 localhost 页面可用，通过 http 访问内网地址时 navigator.clipboard 不存在
-    if (navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(url)
-        toast.success('已复制弹弹 API 地址')
-        return
-      } catch {
-        // 权限受限或拒绝时继续尝试降级复制
-      }
-    }
-    if (fallbackCopyText(url)) {
+    if (await copyText(url)) {
       toast.success('已复制弹弹 API 地址')
       return
     }
@@ -261,31 +386,6 @@ function DandanUrl({ token }: { token: string | null }) {
       </p>
     </div>
   )
-}
-
-/** 非 HTTPS 局域网环境下用隐藏 textarea 尝试降级复制（兼容 iOS Safari 并恢复原焦点） */
-function fallbackCopyText(text: string): boolean {
-  if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
-  const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  const area = document.createElement('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.position = 'fixed'
-  area.style.top = '0'
-  area.style.left = '0'
-  area.style.opacity = '0'
-  document.body.appendChild(area)
-  area.focus({ preventScroll: true })
-  area.select()
-  area.setSelectionRange(0, text.length)
-  try {
-    return document.execCommand('copy')
-  } catch {
-    return false
-  } finally {
-    document.body.removeChild(area)
-    prev?.focus({ preventScroll: true })
-  }
 }
 
 function CatalogSourceInfo({ settings }: { settings: Settings }) {

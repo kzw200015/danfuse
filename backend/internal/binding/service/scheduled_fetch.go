@@ -129,13 +129,21 @@ func (s *ScheduledFetchService) scan(ctx context.Context) {
 	)
 }
 
-// dueParams 按现在的时间和定时拉取的时间规则判定是否到期的参数；id 不为 nil 时只判定这一个绑定。
+// dueParams 按现在的时间和定时拉取的 4 段阶梯规则判定是否到期的参数；id 不为 nil 时只判定这一个绑定。
 func (s *ScheduledFetchService) dueParams(id *int64) dao.ListDueScheduledFetchesParams {
 	now := time.Now()
+	base := s.rule.Interval
 	return dao.ListDueScheduledFetchesParams{
 		ID:           id,
+		Now:          now,
 		CreatedAfter: now.Add(-s.rule.Window),
-		DueBefore:    now.Add(-s.rule.Interval),
+		Tier1After:   now.Add(-3 * 24 * time.Hour),
+		Tier2After:   now.Add(-7 * 24 * time.Hour),
+		Tier3After:   now.Add(-14 * 24 * time.Hour),
+		Due1:         now.Add(-base),
+		Due2:         now.Add(-2 * base),
+		Due3:         now.Add(-4 * base),
+		Due4:         now.Add(-8 * base),
 	}
 }
 
@@ -151,7 +159,7 @@ func (s *ScheduledFetchService) fetchOne(ctx context.Context, r *scheduledFetchR
 		return nil
 	}
 
-	_, added, err := s.bindings.refetch(ctx, item.ID, false)
+	_, added, err := s.bindings.refetch(ctx, item.ID, false, true)
 	switch srcErr, _ := errors.AsType[*source.Error](err); {
 	case err == nil:
 		r.fetched++

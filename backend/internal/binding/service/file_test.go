@@ -97,7 +97,7 @@ func TestCreateFromFilesErrors(t *testing.T) {
 			"有一份认不出：整次不创建", 1,
 			[]danmakufile.File{snapshot1, notDanmaku},
 			http.StatusUnprocessableEntity,
-			"无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml）",
+			"无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml、.json）",
 		},
 		{"集不存在", 99, []danmakufile.File{snapshot1}, http.StatusNotFound, "集不存在"},
 	}
@@ -124,7 +124,7 @@ func TestAppendFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.UpdateOffset(t.Context(), created.ID, 2.5); err != nil {
+	if _, err := svc.Update(t.Context(), created.ID, new(2.5), nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -161,7 +161,7 @@ func TestAppendFiles(t *testing.T) {
 
 	// 有一份认不出：什么都不加
 	_, err = svc.AppendFiles(t.Context(), created.ID, []danmakufile.File{testenv.XMLFile("新.xml", "1,1,25,0,0,0,x,9", "新"), notDanmaku})
-	testutil.AssertAppError(t, err, http.StatusUnprocessableEntity, "无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml）")
+	testutil.AssertAppError(t, err, http.StatusUnprocessableEntity, "无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml、.json）")
 	if names := testenv.FileNames(t, svc, created.ID); len(names) != 2 {
 		t.Errorf("有一份认不出：弹幕文件 = %v, want 仍是 2 份", names)
 	}
@@ -199,8 +199,8 @@ func TestFileBindingKind(t *testing.T) {
 	testutil.AssertAppError(t, err, http.StatusNotFound, "绑定不存在")
 
 	// 偏移、删除两种绑定都能用
-	if _, err := svc.UpdateOffset(t.Context(), file.ID, -1); err != nil {
-		t.Errorf("UpdateOffset: %v", err)
+	if _, err := svc.Update(t.Context(), file.ID, new(-1.0), nil); err != nil {
+		t.Errorf("Update offset: %v", err)
 	}
 	if err := svc.Delete(t.Context(), file.ID); err != nil {
 		t.Errorf("Delete: %v", err)
@@ -257,7 +257,7 @@ func TestReparseUnparsable(t *testing.T) {
 
 	_, err = svc.Reparse(t.Context(), created.ID)
 
-	testutil.AssertAppError(t, err, http.StatusUnprocessableEntity, "无法识别「20130709.xml」：不支持的弹幕文件格式或文件不完整（支持：.xml）")
+	testutil.AssertAppError(t, err, http.StatusUnprocessableEntity, "无法识别「20130709.xml」：不支持的弹幕文件格式或文件不完整（支持：.xml、.json）")
 	if items := readDanmaku(t, pool, created.ID); len(items) != 2 {
 		t.Errorf("弹幕 = %+v, want 原来的 2 条", items)
 	}

@@ -41,10 +41,13 @@ type danmakuCursor struct {
 }
 
 // ListDanmaku 查看绑定保存的弹幕，按 (time_ms, platform, source_id) 升序，从游标 after 之后取一页；after 为空时从头取。
-// fromMs 不为 nil 时只取弹幕源时间在它及以后的（跳转），翻页时也照传。
+// fromMs 不为 nil 时只取弹幕源时间在它及以后的（跳转），keyword 非空时做不区分大小写的正文包含筛选，翻页时都照传。
 // 绑定不存在时 404，游标不合法时 400。各页分别读取，翻页期间绑定的弹幕变了也不处理。
-func (s *Service) ListDanmaku(ctx context.Context, id int64, fromMs *int32, after string) (DanmakuPage, error) {
+func (s *Service) ListDanmaku(ctx context.Context, id int64, fromMs *int32, after, keyword string) (DanmakuPage, error) {
 	params := dao.ListBindingDanmakuPageParams{BindingID: id, FromMs: fromMs, PageLimit: danmakuPageSize + 1}
+	if kw := strings.ToLower(strings.TrimSpace(keyword)); kw != "" {
+		params.Keyword = &kw
+	}
 	if after != "" {
 		timeMs, platform, sourceID, ok := parseDanmakuCursor(after)
 		if !ok {

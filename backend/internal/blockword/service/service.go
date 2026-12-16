@@ -18,9 +18,12 @@ import (
 )
 
 var (
-	errDuplicated = apierr.ErrConflict.WithMessage("已有相同的屏蔽词")
-	errNotFound   = apierr.ErrNotFound.WithMessage("屏蔽词不存在")
+	errDuplicated      = apierr.ErrConflict.WithMessage("已有相同的屏蔽词")
+	errNotFound        = apierr.ErrNotFound.WithMessage("屏蔽词不存在")
+	errEpisodeNotFound = apierr.ErrNotFound.WithMessage("集不存在")
 )
+
+const maxTestSampleCount = 50
 
 // Service 屏蔽词的增删与读取。
 type Service struct {
@@ -69,6 +72,94 @@ func (s *Service) Create(ctx context.Context, w danmaku.BlockedWord) (BlockedWor
 		return BlockedWord{}, fmt.Errorf("create blocked word: %w", err)
 	}
 	return BlockedWord{ID: r.ID, Kind: danmaku.BlockedWordKind(r.Kind), Pattern: r.Pattern, CreatedAt: r.CreatedAt}, nil
+}
+
+// BatchResult 批量导入屏蔽词的结果。
+type BatchResult struct {
+	Created int           `json:"created"`
+	Skipped int           `json:"skipped"`
+	Items   []BlockedWord `json:"items"`
+}
+
+// BatchCreate 单条 SQL 批量新增屏蔽词，自动忽略本批内重复与库中已存在的规则。
+func (s *Service) BatchCreate(ctx context.Context, words []danmaku.BlockedWord) (BatchResult, error) {
+	res := BatchResult{Items: []BlockedWord{}}
+	if len(words) == 0 {
+		return res, nil
+	}
+	kinds := make([]string, len(words))
+	patterns := make([]string, len(words))
+	dedupKeys := make([]string, len(words))
+	for i, w := range words {
+		kinds[i] = string(w.Kind)
+		patterns[i] = w.Pattern
+		dedupKeys[i] = w.Key()
+	}
+	rows, err := s.q.BatchCreateBlockedWords(ctx, dao.BatchCreateBlockedWordsParams{
+		Kinds:     kinds,
+		Patterns:  patterns,
+		DedupKeys: dedupKeys,
+	})
+	if err != nil {
+		return BatchResult{}, fmt.Errorf("batch create blocked words: %w", err)
+	}
+	res.Created = len(rows)
+	res.Skipped = len(words) - len(rows)
+	res.Items = make([]BlockedWord, len(rows))
+	for i, r := range rows {
+		res.Items[i] = BlockedWord{
+			ID:        r.ID,
+			Kind:      danmaku.BlockedWordKind(r.Kind),
+			Pattern:   r.Pattern,
+			CreatedAt: r.CreatedAt,
+		}
+	}
+	return res, nil
+}
+
+// TestSample 屏蔽词试测命中样例。
+type TestSample struct {
+	TimeMs int32  `json:"timeMs"`
+	Text   string `json:"text"`
+}
+
+// TestResult 针对指定集试测一条屏蔽词的统计结果。
+type TestResult struct {
+	Total   int          `json:"total"`
+	Matched int          `json:"matched"`
+	Samples []TestSample `json:"samples"`
+}
+
+// Test 针对指定集的全部弹幕试测一条屏蔽词（不入库），返回总数、命中数与前 50 条命中样例。
+func (s *Service) Test(ctx context.Context, w danmaku.BlockedWord, episodeID int64) (TestResult, error) {
+	bl, err := danmaku.NewBlocklist([]danmaku.BlockedWord{w})
+	if err != nil {
+		return TestResult{}, err
+	}
+	rows, err := s.q.ListEpisodeDanmakuForTest(ctx, episodeID)
+	if err != nil {
+		return TestResult{}, fmt.Errorf("list episode %d danmaku for blockword test: %w", episodeID, err)
+	}
+	if len(rows) == 0 {
+		exists, err := s.q.EpisodeExistsForTest(ctx, episodeID)
+		if err != nil {
+			return TestResult{}, fmt.Errorf("check episode %d: %w", episodeID, err)
+		}
+		if !exists {
+			return TestResult{}, errEpisodeNotFound
+		}
+		return TestResult{Samples: []TestSample{}}, nil
+	}
+	res := TestResult{Total: len(rows), Samples: []TestSample{}}
+	for _, r := range rows {
+		if bl.Matches(r.Text) {
+			res.Matched++
+			if len(res.Samples) < maxTestSampleCount {
+				res.Samples = append(res.Samples, TestSample{TimeMs: r.TimeMs, Text: r.Text})
+			}
+		}
+	}
+	return res, nil
 }
 
 // Delete 删除一条屏蔽词，不存在时 404。

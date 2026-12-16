@@ -113,6 +113,7 @@ export function PreviewSection({
   verb,
   saving,
   saveError,
+  saveDisabledReason,
   onSave,
   onDismissSaveError,
   progress,
@@ -130,6 +131,8 @@ export function PreviewSection({
   verb: string
   saving: boolean
   saveError: Error | null
+  /** 存在时禁用保存并向用户展示原因（例如链接已修改但尚未重新预览） */
+  saveDisabledReason?: string | null
   onSave: () => void
   onDismissSaveError: () => void
   /** saving 时显示的上传进度（上传的文件夹） */
@@ -138,7 +141,7 @@ export function PreviewSection({
 }) {
   const waiting = ready && !current && !previewError
   const elapsed = useElapsed(saving && !progress)
-  const disabled = !current || !candidate || saving
+  const disabled = !current || !candidate || saving || Boolean(saveDisabledReason)
   const destructive = candidate && candidate.summary.remove + candidate.summary.replace > 0
   const buttonContent = (
     <>
@@ -191,6 +194,9 @@ export function PreviewSection({
           取消
         </Button>
         {saving && progress}
+        {saveDisabledReason && (
+          <span className="text-xs text-amber-700 dark:text-amber-400">{saveDisabledReason}</span>
+        )}
       </div>
       {saveError && <ErrorNote onClose={onDismissSaveError}>{saveError.message}</ErrorNote>}
     </div>
@@ -216,7 +222,7 @@ function SaveConsequences({ candidate }: { candidate: Candidate }) {
       )}
       {replaced.length > 0 && (
         <div>
-          <p>这些绑定会删掉，换成新的弹幕源，偏移归零：</p>
+          <p>这些绑定会删掉，换成新的弹幕源，偏移按季绑定默认偏移初始化（未设置时归零）：</p>
           <ul className="ml-4 list-disc">
             {replaced.map(({ item, slot }) => (
               <li key={slot.bindingId}>

@@ -24,7 +24,7 @@ import {
   listBindingFiles,
   refetchBinding,
   reparseBinding,
-  updateBindingOffset,
+  updateBinding,
   type Binding,
   type DanmakuPage,
   type RefetchResult,
@@ -97,8 +97,8 @@ beforeEach(() => {
 
 const seasonNav = () => within(screen.getByRole('navigation', { name: '季' }))
 
-/** 集面板右上角"导出 XML"的提示，用它和绑定卡片上的"导出 XML"区分 */
-const episodeExportTitle = '导出这一集各绑定的弹幕（zip，每个绑定一份 XML，按偏移校正）'
+/** 集面板右上角"导出弹幕"的提示，用它和绑定卡片上的"导出 XML"区分 */
+const episodeExportTitle = '导出这一集的弹幕（可选原始 ZIP 或合并单 XML）'
 /** 点删除剧、季或集的按钮，在确认框里确认 */
 async function confirmDelete(button: string) {
   fireEvent.click(await screen.findByRole('button', { name: button }))
@@ -242,7 +242,7 @@ describe('CatalogView', () => {
     fireEvent.click(categories.getByRole('link', { name: '电影' }))
 
     expect(router.state.location.search).toBe('?type=movie')
-    expect(await list.findByText('1 部')).toBeInTheDocument()
+    expect(await list.findByText('1 / 2 部')).toBeInTheDocument()
     expect(categories.getByRole('link', { name: '电影' })).toHaveAttribute('aria-current', 'true')
     expect(list.queryByRole('link', { name: /星海旅人/ })).not.toBeInTheDocument()
 
@@ -250,7 +250,7 @@ describe('CatalogView', () => {
     fireEvent.click(list.getByRole('link', { name: /长夜灯塔/ }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/2'))
     expect(router.state.location.search).toBe('?type=movie')
-    expect(list.getByText('1 部')).toBeInTheDocument()
+    expect(list.getByText('1 / 2 部')).toBeInTheDocument()
 
     // 切换分类时选中的剧不变
     fireEvent.click(categories.getByRole('link', { name: '剧集' }))
@@ -264,7 +264,7 @@ describe('CatalogView', () => {
     expect(list.getByText('没有匹配的剧')).toBeInTheDocument()
 
     fireEvent.click(categories.getByRole('link', { name: '全部' }))
-    expect(router.state.location.search).toBe('')
+    expect(router.state.location.search).toBe('?q=%E7%81%AF%E5%A1%94')
     expect(await list.findByRole('link', { name: /长夜灯塔/ })).toBeInTheDocument()
   })
 
@@ -292,7 +292,7 @@ describe('CatalogView', () => {
     const toggle = await screen.findByRole('checkbox', { name: '只看没有 TMDB ID 的' })
     fireEvent.click(toggle)
 
-    expect(list.getByText('1 部')).toBeInTheDocument()
+    expect(list.getByText('1 / 2 部')).toBeInTheDocument()
     expect(list.getByRole('link', { name: /长夜灯塔/ })).toBeInTheDocument()
     expect(list.queryByRole('link', { name: /星海旅人/ })).not.toBeInTheDocument()
 
@@ -359,9 +359,9 @@ describe('绑定', () => {
     )
     expect(first.getByText('B 站投稿 BV1xx411c7X1')).toBeInTheDocument()
     expect(first.getByText('弹幕 1,234 条')).toBeInTheDocument()
-    // 与本集时长相差 3 秒以上时标出
+    // 与本集时长相差 3 秒以上时标出并提示偏移方向
     expect(first.getByText(/^弹幕源 23:47/)).toHaveTextContent(
-      '弹幕源 23:47 / 本集 23:40（弹幕源长 7 秒）',
+      '弹幕源 23:47 / 本集 23:40（弹幕源长 7 秒，片头差时偏移通常填 -7）',
     )
 
     const second = within(screen.getByRole('article', { name: '弹幕源 2' }))
@@ -425,30 +425,32 @@ describe('绑定', () => {
     ).toBeInTheDocument()
   })
 
-  it('每张卡片有"导出 XML"：链接到导出接口由浏览器直接下载，失效、没有弹幕的也照常可点', async () => {
+  it('每张卡片有"导出 XML"：有弹幕时链接到导出接口，没有弹幕时禁用', async () => {
     renderRoutes('/catalog/1/11/110')
 
-    for (const [title, id] of [
-      ['弹幕源 1', 1],
-      ['弹幕源 2', 2],
-    ] as const) {
-      const link = (await card(title)).getByRole('link', { name: '导出 XML' })
-      expect(link).toHaveAttribute('href', `/api/bindings/${id}/export`)
-      expect(link).toHaveAttribute('download')
-    }
+    const link = (await card('弹幕源 1')).getByRole('link', { name: '导出 XML' })
+    expect(link).toHaveAttribute('href', '/api/bindings/1/export')
+    expect(link).toHaveAttribute('download')
+
+    const disabledBtn = (await card('弹幕源 2')).getByRole('button', { name: '导出 XML' })
+    expect(disabledBtn).toBeDisabled()
   })
 
-  it('集面板右上角"导出 XML"：这一集有弹幕时链接到导出接口由浏览器直接下载，没有时禁用', async () => {
+  it('集面板右上角"导出弹幕"：有弹幕时可选原始 ZIP 或合并 XML，没有时禁用', async () => {
     const episodes = all[0]!.seasons[1]!.episodes
     episodes[1]!.bindings = [binding(3, { danmakuCount: 0 }), binding(4, { danmakuCount: 0 })]
     const { router } = renderRoutes('/catalog/1/11/110')
 
     // 绑定 2 没有弹幕，绑定 1 有，就能导出
-    const link = await screen.findByTitle(episodeExportTitle)
-    expect(link).toHaveRole('link')
-    expect(link).toHaveTextContent('导出 XML')
-    expect(link).toHaveAttribute('href', '/api/episodes/110/export')
-    expect(link).toHaveAttribute('download')
+    const trigger = await screen.findByTitle(episodeExportTitle)
+    expect(trigger).toBeEnabled()
+    fireEvent.click(trigger)
+    const rawLink = await screen.findByRole('link', { name: /原始导出（ZIP）/ })
+    expect(rawLink).toHaveAttribute('href', '/api/episodes/110/export')
+    expect(rawLink).toHaveAttribute('download')
+    const mergedLink = screen.getByRole('link', { name: /合并导出（XML）/ })
+    expect(mergedLink).toHaveAttribute('href', '/api/episodes/110/export?merged=true')
+    expect(mergedLink).toHaveAttribute('download')
 
     // 绑定都没有弹幕
     await act(() => router.navigate('/catalog/1/11/111'))
@@ -461,11 +463,12 @@ describe('绑定', () => {
     expect(screen.getByTitle(episodeExportTitle)).toBeDisabled()
   })
 
-  it('电影的集面板也有"导出 XML"', async () => {
+  it('电影的集面板也有"导出弹幕"', async () => {
     all[1]!.seasons[0]!.episodes[0]!.bindings = [binding(5)]
     renderRoutes('/catalog/2')
 
-    expect(await screen.findByTitle(episodeExportTitle)).toHaveAttribute(
+    fireEvent.click(await screen.findByTitle(episodeExportTitle))
+    expect(await screen.findByRole('link', { name: /原始导出（ZIP）/ })).toHaveAttribute(
       'href',
       '/api/episodes/200/export',
     )
@@ -503,8 +506,8 @@ describe('绑定', () => {
       expect(screen.getByText(/季 ID 11/)).toBeInTheDocument()
     })
 
-    it('不能删除、追加文件，原来删除的位置是"在季绑定里改 →"，悬停说明原因，点它跳到季面板', async () => {
-      const { router } = renderRoutes('/catalog/1/11/110')
+    it('不能删除或追加文件，不重复展示底部跳转入口，其余操作照旧', async () => {
+      renderRoutes('/catalog/1/11/110')
       const link = await card('弹幕源 3')
       const file = await card('20130709')
 
@@ -515,25 +518,17 @@ describe('绑定', () => {
       expect(file.getByRole('button', { name: '重新解析' })).toBeInTheDocument()
       for (const c of [link, file]) {
         expect(c.queryByRole('button', { name: '删除' })).not.toBeInTheDocument()
-        expect(c.getByRole('link', { name: '在季绑定里改 →' })).toHaveAttribute(
-          'title',
-          '季绑定建出的绑定不能单独删除或追加文件：要去掉或换掉这一集，编辑季绑定的集号对应、合集或文件夹',
-        )
+        expect(c.queryByRole('link', { name: '在季绑定里改 →' })).not.toBeInTheDocument()
       }
       expect(file.queryByRole('button', { name: '追加文件' })).not.toBeInTheDocument()
       expect(file.queryByLabelText('追加文件')).not.toBeInTheDocument()
       // 手动绑定的照旧
       expect((await card('弹幕源 1')).getByRole('button', { name: '删除' })).toBeInTheDocument()
-
-      fireEvent.click(file.getByRole('link', { name: '在季绑定里改 →' }))
-
-      await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/1/11/season'))
-      expect(screen.getByText(/季 ID 11/)).toBeInTheDocument()
     })
 
     it('建出的文件绑定的文件在条目上，文件列表不显示加入时间', async () => {
       vi.mocked(listBindingFiles).mockResolvedValue([
-        { name: '20130709.xml', size: 12_600, uploadedAt: null },
+        { id: 1, name: '20130709.xml', size: 12_600, uploadedAt: null },
       ])
       renderRoutes('/catalog/1/11/110')
       const file = await card('20130709')
@@ -546,25 +541,29 @@ describe('绑定', () => {
     })
   })
 
-  it('右上角两个添加按钮：表单在卡片列表上方展开，同一时间只展开一个；取消后收起', async () => {
+  it('右上角两个添加按钮：表单在卡片列表上方展开，可直接切换另一种表单；取消后收起', async () => {
     renderRoutes('/catalog/1/11/110')
     expect(await screen.findByRole('heading', { name: '绑定（2）' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '绑定链接' }))
 
     const form = await screen.findByRole('region', { name: '绑定链接' })
-    expect(screen.getByRole('button', { name: '绑定链接' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '上传弹幕文件' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '绑定链接' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '上传弹幕文件' })).toBeEnabled()
     // 在卡片列表上方
     expect(form.compareDocumentPosition(screen.getByRole('article', { name: '弹幕源 1' }))).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     )
 
-    fireEvent.click(within(form).getByRole('button', { name: '取消' }))
+    // 可直接切到上传弹幕文件，无需先取消
+    fireEvent.click(screen.getByRole('button', { name: '上传弹幕文件' }))
+    const fileForm = await screen.findByRole('region', { name: '上传弹幕文件' })
+    expect(screen.queryByRole('region', { name: '绑定链接' })).not.toBeInTheDocument()
+
+    fireEvent.click(within(fileForm).getByRole('button', { name: '取消' }))
     await waitFor(() =>
-      expect(screen.queryByRole('region', { name: '绑定链接' })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('region', { name: '上传弹幕文件' })).not.toBeInTheDocument(),
     )
-    expect(screen.getByRole('button', { name: '上传弹幕文件' })).toBeEnabled()
   })
 
   it('贴链接：进行中显示已用秒数、不能取消，成功后收起，用 toast 提示并显示新的绑定', async () => {
@@ -740,9 +739,9 @@ describe('维护绑定', () => {
   })
 
   it('偏移：回车或失焦时保存，不合法时在前端拦下', async () => {
-    vi.mocked(updateBindingOffset).mockImplementation(async (id, offset) => {
+    vi.mocked(updateBinding).mockImplementation(async (id, patch) => {
       const b = bindingsOf110().find((x) => x.id === id)!
-      b.offset = offset
+      if (patch.offset !== undefined) b.offset = patch.offset
       return b
     })
     renderRoutes('/catalog/1/11/110')
@@ -752,7 +751,7 @@ describe('维护绑定', () => {
 
     // 没改动：不保存
     fireEvent.blur(input)
-    expect(updateBindingOffset).not.toHaveBeenCalled()
+    expect(updateBinding).not.toHaveBeenCalled()
 
     // 不合法：拦下，提示在卡片下方，输入保留
     fireEvent.change(input, { target: { value: '90000' } })
@@ -760,7 +759,7 @@ describe('维护绑定', () => {
     expect(first.getByRole('alert')).toHaveTextContent(
       '偏移必须是 -86400 到 86400 之间的秒数，小数最多三位',
     )
-    expect(updateBindingOffset).not.toHaveBeenCalled()
+    expect(updateBinding).not.toHaveBeenCalled()
     expect(input).toHaveValue('90000')
     expect(input).toHaveAttribute('aria-invalid', 'true')
 
@@ -769,7 +768,7 @@ describe('维护绑定', () => {
     act(() => input.focus())
     fireEvent.keyDown(input, { key: 'Enter' })
 
-    await waitFor(() => expect(updateBindingOffset).toHaveBeenCalledWith(1, -2.5))
+    await waitFor(() => expect(updateBinding).toHaveBeenCalledWith(1, { offset: -2.5 }))
     expect(await screen.findByText('偏移已改为 -2.5 秒')).toBeInTheDocument()
     expect(first.queryByRole('alert')).not.toBeInTheDocument()
     await waitFor(() =>
@@ -778,32 +777,32 @@ describe('维护绑定', () => {
   })
 
   it('偏移：保留 decimal 数字键盘、聚焦提示正负方向、支持 ± 切换与显式保存', async () => {
-    vi.mocked(updateBindingOffset).mockImplementation(async (id, offset) => {
+    vi.mocked(updateBinding).mockImplementation(async (id, patch) => {
       const b = bindingsOf110().find((x) => x.id === id)!
-      b.offset = offset
+      if (patch.offset !== undefined) b.offset = patch.offset
       return b
     })
     renderRoutes('/catalog/1/11/110')
     const first = await card('弹幕源 1')
     const input = first.getByRole('textbox', { name: '偏移（秒）' })
     expect(input).toHaveAttribute('inputmode', 'decimal')
-    expect(first.queryByText('正数表示弹幕延后，负数表示提前')).not.toBeInTheDocument()
+    expect(first.queryByText(/正数弹幕延后/)).not.toBeInTheDocument()
 
     fireEvent.focus(input)
-    expect(first.getByText('正数表示弹幕延后，负数表示提前')).toBeInTheDocument()
+    expect(first.getByText(/正数弹幕延后/)).toBeInTheDocument()
 
     // 值为 0 时点 ± 变为 "-" 而不是 "-0"
     fireEvent.click(first.getByRole('button', { name: '切换偏移正负号' }))
     expect(input).toHaveValue('-')
-    expect(updateBindingOffset).not.toHaveBeenCalled()
+    expect(updateBinding).not.toHaveBeenCalled()
 
     fireEvent.change(input, { target: { value: '3.5' } })
     fireEvent.click(first.getByRole('button', { name: '切换偏移正负号' }))
     expect(input).toHaveValue('-3.5')
 
     fireEvent.click(first.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(updateBindingOffset).toHaveBeenCalledTimes(1))
-    expect(updateBindingOffset).toHaveBeenCalledWith(1, -3.5)
+    await waitFor(() => expect(updateBinding).toHaveBeenCalledTimes(1))
+    expect(updateBinding).toHaveBeenCalledWith(1, { offset: -3.5 })
   })
 
   it('删除绑定：确认框写明它的弹幕会一起删除，确认后才删除', async () => {
@@ -854,7 +853,9 @@ describe('弹幕文件', () => {
 
     fireEvent.change(await openFileForm(), { target: { files } })
 
-    await waitFor(() => expect(createFileBinding).toHaveBeenCalledWith(111, files))
+    await waitFor(() =>
+      expect(createFileBinding).toHaveBeenCalledWith(111, files, expect.any(Function)),
+    )
     expect(await screen.findByText('已绑定，解析出 4,321 条弹幕')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '上传弹幕文件' })).not.toBeInTheDocument()
     const created = await card('20130709')
@@ -880,8 +881,8 @@ describe('弹幕文件', () => {
   it('卡片：只有追加文件、重新解析，标签点开是文件列表', async () => {
     bindingsOf110().push(fileBinding(3))
     vi.mocked(listBindingFiles).mockResolvedValue([
-      { name: '20130709.xml', size: 12_600, uploadedAt: '2026-10-05T08:00:00Z' },
-      { name: '20130711.xml', size: 809_839, uploadedAt: '2026-10-05T08:00:00Z' },
+      { id: 10, name: '20130709.xml', size: 12_600, uploadedAt: '2026-10-05T08:00:00Z' },
+      { id: 11, name: '20130711.xml', size: 809_839, uploadedAt: '2026-10-05T08:00:00Z' },
     ])
     renderRoutes('/catalog/1/11/110')
     const file = await card('20130709')
@@ -897,10 +898,8 @@ describe('弹幕文件', () => {
 
     const list = within(await screen.findByRole('list', { name: '弹幕文件' }))
     expect(listBindingFiles).toHaveBeenCalledWith(3)
-    expect(list.getAllByRole('listitem').map((li) => li.firstChild?.textContent)).toEqual([
-      '20130709.xml',
-      '20130711.xml',
-    ])
+    expect(list.getByText('20130709.xml')).toBeInTheDocument()
+    expect(list.getByText('20130711.xml')).toBeInTheDocument()
     expect(list.getByText(/^12\.3 KB · 加入于/)).toBeInTheDocument()
   })
 
@@ -918,7 +917,9 @@ describe('弹幕文件', () => {
 
     fireEvent.change(file.getByLabelText('追加文件'), { target: { files } })
 
-    await waitFor(() => expect(appendBindingFiles).toHaveBeenCalledWith(3, files))
+    await waitFor(() =>
+      expect(appendBindingFiles).toHaveBeenCalledWith(3, files, expect.any(Function)),
+    )
     expect(
       await screen.findByText('已加入 1 份文件，新增 120 条弹幕；1 份已在绑定里，跳过'),
     ).toBeInTheDocument()
@@ -1196,9 +1197,9 @@ describe('查看弹幕', () => {
     const table = within(await dialog.findByRole('table', { name: '弹幕' }))
     expect(listBindingDanmaku).toHaveBeenCalledWith(1, null, undefined)
     const [header, plain, styled] = table.getAllByRole('row')
-    expect(header).toHaveTextContent('弹幕源时间类型颜色内容')
-    expect(cells(plain!)).toEqual(['0:01', '', '', '前排'])
-    expect(cells(styled!)).toEqual(['1:01', '顶部', '', '顶部红字'])
+    expect(header).toHaveTextContent('弹幕源时间本地时间类型颜色内容操作')
+    expect(cells(plain!).slice(0, 5)).toEqual(['0:01', '0:01', '', '', '前排'])
+    expect(cells(styled!).slice(0, 5)).toEqual(['1:01', '1:01', '顶部', '', '顶部红字'])
     expect(within(styled!).getByLabelText('颜色 #ff0000')).toBeInTheDocument()
 
     fireEvent.click(dialog.getByRole('button', { name: '加载更多' }))

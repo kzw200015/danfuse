@@ -57,9 +57,9 @@ func (v collectionRef) encode() source.CollectionRef {
 	return b
 }
 
-// candidate 由合集 ref 构造候选，种类标识就是 ref 的 kind。
-func candidate(v collectionRef) source.CollectionCandidate {
-	return source.CollectionCandidate{Kind: v.Kind, Ref: v.encode()}
+// candidate 由合集 ref 构造候选，种类标识就是 ref 的 kind；col 非 nil 时附带本次已列出的合集以省去重复请求。
+func candidate(v collectionRef, col *source.Collection) source.CollectionCandidate {
+	return source.CollectionCandidate{Kind: v.Kind, Ref: v.encode(), Collection: col}
 }
 
 // ParseCollectionLink 识别季面板贴的链接：
@@ -83,11 +83,7 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 		}
 		return bangumiCandidates(seasonID), nil
 	case targetEpisode:
-		s, err := a.season(ctx, t.id)
-		if err != nil {
-			return nil, err
-		}
-		return bangumiCandidates(s.SeasonID), nil
+		return a.bangumiByEpisode(ctx, t.id)
 	case targetUGCSeason:
 		return a.ugcSeasonCandidates(ctx, t.id)
 	case targetVideo:
@@ -105,10 +101,21 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 
 // bangumiCandidates 番剧的一季这一个候选。
 func bangumiCandidates(seasonID int64) []source.CollectionCandidate {
-	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionBangumi, SeasonID: seasonID})}
+	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionBangumi, SeasonID: seasonID}, nil)}
 }
 
-// ugcSeasonCandidates 空间里的合集页这一个候选：请求一次合集的条目列表，取作者的 mid。
+// bangumiByEpisode 由番剧单集 epID 反查所在的季并附带该季合集内容，省去紧接的 ListCollection。
+func (a *Adapter) bangumiByEpisode(ctx context.Context, epID int64) ([]source.CollectionCandidate, error) {
+	s, err := a.season(ctx, epID)
+	if err != nil {
+		return nil, err
+	}
+	col := buildBangumiCollection(s)
+	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionBangumi, SeasonID: s.SeasonID}, &col)}, nil
+}
+
+// ugcSeasonCandidates 空间里的合集页这一个候选：请求一次合集的条目列表，取作者的 mid，
+// 并短时暂存第 1 页供紧接的 ListCollection 一次性复用，避免立刻重拉同一接口。
 func (a *Adapter) ugcSeasonCandidates(ctx context.Context, seasonID int64) ([]source.CollectionCandidate, error) {
 	first, err := a.archives(ctx, seasonID, 1)
 	if err != nil {
@@ -117,7 +124,8 @@ func (a *Adapter) ugcSeasonCandidates(ctx context.Context, seasonID int64) ([]so
 	if first.Meta.Mid <= 0 {
 		return nil, sourceError(source.Upstream, fmt.Errorf("合集 %d 的作者 mid 为 %d", seasonID, first.Meta.Mid))
 	}
-	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: seasonID, Mid: first.Meta.Mid})}, nil
+	a.putUGCFirstPage(seasonID, first)
+	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: seasonID, Mid: first.Meta.Mid}, nil)}, nil
 }
 
 // mediaSeason 作品页 md 换算成 season_id。md 不存在时接口照样成功，只是 season_id 为 0，按 NotFound 处理。
@@ -141,21 +149,18 @@ func (a *Adapter) videoCandidates(ctx context.Context, aid int64) ([]source.Coll
 		return nil, err
 	}
 	if ep, ok := redirectEpisode(v.RedirectURL); ok {
-		s, err := a.season(ctx, ep)
-		if err != nil {
-			return nil, err
-		}
-		return bangumiCandidates(s.SeasonID), nil
+		return a.bangumiByEpisode(ctx, ep)
 	}
 	var candidates []source.CollectionCandidate
 	if len(v.Pages) > 1 {
-		candidates = append(candidates, candidate(collectionRef{Kind: collectionMultiPage, Aid: aid}))
+		col := buildPagesCollection(aid, v)
+		candidates = append(candidates, candidate(collectionRef{Kind: collectionMultiPage, Aid: aid}, &col))
 	}
 	if s := v.UGCSeason; s != nil {
 		if s.ID <= 0 || s.Mid <= 0 {
 			return nil, sourceError(source.Upstream, fmt.Errorf("av%d 所在的合集 id 为 %d、作者 mid 为 %d", aid, s.ID, s.Mid))
 		}
-		candidates = append(candidates, candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: s.ID, Mid: s.Mid}))
+		candidates = append(candidates, candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: s.ID, Mid: s.Mid}, nil))
 	}
 	if len(candidates) == 0 {
 		return nil, &source.Error{
@@ -195,6 +200,10 @@ func (a *Adapter) listBangumi(ctx context.Context, seasonID int64) (source.Colle
 	if err != nil {
 		return source.Collection{}, source.NotFoundAs(err, bangumiNotFound)
 	}
+	return buildBangumiCollection(s), nil
+}
+
+func buildBangumiCollection(s seasonData) source.Collection {
 	c := source.Collection{Title: strings.TrimSpace(s.Title), Finished: s.Publish.IsFinish == 1}
 	for _, e := range s.Episodes {
 		if e.SectionType != 0 || e.ID <= 0 {
@@ -208,7 +217,7 @@ func (a *Adapter) listBangumi(ctx context.Context, seasonID int64) (source.Colle
 		}
 		c.Items = append(c.Items, item)
 	}
-	return c, nil
+	return c
 }
 
 // episodeNumber 番剧的集号是整数时的值；"SP""OAD02""24.9" 这类不是。
@@ -218,9 +227,13 @@ func episodeNumber(title string) (int, bool) {
 }
 
 func (a *Adapter) listUGCSeason(ctx context.Context, seasonID int64) (source.Collection, error) {
-	first, err := a.archives(ctx, seasonID, 1)
-	if err != nil {
-		return source.Collection{}, err
+	first, ok := a.takeUGCFirstPage(seasonID)
+	if !ok {
+		var err error
+		first, err = a.archives(ctx, seasonID, 1)
+		if err != nil {
+			return source.Collection{}, err
+		}
 	}
 	entries := first.Archives
 	for page := 2; len(entries) < first.Page.Total && page <= maxArchivePages; page++ {
@@ -343,13 +356,17 @@ func (a *Adapter) listPages(ctx context.Context, aid int64) (source.Collection, 
 	if err != nil {
 		return source.Collection{}, err
 	}
+	return buildPagesCollection(aid, v), nil
+}
+
+func buildPagesCollection(aid int64, v viewData) source.Collection {
 	c := source.Collection{Title: strings.TrimSpace(v.Title), NumberedByRule: true}
 	for _, p := range v.Pages {
 		if p.Page >= 1 {
 			c.Items = append(c.Items, source.CollectionItem{Ref: ref{Kind: kindVideo, Aid: aid, Page: p.Page}.encode(), Label: pageLabel(v.Title, p.Part)})
 		}
 	}
-	return c, nil
+	return c
 }
 
 // DescribeCollection 番剧显示 ss 号，投稿合集显示合集 ID、链接到作者空间里的合集页，多 P 投稿显示由 aid 算出的 BV 号。

@@ -157,4 +157,55 @@ describe('useSeasonBindingPreview', () => {
     expect(result.current.preview).toBe(previewC)
     expect(result.current.current).toBe(true)
   })
+
+  it('forceRefresh 跳过 600ms 防抖立即以 force=true 请求并在飞行期间标记 forcing，后续改输入回到非强制防抖', async () => {
+    vi.useFakeTimers()
+    const previewA = makePreview('A')
+    const previewARefreshed = makePreview('A-refreshed')
+    const previewB = makePreview('B')
+    const forced = deferred<Preview>()
+    const fetcher = vi.fn<
+      (input: { v: string }, options?: { force?: boolean }) => Promise<Preview>
+    >(async (input, options) => {
+      if (options?.force) return forced.promise
+      return input.v === 'A' ? previewA : previewB
+    })
+
+    const { result, rerender } = renderHook(
+      ({ input }: { input: { v: string } | null }) =>
+        useSeasonBindingPreview(['test-preview', 3], fetcher, input),
+      {
+        initialProps: { input: { v: 'A' } as { v: string } | null },
+        wrapper: createQueryWrapper(),
+      },
+    )
+    await flushQuery()
+    expect(result.current.current).toBe(true)
+    expect(result.current.forcing).toBe(false)
+
+    // 点击强制刷新：0ms 立即发起 force=true，期间 forcing=true、current=false、保留旧预览
+    act(() => result.current.forceRefresh())
+    await flushQuery()
+    expect(fetcher).toHaveBeenLastCalledWith({ v: 'A' }, { force: true })
+    expect(result.current.forcing).toBe(true)
+    expect(result.current.current).toBe(false)
+    expect(result.current.preview).toBe(previewA)
+
+    await act(async () => {
+      forced.resolve(previewARefreshed)
+    })
+    await flushQuery()
+    expect(result.current.forcing).toBe(false)
+    expect(result.current.current).toBe(true)
+    expect(result.current.preview).toBe(previewARefreshed)
+
+    // 刷新完成后修改输入：恢复 600ms 防抖且不携带 force
+    rerender({ input: { v: 'B' } })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    await advance(previewDebounce)
+    await flushQuery()
+    expect(fetcher).toHaveBeenLastCalledWith({ v: 'B' })
+    expect(result.current.forcing).toBe(false)
+    expect(result.current.preview).toBe(previewB)
+  })
 })

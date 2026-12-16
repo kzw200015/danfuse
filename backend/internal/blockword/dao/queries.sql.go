@@ -10,6 +10,57 @@ import (
 	"time"
 )
 
+const batchCreateBlockedWords = `-- name: BatchCreateBlockedWords :many
+INSERT INTO blocked_words (kind, pattern, dedup_key)
+SELECT u.kind, u.pattern, u.dedup_key
+FROM (
+    SELECT unnest($1::text[]) AS kind,
+           unnest($2::text[]) AS pattern,
+           unnest($3::text[]) AS dedup_key
+) u
+ON CONFLICT (kind, dedup_key) DO NOTHING
+RETURNING id, kind, pattern, created_at
+`
+
+type BatchCreateBlockedWordsParams struct {
+	Kinds     []string
+	Patterns  []string
+	DedupKeys []string
+}
+
+type BatchCreateBlockedWordsRow struct {
+	ID        int64
+	Kind      string
+	Pattern   string
+	CreatedAt time.Time
+}
+
+// 单条 SQL 批量导入屏蔽词：按数组位置顺序插入并忽略已存在的 (kind, dedup_key)，返回实际新建的行。
+func (q *Queries) BatchCreateBlockedWords(ctx context.Context, arg BatchCreateBlockedWordsParams) ([]BatchCreateBlockedWordsRow, error) {
+	rows, err := q.db.Query(ctx, batchCreateBlockedWords, arg.Kinds, arg.Patterns, arg.DedupKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BatchCreateBlockedWordsRow
+	for rows.Next() {
+		var i BatchCreateBlockedWordsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Pattern,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createBlockedWord = `-- name: CreateBlockedWord :one
 INSERT INTO blocked_words (kind, pattern, dedup_key)
 VALUES ($1, $2, $3)
@@ -55,6 +106,17 @@ func (q *Queries) DeleteBlockedWord(ctx context.Context, id int64) (int64, error
 	return result.RowsAffected(), nil
 }
 
+const episodeExistsForTest = `-- name: EpisodeExistsForTest :one
+SELECT EXISTS (SELECT 1 FROM episodes WHERE id = $1)
+`
+
+func (q *Queries) EpisodeExistsForTest(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, episodeExistsForTest, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listBlockedWords = `-- name: ListBlockedWords :many
 SELECT id, kind, pattern, created_at
 FROM blocked_words
@@ -84,6 +146,40 @@ func (q *Queries) ListBlockedWords(ctx context.Context) ([]ListBlockedWordsRow, 
 			&i.Pattern,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEpisodeDanmakuForTest = `-- name: ListEpisodeDanmakuForTest :many
+SELECT d.time_ms, d.text
+FROM danmaku d
+JOIN bindings b ON b.id = d.binding_id
+WHERE b.episode_id = $1
+ORDER BY d.time_ms, d.platform, d.source_id
+`
+
+type ListEpisodeDanmakuForTestRow struct {
+	TimeMs int32
+	Text   string
+}
+
+// 按集试测屏蔽词：读取该集全部绑定保存的弹幕时间与正文（不修改数据库）。
+func (q *Queries) ListEpisodeDanmakuForTest(ctx context.Context, episodeID int64) ([]ListEpisodeDanmakuForTestRow, error) {
+	rows, err := q.db.Query(ctx, listEpisodeDanmakuForTest, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEpisodeDanmakuForTestRow
+	for rows.Next() {
+		var i ListEpisodeDanmakuForTestRow
+		if err := rows.Scan(&i.TimeMs, &i.Text); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

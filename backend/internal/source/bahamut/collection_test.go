@@ -33,6 +33,11 @@ func TestParseCollectionLinkMultiCategoryAndPreferredOrder(t *testing.T) {
 		if diff := cmp.Diff(wantKinds, gotKinds); diff != "" {
 			t.Errorf("candidate kinds (-want +got):\n%s", diff)
 		}
+		for i, c := range cands {
+			if c.Collection == nil || len(c.Collection.Items) == 0 {
+				t.Errorf("candidate[%d].Collection 未预填，将导致预览重复请求", i)
+			}
+		}
 
 		disp0, err := a.DescribeCollection(cands[0].Ref)
 		if err != nil {
@@ -65,6 +70,11 @@ func TestParseCollectionLinkMultiCategoryAndPreferredOrder(t *testing.T) {
 		}
 		if diff := cmp.Diff(wantKinds, gotKinds); diff != "" {
 			t.Errorf("candidate kinds (-want +got):\n%s", diff)
+		}
+		for i, c := range cands {
+			if c.Collection == nil || len(c.Collection.Items) == 0 {
+				t.Errorf("candidate[%d].Collection 未预填，将导致预览重复请求", i)
+			}
 		}
 	})
 }

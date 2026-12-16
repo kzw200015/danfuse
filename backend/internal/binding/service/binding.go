@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
 // View 绑定的 JSON。不对外暴露原始 ref。sourceUrl / sourceLabel：远端绑定由适配器的
@@ -27,8 +28,10 @@ type View struct {
 	// ContentVersion 弹幕内容的版本：插入了新弹幕、或替换了全部弹幕时加 1，改偏移不变。管理界面据此刷新已打开的弹幕列表
 	ContentVersion int32 `json:"contentVersion"`
 	// MaxTimeMs 最晚一条弹幕的时间（毫秒，未校正），管理界面查看弹幕时作为拖动条的长度；没有弹幕时为 0
-	MaxTimeMs     int32      `json:"maxTimeMs"`
-	LastFetchedAt *time.Time `json:"lastFetchedAt"`
+	MaxTimeMs        int32      `json:"maxTimeMs"`
+	LastFetchedAt    *time.Time `json:"lastFetchedAt"`
+	FetchAttemptedAt *time.Time `json:"fetchAttemptedAt"`
+	LastError        *string    `json:"lastError"`
 	// SeasonBindingID 建出这个绑定的季绑定；在集上手动建的为 null
 	SeasonBindingID *int64 `json:"seasonBindingId"`
 }
@@ -89,6 +92,8 @@ func (s *Service) describe(r dao.GetBindingRow) (View, error) {
 	v.Duration = r.Duration
 	v.Status = *r.Status
 	v.LastFetchedAt = r.LastFetchedAt
+	v.FetchAttemptedAt = r.FetchAttemptedAt
+	v.LastError = r.LastError
 
 	adapter, err := s.remoteAdapter(b.ID, r.Adapter)
 	if err != nil {
@@ -105,13 +110,49 @@ func (s *Service) describe(r dao.GetBindingRow) (View, error) {
 	return v, nil
 }
 
-// UpdateOffset 改偏移（秒，正数表示弹幕延后），单条语句，content_version 不变。取值范围由调用方校验。
-func (s *Service) UpdateOffset(ctx context.Context, id int64, offset float64) (View, error) {
-	if _, err := s.q.UpdateBindingOffset(ctx, dao.UpdateBindingOffsetParams{ID: id, Offset: offset}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return View{}, errBindingNotFound
+// Update 部分更新绑定的偏移和/或标题（content_version 不变）：
+//   - offset 任意绑定都可修改；
+//   - title 仅允许用于独立文件绑定（kind = 'file' 且 season_binding_id IS NULL），远端绑定返回 400，季绑定建出的返回 409。
+func (s *Service) Update(ctx context.Context, id int64, offset *float64, title *string) (View, error) {
+	if title == nil && offset != nil {
+		if _, err := s.q.UpdateBinding(ctx, dao.UpdateBindingParams{ID: id, BindingOffset: offset}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return View{}, errBindingNotFound
+			}
+			return View{}, fmt.Errorf("update offset of binding %d: %w", id, err)
 		}
-		return View{}, fmt.Errorf("update offset of binding %d: %w", id, err)
+		return s.view(ctx, id)
+	}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		locked, err := q.LockBindingForDelete(ctx, id)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errBindingNotFound
+			}
+			return fmt.Errorf("lock binding %d: %w", id, err)
+		}
+		if title != nil {
+			if locked.Kind != KindFile {
+				return apierr.ErrBadRequest.WithMessage("只有用弹幕文件建的绑定才能修改标题")
+			}
+			if err := checkNotBuilt(ctx, q, locked.ID, locked.SeasonBindingID); err != nil {
+				return err
+			}
+		}
+		if offset != nil || title != nil {
+			if _, err := q.UpdateBinding(ctx, dao.UpdateBindingParams{
+				ID:            id,
+				BindingOffset: offset,
+				Title:         title,
+			}); err != nil {
+				return fmt.Errorf("update binding %d: %w", id, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return View{}, err
 	}
 	return s.view(ctx, id)
 }

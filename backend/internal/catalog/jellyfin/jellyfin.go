@@ -41,7 +41,7 @@ func New(cfg config.Jellyfin) *Source {
 //  1. GET /Library/VirtualFolders，按名字找配置的媒体库；找不到或类型不对的放进 Warnings，全部不可用则失败；
 //  2. 媒体库按名称排序，逐个列出剧和电影（带上 ProviderIds），各自按 Id 排序，得到 Total；
 //  3. Items 逐部取季和集、下载海报，见 items。
-func (s *Source) List(ctx context.Context) (catalog.Listing, error) {
+func (s *Source) List(ctx context.Context, knownPosterTags map[string]string) (catalog.Listing, error) {
 	folders, err := s.client.virtualFolders(ctx)
 	if err != nil {
 		return catalog.Listing{}, failed("列出媒体库失败", err)
@@ -64,7 +64,7 @@ func (s *Source) List(ctx context.Context) (catalog.Listing, error) {
 		slices.SortFunc(items, byID)
 		listed = append(listed, items...)
 	}
-	return catalog.Listing{Total: len(listed), Warnings: warnings, Items: s.items(ctx, listed)}, nil
+	return catalog.Listing{Total: len(listed), Warnings: warnings, Items: s.items(ctx, listed, knownPosterTags)}, nil
 }
 
 // Link 见 catalog.Source：Jellyfin 网页客户端里这部剧或电影的详情页，优先用 public_url，未配置时沿用 url。
@@ -81,8 +81,8 @@ func pickLibraries(names []string, folders []virtualFolder) (libraries []virtual
 		switch {
 		case i < 0:
 			skipped = append(skipped, fmt.Sprintf("找不到媒体库「%s」", name))
-		case folders[i].CollectionType != "tvshows" && folders[i].CollectionType != "movies":
-			skipped = append(skipped, fmt.Sprintf("媒体库「%s」的类型不是剧集或电影", name))
+		case folders[i].CollectionType != "tvshows" && folders[i].CollectionType != "movies" && folders[i].CollectionType != "":
+			skipped = append(skipped, fmt.Sprintf("媒体库「%s」的类型不是剧集、电影或混合内容", name))
 		default:
 			libraries = append(libraries, folders[i])
 		}
@@ -94,7 +94,7 @@ func pickLibraries(names []string, folders []virtualFolder) (libraries []virtual
 // 电影自带时长，不用取季和集。请求都在调用方要下一项时才发：剧取季和集，有 Primary 图的再下载海报。
 // 海报下载失败只放进这部剧的 PosterErr，不结束迭代；整部跳过的剧不下载海报。
 // 没有刮削的剧和电影整部跳过，不发请求，见 scraped。
-func (s *Source) items(ctx context.Context, listed []item) iter.Seq2[catalog.Item, error] {
+func (s *Source) items(ctx context.Context, listed []item, knownPosterTags map[string]string) iter.Seq2[catalog.Item, error] {
 	return func(yield func(catalog.Item, error) bool) {
 		for _, it := range listed {
 			var result catalog.Item
@@ -111,8 +111,15 @@ func (s *Source) items(ctx context.Context, listed []item) iter.Seq2[catalog.Ite
 				}
 				result = mapSeries(it, children)
 			}
-			if result.Series != nil && it.ImageTags["Primary"] != "" {
-				result.Series.Poster, result.Series.PosterErr = s.client.primaryImage(ctx, it.ID)
+			if result.Series != nil {
+				if tag := it.ImageTags["Primary"]; tag != "" {
+					result.Series.PosterTag = tag
+					if knownPosterTags[it.ID] == tag {
+						result.Series.PosterUnchanged = true
+					} else {
+						result.Series.Poster, result.Series.PosterErr = s.client.primaryImage(ctx, it.ID)
+					}
+				}
 			}
 			if !yield(result, nil) {
 				return

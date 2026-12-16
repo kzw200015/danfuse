@@ -23,9 +23,15 @@ WHERE id = ANY(@ids::bigint[]);
 
 -- name: InsertFileBinding :one
 -- 插入用弹幕文件建出的绑定（单集上传或季绑定文件夹槽位），随后写入 binding_file_sources 与弹幕。
-INSERT INTO bindings (episode_id, kind, title, season_binding_id)
-VALUES (@episode_id, 'file', @title, sqlc.narg(season_binding_id)::bigint)
+INSERT INTO bindings (episode_id, kind, title, "offset", season_binding_id)
+VALUES (@episode_id, 'file', @title, @binding_offset::double precision, sqlc.narg(season_binding_id)::bigint)
 RETURNING id;
+
+-- name: DeleteFileSetFile :exec
+-- 从文件集中删除指定的一份弹幕文件（调用方先加锁并校验非最后一份）。
+DELETE FROM file_set_files
+WHERE file_set_id = @file_set_id
+  AND id = @id;
 
 -- name: InsertBindingFileSource :exec
 -- 建立文件绑定与文件集的关联。

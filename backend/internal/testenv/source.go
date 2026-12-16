@@ -113,14 +113,34 @@ func (f *FakeCollector) Fetch(ctx context.Context, ref source.Ref) (source.Fetch
 			return source.Fetched{}, UpstreamErr(ctx)
 		}
 	}
-	if err := f.FetchErrs[r.Name]; err != nil {
-		return source.Fetched{}, err
-	}
+	f.mu.Lock()
+	fetchErr := f.FetchErrs[r.Name]
 	v, ok := f.Videos[r.Name]
+	f.mu.Unlock()
+	if fetchErr != nil {
+		return source.Fetched{}, fetchErr
+	}
 	if !ok {
 		return source.Fetched{}, &source.Error{Kind: source.NotFound, Message: "视频不存在、已删除或不可见"}
 	}
 	return v, nil
+}
+
+// SetFetchErrs 并发安全地替换 FetchErrs（供后台轮询 synctest 测试修改错误表）。
+func (f *FakeCollector) SetFetchErrs(errs map[string]error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.FetchErrs = errs
+}
+
+// SetVideo 并发安全地更新单个假视频数据。
+func (f *FakeCollector) SetVideo(name string, v source.Fetched) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Videos == nil {
+		f.Videos = make(map[string]source.Fetched)
+	}
+	f.Videos[name] = v
 }
 
 func (f *FakeCollector) ParseCollectionLink(_ context.Context, link string) ([]source.CollectionCandidate, error) {

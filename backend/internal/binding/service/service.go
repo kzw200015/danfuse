@@ -6,7 +6,8 @@
 //   - danmaku_write.go：把弹幕写进绑定，远端、文件、槽位共用；danmaku_read.go：查看保存的弹幕、读取一集各绑定的弹幕；
 //   - season_slot.go：供季绑定与目录领域调用的事务内方法（CreateFileSetInTx、DeleteFileSetsInTx、
 //     CreateRemoteSlotInTx、CreateFileSlotInTx、DeleteSlotsInTx）；建出的绑定不能单独删除、追加文件；
-//   - scheduled_fetch.go：定时拉取。
+//   - scheduled_fetch.go：定时拉取；
+//   - season_refetch.go：按季批量重新拉取（按季租约防重入、按适配器具限流中止）。
 package service
 
 import (
@@ -19,17 +20,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 var (
-	errEpisodeNotFound  = apierr.ErrNotFound.WithMessage("集不存在")
-	errEpisodeDeleted   = apierr.ErrNotFound.WithMessage("这一集已被删除")
-	errBindingExists    = apierr.ErrConflict.WithMessage("这一集已经绑定过这个弹幕源")
-	errBindingNotFound  = apierr.ErrNotFound.WithMessage("绑定不存在")
-	errBindingDeleted   = apierr.ErrNotFound.WithMessage("绑定已被删除")
-	errNotRemoteBinding = apierr.ErrBadRequest.WithMessage("用弹幕文件建的绑定不能重新拉取")
+	errSeasonNotFound       = apierr.ErrNotFound.WithMessage("季不存在")
+	errEpisodeNotFound      = apierr.ErrNotFound.WithMessage("集不存在")
+	errEpisodeDeleted       = apierr.ErrNotFound.WithMessage("这一集已被删除")
+	errBindingExists        = apierr.ErrConflict.WithMessage("这一集已经绑定过这个弹幕源")
+	errBindingNotFound      = apierr.ErrNotFound.WithMessage("绑定不存在")
+	errBindingDeleted       = apierr.ErrNotFound.WithMessage("绑定已被删除")
+	errNotRemoteBinding     = apierr.ErrBadRequest.WithMessage("用弹幕文件建的绑定不能重新拉取")
+	errSeasonRefetchRunning = apierr.ErrConflict.WithMessage("这一季正在批量重新拉取")
+	errShuttingDown         = apierr.ErrServiceUnavailable.WithMessage("服务正在关闭")
+	errOffsetOutOfRange     = apierr.ErrBadRequest.WithMessage("批量叠加后部分绑定的偏移超出正负一天范围，未做修改")
 )
 
 // errBuiltBinding 季绑定建出的绑定不能单独删除、追加文件，title 是建出它的季绑定的名称。
@@ -48,14 +54,20 @@ const (
 // 拉取（网络请求）都在事务之外，拉完才开写入事务，写入事务的第一句锁住要写的行（创建时锁集，重新拉取/删除时锁绑定）；
 // 不加应用层的锁，并发靠行锁、外键级联和唯一约束。
 type Service struct {
-	pool    *pgxpool.Pool
-	q       *dao.Queries
-	sources *source.Registry
-	logger  *slog.Logger
+	pool        *pgxpool.Pool
+	q           *dao.Queries
+	sources     *source.Registry
+	logger      *slog.Logger
+	refetchLoop *background.Loop
 }
 
 func NewService(pool *pgxpool.Pool, sources *source.Registry, logger *slog.Logger) *Service {
-	return &Service{pool: pool, q: dao.New(pool), sources: sources, logger: logger}
+	return &Service{pool: pool, q: dao.New(pool), sources: sources, logger: logger, refetchLoop: background.NewLoop()}
+}
+
+// Run 运行按季批量重新拉取的后台循环，阻塞到 ctx 取消并等待进行中的批量重拉收尾。
+func (s *Service) Run(ctx context.Context) {
+	s.refetchLoop.Run(ctx, nil, nil)
 }
 
 // lockEpisode 写入事务里锁住一集到提交（FOR KEY SHARE），期间删不掉它；这一集已被删除时返回 gone。
