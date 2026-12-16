@@ -10,8 +10,8 @@ import { listBindingDanmaku, listBindingFiles } from '@/api/bindings'
  */
 export const bindingKeys = {
   files: (id: number) => ['binding-files', id] as const,
-  danmaku: (id: number, contentVersion: number, fromMs: number | null) =>
-    ['binding-danmaku', id, contentVersion, fromMs] as const,
+  danmaku: (id: number, contentVersion: number, fromMs: number | null, q = '') =>
+    ['binding-danmaku', id, contentVersion, fromMs, q] as const,
   write: (id: number) => ['bindings', id] as const,
   refetch: (id: number) => ['bindings', id, 'refetch'] as const,
 }
@@ -22,14 +22,23 @@ export function useBindingFiles(id: number) {
 }
 
 /**
- * 绑定保存的弹幕，按弹幕源时间升序分页加载，fromMs 不为 null 时从这个时间开始；只在对话框挂载时取。
+ * 绑定保存的弹幕，按弹幕源时间升序分页加载，fromMs 不为 null 时从这个时间开始，q 非空时按关键词过滤；只在对话框挂载时取。
  * 键里带着内容版本，版本一变就是另一份数据，同一个键的数据不会过时，因此不重新请求（staleTime 为无穷）。
- * 换键（跳转、版本变了）时，新的一页到达之前保留上一份数据（isPlaceholderData 为 true）。
+ * 换键（跳转、搜索、版本变了）时，新的一页到达之前保留上一份数据（isPlaceholderData 为 true）。
  */
-export function useBindingDanmaku(id: number, contentVersion: number, fromMs: number | null) {
+export function useBindingDanmaku(
+  id: number,
+  contentVersion: number,
+  fromMs: number | null,
+  q = '',
+) {
+  const query = q.trim()
   return useInfiniteQuery({
-    queryKey: bindingKeys.danmaku(id, contentVersion, fromMs),
-    queryFn: ({ pageParam }) => listBindingDanmaku(id, fromMs, pageParam),
+    queryKey: bindingKeys.danmaku(id, contentVersion, fromMs, query),
+    queryFn: ({ pageParam }) =>
+      query
+        ? listBindingDanmaku(id, fromMs, pageParam, query)
+        : listBindingDanmaku(id, fromMs, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next ?? undefined,
     staleTime: Infinity,

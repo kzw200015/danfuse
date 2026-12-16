@@ -42,6 +42,39 @@ func (q *Queries) CreateBlockedWord(ctx context.Context, arg CreateBlockedWordPa
 	return i, err
 }
 
+const createBlockedWordIgnoreConflict = `-- name: CreateBlockedWordIgnoreConflict :one
+INSERT INTO blocked_words (kind, pattern, dedup_key)
+VALUES ($1, $2, $3)
+ON CONFLICT (kind, dedup_key) DO NOTHING
+RETURNING id, kind, pattern, created_at
+`
+
+type CreateBlockedWordIgnoreConflictParams struct {
+	Kind     string
+	Pattern  string
+	DedupKey string
+}
+
+type CreateBlockedWordIgnoreConflictRow struct {
+	ID        int64
+	Kind      string
+	Pattern   string
+	CreatedAt time.Time
+}
+
+// 批量导入屏蔽词时忽略已存在的同类型、同 dedup_key 记录，未冲突时返回新建行。
+func (q *Queries) CreateBlockedWordIgnoreConflict(ctx context.Context, arg CreateBlockedWordIgnoreConflictParams) (CreateBlockedWordIgnoreConflictRow, error) {
+	row := q.db.QueryRow(ctx, createBlockedWordIgnoreConflict, arg.Kind, arg.Pattern, arg.DedupKey)
+	var i CreateBlockedWordIgnoreConflictRow
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Pattern,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const deleteBlockedWord = `-- name: DeleteBlockedWord :execrows
 DELETE FROM blocked_words
 WHERE id = $1
@@ -53,6 +86,17 @@ func (q *Queries) DeleteBlockedWord(ctx context.Context, id int64) (int64, error
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const episodeExistsForTest = `-- name: EpisodeExistsForTest :one
+SELECT EXISTS (SELECT 1 FROM episodes WHERE id = $1)
+`
+
+func (q *Queries) EpisodeExistsForTest(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, episodeExistsForTest, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listBlockedWords = `-- name: ListBlockedWords :many
@@ -84,6 +128,40 @@ func (q *Queries) ListBlockedWords(ctx context.Context) ([]ListBlockedWordsRow, 
 			&i.Pattern,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEpisodeDanmakuForTest = `-- name: ListEpisodeDanmakuForTest :many
+SELECT d.time_ms, d.text
+FROM danmaku d
+JOIN bindings b ON b.id = d.binding_id
+WHERE b.episode_id = $1
+ORDER BY d.time_ms, d.platform, d.source_id
+`
+
+type ListEpisodeDanmakuForTestRow struct {
+	TimeMs int32
+	Text   string
+}
+
+// 按集试测屏蔽词：读取该集全部绑定保存的弹幕时间与正文（不修改数据库）。
+func (q *Queries) ListEpisodeDanmakuForTest(ctx context.Context, episodeID int64) ([]ListEpisodeDanmakuForTestRow, error) {
+	rows, err := q.db.Query(ctx, listEpisodeDanmakuForTest, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEpisodeDanmakuForTestRow
+	for rows.Next() {
+		var i ListEpisodeDanmakuForTestRow
+		if err := rows.Scan(&i.TimeMs, &i.Text); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

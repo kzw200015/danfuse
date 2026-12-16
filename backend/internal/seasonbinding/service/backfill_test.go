@@ -441,7 +441,7 @@ func TestFollowChecksPeriodically(t *testing.T) {
 		src := &testenv.FakeCollector{Collections: map[string]source.Collection{"s": {}}}
 		env := newSeasonEnv(t, pool, src)
 		id := env.create().ID
-		checks := func() int { return src.ListCount() - 2 } // 创建时列出一次，随后补建又检查一次
+		checks := func() int { return src.ListCount() - 1 } // 创建时列出一次，紧接着的补建直接复用快照
 
 		time.Sleep(testFollow.CheckInterval - testFollow.ScanInterval)
 		synctest.Wait()

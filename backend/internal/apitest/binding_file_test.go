@@ -72,7 +72,7 @@ func TestFileBinding(t *testing.T) {
 	testutil.AssertJSON(t, data, `{
 		"id": 5, "kind": "file", "adapter": null, "sourceUrl": null, "sourceLabel": "弹幕文件 · 2 份",
 		"title": "20130709", "duration": null, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 3, "maxTimeMs": 1500,
-		"lastFetchedAt": null, "seasonBindingId": null
+		"lastFetchedAt": null, "fetchAttemptedAt": null, "lastError": null, "seasonBindingId": null
 	}`)
 
 	// 追加文件：已有的跳过
@@ -98,7 +98,7 @@ func TestFileBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(files) != 3 || string(files[0]["name"]) != `"20130709.xml"` || string(files[2]["name"]) != `"20150111.xml"` ||
-		len(files[0]) != 3 || files[0]["size"] == nil || files[0]["uploadedAt"] == nil {
+		len(files[0]) != 4 || files[0]["id"] == nil || files[0]["size"] == nil || files[0]["uploadedAt"] == nil {
 		t.Errorf("文件列表 = %s", data)
 	}
 
@@ -146,7 +146,7 @@ func TestFileBindingUploadErrors(t *testing.T) {
 		{
 			"认不出", "/api/episodes/2/file-bindings",
 			[]danmakufile.File{danmakuXML("1.xml", "1"), {Name: "README.html", Data: []byte("<html></html>")}},
-			http.StatusUnprocessableEntity, "无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml）",
+			http.StatusUnprocessableEntity, "无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml、.json）",
 		},
 		{"集不存在", "/api/episodes/99/file-bindings", []danmakufile.File{danmakuXML("1.xml", "1")}, http.StatusNotFound, "集不存在"},
 		{"集 ID 不合法", "/api/episodes/0/file-bindings", []danmakufile.File{danmakuXML("1.xml", "1")}, http.StatusBadRequest, "集 ID 不合法"},

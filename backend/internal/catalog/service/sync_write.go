@@ -20,7 +20,17 @@ import (
 // syncCatalog 列出目录源的清单，再一部剧一部剧地写入目录。每处理完一部剧（包括跳过的）写入一次进度。
 func (s *SyncService) syncCatalog(lease *database.Lease, run *syncRun) error {
 	ctx := lease.Context()
-	listing, err := s.catalogSource.List(ctx)
+	knownRows, err := s.q.ListKnownPosterTags(ctx)
+	if err != nil {
+		return fmt.Errorf("读取已有海报标记失败：%w", err)
+	}
+	knownPosterTags := make(map[string]string, len(knownRows))
+	for _, r := range knownRows {
+		if r.CatalogSourceID != nil {
+			knownPosterTags[*r.CatalogSourceID] = r.PosterTag
+		}
+	}
+	listing, err := s.catalogSource.List(ctx, knownPosterTags)
 	if err != nil {
 		return err
 	}
@@ -137,7 +147,16 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 			return err
 		}
 		if series.PosterErr == nil { // 下载失败时保留旧海报，警告由 syncItem 记
-			if err := writePoster(ctx, q, seriesRow.ID, seriesRow.PosterImageID, series.Poster); err != nil {
+			if series.PosterUnchanged {
+				// 仅在库中现有海报与标记均一致时跳过；若海报已被清或标记不符，清空标记待下次重新下载
+				if seriesRow.PosterImageID == nil || seriesRow.PosterTag != series.PosterTag {
+					if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{
+						ID: seriesRow.ID, PosterImageID: seriesRow.PosterImageID, PosterTag: "",
+					}); err != nil {
+						return fmt.Errorf("reset poster tag: %w", err)
+					}
+				}
+			} else if err := writePoster(ctx, q, seriesRow.ID, seriesRow.PosterImageID, seriesRow.PosterTag, series.Poster, series.PosterTag); err != nil {
 				return err
 			}
 		}
@@ -253,34 +272,48 @@ func writeSearchVectors(ctx context.Context, q *dao.Queries, seriesID int64, ser
 //   - 与旧图的 sha256 相同：不写；
 //   - 不同（或原来没有海报）：插入新图 → 剧指向新图 → 删除旧图；
 //   - 没有图：清空剧的海报 → 删除旧图。
-func writePoster(ctx context.Context, q *dao.Queries, seriesID int64, oldID *int64, poster *catalog.Image) error {
-	if poster == nil && oldID == nil {
+func writePoster(ctx context.Context, q *dao.Queries, seriesID int64, oldID *int64, oldTag string, poster *catalog.Image, newTag string) error {
+	if poster == nil {
+		if oldID == nil {
+			if oldTag != "" {
+				if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: nil, PosterTag: ""}); err != nil {
+					return fmt.Errorf("clear poster tag: %w", err)
+				}
+			}
+			return nil
+		}
+		if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: nil, PosterTag: ""}); err != nil {
+			return fmt.Errorf("set poster: %w", err)
+		}
+		if err := q.DeleteImage(ctx, *oldID); err != nil {
+			return fmt.Errorf("delete poster %d: %w", *oldID, err)
+		}
 		return nil
 	}
-	var newID *int64
-	if poster != nil {
-		sum := sha256.Sum256(poster.Data)
-		if oldID != nil {
-			oldSum, err := q.GetImageSHA256(ctx, *oldID)
-			if err != nil {
-				return fmt.Errorf("get poster %d: %w", *oldID, err)
-			}
-			if bytes.Equal(oldSum, sum[:]) {
-				return nil
-			}
-		}
-		id, err := q.InsertImage(ctx, dao.InsertImageParams{
-			ContentType: poster.ContentType,
-			Data:        poster.Data,
-			Sha256:      sum[:],
-		})
+	sum := sha256.Sum256(poster.Data)
+	if oldID != nil {
+		oldSum, err := q.GetImageSHA256(ctx, *oldID)
 		if err != nil {
-			return fmt.Errorf("insert poster: %w", err)
+			return fmt.Errorf("get poster %d: %w", *oldID, err)
 		}
-		newID = &id
+		if bytes.Equal(oldSum, sum[:]) {
+			if oldTag != newTag {
+				if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: oldID, PosterTag: newTag}); err != nil {
+					return fmt.Errorf("update poster tag: %w", err)
+				}
+			}
+			return nil
+		}
 	}
-
-	if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: newID}); err != nil {
+	id, err := q.InsertImage(ctx, dao.InsertImageParams{
+		ContentType: poster.ContentType,
+		Data:        poster.Data,
+		Sha256:      sum[:],
+	})
+	if err != nil {
+		return fmt.Errorf("insert poster: %w", err)
+	}
+	if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: &id, PosterTag: newTag}); err != nil {
 		return fmt.Errorf("set poster: %w", err)
 	}
 	if oldID != nil {

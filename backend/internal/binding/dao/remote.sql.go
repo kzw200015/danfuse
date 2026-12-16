@@ -23,14 +23,15 @@ func (q *Queries) EpisodeExists(ctx context.Context, id int64) (bool, error) {
 }
 
 const insertBinding = `-- name: InsertBinding :one
-INSERT INTO bindings (episode_id, kind, title, season_binding_id, created_at)
-VALUES ($1, 'remote', $2, $3::bigint, $4)
+INSERT INTO bindings (episode_id, kind, title, "offset", season_binding_id, created_at)
+VALUES ($1, 'remote', $2, $3::double precision, $4::bigint, $5)
 RETURNING id
 `
 
 type InsertBindingParams struct {
 	EpisodeID       int64
 	Title           string
+	BindingOffset   float64
 	SeasonBindingID *int64
 	CreatedAt       time.Time
 }
@@ -40,6 +41,7 @@ func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (i
 	row := q.db.QueryRow(ctx, insertBinding,
 		arg.EpisodeID,
 		arg.Title,
+		arg.BindingOffset,
 		arg.SeasonBindingID,
 		arg.CreatedAt,
 	)
@@ -86,14 +88,33 @@ FROM bindings b
 JOIN binding_remotes br ON br.binding_id = b.id
 WHERE b.kind = 'remote'
   AND b.created_at > $1::timestamptz
-  AND br.fetch_attempted_at <= $2::timestamptz
-  AND ($3::bigint IS NULL OR b.id = $3::bigint)
-ORDER BY br.fetch_attempted_at, br.binding_id
+  AND br.consecutive_empty_fetches < 3
+  AND (
+      (br.retry_after IS NOT NULL AND br.retry_after <= $2::timestamptz)
+      OR (
+          br.retry_after IS NULL
+          AND br.fetch_attempted_at <= CASE
+              WHEN b.created_at > $3::timestamptz THEN $4::timestamptz
+              WHEN b.created_at > $5::timestamptz THEN $6::timestamptz
+              WHEN b.created_at > $7::timestamptz THEN $8::timestamptz
+              ELSE $9::timestamptz
+          END
+      )
+  )
+  AND ($10::bigint IS NULL OR b.id = $10::bigint)
+ORDER BY COALESCE(br.retry_after, br.fetch_attempted_at), br.binding_id
 `
 
 type ListDueScheduledFetchesParams struct {
 	CreatedAfter time.Time
-	DueBefore    time.Time
+	Now          time.Time
+	Tier1After   time.Time
+	Due1         time.Time
+	Tier2After   time.Time
+	Due2         time.Time
+	Tier3After   time.Time
+	Due3         time.Time
+	Due4         time.Time
 	ID           *int64
 }
 
@@ -102,11 +123,23 @@ type ListDueScheduledFetchesRow struct {
 	Adapter string
 }
 
-// 定时拉取到期的绑定：经 bindings_remote_created_at_idx 查出建出时间晚于 created_after 的远端绑定，
-// 再按主键关联 binding_remotes 过滤上次尝试拉取不晚于 due_before 的行，按上次尝试拉取的时间从早到晚。
+// 定时拉取到期的绑定：经 bindings_remote_created_at_idx 查出建出时间在窗口内的远端绑定，
+// 跳过连续无新增已达收敛阈值（3 次）的绑定；
+// 到期条件分为限流短退避到期（retry_after <= now）或按绑定年龄 4 段阶梯间隔（1x/2x/4x/8x）到期。
 // id 不为空时只看这一个绑定：拉取它之前再确认一次仍然到期。
 func (q *Queries) ListDueScheduledFetches(ctx context.Context, arg ListDueScheduledFetchesParams) ([]ListDueScheduledFetchesRow, error) {
-	rows, err := q.db.Query(ctx, listDueScheduledFetches, arg.CreatedAfter, arg.DueBefore, arg.ID)
+	rows, err := q.db.Query(ctx, listDueScheduledFetches,
+		arg.CreatedAfter,
+		arg.Now,
+		arg.Tier1After,
+		arg.Due1,
+		arg.Tier2After,
+		arg.Due2,
+		arg.Tier3After,
+		arg.Due3,
+		arg.Due4,
+		arg.ID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -125,23 +158,73 @@ func (q *Queries) ListDueScheduledFetches(ctx context.Context, arg ListDueSchedu
 	return items, nil
 }
 
+const listSeasonRemoteBindings = `-- name: ListSeasonRemoteBindings :many
+SELECT br.binding_id AS id, br.adapter
+FROM binding_remotes br
+JOIN episodes e ON e.id = br.episode_id
+WHERE e.season_id = $1
+  AND (NOT $2::boolean OR br.status = 'dead')
+ORDER BY e.number, br.binding_id
+`
+
+type ListSeasonRemoteBindingsParams struct {
+	SeasonID int64
+	DeadOnly bool
+}
+
+type ListSeasonRemoteBindingsRow struct {
+	ID      int64
+	Adapter string
+}
+
+// 按季批量重新拉取：列出该季下所有（或仅失效的）远端绑定 ID 与适配器。
+func (q *Queries) ListSeasonRemoteBindings(ctx context.Context, arg ListSeasonRemoteBindingsParams) ([]ListSeasonRemoteBindingsRow, error) {
+	rows, err := q.db.Query(ctx, listSeasonRemoteBindings, arg.SeasonID, arg.DeadOnly)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSeasonRemoteBindingsRow
+	for rows.Next() {
+		var i ListSeasonRemoteBindingsRow
+		if err := rows.Scan(&i.ID, &i.Adapter); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markBindingRemoteDead = `-- name: MarkBindingRemoteDead :exec
 UPDATE binding_remotes
-SET status             = 'dead',
-    last_fetched_at    = $1::timestamptz,
-    fetch_attempted_at = $1::timestamptz
-WHERE binding_id = $2
+SET status                    = 'dead',
+    last_error                = $1::text,
+    retry_after               = NULL,
+    consecutive_empty_fetches = CASE WHEN $2::boolean THEN consecutive_empty_fetches + 1 ELSE consecutive_empty_fetches END,
+    last_fetched_at           = $3::timestamptz,
+    fetch_attempted_at        = $3::timestamptz
+WHERE binding_id = $4
 `
 
 type MarkBindingRemoteDeadParams struct {
+	Error     *string
+	Scheduled bool
 	FetchedAt time.Time
 	BindingID int64
 }
 
-// 重新拉取时弹幕源已不存在：标为失效。已保存的弹幕、计数、标题和时长都不动；
-// 这次拉取得到了确定的结果，拉取时间与上次尝试拉取的时间照常更新，由应用写入（同 RecordRemoteFetch）。
+// 重新拉取时弹幕源已不存在：标为失效，记录失败原因并清除限流退避。已保存的弹幕、计数、标题和时长都不动；
+// 定时拉取触发失效时递增连续空拉计数以防 60 天窗口内持续空转，手动重拉仍可随时恢复。
 func (q *Queries) MarkBindingRemoteDead(ctx context.Context, arg MarkBindingRemoteDeadParams) error {
-	_, err := q.db.Exec(ctx, markBindingRemoteDead, arg.FetchedAt, arg.BindingID)
+	_, err := q.db.Exec(ctx, markBindingRemoteDead,
+		arg.Error,
+		arg.Scheduled,
+		arg.FetchedAt,
+		arg.BindingID,
+	)
 	return err
 }
 
@@ -152,10 +235,12 @@ WITH updated_binding AS (
     WHERE id = $3
 )
 UPDATE binding_remotes
-SET duration           = $1::int,
-    status             = 'active',
-    last_fetched_at    = $2::timestamptz,
-    fetch_attempted_at = $2::timestamptz
+SET duration                  = $1::int,
+    status                    = 'active',
+    last_error                = NULL,
+    retry_after               = NULL,
+    last_fetched_at           = $2::timestamptz,
+    fetch_attempted_at        = $2::timestamptz
 WHERE binding_id = $3
 `
 
@@ -166,7 +251,7 @@ type RecordRemoteFetchParams struct {
 	Title     string
 }
 
-// 一次拉取成功后更新弹幕源的信息：标题、时长用这次拉取的值覆盖，拉取成功即为 active。
+// 一次拉取成功后更新弹幕源的信息：标题、时长用这次拉取的值覆盖，拉取成功即为 active 并清除 last_error 与 retry_after。
 // 只更新拉取相关的列，不覆盖 offset；计数由 RecordDanmaku 维护。
 func (q *Queries) RecordRemoteFetch(ctx context.Context, arg RecordRemoteFetchParams) error {
 	_, err := q.db.Exec(ctx, recordRemoteFetch,
@@ -180,19 +265,28 @@ func (q *Queries) RecordRemoteFetch(ctx context.Context, arg RecordRemoteFetchPa
 
 const recordRemoteFetchAttempt = `-- name: RecordRemoteFetchAttempt :exec
 UPDATE binding_remotes
-SET fetch_attempted_at = $1::timestamptz
-WHERE binding_id = $2
+SET fetch_attempted_at = $1::timestamptz,
+    last_error         = $2::text,
+    retry_after        = $3::timestamptz
+WHERE binding_id = $4
 `
 
 type RecordRemoteFetchAttemptParams struct {
 	AttemptedAt time.Time
+	Error       *string
+	RetryAfter  *time.Time
 	BindingID   int64
 }
 
-// 拉取失败（弹幕源不存在之外的上游错误、限流）：只记下尝试拉取的时间，定时拉取等满一个间隔再试。
-// 单条语句，不锁绑定；绑定已被删除时什么都不做。
+// 拉取失败（弹幕源不存在之外的上游错误、限流）：记录尝试拉取时间、失败原因以及可选的限流短退避截止时间；
+// 不递增连续无新增计数。单条语句，不锁绑定；绑定已被删除时什么都不做。
 func (q *Queries) RecordRemoteFetchAttempt(ctx context.Context, arg RecordRemoteFetchAttemptParams) error {
-	_, err := q.db.Exec(ctx, recordRemoteFetchAttempt, arg.AttemptedAt, arg.BindingID)
+	_, err := q.db.Exec(ctx, recordRemoteFetchAttempt,
+		arg.AttemptedAt,
+		arg.Error,
+		arg.RetryAfter,
+		arg.BindingID,
+	)
 	return err
 }
 
@@ -218,4 +312,37 @@ func (q *Queries) RemoteBindingExists(ctx context.Context, arg RemoteBindingExis
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const seasonExistsForRefetch = `-- name: SeasonExistsForRefetch :one
+SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1)
+`
+
+func (q *Queries) SeasonExistsForRefetch(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, seasonExistsForRefetch, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const updateRemoteEmptyFetches = `-- name: UpdateRemoteEmptyFetches :exec
+UPDATE binding_remotes
+SET consecutive_empty_fetches = CASE
+                                    WHEN $1::bigint > 0 THEN 0
+                                    WHEN $2::boolean THEN consecutive_empty_fetches + 1
+                                    ELSE consecutive_empty_fetches
+                                END
+WHERE binding_id = $3
+`
+
+type UpdateRemoteEmptyFetchesParams struct {
+	Added     int64
+	Scheduled bool
+	BindingID int64
+}
+
+// 一次成功拉取落库后更新连续无新增计数：有新增弹幕归零；定时拉取无新增时递增 1。
+func (q *Queries) UpdateRemoteEmptyFetches(ctx context.Context, arg UpdateRemoteEmptyFetchesParams) error {
+	_, err := q.db.Exec(ctx, updateRemoteEmptyFetches, arg.Added, arg.Scheduled, arg.BindingID)
+	return err
 }

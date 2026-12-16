@@ -27,6 +27,7 @@ SELECT b.id, b.episode_id, b."offset", b.content_version, b.danmaku_count, b.tit
        br.ref,
        br.duration,
        br.status,
+       br.last_error,
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,
@@ -44,6 +45,7 @@ type GetBindingRow struct {
 	Ref              []byte
 	Duration         *int32
 	Status           *string
+	LastError        *string
 	LastFetchedAt    *time.Time
 	FetchAttemptedAt *time.Time
 	FileSetID        *int64
@@ -69,6 +71,7 @@ func (q *Queries) GetBinding(ctx context.Context, id int64) (GetBindingRow, erro
 		&i.Ref,
 		&i.Duration,
 		&i.Status,
+		&i.LastError,
 		&i.LastFetchedAt,
 		&i.FetchAttemptedAt,
 		&i.FileSetID,
@@ -97,6 +100,7 @@ SELECT b.id, b.episode_id, b."offset", b.content_version, b.danmaku_count, b.tit
        br.ref,
        br.duration,
        br.status,
+       br.last_error,
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,
@@ -117,6 +121,7 @@ type ListBindingsBySeriesRow struct {
 	Ref              []byte
 	Duration         *int32
 	Status           *string
+	LastError        *string
 	LastFetchedAt    *time.Time
 	FetchAttemptedAt *time.Time
 	FileSetID        *int64
@@ -148,6 +153,7 @@ func (q *Queries) ListBindingsBySeries(ctx context.Context, seriesID int64) ([]L
 			&i.Ref,
 			&i.Duration,
 			&i.Status,
+			&i.LastError,
 			&i.LastFetchedAt,
 			&i.FetchAttemptedAt,
 			&i.FileSetID,
@@ -241,6 +247,26 @@ type UpdateBindingOffsetParams struct {
 // 只改偏移，content_version 不变。
 func (q *Queries) UpdateBindingOffset(ctx context.Context, arg UpdateBindingOffsetParams) (int64, error) {
 	row := q.db.QueryRow(ctx, updateBindingOffset, arg.ID, arg.Offset)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const updateBindingTitle = `-- name: UpdateBindingTitle :one
+UPDATE bindings
+SET title = $2
+WHERE id = $1
+RETURNING id
+`
+
+type UpdateBindingTitleParams struct {
+	ID    int64
+	Title string
+}
+
+// 仅用于独立文件绑定修改标题，content_version 不变。
+func (q *Queries) UpdateBindingTitle(ctx context.Context, arg UpdateBindingTitleParams) (int64, error) {
+	row := q.db.QueryRow(ctx, updateBindingTitle, arg.ID, arg.Title)
 	var id int64
 	err := row.Scan(&id)
 	return id, err

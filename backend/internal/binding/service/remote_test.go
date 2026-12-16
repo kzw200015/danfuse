@@ -82,10 +82,11 @@ func TestCreateBinding(t *testing.T) {
 				t.Fatalf("Create: %v", err)
 			}
 
-			if got.LastFetchedAt == nil {
-				t.Error("lastFetchedAt 为空，want 这次拉取的时间")
+			if got.LastFetchedAt == nil || got.FetchAttemptedAt == nil {
+				t.Errorf("lastFetchedAt=%v fetchAttemptedAt=%v, want 都不为空", got.LastFetchedAt, got.FetchAttemptedAt)
 			}
 			got.LastFetchedAt = nil
+			got.FetchAttemptedAt = nil
 			want := service.View{
 				ID:             1,
 				Kind:           service.KindRemote,
@@ -319,6 +320,7 @@ func TestRefetch(t *testing.T) {
 				t.Errorf("lastFetchedAt = %v, want 晚于上次拉取的 %v", got.LastFetchedAt, prev.LastFetchedAt)
 			}
 			got.LastFetchedAt = nil
+			got.FetchAttemptedAt = nil
 			var wantDuration *int32
 			if step.fetched.Duration != nil {
 				wantDuration = new(int32(*step.fetched.Duration))
@@ -401,11 +403,12 @@ func TestRefetchFailed(t *testing.T) {
 			after := getBinding(t, pool, id)
 			want := before
 			if tt.wantFetches > 0 {
-				// 拉取过就记下尝试拉取的时间
+				// 拉取过就记下尝试拉取的时间和失败原因
 				if !after.FetchAttemptedAt.After(*before.FetchAttemptedAt) {
 					t.Errorf("fetch_attempted_at = %v, want 晚于创建时的 %v", after.FetchAttemptedAt, before.FetchAttemptedAt)
 				}
 				want.FetchAttemptedAt = after.FetchAttemptedAt
+				want.LastError = new(tt.wantMessage)
 			}
 			if tt.wantDead {
 				// 另外只改状态和拉取时间；弹幕、计数、标题、时长、content_version 都不动
@@ -489,6 +492,7 @@ func TestRefetchTimeout(t *testing.T) {
 		}
 		want := before
 		want.FetchAttemptedAt = after.FetchAttemptedAt
+		want.LastError = new("B 站接口异常")
 		if diff := cmp.Diff(want, after); diff != "" {
 			t.Errorf("绑定 (-want +got):\n%s", diff)
 		}

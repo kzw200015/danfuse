@@ -34,7 +34,7 @@ func TestSettings(t *testing.T) {
 	defaults := config.Defaults()
 	const apiKey = "0123456789abcdef-api-key"
 	const sessdata = "1a2b3c4d%2C1790000000%2Cabcde*a1"
-	const defaultDanmakuFile = `,"danmakuFile":{"extensions":[".xml"]}`
+	const defaultDanmakuFile = `,"danmakuFile":{"extensions":[".xml",".json"]}`
 
 	tests := []struct {
 		name       string
@@ -118,7 +118,7 @@ func TestSettings(t *testing.T) {
 			}
 			body := rec.Body.String()
 			// 弹幕文件扩展名、追更与定时拉取的时间规则接在 wantData 字段后面
-			const timing = `,"follow":{"scanInterval":60,"checkInterval":43200},"scheduledFetch":{"interval":43200,"window":1209600}`
+			const timing = `,"follow":{"scanInterval":60,"checkInterval":43200},"scheduledFetch":{"interval":43200,"window":5184000}`
 			want := `{"code":0,"message":"ok","data":` + strings.TrimSuffix(tt.wantData, "}") + defaultDanmakuFile + timing + `}}`
 			testutil.AssertJSON(t, rec.Body.Bytes(), want)
 			if strings.Contains(body, apiKey) {
@@ -128,5 +128,56 @@ func TestSettings(t *testing.T) {
 				t.Errorf("响应里出现了 SESSDATA：%s", body)
 			}
 		})
+	}
+}
+
+type fakeCheckableAuthAdapter struct {
+	id    string
+	name  string
+	auth  *source.AuthStatus
+	check func(context.Context) (*source.AuthStatus, error)
+}
+
+func (a fakeCheckableAuthAdapter) ID() string                     { return a.id }
+func (a fakeCheckableAuthAdapter) Name() string                   { return a.name }
+func (a fakeCheckableAuthAdapter) AuthStatus() *source.AuthStatus { return a.auth }
+func (a fakeCheckableAuthAdapter) Describe(source.Ref) (source.Display, error) {
+	return source.Display{}, nil
+}
+
+func (a fakeCheckableAuthAdapter) Fetch(context.Context, source.Ref) (source.Fetched, error) {
+	return source.Fetched{}, nil
+}
+
+func (a fakeCheckableAuthAdapter) CheckAuth(ctx context.Context) (*source.AuthStatus, error) {
+	return a.check(ctx)
+}
+
+func TestSourceAuthCheck(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(&config.Config{}, source.NewRegistry(
+			fakeAuthAdapter{id: "plain", name: "不支持检测", auth: &source.AuthStatus{Configured: true}},
+			fakeCheckableAuthAdapter{
+				id: "bili", name: "B 站", auth: &source.AuthStatus{Configured: true},
+				check: func(context.Context) (*source.AuthStatus, error) {
+					return &source.AuthStatus{Configured: true, Health: "valid", Detail: "登录态有效", CheckedAt: &now}, nil
+				},
+			},
+		)),
+	}, nil)
+
+	rec := serve(t, srv, http.MethodPost, "/api/sources/bili/auth-check", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200, body = %s", rec.Code, rec.Body)
+	}
+	testutil.AssertJSON(t, rec.Body.Bytes(), `{"code":0,"message":"ok","data":{"configured":true,"detail":"登录态有效","health":"valid","checkedAt":"2026-12-16T12:00:00Z","checkable":true}}`)
+
+	if rec := serve(t, srv, http.MethodPost, "/api/sources/plain/auth-check", ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("unsupported status = %d, want 400", rec.Code)
+	}
+	if rec := serve(t, srv, http.MethodPost, "/api/sources/missing/auth-check", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("missing status = %d, want 404", rec.Code)
 	}
 }

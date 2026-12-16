@@ -19,7 +19,7 @@ import (
 // exportSeason 导出季 id 并读回 zip。
 func exportSeason(t *testing.T, svc *service.Service, id int64) exportedZip {
 	t.Helper()
-	return exportZip(t, func(open service.Open) error { return svc.ExportSeason(t.Context(), id, open) })
+	return exportZip(t, func(open service.Open) error { return svc.ExportSeason(t.Context(), id, service.Options{}, open) })
 }
 
 // TestExportSeason 一季导出为 <剧名> S01.zip，里面一层根目录 <剧名> S01/，每集一个 S01E03/ 子目录，
@@ -171,7 +171,7 @@ func TestExportSeasonSnapshot(t *testing.T) {
 	var name string
 	errc := make(chan error, 1)
 	go func() {
-		errc <- svc.ExportSeason(t.Context(), 1, func(n string) io.Writer {
+		errc <- svc.ExportSeason(t.Context(), 1, service.Options{}, func(n string) io.Writer {
 			name = n
 			return w
 		})
@@ -217,7 +217,7 @@ func TestExportSeasonNothingToExport(t *testing.T) {
 		{99, "季不存在"},
 	}
 	for _, tt := range tests {
-		err := svc.ExportSeason(t.Context(), tt.id, func(name string) io.Writer {
+		err := svc.ExportSeason(t.Context(), tt.id, service.Options{}, func(name string) io.Writer {
 			t.Errorf("季 %d：给出了文件名 %q", tt.id, name)
 			return io.Discard
 		})

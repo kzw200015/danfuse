@@ -30,9 +30,10 @@ func TestCreateBinding(t *testing.T) {
 	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": " fake/x "}`, http.StatusCreated)
 	binding := decodeObject(t, data)
 	popTime(t, binding, "lastFetchedAt") // 这次拉取的时间
+	popTime(t, binding, "fetchAttemptedAt")
 	testutil.AssertJSON(t, binding, `{
 		"id": 5, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/x", "sourceLabel": "假弹幕源 x",
-		"title": "弹幕源 x", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null
+		"title": "弹幕源 x", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "lastError": null, "seasonBindingId": null
 	}`)
 
 	assertAPIErrors(t, srv, []apiError{
@@ -72,9 +73,10 @@ func TestCreateBindingNullableDurationAndSourceURL(t *testing.T) {
 	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": "nodur/x"}`, http.StatusCreated)
 	binding := decodeObject(t, data)
 	popTime(t, binding, "lastFetchedAt")
+	popTime(t, binding, "fetchAttemptedAt")
 	testutil.AssertJSON(t, binding, `{
 		"id": 5, "kind": "remote", "adapter": "nodur", "sourceUrl": null, "sourceLabel": "假弹幕源 x",
-		"title": "无时长无网页源", "duration": null, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 1, "maxTimeMs": 500, "seasonBindingId": null
+		"title": "无时长无网页源", "duration": null, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 1, "maxTimeMs": 500, "lastError": null, "seasonBindingId": null
 	}`)
 }
 
@@ -107,11 +109,11 @@ func TestRefetchBinding(t *testing.T) {
 		// 没传 clear 时为重新拉取：绑定 1 已有原始 ID 为 1、2 的两条弹幕，没有新弹幕；偏移不变
 		{"/api/bindings/1/refetch", `{}`, "0", `{
 			"id": 1, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
-			"title": "弹幕源 a", "duration": 1418, "offset": 1.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null}`},
+			"title": "弹幕源 a", "duration": 1418, "offset": 1.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "lastError": null, "seasonBindingId": null}`},
 		// 失效的绑定 2 清空后重新拉取：新增条数为总条数，恢复正常
 		{"/api/bindings/2/refetch", `{"clear": true}`, "2", `{
 			"id": 2, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/b", "sourceLabel": "假弹幕源 b",
-			"title": "弹幕源 b", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null}`},
+			"title": "弹幕源 b", "duration": 1418, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 2, "maxTimeMs": 1500, "lastError": null, "seasonBindingId": null}`},
 	} {
 		_, _, data := call(t, srv, http.MethodPost, tt.target, tt.body, http.StatusOK)
 		result := decodeObject(t, data)
@@ -120,6 +122,7 @@ func TestRefetchBinding(t *testing.T) {
 		}
 		binding := decodeObject(t, result["binding"])
 		popTime(t, binding, "lastFetchedAt") // 这次拉取的时间
+		popTime(t, binding, "fetchAttemptedAt")
 		testutil.AssertJSON(t, binding, tt.wantBinding)
 	}
 
@@ -142,7 +145,8 @@ func TestUpdateBinding(t *testing.T) {
 	_, _, data := call(t, srv, http.MethodPatch, "/api/bindings/1", `{"offset": -12.5}`, http.StatusOK)
 	testutil.AssertJSON(t, data, `{
 		"id": 1, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
-		"title": "弹幕源 a", "duration": 1440, "offset": -12.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null, "lastFetchedAt": "2026-01-01T00:00:00Z"
+		"title": "弹幕源 a", "duration": 1440, "offset": -12.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null,
+		"lastFetchedAt": "2026-01-01T00:00:00Z", "fetchAttemptedAt": "2026-01-01T00:00:00Z", "lastError": null
 	}`)
 	// 上下限本身是合法的
 	for _, offset := range []string{"86400", "-86400"} {
@@ -156,8 +160,8 @@ func TestUpdateBinding(t *testing.T) {
 	assertAPIErrors(t, srv, []apiError{
 		{http.MethodPatch, "/api/bindings/1", `{"offset": 86400.5}`, http.StatusBadRequest, invalidOffset},
 		{http.MethodPatch, "/api/bindings/1", `{"offset": -86401}`, http.StatusBadRequest, invalidOffset},
-		{http.MethodPatch, "/api/bindings/1", `{}`, http.StatusBadRequest, invalidOffset},
-		{http.MethodPatch, "/api/bindings/1", `{"offset": null}`, http.StatusBadRequest, invalidOffset},
+		{http.MethodPatch, "/api/bindings/1", `{}`, http.StatusBadRequest, "没有要修改的内容"},
+		{http.MethodPatch, "/api/bindings/1", `{"offset": null}`, http.StatusBadRequest, "没有要修改的内容"},
 		// JSON 写不出 NaN 和无穷大；超出 float64 范围的数解析失败
 		{http.MethodPatch, "/api/bindings/1", `{"offset": 1e999}`, http.StatusBadRequest, "请求参数错误"},
 		{http.MethodPatch, "/api/bindings/1", `{"offset": "1"}`, http.StatusBadRequest, "请求参数错误"},
@@ -314,7 +318,7 @@ func TestBuiltBinding(t *testing.T) {
 		t.Errorf("改偏移之后 = %s", data)
 	}
 	_, _, data = call(t, srv, http.MethodGet, "/api/bindings/6/files", "", http.StatusOK)
-	testutil.AssertJSON(t, data, fmt.Sprintf(`[{"name": "01.xml", "size": %d, "uploadedAt": null}]`, len(file.Data)))
+	testutil.AssertJSON(t, data, fmt.Sprintf(`[{"id": 1, "name": "01.xml", "size": %d, "uploadedAt": null}]`, len(file.Data)))
 
 	const collectionMessage = "这个绑定由季绑定「合集 s」建出，不能单独删除或追加文件；要改，去季面板编辑季绑定"
 	const folderMessage = "这个绑定由季绑定「星海旅人」建出，不能单独删除或追加文件；要改，去季面板编辑季绑定"

@@ -1,13 +1,17 @@
 package handler
 
 import (
+	"math"
 	"net/http"
+	"strings"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 )
+
+const maxOffsetSeconds = 86400
 
 const invalidMapping = "集号对应必须是不小于 0 的整数"
 
@@ -77,6 +81,60 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	detail, err := h.svc.SetFollow(r.Context(), id, *req.Follow)
+	if err != nil {
+		return err
+	}
+	return response.OK(w, detail)
+}
+
+type updateSeasonBindingOffsetRequest struct {
+	Mode          string   `json:"mode"`          // "set"（默认）| "delta"
+	Value         *float64 `json:"value"`         // 秒，正负一天以内
+	UpdateDefault *bool    `json:"updateDefault"` // 默认 true
+	ApplyToSlots  *bool    `json:"applyToSlots"`  // 默认 true
+}
+
+func (r *updateSeasonBindingOffsetRequest) Validate() error {
+	r.Mode = strings.TrimSpace(r.Mode)
+	if r.Mode == "" {
+		r.Mode = "set"
+	}
+	if r.Mode != "set" && r.Mode != "delta" {
+		return request.InvalidParam("mode 只能为 set 或 delta")
+	}
+	if r.Value == nil || math.IsNaN(*r.Value) || math.IsInf(*r.Value, 0) ||
+		*r.Value < -maxOffsetSeconds || *r.Value > maxOffsetSeconds {
+		return request.InvalidParam("偏移必须在正负一天以内")
+	}
+	rounded := math.Round(*r.Value*1000) / 1000
+	if rounded == 0 {
+		rounded = 0
+	}
+	r.Value = &rounded
+	updateDefault := r.UpdateDefault == nil || *r.UpdateDefault
+	applyToSlots := r.ApplyToSlots == nil || *r.ApplyToSlots
+	if !updateDefault && !applyToSlots {
+		return request.InvalidParam("请至少选择更新默认偏移或应用到已有绑定")
+	}
+	return nil
+}
+
+// UpdateOffset PATCH /api/season-bindings/{id}/offset {mode, value, updateDefault, applyToSlots}
+func (h *Handler) UpdateOffset(w http.ResponseWriter, r *http.Request) error {
+	id, err := request.PathID(r, "id", "季绑定 ID 不合法")
+	if err != nil {
+		return err
+	}
+	req, err := request.BindJSON[updateSeasonBindingOffsetRequest](r)
+	if err != nil {
+		return err
+	}
+	detail, err := h.svc.UpdateOffset(r.Context(), id, service.OffsetUpdate{
+		Mode:          req.Mode,
+		Value:         *req.Value,
+		UpdateDefault: req.UpdateDefault == nil || *req.UpdateDefault,
+		ApplyToSlots:  req.ApplyToSlots == nil || *req.ApplyToSlots,
+	})
 	if err != nil {
 		return err
 	}

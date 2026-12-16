@@ -98,7 +98,7 @@ func listAllDanmaku(t *testing.T, svc *service.Service, id int64, fromMs *int32)
 	var cursors []string
 	after := ""
 	for {
-		page, err := svc.ListDanmaku(t.Context(), id, fromMs, after)
+		page, err := svc.ListDanmaku(t.Context(), id, fromMs, after, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +117,7 @@ func TestListDanmakuErrors(t *testing.T) {
 	svc, _ := newBindingService(t, &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}, testenv.Logger(t))
 	id := createS1(t, svc)
 
-	_, err := svc.ListDanmaku(t.Context(), 99, nil, "")
+	_, err := svc.ListDanmaku(t.Context(), 99, nil, "", "")
 	testutil.AssertAppError(t, err, http.StatusNotFound, "绑定不存在")
 
 	b64 := base64.RawURLEncoding.EncodeToString
@@ -140,13 +140,13 @@ func TestListDanmakuErrors(t *testing.T) {
 		"1_1", // 旧格式游标
 	}
 	for _, cursor := range invalidCursors {
-		_, err := svc.ListDanmaku(t.Context(), id, nil, cursor)
+		_, err := svc.ListDanmaku(t.Context(), id, nil, cursor, "")
 		testutil.AssertAppError(t, err, http.StatusBadRequest, "游标不合法")
 	}
 
 	// t=0, p="" 是合法游标（从该位置之后继续，剩 SourceID "20", "30"）
 	validZero := b64([]byte(`{"t":0,"p":"","s":"10"}`))
-	page, err := svc.ListDanmaku(t.Context(), id, nil, validZero)
+	page, err := svc.ListDanmaku(t.Context(), id, nil, validZero, "")
 	if err != nil {
 		t.Fatalf("合法游标 t=0, p=\"\" 报错：%v", err)
 	}

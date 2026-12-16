@@ -68,3 +68,39 @@ func (h *Handler) Refetch(w http.ResponseWriter, r *http.Request) error {
 	}
 	return response.OK(w, refetchResponse{Binding: binding, Added: added})
 }
+
+type refetchSeasonRequest struct {
+	Scope string `json:"scope"` // "all"（默认）| "dead"
+}
+
+func (r *refetchSeasonRequest) Validate() error {
+	r.Scope = strings.TrimSpace(r.Scope)
+	if r.Scope == "" {
+		r.Scope = "all"
+	}
+	if r.Scope != "all" && r.Scope != "dead" {
+		return request.InvalidParam("scope 只能为 all 或 dead")
+	}
+	return nil
+}
+
+// RefetchSeason POST /api/seasons/{id}/refetch {scope}
+// 按季在后台批量重新拉取远端绑定；有待处理绑定时返回 202，没有时返回 200，正在重拉时 409。
+func (h *Handler) RefetchSeason(w http.ResponseWriter, r *http.Request) error {
+	seasonID, err := request.PathID(r, "id", "季 ID 不合法")
+	if err != nil {
+		return err
+	}
+	req, err := request.BindJSON[refetchSeasonRequest](r)
+	if err != nil {
+		return err
+	}
+	res, err := h.svc.RefetchSeason(r.Context(), seasonID, req.Scope == "dead")
+	if err != nil {
+		return err
+	}
+	if res.Running {
+		return response.Accepted(w, res)
+	}
+	return response.OK(w, res)
+}

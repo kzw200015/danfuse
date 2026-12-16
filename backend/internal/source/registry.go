@@ -4,8 +4,39 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"slices"
+	"strings"
 )
+
+var (
+	// ErrAdapterNotFound Registry 按 ID 查不到适配器时返回。
+	ErrAdapterNotFound = errors.New("source: adapter not found")
+	// ErrAuthCheckUnsupported 适配器不支持按需凭据检测时返回。
+	ErrAuthCheckUnsupported = errors.New("source: adapter does not support auth check")
+)
+
+var shareURLPattern = regexp.MustCompile(`https?://[^\s<>"'\]）】》」』，。！？；：、]+`)
+
+// ExtractURL 从分享文案（例如 App 复制的“【标题】 https://b23.tv/xxx”）中提取首个合法的 HTTP(S) URL。
+// 仅在提取出的链接与原文 trim 后不同、且通过 url.Parse 基本结构校验时返回 true。
+func ExtractURL(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	loc := shareURLPattern.FindString(trimmed)
+	if loc == "" {
+		return "", false
+	}
+	candidate := strings.TrimRight(loc, ".,;:!?)]}）】》」』，。！？；：、")
+	if candidate == "" || candidate == trimmed {
+		return "", false
+	}
+	u, err := url.Parse(candidate)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", false
+	}
+	return candidate, true
+}
 
 // Capabilities 源适配器具备的能力清单，由注册表从可选接口推导。
 type Capabilities struct {
@@ -37,11 +68,11 @@ func NewRegistry(adapters ...Adapter) *Registry {
 	return &Registry{adapters: registered}
 }
 
-// Get 按 binding_remotes.adapter 取适配器；没有注册这个 ID 时返回错误，调用方按服务器内部错误处理。
+// Get 按 binding_remotes.adapter 取适配器；没有注册这个 ID 时返回包装了 ErrAdapterNotFound 的错误。
 func (r *Registry) Get(id string) (Adapter, error) {
 	i := slices.IndexFunc(r.adapters, func(a Adapter) bool { return a.ID() == id })
 	if i < 0 {
-		return nil, fmt.Errorf("source: unknown adapter %q", id)
+		return nil, fmt.Errorf("%w: %q", ErrAdapterNotFound, id)
 	}
 	return r.adapters[i], nil
 }
@@ -60,15 +91,55 @@ func (r *Registry) GetCollection(id string) (CollectionAdapter, error) {
 }
 
 // ParseLink 依次交给实现 LinkResolver 的适配器，返回第一个认识这个链接的适配器和规范化的 ref。
+// 原文都不认识时，尝试从分享文本提取首个 HTTP(S) URL 再询问一次。
 // 适配器返回 ErrUnrecognized 以外的错误时直接返回；都不认识时返回 Kind 为 InvalidLink 的 *Error（"无法识别的链接"）。
 func (r *Registry) ParseLink(ctx context.Context, link string) (LinkResolver, Ref, error) {
-	return firstRecognized(r.adapters, func(a LinkResolver) (Ref, error) { return a.ParseLink(ctx, link) })
+	a, ref, unrecognized, err := firstRecognized(r.adapters, func(a LinkResolver) (Ref, error) { return a.ParseLink(ctx, link) })
+	if !unrecognized {
+		return a, ref, err
+	}
+	if extracted, ok := ExtractURL(link); ok {
+		a, ref, _, err = firstRecognized(r.adapters, func(a LinkResolver) (Ref, error) { return a.ParseLink(ctx, extracted) })
+		return a, ref, err
+	}
+	return a, ref, err
 }
 
 // ParseCollectionLink 依次交给实现 CollectionAdapter 的适配器，返回第一个认识这个链接的适配器和它给出的候选。
+// 原文都不认识时，尝试从分享文本提取首个 HTTP(S) URL 再询问一次。
 // 适配器返回 ErrUnrecognized 以外的错误时直接返回；都不认识时返回 Kind 为 InvalidLink 的 *Error（"无法识别的链接"）。
 func (r *Registry) ParseCollectionLink(ctx context.Context, link string) (CollectionAdapter, []CollectionCandidate, error) {
-	return firstRecognized(r.adapters, func(a CollectionAdapter) ([]CollectionCandidate, error) { return a.ParseCollectionLink(ctx, link) })
+	a, cands, unrecognized, err := firstRecognized(r.adapters, func(a CollectionAdapter) ([]CollectionCandidate, error) { return a.ParseCollectionLink(ctx, link) })
+	if !unrecognized {
+		return a, cands, err
+	}
+	if extracted, ok := ExtractURL(link); ok {
+		a, cands, _, err = firstRecognized(r.adapters, func(a CollectionAdapter) ([]CollectionCandidate, error) { return a.ParseCollectionLink(ctx, extracted) })
+		return a, cands, err
+	}
+	return a, cands, err
+}
+
+// CheckAuth 按需检测指定适配器的凭据健康状态（由 Registry 收口能力探测）。
+func (r *Registry) CheckAuth(ctx context.Context, adapterID string) (*AuthStatus, error) {
+	a, err := r.Get(adapterID)
+	if err != nil {
+		return nil, err
+	}
+	checker, ok := a.(AuthChecker)
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrAuthCheckUnsupported, adapterID)
+	}
+	status, err := checker.CheckAuth(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if status != nil {
+		cp := *status
+		cp.Checkable = true
+		return &cp, nil
+	}
+	return nil, nil
 }
 
 // Descriptors 按注册顺序返回全部已注册源适配器的能力与凭据状态。
@@ -77,9 +148,14 @@ func (r *Registry) Descriptors() []Descriptor {
 	for _, a := range r.adapters {
 		_, canLink := a.(LinkResolver)
 		_, canCollection := a.(CollectionAdapter)
+		_, checkable := a.(AuthChecker)
 		var auth *AuthStatus
 		if reporter, ok := a.(AuthReporter); ok {
-			auth = reporter.AuthStatus()
+			if raw := reporter.AuthStatus(); raw != nil {
+				cp := *raw
+				cp.Checkable = checkable
+				auth = &cp
+			}
 		}
 		out = append(out, Descriptor{
 			ID:   a.ID(),
@@ -95,7 +171,8 @@ func (r *Registry) Descriptors() []Descriptor {
 }
 
 // firstRecognized 依次用 parse 询问实现 A 的适配器，返回第一个认识链接的适配器和它的结果，规则见 Registry.ParseLink。
-func firstRecognized[A Adapter, T any](adapters []Adapter, parse func(A) (T, error)) (A, T, error) {
+// allUnrecognized 为 true 表示所有适配器均返回 ErrUnrecognized。
+func firstRecognized[A Adapter, T any](adapters []Adapter, parse func(A) (T, error)) (A, T, bool, error) {
 	var zeroA A
 	var zeroT T
 	for _, raw := range adapters {
@@ -108,9 +185,9 @@ func firstRecognized[A Adapter, T any](adapters []Adapter, parse func(A) (T, err
 		case errors.Is(err, ErrUnrecognized):
 			continue
 		case err != nil:
-			return zeroA, zeroT, err
+			return zeroA, zeroT, false, err
 		}
-		return a, v, nil
+		return a, v, false, nil
 	}
-	return zeroA, zeroT, &Error{Kind: InvalidLink, Message: "无法识别的链接"}
+	return zeroA, zeroT, true, &Error{Kind: InvalidLink, Message: "无法识别的链接"}
 }

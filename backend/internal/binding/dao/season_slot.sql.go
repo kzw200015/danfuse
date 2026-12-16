@@ -54,3 +54,72 @@ func (q *Queries) LockEpisodes(ctx context.Context, ids []int64) ([]int64, error
 	}
 	return items, nil
 }
+
+const lockSeasonBindingSlotBindings = `-- name: LockSeasonBindingSlotBindings :many
+SELECT id, "offset"
+FROM bindings
+WHERE season_binding_id = $1
+ORDER BY id
+FOR UPDATE
+`
+
+type LockSeasonBindingSlotBindingsRow struct {
+	ID     int64
+	Offset float64
+}
+
+// 批量修改季绑定下所有槽位偏移前，锁住相关绑定并取出当前偏移供范围校验。
+func (q *Queries) LockSeasonBindingSlotBindings(ctx context.Context, seasonBindingID *int64) ([]LockSeasonBindingSlotBindingsRow, error) {
+	rows, err := q.db.Query(ctx, lockSeasonBindingSlotBindings, seasonBindingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockSeasonBindingSlotBindingsRow
+	for rows.Next() {
+		var i LockSeasonBindingSlotBindingsRow
+		if err := rows.Scan(&i.ID, &i.Offset); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setSeasonBindingSlotOffsets = `-- name: SetSeasonBindingSlotOffsets :exec
+UPDATE bindings
+SET "offset" = $1::double precision
+WHERE season_binding_id = $2::bigint
+`
+
+type SetSeasonBindingSlotOffsetsParams struct {
+	BindingOffset   float64
+	SeasonBindingID int64
+}
+
+// 将季绑定下所有槽位绑定的偏移统一设为指定值。
+func (q *Queries) SetSeasonBindingSlotOffsets(ctx context.Context, arg SetSeasonBindingSlotOffsetsParams) error {
+	_, err := q.db.Exec(ctx, setSeasonBindingSlotOffsets, arg.BindingOffset, arg.SeasonBindingID)
+	return err
+}
+
+const updateSlotOffsetsBatch = `-- name: UpdateSlotOffsetsBatch :exec
+UPDATE bindings b
+SET "offset" = u."offset"
+FROM (SELECT unnest($1::bigint[]) AS id, unnest($2::double precision[]) AS "offset") u
+WHERE b.id = u.id
+`
+
+type UpdateSlotOffsetsBatchParams struct {
+	Ids     []int64
+	Offsets []float64
+}
+
+// 按 ID 批量更新绑定偏移（用于 delta 模式下四舍五入与校验后的精准写回）。
+func (q *Queries) UpdateSlotOffsetsBatch(ctx context.Context, arg UpdateSlotOffsetsBatchParams) error {
+	_, err := q.db.Exec(ctx, updateSlotOffsetsBatch, arg.Ids, arg.Offsets)
+	return err
+}

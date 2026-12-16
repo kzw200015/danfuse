@@ -19,6 +19,8 @@ interface SeasonBindingBase {
   /** 集号对应：条目第 mappingFrom 集为本地第 mappingTo 集，之后一一顺延 */
   mappingFrom: number
   mappingTo: number
+  /** 默认偏移（秒），新建或替换槽位绑定时继承 */
+  defaultOffset: number
   /** 它建出的、现存的绑定数 */
   bindingCount: number
   createdAt: string
@@ -36,6 +38,8 @@ export interface CollectionSeasonBinding extends SeasonBindingBase {
   sourceLabel: string
   /** 合集的序号由集号规则从条目名称认出（投稿合集、多 P 投稿）；番剧的集号由平台给出 */
   numberedByRule: boolean
+  /** 平台返回的合集完结状态 */
+  finished: boolean
   /** 追更：定期检查合集、同步后补建、新建出的绑定定期重新拉取，时间规则见 Settings.follow */
   follow: boolean
   /** dead 表示上次检查时合集已不存在 */
@@ -46,6 +50,10 @@ export interface CollectionSeasonBinding extends SeasonBindingBase {
   lastCheckedAt: string | null
   /** 正在补建 */
   running: boolean
+  /** 上次补建失败的条目数 */
+  failedItemCount: number
+  /** 待补建/待替换的条目数（详情返回） */
+  pendingItemCount?: number
 }
 
 /** 文件夹的季绑定：写入都当场完成，不追更、不会失效 */
@@ -158,12 +166,18 @@ export interface EpisodeRuleForm {
 /** 合集的表单（预览）：贴的链接 */
 export interface CollectionPreviewForm extends EpisodeRuleForm {
   link: string
+  /** 编辑预览时为 true 强制刷新远端合集；默认 false 优先基于已保存条目本地预览 */
+  refresh?: boolean
 }
 
-/** 合集的表单（创建、保存）：另外带上选中的候选 */
+/** 合集的表单（创建、保存）：另外带上选中的候选、可选追更开关与默认偏移 */
 export interface CollectionForm extends CollectionPreviewForm {
   /** 候选的 collectionKind；链接只有一个候选时可以不传 */
   collectionKind?: string
+  /** 新建时是否开启追更；不传默认 true */
+  follow?: boolean
+  /** 新建时默认偏移（秒） */
+  defaultOffset?: number
 }
 
 /** 文件夹里的一个条目：名称与各份文件的 SHA-256（十六进制），预览时代替文件本身 */
@@ -316,6 +330,24 @@ export function setFollow(id: number, follow: boolean) {
     url: `/season-bindings/${id}`,
     method: 'PATCH',
     data: { follow },
+  })
+}
+
+export type SeasonBindingOffsetMode = 'set' | 'delta'
+
+export interface UpdateSeasonBindingOffsetInput {
+  mode: SeasonBindingOffsetMode
+  value: number
+  updateDefault?: boolean
+  applyToSlots?: boolean
+}
+
+/** 批量调整季绑定下槽位偏移和/或默认偏移，返回更新后的季绑定详情 */
+export function updateSeasonBindingOffset(id: number, data: UpdateSeasonBindingOffsetInput) {
+  return request<SeasonBindingDetail>({
+    url: `/season-bindings/${id}/offset`,
+    method: 'PATCH',
+    data,
   })
 }
 

@@ -6,16 +6,21 @@ import {
   appendFilesMessage,
   bindingStats,
   categorySearch,
+  computeOffsetForTarget,
   defaultSeason,
+  defaultSeriesFilters,
   deletionImpact,
   durationMismatch,
   filterSeries,
   formatFileSize,
+  parseCatalogQuery,
   parseCategory,
   parseOffset,
   parseTimestamp,
   resolveSelection,
+  seasonStatusSummary,
   tmdbUrl,
+  updateCatalogSearch,
   type Selection,
 } from '../catalog'
 
@@ -40,6 +45,7 @@ function summary(
     boundEpisodeCount: 0,
     bindingCount: 0,
     deadBindingCount: 0,
+    seasonBindingErrorCount: 0,
     following: false,
   } satisfies SeriesSummary
 }
@@ -397,4 +403,85 @@ describe('parseTimestamp', () => {
       expect(parseTimestamp(text)).toBeNull()
     },
   )
+})
+
+describe('parseCatalogQuery / updateCatalogSearch', () => {
+  it('往返读写搜索词、分类、筛选与排序，仅写入非默认值', () => {
+    const initial = new URLSearchParams()
+    const next = updateCatalogSearch(initial, {
+      keyword: '星海',
+      category: 'tv',
+      sort: 'unbound',
+      filters: { ...defaultSeriesFilters, issuesOnly: true, incompleteOnly: true },
+    })
+    expect(next.toString()).toContain('q=')
+    expect(next.get('type')).toBe('tv')
+    expect(next.get('sort')).toBe('unbound')
+    expect(next.get('filter')).toBe('incomplete,issues')
+
+    expect(parseCatalogQuery(next)).toEqual({
+      keyword: '星海',
+      category: 'tv',
+      sort: 'unbound',
+      filters: { ...defaultSeriesFilters, issuesOnly: true, incompleteOnly: true },
+    })
+
+    const reset = updateCatalogSearch(next, {
+      keyword: '',
+      category: 'all',
+      sort: 'premiere',
+      filters: defaultSeriesFilters,
+    })
+    expect(reset.toString()).toBe('')
+  })
+})
+
+describe('filterSeries 新增筛选与排序', () => {
+  it('支持未绑完、完全未绑定、有失效或异常（含季绑定异常）筛选与标题/未绑集数排序', () => {
+    const a = { ...summary(1, '乙剧', null, 2020), episodeCount: 12, boundEpisodeCount: 12 }
+    const b = {
+      ...summary(2, '甲剧', null, 2021),
+      episodeCount: 12,
+      boundEpisodeCount: 2,
+      seasonBindingErrorCount: 1,
+    }
+    const c = {
+      ...summary(3, '丙剧', null, 2022),
+      episodeCount: 6,
+      boundEpisodeCount: 0,
+      deadBindingCount: 1,
+    }
+    expect(filterSeries([a, b, c], { incompleteOnly: true }).map((s) => s.id)).toEqual([3, 2])
+    expect(filterSeries([a, b, c], { unboundOnly: true }).map((s) => s.id)).toEqual([3])
+    expect(filterSeries([a, b, c], { issuesOnly: true }).map((s) => s.id)).toEqual([3, 2])
+    expect(filterSeries([a, b, c], { sort: 'title' }).map((s) => s.title)).toEqual([
+      '丙剧',
+      '甲剧',
+      '乙剧',
+    ])
+    expect(filterSeries([a, b, c], { sort: 'unbound' }).map((s) => s.id)).toEqual([2, 3, 1])
+  })
+})
+
+describe('computeOffsetForTarget', () => {
+  it('计算对轴偏移并限制范围', () => {
+    expect(computeOffsetForTarget(90_000, 82_500)).toBe(-7.5)
+    expect(computeOffsetForTarget(10_000, 10_000)).toBe(0)
+    expect(computeOffsetForTarget(0, 90_000_000)).toBeNull()
+  })
+})
+
+describe('seasonStatusSummary', () => {
+  it('汇总季绑定数、失效/季异常、追更与未绑完状态', () => {
+    const se = season(1, 1, [10, 11])
+    expect(seasonStatusSummary(se)).toEqual({
+      bound: 0,
+      total: 2,
+      dead: 0,
+      seasonErrors: 0,
+      issueCount: 0,
+      incomplete: true,
+      following: false,
+    })
+  })
 })

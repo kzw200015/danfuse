@@ -18,7 +18,8 @@ type View struct {
 	EpisodePatterns []string `json:"episodePatterns"`
 	MappingFrom     int32    `json:"mappingFrom"` // 集号对应：条目第 mappingFrom 集为本地第 mappingTo 集
 	MappingTo       int32    `json:"mappingTo"`
-	BindingCount    int32    `json:"bindingCount"` // 它建出的、现存的绑定数
+	DefaultOffset   float64  `json:"defaultOffset"` // 默认偏移（秒），新建或替换槽位绑定时继承
+	BindingCount    int32    `json:"bindingCount"`  // 它建出的、现存的绑定数
 	// CreatedAt 创建时间：文件夹的季绑定为第一次上传的时间
 	CreatedAt time.Time `json:"createdAt"`
 
@@ -33,12 +34,15 @@ type CollectionView struct {
 	SourceURL   *string `json:"sourceUrl"`   // 源无网页链接时为 null
 	SourceLabel string  `json:"sourceLabel"` // 例如"B 站番剧 ss41410"，含合集的种类
 	// NumberedByRule 合集的序号由集号规则从条目的标签认出（投稿合集、多 P 投稿），上次列出时由适配器给出
-	NumberedByRule bool       `json:"numberedByRule"`
-	Follow         bool       `json:"follow"`
-	Status         string     `json:"status"`        // active | dead
-	LastError      *string    `json:"lastError"`     // 上次检查结束时的错误
-	LastCheckedAt  *time.Time `json:"lastCheckedAt"` // 上次检查的开始时间
-	Running        bool       `json:"running"`       // 正在补建
+	NumberedByRule   bool       `json:"numberedByRule"`
+	Finished         bool       `json:"finished"` // 平台返回的合集完结状态
+	Follow           bool       `json:"follow"`
+	Status           string     `json:"status"`          // active | dead
+	LastError        *string    `json:"lastError"`       // 上次检查结束时的错误
+	LastCheckedAt    *time.Time `json:"lastCheckedAt"`   // 上次检查的开始时间
+	Running          bool       `json:"running"`         // 正在补建
+	FailedItemCount  int32      `json:"failedItemCount"` // 上次补建失败的条目数
+	PendingItemCount int32      `json:"pendingItemCount,omitempty"`
 }
 
 // FolderView 只属于文件夹的季绑定的字段。
@@ -169,6 +173,7 @@ func (s *Service) view(row dao.GetSeasonBindingSummaryRow) (View, error) {
 		EpisodePatterns: sb.EpisodePatterns,
 		MappingFrom:     sb.MappingFrom,
 		MappingTo:       sb.MappingTo,
+		DefaultOffset:   sb.DefaultOffset,
 		BindingCount:    row.BindingCount,
 		CreatedAt:       sb.CreatedAt,
 	}
@@ -176,7 +181,7 @@ func (s *Service) view(row dao.GetSeasonBindingSummaryRow) (View, error) {
 		v.FolderView = &FolderView{EntryCount: row.EntryCount}
 		return v, nil
 	}
-	if row.Adapter == nil || row.NumberedByRule == nil || row.Follow == nil || row.Status == nil {
+	if row.Adapter == nil || row.NumberedByRule == nil || row.Finished == nil || row.Follow == nil || row.Status == nil {
 		return View{}, fmt.Errorf("season binding %d: missing collection row", sb.ID)
 	}
 	adapter, err := s.sources.GetCollection(*row.Adapter)
@@ -188,16 +193,18 @@ func (s *Service) view(row dao.GetSeasonBindingSummaryRow) (View, error) {
 		return View{}, fmt.Errorf("describe season binding %d: %w", sb.ID, err)
 	}
 	v.CollectionView = &CollectionView{
-		Adapter:        *row.Adapter,
-		Link:           row.Link,
-		SourceURL:      nullIfEmpty(d.URL),
-		SourceLabel:    d.Label,
-		NumberedByRule: *row.NumberedByRule,
-		Follow:         *row.Follow,
-		Status:         *row.Status,
-		LastError:      row.LastError,
-		LastCheckedAt:  row.LastCheckedAt,
-		Running:        row.Running,
+		Adapter:         *row.Adapter,
+		Link:            row.Link,
+		SourceURL:       nullIfEmpty(d.URL),
+		SourceLabel:     d.Label,
+		NumberedByRule:  *row.NumberedByRule,
+		Finished:        *row.Finished,
+		Follow:          *row.Follow,
+		Status:          *row.Status,
+		LastError:       row.LastError,
+		LastCheckedAt:   row.LastCheckedAt,
+		Running:         row.Running,
+		FailedItemCount: row.FailedItemCount,
 	}
 	return v, nil
 }

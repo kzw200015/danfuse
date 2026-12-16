@@ -9,6 +9,19 @@ SELECT s.id, s.type, s.title, s.original_title, s.year, s.premiere_date, s.tmdb_
        count(DISTINCT b.episode_id)::int                          AS bound_episode_count,
        count(b.id)::int                                           AS binding_count,
        count(br.binding_id) FILTER (WHERE br.status = 'dead')::int AS dead_binding_count,
+       ((SELECT count(*)::int
+         FROM season_binding_collections sbc
+         JOIN season_bindings sb ON sb.id = sbc.season_binding_id
+         JOIN seasons ese ON ese.id = sb.season_id
+         WHERE ese.series_id = s.id
+           AND (sbc.status = 'dead' OR sbc.last_error IS NOT NULL))
+        +
+        (SELECT count(*)::int
+         FROM season_binding_collection_items sbci
+         JOIN season_bindings sb ON sb.id = sbci.season_binding_id
+         JOIN seasons ese ON ese.id = sb.season_id
+         WHERE ese.series_id = s.id
+           AND sbci.last_error IS NOT NULL))::int                   AS season_binding_error_count,
        EXISTS (SELECT 1
                FROM season_binding_collections sbc
                JOIN season_bindings sb ON sb.id = sbc.season_binding_id

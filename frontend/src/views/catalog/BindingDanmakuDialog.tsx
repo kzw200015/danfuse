@@ -1,10 +1,29 @@
-import { useRef, useState, type ComponentProps, type PointerEvent, type UIEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type PointerEvent,
+  type UIEvent,
+} from 'react'
 import { Slider } from '@base-ui/react/slider'
-import { Loader2Icon, MessageSquareTextIcon } from 'lucide-react'
+import { useMutation } from '@tanstack/react-query'
+import {
+  BanIcon,
+  CopyIcon,
+  CrosshairIcon,
+  Loader2Icon,
+  MessageSquareTextIcon,
+  SearchIcon,
+  XIcon,
+} from 'lucide-react'
+import { toast } from 'sonner'
 
 import type { Binding, DanmakuItem, DanmakuMode } from '@/api/bindings'
+import { createBlockedWord } from '@/api/blocked-words'
 import { ErrorNote } from '@/components/ErrorNote'
 import { InfoTip } from '@/components/InfoTip'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -24,13 +43,18 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useBindingDanmaku } from '@/hooks/use-bindings'
+import { useReloadBlockedWords } from '@/hooks/use-blocked-words'
+import { copyText } from '@/lib/clipboard'
 import { formatDuration } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
-import { parseTimestamp } from './catalog'
+import { computeOffsetForTarget, parseOffset, parseTimestamp } from './catalog'
 
 /** 离列表底部不到这么多像素时加载下一页 */
 const LOAD_MORE_THRESHOLD = 200
+
+/** 关键词搜索防抖间隔 */
+const SEARCH_DEBOUNCE_MS = 300
 
 /** 不是滚动的类型显示的标签 */
 const modeLabels: Partial<Record<DanmakuMode, string>> = { 4: '底部', 5: '顶部', 6: '逆向' }
@@ -38,10 +62,19 @@ const modeLabels: Partial<Record<DanmakuMode, string>> = { 4: '底部', 5: '顶�
 const WHITE = 0xffffff
 
 /**
- * 绑定卡片上的弹幕条数（"弹幕 N 条"，有弹幕时做成按钮），点开是这个绑定保存的弹幕的表格：按弹幕源时间排序，只读，
- * 用来确认弹幕源没有绑错。打开时才取，滚到底部加载下一页，可以拖动或输入时间跳转；没有弹幕时不可点。
+ * 绑定卡片上的弹幕条数（"弹幕 N 条"，有弹幕时做成按钮），点开是这个绑定保存的弹幕的表格：
+ * 支持时间跳转、关键词搜索、展示源时间与偏移校正后本地时间（< 0 弱化标注）、点选对轴一键计算并保存偏移、
+ * 复制正文与快捷加入屏蔽词。
  */
-export default function BindingDanmakuDialog({ binding }: { binding: Binding }) {
+export default function BindingDanmakuDialog({
+  binding,
+  savingOffset = false,
+  onApplyOffset,
+}: {
+  binding: Binding
+  savingOffset?: boolean
+  onApplyOffset?: (offset: number) => Promise<unknown>
+}) {
   const count = `弹幕 ${binding.danmakuCount.toLocaleString()} 条`
   if (binding.danmakuCount === 0) return <span>{count}</span>
   return (
@@ -53,26 +86,200 @@ export default function BindingDanmakuDialog({ binding }: { binding: Binding }) 
         {count}
       </DialogTrigger>
       {/* 贴顶显示：弹幕区域高度随内容伸缩；按 dvh 限高，避免移动端软键盘遮挡 */}
-      <DialogContent className="top-3 flex max-h-[calc(100dvh-1.5rem)] translate-y-0 flex-col sm:top-[10vh] sm:max-h-[80dvh] sm:max-w-xl">
+      <DialogContent className="top-3 flex max-h-[calc(100dvh-1.5rem)] translate-y-0 flex-col sm:top-[8vh] sm:max-h-[84dvh] sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>弹幕</DialogTitle>
           <DialogDescription className="break-all">
             {binding.title} · 共 {binding.danmakuCount.toLocaleString()} 条
           </DialogDescription>
         </DialogHeader>
-        <DanmakuList binding={binding} />
+        <DanmakuList binding={binding} savingOffset={savingOffset} onApplyOffset={onApplyOffset} />
       </DialogContent>
     </Dialog>
   )
 }
 
-/** 跳转控件和弹幕表格。拖动条的长度是绑定上最晚一条弹幕的时间 */
-function DanmakuList({ binding }: { binding: Binding }) {
+/** 偏移联动栏、搜索与时间跳转控件、对轴计算器和弹幕表格 */
+function DanmakuList({
+  binding,
+  savingOffset,
+  onApplyOffset,
+}: {
+  binding: Binding
+  savingOffset: boolean
+  onApplyOffset?: (offset: number) => Promise<unknown>
+}) {
   const [fromMs, setFromMs] = useState<number | null>(null)
+  const [searchText, setSearchText] = useState('')
+  const [submittedSearch, setSubmittedSearch] = useState('')
+  const [syncedOffset, setSyncedOffset] = useState(binding.offset)
+  const [offsetDraft, setOffsetDraft] = useState(String(binding.offset))
+  if (syncedOffset !== binding.offset) {
+    setSyncedOffset(binding.offset)
+    setOffsetDraft(String(binding.offset))
+  }
+  const [alignRef, setAlignRef] = useState<DanmakuItem | null>(null)
+  const [targetTimeText, setTargetTimeText] = useState('')
+
+  useEffect(() => {
+    const trimmed = searchText.trim()
+    if (trimmed === submittedSearch) return
+    const timer = setTimeout(() => setSubmittedSearch(trimmed), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [searchText, submittedSearch])
+
+  const parsedOffset = parseOffset(offsetDraft)
+  const offsetDirty = parsedOffset !== null && parsedOffset !== binding.offset
+
+  const parsedTargetMs = parseTimestamp(targetTimeText)
+  const computedOffset =
+    alignRef && parsedTargetMs !== null
+      ? computeOffsetForTarget(alignRef.timeMs, parsedTargetMs)
+      : null
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[10rem] flex-1">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            aria-label="搜索弹幕正文"
+            placeholder="搜索弹幕正文（如 OP、片头、台词）"
+            className={cn('h-7 pl-7 text-xs', searchText && 'pr-7')}
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') setSubmittedSearch(searchText.trim())
+            }}
+          />
+          {searchText && (
+            <button
+              type="button"
+              aria-label="清除搜索"
+              onClick={() => {
+                setSearchText('')
+                setSubmittedSearch('')
+              }}
+              className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+            >
+              <XIcon className="size-3" />
+            </button>
+          )}
+        </div>
+        {onApplyOffset && (
+          <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <label htmlFor="danmaku-dialog-offset">当前偏移</label>
+            <Input
+              id="danmaku-dialog-offset"
+              aria-label="当前偏移（秒）"
+              className="h-7 w-20 text-right tabular-nums"
+              inputMode="decimal"
+              aria-invalid={parsedOffset === null}
+              value={offsetDraft}
+              disabled={savingOffset}
+              onChange={(e) => setOffsetDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && offsetDirty && parsedOffset !== null) {
+                  void onApplyOffset(parsedOffset)
+                }
+              }}
+            />
+            <span>秒</span>
+            {offsetDirty && (
+              <Button
+                type="button"
+                size="xs"
+                disabled={savingOffset}
+                onClick={() => parsedOffset !== null && void onApplyOffset(parsedOffset)}
+              >
+                应用
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
       <JumpControls maxTimeMs={binding.maxTimeMs} fromMs={fromMs} onJump={setFromMs} />
-      <DanmakuTable binding={binding} fromMs={fromMs} />
+
+      {alignRef && onApplyOffset && (
+        <div
+          aria-label="对轴计算器"
+          className="grid gap-1.5 rounded-md border bg-muted/40 p-2 text-xs"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <span className="min-w-0 flex-1 break-all">
+              对轴参考：
+              <span className="font-medium tabular-nums">{formatTime(alignRef.timeMs)}</span>「
+              {alignRef.text}」
+            </span>
+            <button
+              type="button"
+              aria-label="关闭对轴"
+              className="text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                setAlignRef(null)
+                setTargetTimeText('')
+              }}
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="align-target-time" className="text-muted-foreground">
+              本地视频应出现于
+            </label>
+            <Input
+              id="align-target-time"
+              aria-label="目标本地时间"
+              className="h-7 w-24 tabular-nums"
+              placeholder="m:ss 或秒"
+              aria-invalid={targetTimeText.trim() !== '' && computedOffset === null}
+              value={targetTimeText}
+              onChange={(e) => setTargetTimeText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && computedOffset !== null) {
+                  void onApplyOffset(computedOffset).then(() => {
+                    setAlignRef(null)
+                    setTargetTimeText('')
+                  })
+                }
+              }}
+            />
+            {computedOffset !== null && (
+              <span className="text-muted-foreground tabular-nums">
+                → 偏移 <strong className="text-foreground">{computedOffset}</strong> 秒
+              </span>
+            )}
+            <Button
+              type="button"
+              size="xs"
+              disabled={savingOffset || computedOffset === null}
+              onClick={() => {
+                if (computedOffset === null) return
+                void onApplyOffset(computedOffset).then(() => {
+                  setAlignRef(null)
+                  setTargetTimeText('')
+                })
+              }}
+            >
+              {savingOffset && <Loader2Icon className="size-3 animate-spin" />}
+              应用偏移
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <DanmakuTable
+        binding={binding}
+        fromMs={fromMs}
+        query={submittedSearch}
+        canAlign={Boolean(onApplyOffset)}
+        onSelectAlign={(item) => {
+          setAlignRef(item)
+          const corrected = item.timeMs + Math.round(binding.offset * 1000)
+          setTargetTimeText(corrected >= 0 ? formatTime(corrected) : '')
+        }}
+      />
     </div>
   )
 }
@@ -234,9 +441,33 @@ function formatTime(ms: number) {
   return formatDuration(Math.trunc(ms / 1000))
 }
 
-function DanmakuTable({ binding, fromMs }: { binding: Binding; fromMs: number | null }) {
+function DanmakuTable({
+  binding,
+  fromMs,
+  query,
+  canAlign,
+  onSelectAlign,
+}: {
+  binding: Binding
+  fromMs: number | null
+  query: string
+  canAlign: boolean
+  onSelectAlign: (item: DanmakuItem) => void
+}) {
   const { data, error, hasNextPage, isFetchingNextPage, isPlaceholderData, fetchNextPage } =
-    useBindingDanmaku(binding.id, binding.contentVersion, fromMs)
+    useBindingDanmaku(binding.id, binding.contentVersion, fromMs, query)
+  const reloadBlockedWords = useReloadBlockedWords()
+  const quickBlock = useMutation({
+    mutationFn: (text: string) => createBlockedWord('keyword', text),
+    onSuccess: (word) => {
+      toast.success(`已加入屏蔽词「${word.pattern}」`)
+      return reloadBlockedWords()
+    },
+    onError: (e) => {
+      toast.error(e.message)
+    },
+  })
+
   if (!data) {
     return (
       <TableBox>
@@ -260,15 +491,17 @@ function DanmakuTable({ binding, fromMs }: { binding: Binding; fromMs: number | 
   if (items.length === 0) {
     return (
       <TableBox>
-        <p className="text-xs text-muted-foreground">这个时间之后没有弹幕</p>
+        <p className="text-xs text-muted-foreground">
+          {query ? '没有匹配的弹幕' : '这个时间之后没有弹幕'}
+        </p>
       </TableBox>
     )
   }
+  const offsetMs = Math.round(binding.offset * 1000)
   return (
-    // 换了查询（跳转、内容版本变了）时滚动区域重新挂载，滚动回到顶部；新数据到达之前显示上一份（变淡）。
-    // Table 内层去掉独立滚动容器（overflow-visible），让外层 TableBox 成为唯一滚动容器以保证表头吸顶
+    // 换了查询（跳转、搜索、内容版本变了）时滚动区域重新挂载，滚动回到顶部；改偏移时不重置滚动位置。
     <TableBox
-      key={`${binding.contentVersion}:${fromMs}`}
+      key={`${binding.contentVersion}:${fromMs}:${query}`}
       aria-busy={isPlaceholderData}
       className={cn('overflow-auto transition-opacity', isPlaceholderData && 'opacity-50')}
       onScroll={onScroll}
@@ -277,14 +510,23 @@ function DanmakuTable({ binding, fromMs }: { binding: Binding; fromMs: number | 
         <TableHeader className="sticky top-0 z-10 bg-popover">
           <TableRow>
             <TableHead className="w-16 px-1.5 sm:w-20 sm:px-2">弹幕源时间</TableHead>
+            <TableHead className="w-16 px-1.5 sm:w-20 sm:px-2">本地时间</TableHead>
             <TableHead className="w-10 px-1.5 sm:w-12 sm:px-2">类型</TableHead>
-            <TableHead className="w-9 px-1.5 sm:w-12 sm:px-2">颜色</TableHead>
+            <TableHead className="w-8 px-1.5 sm:w-10 sm:px-2">颜色</TableHead>
             <TableHead className="px-1.5 sm:px-2">内容</TableHead>
+            <TableHead className="w-20 px-1.5 text-right sm:px-2">操作</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {items.map((d, i) => (
-            <DanmakuRow key={i} item={d} />
+            <DanmakuRow
+              key={i}
+              item={d}
+              offsetMs={offsetMs}
+              canAlign={canAlign}
+              onAlign={() => onSelectAlign(d)}
+              onBlock={() => quickBlock.mutate(d.text)}
+            />
           ))}
         </TableBody>
       </Table>
@@ -308,13 +550,41 @@ function TableBox({ className, ...props }: ComponentProps<'div'>) {
   return <div className={cn('min-h-0 flex-1', className)} {...props} />
 }
 
-/** 一行弹幕：弹幕源时间、类型、颜色、内容；滚动的类型和白色留空，只标出不同的 */
-function DanmakuRow({ item }: { item: DanmakuItem }) {
+/** 一行弹幕：弹幕源时间、本地时间（< 0 弱化标注播放时跳过）、类型、颜色、内容与快捷操作 */
+function DanmakuRow({
+  item,
+  offsetMs,
+  canAlign,
+  onAlign,
+  onBlock,
+}: {
+  item: DanmakuItem
+  offsetMs: number
+  canAlign: boolean
+  onAlign: () => void
+  onBlock: () => void
+}) {
   const color = `#${item.color.toString(16).padStart(6, '0')}`
+  const localMs = item.timeMs + offsetMs
+  const skipped = localMs < 0
+
+  async function copyContent() {
+    if (await copyText(item.text)) toast.success('已复制弹幕正文')
+    else toast.error('浏览器不允许写剪贴板')
+  }
+
   return (
-    <TableRow>
+    <TableRow className={cn(skipped && 'opacity-50')}>
       <TableCell className="px-1.5 text-muted-foreground tabular-nums sm:px-2">
         {formatTime(item.timeMs)}
+      </TableCell>
+      <TableCell className="px-1.5 tabular-nums sm:px-2">
+        <span>{formatTime(localMs)}</span>
+        {skipped && (
+          <Badge variant="outline" className="ml-1 h-4 px-1 text-[10px]">
+            播放时跳过
+          </Badge>
+        )}
       </TableCell>
       <TableCell className="px-1.5 sm:px-2">{modeLabels[item.mode]}</TableCell>
       <TableCell className="px-1.5 sm:px-2">
@@ -328,6 +598,42 @@ function DanmakuRow({ item }: { item: DanmakuItem }) {
         )}
       </TableCell>
       <TableCell className="px-1.5 whitespace-normal break-all sm:px-2">{item.text}</TableCell>
+      <TableCell className="px-1.5 text-right sm:px-2">
+        <div className="inline-flex items-center justify-end gap-0.5">
+          {canAlign && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="设为对轴参考"
+              title="设为对轴参考"
+              onClick={onAlign}
+            >
+              <CrosshairIcon className="size-3" />
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="复制正文"
+            title="复制正文"
+            onClick={() => void copyContent()}
+          >
+            <CopyIcon className="size-3" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="快捷屏蔽"
+            title="加入关键词屏蔽词"
+            onClick={onBlock}
+          >
+            <BanIcon className="size-3" />
+          </Button>
+        </div>
+      </TableCell>
     </TableRow>
   )
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { LinkIcon, Loader2Icon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -13,7 +13,7 @@ import { useReloadSeries } from '@/hooks/use-series'
 import { FormFrame } from './shared'
 
 /**
- * 集面板上"绑定链接"展开的表单：贴链接创建绑定。后端当场拉取全部弹幕，进行中显示已用秒数，不能取消；
+ * 集面板上"绑定链接"展开的表单：贴链接或分享文本创建绑定。后端当场拉取全部弹幕，进行中显示已用秒数，不能取消；
  * 成功后收起，失败的提示留在输入框下方，到下次提交或手动关闭为止
  */
 export default function AddLinkBindingForm({
@@ -24,7 +24,13 @@ export default function AddLinkBindingForm({
   onClose: () => void
 }) {
   const reload = useReloadSeries()
+  const inputRef = useRef<HTMLInputElement>(null)
   const [link, setLink] = useState('')
+
+  useEffect(() => {
+    queueMicrotask(() => inputRef.current?.focus())
+  }, [])
+
   const create = useMutation({
     mutationFn: (url: string) => createBinding(episodeId, url),
     onSuccess: (binding) => {
@@ -47,8 +53,9 @@ export default function AddLinkBindingForm({
       >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <Input
+            ref={inputRef}
             aria-label="弹幕源链接"
-            placeholder="粘贴视频、番剧或弹幕源链接"
+            placeholder="粘贴视频、番剧链接或分享文本"
             value={link}
             disabled={create.isPending}
             onChange={(e) => setLink(e.target.value)}

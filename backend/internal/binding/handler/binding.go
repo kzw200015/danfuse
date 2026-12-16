@@ -3,6 +3,8 @@ package handler
 import (
 	"math"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
@@ -11,20 +13,36 @@ import (
 // maxOffset 偏移绝对值的上限，秒（一天）。
 const maxOffset = 86400
 
+// maxBindingTitleLen 独立文件绑定标题的字符上限。
+const maxBindingTitleLen = 200
+
 type updateBindingRequest struct {
-	Offset *float64 `json:"offset"` // 没传时为 nil，按不合法处理，不当作 0
+	Offset *float64 `json:"offset"`
+	Title  *string  `json:"title"`
 }
 
 func (r *updateBindingRequest) Validate() error {
-	// JSON 写不出 NaN 和无穷大，超出 float64 范围的数在绑定时就已失败，这里只需检查范围
-	if r.Offset == nil || math.Abs(*r.Offset) > maxOffset {
+	if r.Offset == nil && r.Title == nil {
+		return request.InvalidParam("没有要修改的内容")
+	}
+	if r.Offset != nil && math.Abs(*r.Offset) > maxOffset {
 		return request.InvalidParam("偏移必须是 -86400 到 86400 之间的秒数")
+	}
+	if r.Title != nil {
+		trimmed := strings.TrimSpace(*r.Title)
+		if trimmed == "" {
+			return request.InvalidParam("标题不能为空")
+		}
+		if utf8.RuneCountInString(trimmed) > maxBindingTitleLen {
+			return request.InvalidParam("标题不能超过 200 个字符")
+		}
+		r.Title = &trimmed
 	}
 	return nil
 }
 
-// Update PATCH /api/bindings/{id} {offset}
-// 改偏移（秒，正数表示弹幕延后），返回绑定。
+// Update PATCH /api/bindings/{id} {offset?, title?}
+// 修改偏移（任意绑定）和/或标题（仅独立文件绑定），返回绑定。
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 	id, err := request.PathID(r, "id", "绑定 ID 不合法")
 	if err != nil {
@@ -34,7 +52,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	binding, err := h.svc.UpdateOffset(r.Context(), id, *req.Offset)
+	binding, err := h.svc.Update(r.Context(), id, req.Offset, req.Title)
 	if err != nil {
 		return err
 	}

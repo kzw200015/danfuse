@@ -137,8 +137,14 @@ describe('hashEntries', () => {
     },
   ]
 
-  it('逐个条目算出各份文件内容的 SHA-256（小写十六进制），顺序与文件相同', async () => {
-    expect(await hashEntries(entries)).toEqual(want)
+  it('逐个条目算出各份文件内容的 SHA-256（小写十六进制），顺序与文件相同并汇报进度', async () => {
+    const calls: [number, number][] = []
+    expect(await hashEntries(entries, (done, total) => calls.push([done, total]))).toEqual(want)
+    expect(calls).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ])
   })
 
   // 用 http://局域网 IP 打开时不是安全上下文，浏览器不提供 crypto.subtle

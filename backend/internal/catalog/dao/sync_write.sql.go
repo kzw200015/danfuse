@@ -23,7 +23,7 @@ WHERE type = $6
   AND title = $7
   AND year IS NOT DISTINCT FROM $8::int
   AND tmdb_id IS NULL
-RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date
+RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date, poster_tag
 `
 
 type AdoptSeriesByNaturalKeyParams struct {
@@ -63,6 +63,7 @@ func (q *Queries) AdoptSeriesByNaturalKey(ctx context.Context, arg AdoptSeriesBy
 		&i.TmdbID,
 		&i.CatalogSourceID,
 		&i.PremiereDate,
+		&i.PosterTag,
 	)
 	return i, err
 }
@@ -71,7 +72,7 @@ const insertSeries = `-- name: InsertSeries :one
 INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5,
         $6, $7, $8::timestamptz, $8::timestamptz)
-RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date
+RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date, poster_tag
 `
 
 type InsertSeriesParams struct {
@@ -109,8 +110,43 @@ func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (Ser
 		&i.TmdbID,
 		&i.CatalogSourceID,
 		&i.PremiereDate,
+		&i.PosterTag,
 	)
 	return i, err
+}
+
+const listKnownPosterTags = `-- name: ListKnownPosterTags :many
+SELECT catalog_source_id, poster_tag
+FROM series
+WHERE catalog_source_id IS NOT NULL
+  AND poster_image_id IS NOT NULL
+  AND poster_tag <> ''
+`
+
+type ListKnownPosterTagsRow struct {
+	CatalogSourceID *string
+	PosterTag       string
+}
+
+// 同步前读取已有海报及标记的剧，供目录源跳过未变海报的重复下载。
+func (q *Queries) ListKnownPosterTags(ctx context.Context) ([]ListKnownPosterTagsRow, error) {
+	rows, err := q.db.Query(ctx, listKnownPosterTags)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListKnownPosterTagsRow
+	for rows.Next() {
+		var i ListKnownPosterTagsRow
+		if err := rows.Scan(&i.CatalogSourceID, &i.PosterTag); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setSeasonSearchVectors = `-- name: SetSeasonSearchVectors :exec
@@ -135,18 +171,20 @@ func (q *Queries) SetSeasonSearchVectors(ctx context.Context, arg SetSeasonSearc
 
 const setSeriesPoster = `-- name: SetSeriesPoster :exec
 UPDATE series
-SET poster_image_id = $2
+SET poster_image_id = $2,
+    poster_tag      = $3
 WHERE id = $1
 `
 
 type SetSeriesPosterParams struct {
 	ID            int64
 	PosterImageID *int64
+	PosterTag     string
 }
 
-// 剧指向新的海报，没有图时为 null。
+// 剧指向新的海报与标记，没有图时 poster_image_id 为 null、poster_tag 为空串。
 func (q *Queries) SetSeriesPoster(ctx context.Context, arg SetSeriesPosterParams) error {
-	_, err := q.db.Exec(ctx, setSeriesPoster, arg.ID, arg.PosterImageID)
+	_, err := q.db.Exec(ctx, setSeriesPoster, arg.ID, arg.PosterImageID, arg.PosterTag)
 	return err
 }
 
@@ -160,7 +198,7 @@ SET title             = $1,
     updated_at        = $6
 WHERE type = $7
   AND tmdb_id = $8::bigint
-RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date
+RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date, poster_tag
 `
 
 type UpdateSeriesByTMDBIDParams struct {
@@ -200,6 +238,7 @@ func (q *Queries) UpdateSeriesByTMDBID(ctx context.Context, arg UpdateSeriesByTM
 		&i.TmdbID,
 		&i.CatalogSourceID,
 		&i.PremiereDate,
+		&i.PosterTag,
 	)
 	return i, err
 }

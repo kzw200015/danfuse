@@ -40,6 +40,8 @@ interface BindingBase {
   /** 最晚一条弹幕的时间，毫秒，未校正；没有弹幕时为 0 */
   maxTimeMs: number
   lastFetchedAt: string | null
+  fetchAttemptedAt: string | null
+  lastError: string | null
   /** 建出这个绑定的季绑定；在集上手动建的为 null */
   seasonBindingId: number | null
 }
@@ -73,9 +75,30 @@ export function refetchBinding(id: number, clear: boolean) {
   })
 }
 
+/** 修改绑定（任意绑定可改偏移，独立文件绑定可改标题） */
+export function updateBinding(id: number, data: { offset?: number; title?: string }) {
+  return request<Binding>({ url: `/bindings/${id}`, method: 'PATCH', data })
+}
+
 /** 改偏移（秒，正数表示弹幕延后） */
 export function updateBindingOffset(id: number, offset: number) {
-  return request<Binding>({ url: `/bindings/${id}`, method: 'PATCH', data: { offset } })
+  return updateBinding(id, { offset })
+}
+
+export type SeasonRefetchScope = 'all' | 'dead'
+
+export interface SeasonRefetchResult {
+  queued: number
+  running: boolean
+}
+
+/** 按季在后台批量重新拉取远端绑定；scope 为 dead 时仅重试失效绑定 */
+export function refetchSeason(seasonId: number, scope: SeasonRefetchScope = 'all') {
+  return request<SeasonRefetchResult>({
+    url: `/seasons/${seasonId}/refetch`,
+    method: 'POST',
+    data: { scope },
+  })
 }
 
 /** 删除绑定，它的弹幕一起删除 */
@@ -90,16 +113,29 @@ function filesForm(files: File[]) {
   return form
 }
 
+function uploadProgressConfig(onProgress?: (progress: number) => void) {
+  if (!onProgress) return {}
+  return {
+    onUploadProgress: (e: { progress?: number; loaded: number; total?: number }) =>
+      onProgress(e.progress ?? (e.total ? e.loaded / e.total : 0)),
+  }
+}
+
 /**
  * 上传弹幕文件给一集创建绑定：一次上传的几份文件合起来是一个弹幕源，后端当场解析、保存。
  * 有一份认不出就不创建（422）。上传的文件可能有几十 MB，不设超时。
  */
-export function createFileBinding(episodeId: number, files: File[]) {
+export function createFileBinding(
+  episodeId: number,
+  files: File[],
+  onProgress?: (progress: number) => void,
+) {
   return request<Binding>({
     url: `/episodes/${episodeId}/file-bindings`,
     method: 'POST',
     data: filesForm(files),
     timeout: uploadRequestTimeout,
+    ...uploadProgressConfig(onProgress),
   })
 }
 
@@ -114,12 +150,17 @@ export interface AppendFilesResult {
 }
 
 /** 追加文件：往用弹幕文件建的绑定里再加入弹幕文件，只增不删；有一份认不出就什么都不加（422） */
-export function appendBindingFiles(id: number, files: File[]) {
+export function appendBindingFiles(
+  id: number,
+  files: File[],
+  onProgress?: (progress: number) => void,
+) {
   return request<AppendFilesResult>({
     url: `/bindings/${id}/files`,
     method: 'POST',
     data: filesForm(files),
     timeout: uploadRequestTimeout,
+    ...uploadProgressConfig(onProgress),
   })
 }
 
@@ -134,6 +175,7 @@ export function reparseBinding(id: number) {
 
 /** 绑定里的一份弹幕文件 */
 export interface BindingFile {
+  id: number
   name: string
   /** 字节 */
   size: number
@@ -144,6 +186,15 @@ export interface BindingFile {
 /** 用弹幕文件建的绑定里的文件，按加入的顺序 */
 export function listBindingFiles(id: number) {
   return request<BindingFile[]>({ url: `/bindings/${id}/files` })
+}
+
+/** 从独立文件绑定中删除单份文件并自动按剩余文件重新解析；最后一份时后端返回 409 */
+export function deleteBindingFile(bindingId: number, fileId: number) {
+  return request<Binding>({
+    url: `/bindings/${bindingId}/files/${fileId}`,
+    method: 'DELETE',
+    timeout: slowRequestTimeout,
+  })
 }
 
 /** 弹幕的类型，沿用 B 站的编号：1 滚动、4 底部、5 顶部、6 逆向 */
@@ -167,11 +218,12 @@ export interface DanmakuPage {
 
 /**
  * 绑定保存的弹幕，按弹幕源时间升序分页。fromMs 用于跳转：只取弹幕源时间在它及以后的，翻页时照传；
- * after 为上一页的游标，不传时从头取。
+ * q 为可选正文包含匹配关键词；after 为上一页的游标，不传时从头取。
  */
-export function listBindingDanmaku(id: number, fromMs: number | null, after?: string) {
+export function listBindingDanmaku(id: number, fromMs: number | null, after?: string, q?: string) {
+  const query = q?.trim()
   return request<DanmakuPage>({
     url: `/bindings/${id}/danmaku`,
-    params: { fromMs: fromMs ?? undefined, after },
+    params: { fromMs: fromMs ?? undefined, after, q: query || undefined },
   })
 }

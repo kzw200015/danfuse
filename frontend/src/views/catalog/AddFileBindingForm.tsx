@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { createFileBinding } from '@/api/bindings'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Button } from '@/components/ui/button'
+import { Progress } from '@/components/ui/progress'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { useReloadSeries } from '@/hooks/use-series'
 import { danmakuFileAccept, useSettings } from '@/hooks/use-settings'
@@ -15,7 +16,7 @@ import { FormFrame, takeFiles } from './shared'
 
 /**
  * 集面板上"上传弹幕文件"展开的表单：点击选择或拖进来，可以多选，选好就上传；一次上传的几份文件合起来是一个弹幕源。
- * 不经过预览，解析出的条数在成功提示里给出。成功后收起，失败的提示留在下方，到下次上传或手动关闭为止
+ * 上传期间显示真实百分比进度条；成功后收起，失败的提示留在下方，到下次上传或手动关闭为止。
  */
 export default function AddFileBindingForm({
   episodeId,
@@ -28,8 +29,11 @@ export default function AddFileBindingForm({
   const { data: settings } = useSettings()
   const accept = danmakuFileAccept(settings)
   const [dragging, setDragging] = useState(false)
+  const [progress, setProgress] = useState(0)
   const create = useMutation({
-    mutationFn: (files: File[]) => createFileBinding(episodeId, files),
+    mutationFn: (files: File[]) =>
+      createFileBinding(episodeId, files, (p) => setProgress(Math.floor(p * 100))),
+    onMutate: () => setProgress(0),
     onSuccess: (binding) => {
       toast.success(`已绑定，解析出 ${binding.danmakuCount.toLocaleString()} 条弹幕`)
       onClose()
@@ -37,6 +41,7 @@ export default function AddFileBindingForm({
       return reload()
     },
   })
+  const parsing = create.isPending && progress >= 100
   const elapsed = useElapsed(create.isPending)
 
   function upload(files: File[]) {
@@ -69,7 +74,11 @@ export default function AddFileBindingForm({
           <UploadIcon className="size-4 shrink-0" />
         )}
         {create.isPending ? (
-          `上传中 ${elapsed}s`
+          parsing ? (
+            `正在解析 ${elapsed}s…`
+          ) : (
+            `上传中 ${progress}%（${elapsed}s）`
+          )
         ) : (
           <>
             <span className="hover-none:hidden">
@@ -90,6 +99,12 @@ export default function AddFileBindingForm({
           onChange={(e) => upload(takeFiles(e.target))}
         />
       </label>
+      {create.isPending && (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Progress className="flex-1" value={progress} aria-label="上传进度" />
+          <span className="tabular-nums">{progress}%</span>
+        </div>
+      )}
       {create.error && <ErrorNote onClose={create.reset}>{create.error.message}</ErrorNote>}
       <Button variant="ghost" className="w-fit" disabled={create.isPending} onClick={onClose}>
         取消

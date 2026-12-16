@@ -130,7 +130,9 @@ function RightPanel({
       />
     )
   }
-  return season ? <SeasonPanel key={season.id} series={series} season={season} /> : null
+  return season ? (
+    <SeasonPanel key={season.id} series={series} season={season} compact={compact} />
+  ) : null
 }
 
 function MiddleColumn({ children, className }: { children: ReactNode; className?: string }) {

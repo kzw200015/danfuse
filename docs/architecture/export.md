@@ -6,8 +6,9 @@
 
 - 三个接口实现在 `internal/export/handler/handler.go`，在 `internal/app/routes.go` 挂在 `/api` 下，成功时直接返回文件：
   - `GET /api/bindings/:id/export` → `application/xml`，`<绑定标题>.xml`
-  - `GET /api/episodes/:id/export` → `application/zip`，`<剧名> S01E03.zip`（电影为 `<片名>.zip`），里面平铺各绑定的 `<绑定标题>.xml`
-  - `GET /api/seasons/:id/export` → `application/zip`，`<剧名> S01.zip`，里面是 `<剧名> S01/S01E03/<绑定标题>.xml`
+  - `GET /api/episodes/:id/export` → 默认原始模式 `application/zip`（`<剧名> S01E03.zip`，每个绑定一份 XML）；传 `?merged=true` 时进入合并导出模式，`application/xml`（`<剧名> S01E03.xml`，电影为 `<片名>.xml`）
+  - `GET /api/seasons/:id/export` → `application/zip`，`<剧名> S01.zip`；默认原始模式为 `<剧名> S01/S01E03/<绑定标题>.xml`，传 `?merged=true` 时为每集单份 XML（`<剧名> S01/S01E03.xml`）
+- **合并导出模式（`merged=true`）**：`export` 仍保持不依赖其他业务领域 `Service` 的架构边界，通过自身 `dao/merged.sql` 读取 `blocked_words` 与 `ch_convert_settings`，调用 `danmaku.NewBlocklist`、`danmaku.Merge` 与 `chconvert.Convert` 执行与弹弹 API 一致的偏移校正 → 屏蔽词过滤 → 跨源去重 → 字形简繁转换管线（支持可选 `chConvert=0|1|2` 参数按需覆盖全局策略；当策略为 `follow`/`none` 且未指定覆盖时保留原文）。默认原始导出严格不变。
 - 和图片接口一样是统一响应的例外：成功时不走 `response` 包；写出响应头之前的错误照常 return error，由 errorHandler 输出统一结构。ID 不是正整数时 400（`绑定 ID 不合法` 等，不是数字时 `请求参数错误`），不存在时 404（`绑定不存在`、`集不存在`、`季不存在`）。一集、一季没有可导出的弹幕时也是 404（`这一集没有可导出的弹幕`、`这一季没有可导出的弹幕`），不输出空的 zip；前端此时本该禁用按钮，剧详情加载之后绑定被删、被重新拉取时仍可能请求到。单绑定导出没有弹幕时输出一份空的 XML（只有 `<i>` 根节点）。
 - `export` 是一个领域，和 `dandan` 并列，都是"出口"：dandan 是播放器协议，导出是文件。它不调用任何领域的 `Service`，剧、季、集、绑定与弹幕都由自己 `dao/` 里的查询读（`binding.sql`、`episode.sql`、`season.sql`，与 service 的功能文件同名），对所有表只读。`ListDanmakuByBinding` 补选 `platform` 列以供计算非整数弹幕的导出 `dmid`，仍不依赖源适配器注册表。
 - service 的三个方法 `ExportBinding`、`ExportEpisode`、`ExportSeason` 都接收一个 `service.Open`（`func(filename string) io.Writer`）：查找与校验都通过、写出任何内容之前恰好调用一次，给出文件名，拿到写内容的 `io.Writer`；出错时不调用。用回调而不是"先返回文件名、再另调一次写内容"：全部读取要在 service 开、关的同一个事务里（见下面的快照），文件名与写出之间正好隔着 handler 输出响应头这一步。

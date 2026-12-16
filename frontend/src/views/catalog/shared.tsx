@@ -51,11 +51,13 @@ export function DrillHeader({
   backTo,
   backLabel,
   title,
+  actions,
   className,
 }: {
   backTo: string
   backLabel: string
   title?: string
+  actions?: ReactNode
   className?: string
 }) {
   return (
@@ -70,7 +72,7 @@ export function DrillHeader({
         className={buttonVariants({
           variant: 'ghost',
           size: 'sm',
-          className: 'max-w-[60%] shrink-0 px-2',
+          className: 'max-w-[55%] shrink-0 px-2',
         })}
       >
         <ArrowLeftIcon className="shrink-0" />
@@ -79,6 +81,7 @@ export function DrillHeader({
       {title && (
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{title}</span>
       )}
+      {actions && <div className="ml-auto flex shrink-0 items-center gap-0.5">{actions}</div>}
     </div>
   )
 }
@@ -118,16 +121,48 @@ export function NotFound({
   )
 }
 
-/** 绑定、季绑定卡片上的状态：失效标红，悬停时由 deadTitle 说明失效的含义 */
+/** 绑定、季绑定卡片上的状态：失效标红，点击或悬停均可查看失效说明 */
 export function StatusBadge({ dead, deadTitle }: { dead: boolean; deadTitle: string }) {
-  return dead ? (
+  if (!dead) {
+    return (
+      <Badge
+        variant="outline"
+        className="border-emerald-600/30 text-emerald-700 dark:text-emerald-400"
+      >
+        正常
+      </Badge>
+    )
+  }
+  return (
     <Badge variant="destructive" title={deadTitle}>
       失效
     </Badge>
-  ) : (
-    <Badge variant="outline" className="border-emerald-600/30 text-emerald-700">
-      正常
-    </Badge>
+  )
+}
+
+/** 相对时间：PC 悬停看精确时间，触屏点击可切换精确时间 */
+export function RelativeTime({
+  prefix,
+  at,
+  formatAgoFn,
+  formatFullFn,
+}: {
+  prefix: string
+  at: string
+  formatAgoFn: (iso: string) => string
+  formatFullFn: (iso: string) => string
+}) {
+  const [exact, setExact] = useState(false)
+  const full = formatFullFn(at)
+  return (
+    <button
+      type="button"
+      title={full}
+      className="cursor-pointer hover:text-foreground"
+      onClick={() => setExact((v) => !v)}
+    >
+      {prefix} {exact ? full : formatAgoFn(at)}
+    </button>
   )
 }
 

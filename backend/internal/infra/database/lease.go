@@ -32,11 +32,18 @@ const (
 	LeaseScheduledFetch = "scheduled_fetch"
 	// LeaseSeasonBackfillPrefix 按季绑定的键的前缀，见 LeaseSeasonBackfill；SQL 里判断"正在补建"时用它拼出同样的键。
 	LeaseSeasonBackfillPrefix = "season_backfill:"
+	// LeaseSeasonRefetchPrefix 按季批量重新拉取的键的前缀，见 LeaseSeasonRefetch。
+	LeaseSeasonRefetchPrefix = "season_refetch:"
 )
 
 // LeaseSeasonBackfill 同一个季绑定同一时间只跑一次补建，多实例同样成立；是否正在补建也以它为准。
 func LeaseSeasonBackfill(id int64) string {
 	return LeaseSeasonBackfillPrefix + strconv.FormatInt(id, 10)
+}
+
+// LeaseSeasonRefetch 同一个季同一时间只跑一轮按季批量重新拉取，多实例同样成立。
+func LeaseSeasonRefetch(seasonID int64) string {
+	return LeaseSeasonRefetchPrefix + strconv.FormatInt(seasonID, 10)
 }
 
 // ErrLeaseLost Lease.Context 因租约丢失被取消时的原因（context.Cause）：续约发现租约已被接管，

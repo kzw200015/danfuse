@@ -642,7 +642,7 @@ func TestAdapterMetadataAndAuthStatus(t *testing.T) {
 			ID:           "bilibili",
 			Name:         "B 站",
 			Capabilities: source.Capabilities{Link: true, CollectionLink: true},
-			Auth:         &source.AuthStatus{Configured: false, Detail: "以未登录的身份拉取，弹幕可能不全"},
+			Auth:         &source.AuthStatus{Configured: false, Detail: "以未登录的身份拉取，弹幕可能不全", Checkable: true},
 		}}
 		if diff := gocmp.Diff(want, got); diff != "" {
 			t.Errorf("Descriptors() (-want +got):\n%s", diff)
@@ -658,10 +658,56 @@ func TestAdapterMetadataAndAuthStatus(t *testing.T) {
 			ID:           "bilibili",
 			Name:         "B 站",
 			Capabilities: source.Capabilities{Link: true, CollectionLink: true},
-			Auth:         &source.AuthStatus{Configured: true},
+			Auth:         &source.AuthStatus{Configured: true, Checkable: true},
 		}}
 		if diff := gocmp.Diff(want, got); diff != "" {
 			t.Errorf("Descriptors() (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("CheckAuth 识别登录有效、失效以及运行期 AuthRequired 标失效", func(t *testing.T) {
+		navCalls := 0
+		fake := startFake(t, func(_ string, r *http.Request) (response, bool) {
+			switch r.URL.Path {
+			case "/x/web-interface/nav":
+				navCalls++
+				switch navCalls {
+				case 1:
+					return dataResponse(t, map[string]any{"isLogin": true}), true
+				case 2:
+					return dataResponse(t, map[string]any{"isLogin": false}), true
+				default:
+					return jsonResponse(`{"code":-101,"message":"账号未登录"}`), true
+				}
+			case "/x/web-interface/view":
+				return jsonResponse(`{"code":-101,"message":"账号未登录"}`), true
+			}
+			return response{}, false
+		})
+		fake.sessdata = "expired-cookie"
+		a := fake.adapter()
+
+		st, err := a.CheckAuth(t.Context())
+		if err != nil || st == nil || st.Health != "valid" || st.CheckedAt == nil {
+			t.Fatalf("CheckAuth(valid) = (%+v, %v)", st, err)
+		}
+		st, err = a.CheckAuth(t.Context())
+		if err != nil || st == nil || st.Health != "invalid" {
+			t.Fatalf("CheckAuth(isLogin=false) = (%+v, %v)", st, err)
+		}
+		st, err = a.CheckAuth(t.Context())
+		if err != nil || st == nil || st.Health != "invalid" {
+			t.Fatalf("CheckAuth(-101) = (%+v, %v)", st, err)
+		}
+
+		// 先恢复有效，再模拟业务请求遇 -101 自动标记疑似失效
+		a.setAuthHealth("valid", "登录态有效", a.AuthStatus().CheckedAt.UTC())
+		_, fetchErr := a.Fetch(t.Context(), ref{Kind: kindVideo, Aid: 170001, Page: 1}.encode())
+		if fetchErr == nil {
+			t.Fatalf("expected Fetch AuthRequired error")
+		}
+		if cur := a.AuthStatus(); cur.Health != "invalid" {
+			t.Errorf("AuthStatus().Health = %q after AuthRequired, want invalid", cur.Health)
 		}
 	})
 }

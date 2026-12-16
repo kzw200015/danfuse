@@ -144,18 +144,21 @@ func wantSamples(t *testing.T, version string) []catalog.Item {
 		catalog.Season{Number: 2, Title: "第 2 季", Episodes: []catalog.Episode{ep(1, "星海旅人 S02E01", 30), ep(2, "星海旅人 S02E02", 30)}},
 	)
 	starSea2019.Poster = poster(seriesStarSea2019, "image/jpeg")
+	starSea2019.PosterTag = "83a08eb6dd44e01dfdb1060bf1ccc5ec"
 	fogHarbor := tv(seriesFogHarbor, "雾港谜案", 2021, 900003,
 		catalog.Season{Number: 2, Title: fogHarborS2, Episodes: []catalog.Episode{ep(1, "雾港谜案 S02E01", 30), ep(2, "雾港谜案 S02E02", 30)}},
 	)
 	fogHarbor.Poster = poster(seriesFogHarbor, "image/png")
+	fogHarbor.PosterTag = "57431d65a52f8c5da086a93167aa1088"
 
 	return []catalog.Item{
 		{
 			Name: "长夜灯塔 (2020)",
 			Series: &catalog.Series{
 				Type: naming.TypeMovie, Title: "长夜灯塔 (2020)", Year: new(2020), TMDBID: new(int64(900101)), SourceID: movieLighthouse,
-				Poster:  poster(movieLighthouse, "image/jpeg"),
-				Seasons: []catalog.Season{{Number: 1, Episodes: []catalog.Episode{ep(1, "", 45)}}},
+				Poster:    poster(movieLighthouse, "image/jpeg"),
+				PosterTag: "98450c8fa3243f798f6576387198990d",
+				Seasons:   []catalog.Season{{Number: 1, Episodes: []catalog.Episode{ep(1, "", 45)}}},
 			},
 		},
 		{Name: "旧港夜航 (2018)", Warnings: []string{"没有刮削元数据，整部跳过"}},
@@ -195,7 +198,7 @@ func TestListSamples(t *testing.T) {
 				fake = replayFake(t, v.name)
 			}
 
-			listing, err := fake.source("番剧", "电影", "其他", "不存在", "番剧").List(t.Context())
+			listing, err := fake.source("番剧", "电影", "不存在", "番剧").List(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -203,7 +206,7 @@ func TestListSamples(t *testing.T) {
 			if listing.Total != 7 {
 				t.Errorf("Total = %d, want 7", listing.Total)
 			}
-			wantWarnings := []string{"找不到媒体库「不存在」，已跳过", "媒体库「其他」的类型不是剧集或电影，已跳过"}
+			wantWarnings := []string{"找不到媒体库「不存在」，已跳过"}
 			if !slices.Equal(listing.Warnings, wantWarnings) {
 				t.Errorf("Warnings = %q, want %q", listing.Warnings, wantWarnings)
 			}
@@ -215,7 +218,7 @@ func TestListSamples(t *testing.T) {
 
 func TestItemsRequestsOnDemand(t *testing.T) {
 	fake := replayFake(t, "12.1")
-	listing, err := fake.source("番剧", "电影").List(t.Context())
+	listing, err := fake.source("番剧", "电影").List(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +257,7 @@ func TestItemsRequestsOnDemand(t *testing.T) {
 
 func TestItemsStopsOnBreak(t *testing.T) {
 	fake := replayFake(t, "12.1")
-	listing, err := fake.source("番剧").List(t.Context())
+	listing, err := fake.source("番剧").List(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +281,7 @@ func TestItemsStopsOnBreak(t *testing.T) {
 func TestItemsEndsAfterError(t *testing.T) {
 	fake := replayFake(t, "12.1")
 	fake.failRequest("items-" + seriesFogHarbor + ".json")
-	listing, err := fake.source("番剧").List(t.Context())
+	listing, err := fake.source("番剧").List(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,9 +322,9 @@ func TestListFails(t *testing.T) {
 	}{
 		{
 			name:      "配置的媒体库都不可用",
-			libraries: []string{"混合", "音乐", "动画"},
+			libraries: []string{"音乐", "动画"},
 			samples:   map[string]string{"virtual-folders.json": folders},
-			wantErr:   "配置的媒体库都不可用：找不到媒体库「动画」；媒体库「混合」的类型不是剧集或电影；媒体库「音乐」的类型不是剧集或电影",
+			wantErr:   "配置的媒体库都不可用：找不到媒体库「动画」；媒体库「音乐」的类型不是剧集、电影或混合内容",
 		},
 		{
 			name:      "列出媒体库失败",
@@ -342,7 +345,7 @@ func TestListFails(t *testing.T) {
 			fake := newFake(t, tt.samples)
 			fake.failRequest(tt.failOn)
 
-			_, err := fake.source(tt.libraries...).List(t.Context())
+			_, err := fake.source(tt.libraries...).List(t.Context(), nil)
 			if got := message(t, err); got != tt.wantErr {
 				t.Errorf("List() 的提示 = %q, want %q", got, tt.wantErr)
 			}
@@ -355,7 +358,7 @@ func TestListUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
 
-	_, err := New(config.Jellyfin{URL: srv.URL, APIKey: testAPIKey, Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context())
+	_, err := New(config.Jellyfin{URL: srv.URL, APIKey: testAPIKey, Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context(), nil)
 
 	if got, want := message(t, err), "列出媒体库失败：无法连接 Jellyfin"; got != want {
 		t.Errorf("List() 的提示 = %q, want %q", got, want)
@@ -373,7 +376,7 @@ func TestListRejected(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := New(config.Jellyfin{URL: srv.URL, APIKey: "wrong", Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context())
+	_, err := New(config.Jellyfin{URL: srv.URL, APIKey: "wrong", Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context(), nil)
 
 	if got, want := message(t, err), "列出媒体库失败：Jellyfin 拒绝了请求，请检查 API Key（HTTP 401）"; got != want {
 		t.Errorf("List() 的提示 = %q, want %q", got, want)
@@ -562,7 +565,7 @@ func TestMapping(t *testing.T) {
 				"items-lib.json":       `{"Items":[` + series + `]}`,
 				"items-s1.json":        `{"Items":[` + strings.Join(tt.children, ",") + `]}`,
 			})
-			listing, err := fake.source("番剧").List(t.Context())
+			listing, err := fake.source("番剧").List(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -585,7 +588,7 @@ func TestScraped(t *testing.T) {
 		]}`,
 		"items-s4.json": fmt.Sprintf(children, "s4"),
 	})
-	listing, err := fake.source("番剧").List(t.Context())
+	listing, err := fake.source("番剧").List(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -628,7 +631,7 @@ func TestTMDBID(t *testing.T) {
 		files["items-"+id+".json"] = fmt.Sprintf(children, id)
 	}
 	fake := newFake(t, files)
-	listing, err := fake.source("番剧").List(t.Context())
+	listing, err := fake.source("番剧").List(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -672,7 +675,7 @@ func TestURLWithSubpath(t *testing.T) {
 		URL: proxy.URL + "/jellyfin", PublicURL: public.URL + "/public",
 		APIKey: testAPIKey, Libraries: []string{"电影"}, ListTimeout: time.Minute, PosterTimeout: time.Minute,
 	})
-	listing, err := src.List(t.Context())
+	listing, err := src.List(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -728,7 +731,7 @@ func TestMapMovie(t *testing.T) {
 			{"Id":"m1","Type":"Movie","Name":"有时长","ProductionYear":1999,"PremiereDate":"1999-03-31T00:00:00.0000000Z","RunTimeTicks":71234567890,"ProviderIds":{"Tmdb":"1"}}
 		]}`,
 	})
-	listing, err := fake.source("电影").List(t.Context())
+	listing, err := fake.source("电影").List(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -829,7 +832,7 @@ func TestPoster(t *testing.T) {
 				fake.failRequest("image-s1")
 			}
 
-			listing, err := fake.source("番剧").List(t.Context())
+			listing, err := fake.source("番剧").List(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -867,5 +870,79 @@ func TestPoster(t *testing.T) {
 				t.Errorf("请求了 s1 的海报：%v", requested)
 			}
 		})
+	}
+}
+
+func TestMixedContentLibraryAllowed(t *testing.T) {
+	samples := map[string]string{
+		"virtual-folders.json": `[{"Name":"混合","ItemId":"mix1","CollectionType":""}]`,
+		"items-mix1.json": `{"Items":[
+			{"Id":"s1","Type":"Series","Name":"剧集甲","ProviderIds":{"Tmdb":"10"}},
+			{"Id":"m1","Type":"Movie","Name":"电影乙","ProviderIds":{"Tmdb":"20"},"RunTimeTicks":600000000}
+		]}`,
+		"items-s1.json": `{"Items":[{"Id":"e1","Type":"Episode","SeriesId":"s1","Name":"第1集","ParentIndexNumber":1,"IndexNumber":1,"RunTimeTicks":300000000}]}`,
+	}
+	fake := newFake(t, samples)
+	listing, err := fake.source("混合").List(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("混合媒体库不应报错：%v", err)
+	}
+	if len(listing.Warnings) != 0 {
+		t.Fatalf("混合媒体库不应有跳过警告：%q", listing.Warnings)
+	}
+	items := collect(t, listing.Items)
+	if len(items) != 2 || items[0].Series == nil || items[1].Series == nil {
+		t.Fatalf("期望产出 2 部作品，实际 %d", len(items))
+	}
+	if items[0].Series.Type != naming.TypeMovie || items[1].Series.Type != naming.TypeTV {
+		t.Fatalf("类型不符：%s / %s", items[0].Series.Type, items[1].Series.Type)
+	}
+}
+
+func TestSkipUnchangedPosterByTag(t *testing.T) {
+	const png = "\x89PNG\r\n\x1a\n"
+	samples := map[string]string{
+		"virtual-folders.json": `[{"Name":"番剧","ItemId":"lib","CollectionType":"tvshows"}]`,
+		"items-lib.json": `{"Items":[
+			{"Id":"s1","Type":"Series","Name":"海报未变","ProviderIds":{"Tmdb":"1"},"ImageTags":{"Primary":"tag-same"}},
+			{"Id":"s2","Type":"Series","Name":"海报已变","ProviderIds":{"Tmdb":"2"},"ImageTags":{"Primary":"tag-new"}}
+		]}`,
+		"items-s1.json": `{"Items":[{"Id":"e1","Type":"Episode","SeriesId":"s1","Name":"第1集","ParentIndexNumber":1,"IndexNumber":1}]}`,
+		"items-s2.json": `{"Items":[{"Id":"e2","Type":"Episode","SeriesId":"s2","Name":"第1集","ParentIndexNumber":1,"IndexNumber":1}]}`,
+		"image-s1":      png,
+		"image-s2":      png,
+	}
+	fake := startFake(t, testAPIKey, func(name string, _ *http.Request) ([]byte, string) {
+		if body, ok := samples[name]; ok {
+			if strings.HasPrefix(name, "image-") {
+				return []byte(body), "image/png"
+			}
+			return []byte(body), ""
+		}
+		return nil, ""
+	})
+	known := map[string]string{
+		"s1": "tag-same",
+		"s2": "tag-old",
+	}
+	listing, err := fake.source("番剧").List(t.Context(), known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := collect(t, listing.Items)
+	if len(items) != 2 {
+		t.Fatalf("产出 %d 项, want 2", len(items))
+	}
+	if !items[0].Series.PosterUnchanged || items[0].Series.Poster != nil || items[0].Series.PosterTag != "tag-same" {
+		t.Fatalf("s1 应跳过海报下载并标为 PosterUnchanged：%+v", items[0].Series)
+	}
+	if items[1].Series.PosterUnchanged || items[1].Series.Poster == nil || items[1].Series.PosterTag != "tag-new" {
+		t.Fatalf("s2 应重新下载海报：%+v", items[1].Series)
+	}
+	if slices.Contains(fake.requested(), "image-s1") {
+		t.Errorf("海报未变的 s1 不应发起图片下载请求：%q", fake.requested())
+	}
+	if !slices.Contains(fake.requested(), "image-s2") {
+		t.Errorf("海报变化的 s2 应发起图片下载请求：%q", fake.requested())
 	}
 }

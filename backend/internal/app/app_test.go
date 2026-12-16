@@ -104,12 +104,12 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 		{
 			name:     "未配置 SESSDATA",
 			sessdata: "",
-			wantAuth: `{"configured":false,"detail":"以未登录的身份拉取，弹幕可能不全"}`,
+			wantAuth: `{"configured":false,"detail":"以未登录的身份拉取，弹幕可能不全","checkable":true}`,
 		},
 		{
 			name:     "已配置 SESSDATA",
 			sessdata: "1a2b3c4d",
-			wantAuth: `{"configured":true}`,
+			wantAuth: `{"configured":true,"checkable":true}`,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -144,9 +144,9 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 						"capabilities": {"link": true, "collectionLink": true},
 						"auth": null
 					}],
-					"danmakuFile": {"extensions": [".xml"]},
+					"danmakuFile": {"extensions": [".xml", ".json"]},
 					"follow": {"scanInterval": 60, "checkInterval": 43200},
-					"scheduledFetch": {"interval": 43200, "window": 1209600}
+					"scheduledFetch": {"interval": 43200, "window": 5184000}
 				}
 			}`
 			testutil.AssertJSON(t, rec.Body.Bytes(), want)

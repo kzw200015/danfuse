@@ -22,11 +22,12 @@ func (q *Queries) DeleteSeasonBinding(ctx context.Context, id int64) error {
 }
 
 const getSeasonBinding = `-- name: GetSeasonBinding :one
-SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind,
+SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind, sb.default_offset,
        sbc.adapter,
        sbc.ref,
        sbc.link,
        sbc.numbered_by_rule,
+       sbc.finished,
        sbc.follow,
        sbc.status,
        sbc.last_error,
@@ -42,6 +43,7 @@ type GetSeasonBindingRow struct {
 	Ref            []byte
 	Link           *string
 	NumberedByRule *bool
+	Finished       *bool
 	Follow         *bool
 	Status         *string
 	LastError      *string
@@ -61,10 +63,12 @@ func (q *Queries) GetSeasonBinding(ctx context.Context, id int64) (GetSeasonBind
 		&i.SeasonBinding.CreatedAt,
 		&i.SeasonBinding.EpisodePatterns,
 		&i.SeasonBinding.Kind,
+		&i.SeasonBinding.DefaultOffset,
 		&i.Adapter,
 		&i.Ref,
 		&i.Link,
 		&i.NumberedByRule,
+		&i.Finished,
 		&i.Follow,
 		&i.Status,
 		&i.LastError,
@@ -74,17 +78,19 @@ func (q *Queries) GetSeasonBinding(ctx context.Context, id int64) (GetSeasonBind
 }
 
 const getSeasonBindingSummary = `-- name: GetSeasonBindingSummary :one
-SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind,
+SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind, sb.default_offset,
        sbc.adapter,
        sbc.ref,
        sbc.link,
        sbc.numbered_by_rule,
+       sbc.finished,
        sbc.follow,
        sbc.status,
        sbc.last_error,
        sbc.last_checked_at,
-       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                     AS binding_count,
-       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int AS entry_count,
+       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                                   AS binding_count,
+       (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int AS failed_item_count,
+       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int            AS entry_count,
        EXISTS (SELECT 1
                FROM leases l
                WHERE l.key = $1::text || sb.id
@@ -100,18 +106,20 @@ type GetSeasonBindingSummaryParams struct {
 }
 
 type GetSeasonBindingSummaryRow struct {
-	SeasonBinding  SeasonBinding
-	Adapter        *string
-	Ref            []byte
-	Link           *string
-	NumberedByRule *bool
-	Follow         *bool
-	Status         *string
-	LastError      *string
-	LastCheckedAt  *time.Time
-	BindingCount   int32
-	EntryCount     int32
-	Running        bool
+	SeasonBinding   SeasonBinding
+	Adapter         *string
+	Ref             []byte
+	Link            *string
+	NumberedByRule  *bool
+	Finished        *bool
+	Follow          *bool
+	Status          *string
+	LastError       *string
+	LastCheckedAt   *time.Time
+	BindingCount    int32
+	FailedItemCount int32
+	EntryCount      int32
+	Running         bool
 }
 
 // 季绑定的 JSON：连同合集子表信息、它建出的绑定数、文件夹条目数（合集为 0），以及是否正在补建
@@ -128,15 +136,18 @@ func (q *Queries) GetSeasonBindingSummary(ctx context.Context, arg GetSeasonBind
 		&i.SeasonBinding.CreatedAt,
 		&i.SeasonBinding.EpisodePatterns,
 		&i.SeasonBinding.Kind,
+		&i.SeasonBinding.DefaultOffset,
 		&i.Adapter,
 		&i.Ref,
 		&i.Link,
 		&i.NumberedByRule,
+		&i.Finished,
 		&i.Follow,
 		&i.Status,
 		&i.LastError,
 		&i.LastCheckedAt,
 		&i.BindingCount,
+		&i.FailedItemCount,
 		&i.EntryCount,
 		&i.Running,
 	)
@@ -172,17 +183,19 @@ func (q *Queries) ListFolderEntryFileSetIDs(ctx context.Context, seasonBindingID
 }
 
 const listSeasonBindingSummariesBySeries = `-- name: ListSeasonBindingSummariesBySeries :many
-SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind,
+SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind, sb.default_offset,
        sbc.adapter,
        sbc.ref,
        sbc.link,
        sbc.numbered_by_rule,
+       sbc.finished,
        sbc.follow,
        sbc.status,
        sbc.last_error,
        sbc.last_checked_at,
-       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                     AS binding_count,
-       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int AS entry_count,
+       (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                                   AS binding_count,
+       (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int AS failed_item_count,
+       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int            AS entry_count,
        EXISTS (SELECT 1
                FROM leases l
                WHERE l.key = $1::text || sb.id
@@ -200,18 +213,20 @@ type ListSeasonBindingSummariesBySeriesParams struct {
 }
 
 type ListSeasonBindingSummariesBySeriesRow struct {
-	SeasonBinding  SeasonBinding
-	Adapter        *string
-	Ref            []byte
-	Link           *string
-	NumberedByRule *bool
-	Follow         *bool
-	Status         *string
-	LastError      *string
-	LastCheckedAt  *time.Time
-	BindingCount   int32
-	EntryCount     int32
-	Running        bool
+	SeasonBinding   SeasonBinding
+	Adapter         *string
+	Ref             []byte
+	Link            *string
+	NumberedByRule  *bool
+	Finished        *bool
+	Follow          *bool
+	Status          *string
+	LastError       *string
+	LastCheckedAt   *time.Time
+	BindingCount    int32
+	FailedItemCount int32
+	EntryCount      int32
+	Running         bool
 }
 
 // 剧详情用：一部剧所有季的季绑定，列与 GetSeasonBindingSummary 相同，按创建顺序排列。
@@ -233,15 +248,18 @@ func (q *Queries) ListSeasonBindingSummariesBySeries(ctx context.Context, arg Li
 			&i.SeasonBinding.CreatedAt,
 			&i.SeasonBinding.EpisodePatterns,
 			&i.SeasonBinding.Kind,
+			&i.SeasonBinding.DefaultOffset,
 			&i.Adapter,
 			&i.Ref,
 			&i.Link,
 			&i.NumberedByRule,
+			&i.Finished,
 			&i.Follow,
 			&i.Status,
 			&i.LastError,
 			&i.LastCheckedAt,
 			&i.BindingCount,
+			&i.FailedItemCount,
 			&i.EntryCount,
 			&i.Running,
 		); err != nil {
@@ -271,7 +289,7 @@ func (q *Queries) LockSeason(ctx context.Context, id int64) (int64, error) {
 }
 
 const lockSeasonBindingForUpdate = `-- name: LockSeasonBindingForUpdate :one
-SELECT id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind
+SELECT id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind, default_offset
 FROM season_bindings
 WHERE id = $1
 FOR UPDATE
@@ -290,6 +308,7 @@ func (q *Queries) LockSeasonBindingForUpdate(ctx context.Context, id int64) (Sea
 		&i.CreatedAt,
 		&i.EpisodePatterns,
 		&i.Kind,
+		&i.DefaultOffset,
 	)
 	return i, err
 }
@@ -306,9 +325,27 @@ func (q *Queries) SeasonExists(ctx context.Context, id int64) (bool, error) {
 	return exists, err
 }
 
+const setSeasonBindingDefaultOffset = `-- name: SetSeasonBindingDefaultOffset :exec
+UPDATE season_bindings
+SET default_offset = $1::double precision
+WHERE id = $2
+`
+
+type SetSeasonBindingDefaultOffsetParams struct {
+	DefaultOffset float64
+	ID            int64
+}
+
+// 更新季绑定的默认偏移（调用方已锁住季与季绑定）。
+func (q *Queries) SetSeasonBindingDefaultOffset(ctx context.Context, arg SetSeasonBindingDefaultOffsetParams) error {
+	_, err := q.db.Exec(ctx, setSeasonBindingDefaultOffset, arg.DefaultOffset, arg.ID)
+	return err
+}
+
 const setSeasonBindingFollow = `-- name: SetSeasonBindingFollow :execrows
 UPDATE season_binding_collections
-SET follow = $1
+SET follow      = $1,
+    retry_after = NULL
 WHERE season_binding_id = $2
 `
 
@@ -317,7 +354,7 @@ type SetSeasonBindingFollowParams struct {
 	ID     int64
 }
 
-// 开关追更（只有合集的季绑定有追更）。不存在、或不是合集的季绑定时没有行。
+// 开关追更（只有合集的季绑定有追更）；手动开关时同时清掉限流短退避。不存在、或不是合集的季绑定时没有行。
 func (q *Queries) SetSeasonBindingFollow(ctx context.Context, arg SetSeasonBindingFollowParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setSeasonBindingFollow, arg.Follow, arg.ID)
 	if err != nil {

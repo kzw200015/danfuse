@@ -19,6 +19,7 @@ SELECT sqlc.embed(b),
        br.ref,
        br.duration,
        br.status,
+       br.last_error,
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,
@@ -55,6 +56,13 @@ SET "offset" = $2
 WHERE id = $1
 RETURNING id;
 
+-- name: UpdateBindingTitle :one
+-- 仅用于独立文件绑定修改标题，content_version 不变。
+UPDATE bindings
+SET title = $2
+WHERE id = $1
+RETURNING id;
+
 -- name: DeleteBindingByID :exec
 -- 按 ID 删除绑定（由调用方先加锁并校验是否可删，或用于两步插入冲突时清理主表行）。
 DELETE FROM bindings
@@ -67,6 +75,7 @@ SELECT sqlc.embed(b),
        br.ref,
        br.duration,
        br.status,
+       br.last_error,
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,

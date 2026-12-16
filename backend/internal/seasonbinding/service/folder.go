@@ -89,7 +89,7 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 		if err != nil {
 			return err
 		}
-		res, err = s.writeFolderSlots(ctx, tx, sb.ID, entries, r, upload.entries, nil)
+		res, err = s.writeFolderSlots(ctx, tx, sb.ID, sb.DefaultOffset, entries, r, upload.entries, nil)
 		return err
 	})
 	if err != nil {
@@ -292,7 +292,7 @@ func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBindi
 		}
 	}
 
-	res, err := s.writeFolderSlots(ctx, tx, sb.ID, entries, r, uploaded, stored)
+	res, err := s.writeFolderSlots(ctx, tx, sb.ID, sb.DefaultOffset, entries, r, uploaded, stored)
 	res.removed = removed
 	return res, err
 }
@@ -303,6 +303,7 @@ func (s *Service) writeFolderSlots(
 	ctx context.Context,
 	tx pgx.Tx,
 	sbID int64,
+	defaultOffset float64,
 	entries []formEntry,
 	r Result,
 	uploaded []uploadedEntry,
@@ -328,7 +329,7 @@ func (s *Service) writeFolderSlots(
 			}
 		}
 		err = s.bindings.CreateFileSlotInTx(ctx, tx, bindingsvc.FileSlot{
-			SeasonBindingID: sbID, EpisodeID: it.EpisodeID, FileSetID: entries[i].fileSetID, Title: entries[i].label, Danmaku: items,
+			SeasonBindingID: sbID, EpisodeID: it.EpisodeID, FileSetID: entries[i].fileSetID, Title: entries[i].label, Offset: defaultOffset, Danmaku: items,
 		})
 		switch {
 		case errors.Is(err, bindingsvc.ErrEpisodeGone):

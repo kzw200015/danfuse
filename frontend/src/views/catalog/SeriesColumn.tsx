@@ -13,12 +13,51 @@ import {
   bilibiliSearchUrl,
   seasonLabel,
   seasonName,
+  seasonStatusSummary,
   seriesDetailMeta,
   tmdbUrl,
   type Selection,
 } from './catalog'
 import DeleteButton from './DeleteButton'
 import { DrillHeader, Hint, Poster, scrollIntoView, SourceLink, useCatalogPath } from './shared'
+
+/** 平台搜索外链（B 站 / 动画疯），有不同原名时附带原名搜索链接；中栏头部与窄屏集/季面板共用 */
+export function PlatformSearchLinks({
+  title,
+  originalTitle,
+  className,
+}: {
+  title: string
+  originalTitle: string | null
+  className?: string
+}) {
+  const hasOriginal = Boolean(originalTitle && originalTitle.trim() && originalTitle !== title)
+  const items = [
+    { href: bilibiliSearchUrl(title), label: 'B 站' },
+    { href: bahamutSearchUrl(title), label: '动画疯' },
+    ...(hasOriginal
+      ? [
+          { href: bilibiliSearchUrl(originalTitle!), label: '原名搜 B 站' },
+          { href: bahamutSearchUrl(originalTitle!), label: '原名搜动画疯' },
+        ]
+      : []),
+  ]
+  return (
+    <span className={cn('inline-flex flex-wrap items-center gap-1', className)}>
+      {items.map(({ href, label }, i) => (
+        <Fragment key={label}>
+          {i > 0 && <span>·</span>}
+          <SourceLink
+            href={href}
+            className="font-normal break-normal whitespace-nowrap coarse:py-1"
+          >
+            {label}
+          </SourceLink>
+        </Fragment>
+      ))}
+    </span>
+  )
+}
 
 /** 剧的头部信息：海报、标题与原名、类型/年份/首播日期、无 TMDB ID 警告、外链与删除；中栏与窄屏电影集面板共用 */
 export function SeriesHeader({
@@ -33,14 +72,11 @@ export function SeriesHeader({
 }) {
   const path = useCatalogPath()
   const tmdb = tmdbUrl(series)
-  const links = [
+  const metaLinks = [
     // 核对 Jellyfin 识别得对不对；同步按 TMDB ID 对应这部剧
     tmdb && { href: tmdb, label: 'TMDB' },
     // 回到目录源里这部剧的页面
     series.sourceLink && { href: series.sourceLink.url, label: series.sourceLink.label },
-    // 找弹幕源：用标题在 B 站和动画疯搜索
-    { href: bilibiliSearchUrl(series.title), label: 'B 站' },
-    { href: bahamutSearchUrl(series.title), label: '动画疯' },
   ].filter((link) => !!link)
   const TitleTag = asHeading ? 'h2' : 'div'
   return (
@@ -53,14 +89,14 @@ export function SeriesHeader({
         )}
         <div className="text-xs text-muted-foreground">{seriesDetailMeta(series)}</div>
         {series.tmdbId === null && (
-          <div className="mt-1.5 flex items-start gap-1 rounded-md bg-amber-500/10 px-2 py-1 text-xs text-amber-700 lg:hidden">
+          <div className="mt-1.5 flex items-start gap-1 rounded-md bg-amber-500/10 px-2 py-1 text-xs text-amber-700 dark:text-amber-400">
             <TriangleAlertIcon className="mt-0.5 size-3 shrink-0" />
             <span>无 TMDB ID：媒体库改标题或年份会新建剧</span>
           </div>
         )}
         {/* 外链单独一行；中栏窄，放不下时整个外链换到下一行，不在单词中间断开 */}
         <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-          {links.map(({ href, label }, i) => (
+          {metaLinks.map(({ href, label }, i) => (
             <Fragment key={label}>
               {i > 0 && <span>·</span>}
               <SourceLink
@@ -71,6 +107,8 @@ export function SeriesHeader({
               </SourceLink>
             </Fragment>
           ))}
+          {metaLinks.length > 0 && <span>·</span>}
+          <PlatformSearchLinks title={series.title} originalTitle={series.originalTitle} />
         </div>
         <DeleteButton
           key={series.id}
@@ -115,17 +153,38 @@ export default function SeriesColumn({
           <nav aria-label="季" className="flex flex-wrap gap-1 border-b p-2">
             {series.seasons.map((se) => {
               const selected = se.id === season?.id
+              const status = seasonStatusSummary(se)
+              const tipParts = [
+                seasonName(se),
+                `已绑 ${status.bound}/${status.total}`,
+                status.following && '追更中',
+                status.issueCount > 0 && `${status.issueCount} 处失效/异常`,
+              ].filter(Boolean)
               return (
                 <Link
                   key={se.id}
                   to={path(series.id, se.id)}
                   aria-current={selected ? 'true' : undefined}
+                  title={tipParts.join(' · ')}
                   className={buttonVariants({
                     size: 'xs',
                     variant: selected ? 'secondary' : 'ghost',
+                    className: 'gap-1',
                   })}
                 >
                   {seasonLabel(se)}
+                  {status.issueCount > 0 && (
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-destructive" />
+                  )}
+                  {status.following && (
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
+                    />
+                  )}
+                  {status.incomplete && status.issueCount === 0 && (
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500/80" />
+                  )}
                 </Link>
               )
             })}

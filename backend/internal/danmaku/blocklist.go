@@ -88,6 +88,11 @@ func NewBlocklist(words []BlockedWord) (Blocklist, error) {
 	return b, nil
 }
 
+// Matches 判断单条原始弹幕正文是否命中本组屏蔽词（与 Merge 使用同一套关键词归一化与 RE2 正则规则）。
+func (b Blocklist) Matches(text string) bool {
+	return b.blocks(text, normalize(text))
+}
+
 // blocks 一条弹幕是否被屏蔽：text 是原始正文（正则按它匹配），normalized 是它归一化后的形式（关键词按它匹配）。
 func (b Blocklist) blocks(text, normalized string) bool {
 	for _, k := range b.keywords {

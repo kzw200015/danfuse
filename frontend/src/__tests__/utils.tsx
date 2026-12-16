@@ -87,12 +87,16 @@ export function settings(patch: Partial<Settings> = {}): Settings {
         id: 'bilibili',
         name: 'B 站',
         capabilities: { link: true, collectionLink: true },
-        auth: { configured: false, detail: '以未登录的身份拉取，弹幕可能不全' },
+        auth: {
+          configured: false,
+          detail: '以未登录的身份拉取，弹幕可能不全',
+          checkable: true,
+        },
       },
     ],
-    danmakuFile: { extensions: ['.xml'] },
+    danmakuFile: { extensions: ['.xml', '.json'] },
     follow: { scanInterval: 60, checkInterval: 43200 },
-    scheduledFetch: { interval: 43200, window: 1209600 },
+    scheduledFetch: { interval: 43200, window: 5184000 },
     ...patch,
   }
 }
@@ -122,6 +126,8 @@ export function binding(id: number, patch: Partial<RemoteBinding> = {}): RemoteB
     contentVersion: 1,
     maxTimeMs: 1_420_500,
     lastFetchedAt: '2026-10-05T08:00:00Z',
+    fetchAttemptedAt: '2026-10-05T08:00:00Z',
+    lastError: null,
     seasonBindingId: null,
     ...patch,
   }
@@ -143,6 +149,8 @@ export function fileBinding(id: number, patch: Partial<FileBinding> = {}): FileB
     contentVersion: 1,
     maxTimeMs: 1_420_500,
     lastFetchedAt: null,
+    fetchAttemptedAt: null,
+    lastError: null,
     seasonBindingId: null,
     ...patch,
   }
@@ -167,13 +175,16 @@ export function seasonBinding(
     title: '星海旅人 第一季',
     mappingFrom: 1,
     mappingTo: 1,
+    defaultOffset: 0,
     numberedByRule: false,
+    finished: false,
     episodePatterns: defaultPatterns,
     follow: true,
     status: 'active',
     lastError: null,
     lastCheckedAt: '2026-10-05T08:00:00Z',
     running: false,
+    failedItemCount: 0,
     bindingCount: 1,
     createdAt: '2026-10-01T08:00:00Z',
     ...patch,
@@ -193,6 +204,7 @@ export function folderSeasonBinding(
     episodePatterns: defaultPatterns,
     mappingFrom: 1,
     mappingTo: 1,
+    defaultOffset: 0,
     entryCount: 1,
     bindingCount: 1,
     createdAt: '2026-10-03T08:00:00Z',
@@ -235,6 +247,18 @@ function summarize({ seasons, ...series }: SeriesDetail): SeriesSummary {
     boundEpisodeCount: episodes.filter((e) => e.bindings.length > 0).length,
     bindingCount: bindings.length,
     deadBindingCount: bindings.filter((b) => b.status === 'dead').length,
+    seasonBindingErrorCount: seasons.reduce(
+      (sum, se) =>
+        sum +
+        se.seasonBindings.reduce(
+          (acc, sb) =>
+            sb.kind === 'collection'
+              ? acc + (sb.status === 'dead' ? 1 : 0) + (sb.failedItemCount ?? 0)
+              : acc,
+          0,
+        ),
+      0,
+    ),
     following: seasons.some((se) =>
       se.seasonBindings.some((sb) => sb.kind === 'collection' && sb.follow),
     ),

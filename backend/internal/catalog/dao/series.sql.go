@@ -48,7 +48,7 @@ func (q *Queries) DeleteSeries(ctx context.Context, id int64) (*int64, error) {
 }
 
 const getSeries = `-- name: GetSeries :one
-SELECT id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date
+SELECT id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date, poster_tag
 FROM series
 WHERE id = $1
 `
@@ -68,6 +68,7 @@ func (q *Queries) GetSeries(ctx context.Context, id int64) (Series, error) {
 		&i.TmdbID,
 		&i.CatalogSourceID,
 		&i.PremiereDate,
+		&i.PosterTag,
 	)
 	return i, err
 }
@@ -224,6 +225,19 @@ SELECT s.id, s.type, s.title, s.original_title, s.year, s.premiere_date, s.tmdb_
        count(DISTINCT b.episode_id)::int                          AS bound_episode_count,
        count(b.id)::int                                           AS binding_count,
        count(br.binding_id) FILTER (WHERE br.status = 'dead')::int AS dead_binding_count,
+       ((SELECT count(*)::int
+         FROM season_binding_collections sbc
+         JOIN season_bindings sb ON sb.id = sbc.season_binding_id
+         JOIN seasons ese ON ese.id = sb.season_id
+         WHERE ese.series_id = s.id
+           AND (sbc.status = 'dead' OR sbc.last_error IS NOT NULL))
+        +
+        (SELECT count(*)::int
+         FROM season_binding_collection_items sbci
+         JOIN season_bindings sb ON sb.id = sbci.season_binding_id
+         JOIN seasons ese ON ese.id = sb.season_id
+         WHERE ese.series_id = s.id
+           AND sbci.last_error IS NOT NULL))::int                   AS season_binding_error_count,
        EXISTS (SELECT 1
                FROM season_binding_collections sbc
                JOIN season_bindings sb ON sb.id = sbc.season_binding_id
@@ -240,20 +254,21 @@ ORDER BY s.id
 `
 
 type ListSeriesRow struct {
-	ID                int64
-	Type              string
-	Title             string
-	OriginalTitle     *string
-	Year              *int32
-	PremiereDate      pgtype.Date
-	TmdbID            *int64
-	PosterImageID     *int64
-	SeasonCount       int32
-	EpisodeCount      int32
-	BoundEpisodeCount int32
-	BindingCount      int32
-	DeadBindingCount  int32
-	Following         bool
+	ID                      int64
+	Type                    string
+	Title                   string
+	OriginalTitle           *string
+	Year                    *int32
+	PremiereDate            pgtype.Date
+	TmdbID                  *int64
+	PosterImageID           *int64
+	SeasonCount             int32
+	EpisodeCount            int32
+	BoundEpisodeCount       int32
+	BindingCount            int32
+	DeadBindingCount        int32
+	SeasonBindingErrorCount int32
+	Following               bool
 }
 
 // 剧列表：全部剧连同季数、集数和绑定统计，一条 SQL 聚合。没有季、集、绑定的计为 0。
@@ -283,6 +298,7 @@ func (q *Queries) ListSeries(ctx context.Context) ([]ListSeriesRow, error) {
 			&i.BoundEpisodeCount,
 			&i.BindingCount,
 			&i.DeadBindingCount,
+			&i.SeasonBindingErrorCount,
 			&i.Following,
 		); err != nil {
 			return nil, err

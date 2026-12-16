@@ -4,11 +4,13 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/blockword/dao"
@@ -18,12 +20,16 @@ import (
 )
 
 var (
-	errDuplicated = apierr.ErrConflict.WithMessage("已有相同的屏蔽词")
-	errNotFound   = apierr.ErrNotFound.WithMessage("屏蔽词不存在")
+	errDuplicated      = apierr.ErrConflict.WithMessage("已有相同的屏蔽词")
+	errNotFound        = apierr.ErrNotFound.WithMessage("屏蔽词不存在")
+	errEpisodeNotFound = apierr.ErrNotFound.WithMessage("集不存在")
 )
+
+const maxTestSampleCount = 50
 
 // Service 屏蔽词的增删与读取。
 type Service struct {
+	pool     *pgxpool.Pool
 	q        *dao.Queries
 	compiled atomic.Pointer[compiledBlocklist] // 上次编译的结果，屏蔽词没变时直接复用
 }
@@ -35,7 +41,7 @@ type compiledBlocklist struct {
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{q: dao.New(pool)}
+	return &Service{pool: pool, q: dao.New(pool)}
 }
 
 // BlockedWord 管理界面看到的一条屏蔽词。
@@ -69,6 +75,99 @@ func (s *Service) Create(ctx context.Context, w danmaku.BlockedWord) (BlockedWor
 		return BlockedWord{}, fmt.Errorf("create blocked word: %w", err)
 	}
 	return BlockedWord{ID: r.ID, Kind: danmaku.BlockedWordKind(r.Kind), Pattern: r.Pattern, CreatedAt: r.CreatedAt}, nil
+}
+
+// BatchResult 批量导入屏蔽词的结果。
+type BatchResult struct {
+	Created int           `json:"created"`
+	Skipped int           `json:"skipped"`
+	Items   []BlockedWord `json:"items"`
+}
+
+// BatchCreate 在单事务内批量新增屏蔽词，自动忽略本批内重复与库中已存在的规则。
+func (s *Service) BatchCreate(ctx context.Context, words []danmaku.BlockedWord) (BatchResult, error) {
+	res := BatchResult{Items: []BlockedWord{}}
+	if len(words) == 0 {
+		return res, nil
+	}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		seen := make(map[string]struct{}, len(words))
+		for _, w := range words {
+			k := string(w.Kind) + "\x00" + w.Key()
+			if _, dup := seen[k]; dup {
+				res.Skipped++
+				continue
+			}
+			seen[k] = struct{}{}
+			r, err := q.CreateBlockedWordIgnoreConflict(ctx, dao.CreateBlockedWordIgnoreConflictParams{
+				Kind:     string(w.Kind),
+				Pattern:  w.Pattern,
+				DedupKey: w.Key(),
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					res.Skipped++
+					continue
+				}
+				return fmt.Errorf("batch create blocked word: %w", err)
+			}
+			res.Created++
+			res.Items = append(res.Items, BlockedWord{
+				ID:        r.ID,
+				Kind:      danmaku.BlockedWordKind(r.Kind),
+				Pattern:   r.Pattern,
+				CreatedAt: r.CreatedAt,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return BatchResult{}, err
+	}
+	return res, nil
+}
+
+// TestSample 屏蔽词试测命中样例。
+type TestSample struct {
+	TimeMs int32  `json:"timeMs"`
+	Text   string `json:"text"`
+}
+
+// TestResult 针对指定集试测一条屏蔽词的统计结果。
+type TestResult struct {
+	Total   int          `json:"total"`
+	Matched int          `json:"matched"`
+	Samples []TestSample `json:"samples"`
+}
+
+// Test 针对指定集的全部弹幕试测一条屏蔽词（不入库），返回总数、命中数与前 50 条命中样例。
+func (s *Service) Test(ctx context.Context, w danmaku.BlockedWord, episodeID int64) (TestResult, error) {
+	exists, err := s.q.EpisodeExistsForTest(ctx, episodeID)
+	if err != nil {
+		return TestResult{}, fmt.Errorf("check episode %d: %w", episodeID, err)
+	}
+	if !exists {
+		return TestResult{}, errEpisodeNotFound
+	}
+	bl, err := danmaku.NewBlocklist([]danmaku.BlockedWord{w})
+	if err != nil {
+		return TestResult{}, err
+	}
+	rows, err := s.q.ListEpisodeDanmakuForTest(ctx, episodeID)
+	if err != nil {
+		return TestResult{}, fmt.Errorf("list episode %d danmaku for blockword test: %w", episodeID, err)
+	}
+	res := TestResult{Total: len(rows), Samples: []TestSample{}}
+	for _, r := range rows {
+		if bl.Matches(r.Text) {
+			res.Matched++
+			if len(res.Samples) < maxTestSampleCount {
+				res.Samples = append(res.Samples, TestSample{TimeMs: r.TimeMs, Text: r.Text})
+			}
+		}
+	}
+	return res, nil
 }
 
 // Delete 删除一条屏蔽词，不存在时 404。

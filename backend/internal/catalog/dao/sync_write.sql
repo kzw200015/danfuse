@@ -33,10 +33,19 @@ VALUES (sqlc.arg(type), sqlc.arg(title), sqlc.arg(original_title), sqlc.arg(year
         sqlc.arg(tmdb_id), sqlc.arg(catalog_source_id), sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz)
 RETURNING *;
 
+-- name: ListKnownPosterTags :many
+-- 同步前读取已有海报及标记的剧，供目录源跳过未变海报的重复下载。
+SELECT catalog_source_id, poster_tag
+FROM series
+WHERE catalog_source_id IS NOT NULL
+  AND poster_image_id IS NOT NULL
+  AND poster_tag <> '';
+
 -- name: SetSeriesPoster :exec
--- 剧指向新的海报，没有图时为 null。
+-- 剧指向新的海报与标记，没有图时 poster_image_id 为 null、poster_tag 为空串。
 UPDATE series
-SET poster_image_id = $2
+SET poster_image_id = $2,
+    poster_tag      = $3
 WHERE id = $1;
 
 -- name: UpsertSeason :one

@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/jackc/pgx/v5"
 
+	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 )
 
@@ -58,13 +61,20 @@ func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
 	}
 	r := Derive(entries, formMapping(sb), episodes)
 	items := itemViews(r.Items)
+	var pending int32
 	for i := range items {
+		if items[i].Status == StatusCreate || items[i].Status == StatusReplace {
+			pending++
+		}
 		var itemErr ItemError
 		if i < len(itemRows) {
 			// season_binding_collection_items 主键为 (season_binding_id, ref)，与派生结果按位置一一对应
 			itemErr = ItemError{LastError: itemRows[i].LastError, LastErrorAt: itemRows[i].LastErrorAt}
 		}
 		items[i].ItemError = &itemErr // 文件夹没有失败原因，恒为 null
+	}
+	if view.CollectionView != nil {
+		view.PendingItemCount = pending
 	}
 	return Detail{View: view, Items: items, EmptySlots: slotViews(r.Empty)}, nil
 }
@@ -122,6 +132,68 @@ func (s *Service) Backfill(ctx context.Context, id int64) (Detail, error) {
 	default:
 		err = fmt.Errorf("season binding %d: unknown kind %q", id, row.SeasonBinding.Kind)
 	}
+	if err != nil {
+		return Detail{}, err
+	}
+	return s.Get(ctx, id)
+}
+
+// OffsetUpdate 季绑定批量修改偏移的参数。
+type OffsetUpdate struct {
+	Mode          string  // "set" | "delta"
+	Value         float64 // 目标偏移或增量（秒）
+	UpdateDefault bool    // 是否同步更新季绑定的 defaultOffset
+	ApplyToSlots  bool    // 是否应用到全部已建槽位绑定
+}
+
+// UpdateOffset 批量调整季绑定的默认偏移与全部已建槽位绑定偏移（单事务，任一槽位叠加越界则整体拒绝返回 400）。
+func (s *Service) UpdateOffset(ctx context.Context, id int64, p OffsetUpdate) (Detail, error) {
+	row, err := s.getSeasonBinding(ctx, id, errSeasonBindingNotFound)
+	if err != nil {
+		return Detail{}, err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		sb, err := lockSeasonBinding(ctx, q, row.SeasonBinding.SeasonID, id)
+		if err != nil {
+			return err
+		}
+		nextDefault := sb.DefaultOffset
+		if p.UpdateDefault {
+			if p.Mode == "delta" {
+				nextDefault = math.Round((sb.DefaultOffset+p.Value)*1000) / 1000
+			} else {
+				nextDefault = math.Round(p.Value*1000) / 1000
+			}
+			if nextDefault == 0 {
+				nextDefault = 0
+			}
+			if math.IsNaN(nextDefault) || math.IsInf(nextDefault, 0) ||
+				nextDefault < -bindingsvc.MaxOffsetSeconds || nextDefault > bindingsvc.MaxOffsetSeconds {
+				return apierr.ErrBadRequest.WithMessage("默认偏移超出正负一天范围")
+			}
+		}
+		if p.ApplyToSlots {
+			if p.Mode == "delta" {
+				if err := s.bindings.DeltaSeasonBindingSlotOffsetsInTx(ctx, tx, id, p.Value); err != nil {
+					return err
+				}
+			} else {
+				if err := s.bindings.SetSeasonBindingSlotOffsetsInTx(ctx, tx, id, p.Value); err != nil {
+					return err
+				}
+			}
+		}
+		if p.UpdateDefault {
+			if err := q.SetSeasonBindingDefaultOffset(ctx, dao.SetSeasonBindingDefaultOffsetParams{
+				ID:            id,
+				DefaultOffset: nextDefault,
+			}); err != nil {
+				return fmt.Errorf("set default offset of season binding %d: %w", id, err)
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return Detail{}, err
 	}

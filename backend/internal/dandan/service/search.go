@@ -15,7 +15,8 @@ type SearchQuery struct {
 	// 其中写明了的季号、集号按 naming.Parse 认出，只返回这一季、这一集。
 	Keyword    string
 	MaxSeasons int
-	Episode    *int // 集号，优先于 Keyword 里写明的集号（协议参数比关键词里推断的更明确）
+	Episode    *int   // 集号，优先于 Keyword 里写明的集号（协议参数比关键词里推断的更明确）
+	TMDBID     *int64 // 可选的正整数 TMDB ID，非空时精确过滤 series.tmdb_id
 }
 
 // SearchResult 搜索结果。按集号过滤时（SearchQuery.Episode 或关键词里写明的集号），只返回有这一集的季，
@@ -34,17 +35,28 @@ func (d *Service) Search(ctx context.Context, q SearchQuery) (SearchResult, erro
 	if episode == nil {
 		episode = name.Episode
 	}
-	return d.search(ctx, name, episode, q.MaxSeasons)
+	return d.searchWithTMDB(ctx, name, episode, q.TMDBID, q.MaxSeasons)
 }
 
-// search 按拆开的名称搜索，episode 为要过滤的集号（nil 为不按集号过滤），供 Search 与 Match 共用。
+// search 按拆开的名称搜索，episode 为要过滤的集号（nil 为不按集号过滤），供 Match 使用。
 func (d *Service) search(ctx context.Context, name naming.Parsed, episode *int, maxSeasons int) (SearchResult, error) {
-	query := fulltext.Query(name.Title)
-	if query == "" {
+	return d.searchWithTMDB(ctx, name, episode, nil, maxSeasons)
+}
+
+func (d *Service) searchWithTMDB(ctx context.Context, name naming.Parsed, episode *int, tmdbID *int64, maxSeasons int) (SearchResult, error) {
+	var queryPtr *string
+	if q := fulltext.Query(name.Title); q != "" {
+		queryPtr = &q
+	}
+	if queryPtr == nil && tmdbID == nil {
 		return SearchResult{}, nil
 	}
 	rows, err := d.q.SearchSeasons(ctx, dao.SearchSeasonsParams{
-		Query: query, Season: int32Ptr(name.Season), Episode: int32Ptr(episode), MaxRows: int32(maxSeasons + 1),
+		Query:   queryPtr,
+		TmdbID:  tmdbID,
+		Season:  int32Ptr(name.Season),
+		Episode: int32Ptr(episode),
+		MaxRows: int32(maxSeasons + 1),
 	})
 	if err != nil {
 		return SearchResult{}, fmt.Errorf("search seasons: %w", err)

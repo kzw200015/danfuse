@@ -104,12 +104,15 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 		}
 	}
 
+	now := time.Now()
 	out := make([]source.CollectionCandidate, len(cats))
 	for i, cat := range cats {
 		cRef := collectionRef{AnimeSN: animeSN, Category: cat}
+		col := buildCollection(info, info.Anime.Episodes[cat], now)
 		out[i] = source.CollectionCandidate{
-			Kind: cRef.candidateKind(),
-			Ref:  cRef.encode(),
+			Kind:       cRef.candidateKind(),
+			Ref:        cRef.encode(),
+			Collection: &col,
 		}
 	}
 	return out, nil
@@ -130,7 +133,10 @@ func (a *Adapter) ListCollection(ctx context.Context, r source.CollectionRef) (s
 		// 仅元数据接口明确报告无此动画或授权到期时才返回 NotFound；缺少目标分组归为 Upstream 防误标失效
 		return source.Collection{}, sourceError(source.Upstream, fmt.Errorf("bahamut: anime %d category %q empty", v.AnimeSN, v.Category))
 	}
+	return buildCollection(info, eps, time.Now()), nil
+}
 
+func buildCollection(info videoResponse, eps []episodeRecord, now time.Time) source.Collection {
 	title := cleanAnimeTitle(info)
 	items := make([]source.CollectionItem, 0, len(eps))
 	for _, ep := range eps {
@@ -151,10 +157,10 @@ func (a *Adapter) ListCollection(ctx context.Context, r source.CollectionRef) (s
 	}
 	return source.Collection{
 		Title:          title,
-		Finished:       isSeasonFinished(info.Anime.SeasonEnd, time.Now()),
+		Finished:       isSeasonFinished(info.Anime.SeasonEnd, now),
 		NumberedByRule: false,
 		Items:          items,
-	}, nil
+	}
 }
 
 // isSeasonFinished 按动画疯的 seasonEnd（YYYY/MM/DD 播出完结日，台湾时间 UTC+8）判断是否已完结：

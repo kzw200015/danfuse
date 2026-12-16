@@ -59,7 +59,7 @@ func TestCollectionDetail(t *testing.T) {
 			EpisodePatterns: seasonbinding.DefaultEpisodeRule().Patterns(), MappingFrom: 1, MappingTo: 1, BindingCount: 2,
 			CollectionView: &service.CollectionView{
 				Adapter: "fake", Link: new("list/s"), SourceURL: new("https://fake.test/list/s"), SourceLabel: "假合集 s",
-				Follow: true, Status: "active", LastCheckedAt: &start,
+				Finished: true, Follow: true, Status: "active", LastCheckedAt: &start,
 			},
 		}
 		if got.LastCheckedAt == nil || !got.LastCheckedAt.Equal(start) {
@@ -145,7 +145,7 @@ func TestListBySeries(t *testing.T) {
 		if len(views[1]) != 2 || views[1][0].ID != folder {
 			t.Fatalf("第 1 季的季绑定 = %+v", views[1])
 		}
-		common := []string{"bindingCount", "createdAt", "episodePatterns", "id", "kind", "mappingFrom", "mappingTo", "seasonId", "title"}
+		common := []string{"bindingCount", "createdAt", "defaultOffset", "episodePatterns", "id", "kind", "mappingFrom", "mappingTo", "seasonId", "title"}
 		for i, want := range []struct {
 			kind, title string
 			bindings    int32
@@ -153,7 +153,7 @@ func TestListBySeries(t *testing.T) {
 		}{
 			{"folder", "星海旅人", 2, []string{"entryCount"}},
 			{"collection", "某番剧", 1, []string{
-				"adapter", "follow", "lastCheckedAt", "lastError", "link", "numberedByRule", "running", "sourceLabel", "sourceUrl", "status",
+				"adapter", "failedItemCount", "finished", "follow", "lastCheckedAt", "lastError", "link", "numberedByRule", "running", "sourceLabel", "sourceUrl", "status",
 			}},
 		} {
 			v := views[1][i]

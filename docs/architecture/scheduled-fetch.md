@@ -4,11 +4,12 @@
 
 ## 规则
 
-- 时间规则是配置项 `config.ScheduledFetch`（`scheduled_fetch.interval` 默认 12 小时、`scheduled_fetch.window` 默认 14 天，窗口为 0 时关闭），经 `binding.NewScheduledFetchService` 传入；设置接口也返回它，前端在设置弹出层里写出规则。
-- 到期的判定见 `ListDueScheduledFetches`：经 `bindings_remote_created_at_idx`（`WHERE kind = 'remote'` 部分索引）扫描建出时间（`bindings.created_at`）在窗口内的远端绑定，再按主键关联 `binding_remotes` 过滤上次尝试拉取（`binding_remotes.fetch_attempted_at`）距现在已满一个间隔的行，按上次尝试拉取的时间从早到晚。
-- `fetch_attempted_at` 由所有拉取写入，成功失败都算：创建、补建、拉取成功时与 `last_fetched_at` 一起写（`RecordRemoteFetch`），标为失效时同样（`MarkBindingRemoteDead`），其余上游错误（包括限流、超时）只写它（`RecordRemoteFetchAttempt`）。失败的绑定因此也要等满一个间隔才重试；手动重新拉取过的同样推后。服务器内部错误、关闭服务打断的拉取不算一次尝试。
-- 失效的绑定照样定时拉取，拉取成功即恢复正常。
-- 与定时拉取比较的时间（建出时间、上次尝试拉取的时间）都取自应用的时钟，不用数据库的 `now()`：创建远端绑定时由应用将同一个 `time.Now()` 分别写入 `bindings.created_at`（`InsertBinding`）与 `binding_remotes.last_fetched_at` / `fetch_attempted_at`（`InsertBindingRemote`）。
+- 时间规则是配置项 `config.ScheduledFetch`（`scheduled_fetch.interval` 默认 12 小时、`scheduled_fetch.window` 默认 1440 小时即 60 天，窗口为 0 时关闭），经 `binding.NewScheduledFetchService` 传入；设置接口也返回它，前端在设置弹出层里写出规则。
+- 窗口内按绑定年龄（`now - bindings.created_at`）实行 4 段前密后疏阶梯间隔：`0–3 天` `1×`、`3–7 天` `2×`、`7–14 天` `4×`、`14 天` 至窗口结束 `8×`。
+- **自动收敛**：`binding_remotes.consecutive_empty_fetches` 记录连续无新增次数。定时拉取成功且 `added == 0`（以及定时拉取返回 `NotFound` 标为失效）时递增 1；拉取成功且 `added > 0`（含手动重新拉取有新增）时归零；达到 `3` 次时退出 `ListDueScheduledFetches` 扫描范围，避免老番或失效源在 60 天窗口内空转。
+- **限流短退避与失败记录**：`binding_remotes` 持久化 `last_error`（成功时清空）与 `retry_after`。定时拉取遇 `source.RateLimited` 时写入约 20 分钟后的 `retry_after`（不递增 `consecutive_empty_fetches`、不污染 `fetch_attempted_at` 的常规历史），短退避到期后由 `ListDueScheduledFetches` 优先拾取重试；其他上游错误记录 `last_error` 与 `fetch_attempted_at`，按当前阶梯间隔重试。
+- `fetch_attempted_at` 由所有拉取写入（除限流短退避外），成功失败都算：创建、补建、拉取成功时与 `last_fetched_at` 一起写（`RecordRemoteFetch`），标为失效时同样（`MarkBindingRemoteDead`），其余上游错误只写它（`RecordRemoteFetchAttempt`）。服务器内部错误、关闭服务打断的拉取不算一次尝试。
+- 与定时拉取比较的时间（建出时间、上次尝试拉取的时间、退避截止时间）都取自应用的时钟，不用数据库的 `now()`。
 
 ## 运行
 

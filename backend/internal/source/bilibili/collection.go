@@ -87,7 +87,10 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 		if err != nil {
 			return nil, err
 		}
-		return bangumiCandidates(s.SeasonID), nil
+		col := buildBangumiCollection(s)
+		cand := candidate(collectionRef{Kind: collectionBangumi, SeasonID: s.SeasonID})
+		cand.Collection = &col
+		return []source.CollectionCandidate{cand}, nil
 	case targetUGCSeason:
 		return a.ugcSeasonCandidates(ctx, t.id)
 	case targetVideo:
@@ -145,11 +148,17 @@ func (a *Adapter) videoCandidates(ctx context.Context, aid int64) ([]source.Coll
 		if err != nil {
 			return nil, err
 		}
-		return bangumiCandidates(s.SeasonID), nil
+		col := buildBangumiCollection(s)
+		cand := candidate(collectionRef{Kind: collectionBangumi, SeasonID: s.SeasonID})
+		cand.Collection = &col
+		return []source.CollectionCandidate{cand}, nil
 	}
 	var candidates []source.CollectionCandidate
 	if len(v.Pages) > 1 {
-		candidates = append(candidates, candidate(collectionRef{Kind: collectionMultiPage, Aid: aid}))
+		col := buildPagesCollection(aid, v)
+		cand := candidate(collectionRef{Kind: collectionMultiPage, Aid: aid})
+		cand.Collection = &col
+		candidates = append(candidates, cand)
 	}
 	if s := v.UGCSeason; s != nil {
 		if s.ID <= 0 || s.Mid <= 0 {
@@ -195,6 +204,10 @@ func (a *Adapter) listBangumi(ctx context.Context, seasonID int64) (source.Colle
 	if err != nil {
 		return source.Collection{}, source.NotFoundAs(err, bangumiNotFound)
 	}
+	return buildBangumiCollection(s), nil
+}
+
+func buildBangumiCollection(s seasonData) source.Collection {
 	c := source.Collection{Title: strings.TrimSpace(s.Title), Finished: s.Publish.IsFinish == 1}
 	for _, e := range s.Episodes {
 		if e.SectionType != 0 || e.ID <= 0 {
@@ -208,7 +221,7 @@ func (a *Adapter) listBangumi(ctx context.Context, seasonID int64) (source.Colle
 		}
 		c.Items = append(c.Items, item)
 	}
-	return c, nil
+	return c
 }
 
 // episodeNumber 番剧的集号是整数时的值；"SP""OAD02""24.9" 这类不是。
@@ -343,13 +356,17 @@ func (a *Adapter) listPages(ctx context.Context, aid int64) (source.Collection, 
 	if err != nil {
 		return source.Collection{}, err
 	}
+	return buildPagesCollection(aid, v), nil
+}
+
+func buildPagesCollection(aid int64, v viewData) source.Collection {
 	c := source.Collection{Title: strings.TrimSpace(v.Title), NumberedByRule: true}
 	for _, p := range v.Pages {
 		if p.Page >= 1 {
 			c.Items = append(c.Items, source.CollectionItem{Ref: ref{Kind: kindVideo, Aid: aid, Page: p.Page}.encode(), Label: pageLabel(v.Title, p.Part)})
 		}
 	}
-	return c, nil
+	return c
 }
 
 // DescribeCollection 番剧显示 ss 号，投稿合集显示合集 ID、链接到作者空间里的合集页，多 P 投稿显示由 aid 算出的 BV 号。

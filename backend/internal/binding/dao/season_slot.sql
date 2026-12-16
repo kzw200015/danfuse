@@ -11,3 +11,24 @@ FOR KEY SHARE;
 DELETE FROM bindings
 WHERE season_binding_id = @season_binding_id::bigint
   AND episode_id = ANY(@episode_ids::bigint[]);
+
+-- name: LockSeasonBindingSlotBindings :many
+-- 批量修改季绑定下所有槽位偏移前，锁住相关绑定并取出当前偏移供范围校验。
+SELECT id, "offset"
+FROM bindings
+WHERE season_binding_id = $1
+ORDER BY id
+FOR UPDATE;
+
+-- name: SetSeasonBindingSlotOffsets :exec
+-- 将季绑定下所有槽位绑定的偏移统一设为指定值。
+UPDATE bindings
+SET "offset" = @binding_offset::double precision
+WHERE season_binding_id = @season_binding_id::bigint;
+
+-- name: UpdateSlotOffsetsBatch :exec
+-- 按 ID 批量更新绑定偏移（用于 delta 模式下四舍五入与校验后的精准写回）。
+UPDATE bindings b
+SET "offset" = u."offset"
+FROM (SELECT unnest(@ids::bigint[]) AS id, unnest(@offsets::double precision[]) AS "offset") u
+WHERE b.id = u.id;

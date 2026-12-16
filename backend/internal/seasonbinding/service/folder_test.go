@@ -224,7 +224,7 @@ func TestCreateFolderRejected(t *testing.T) {
 			{Name: "星海旅人/02/坏.xml", Data: []byte("<i><d")},
 		}, folderForm())
 		testutil.AssertAppError(t, err, http.StatusUnprocessableEntity,
-			"无法识别「星海旅人/02/坏.xml」：不支持的弹幕文件格式或文件不完整（支持：.xml）")
+			"无法识别「星海旅人/02/坏.xml」：不支持的弹幕文件格式或文件不完整（支持：.xml、.json）")
 
 		_, err = env.svc.CreateFolder(t.Context(), 1, []danmakufile.File{
 			testenv.Snapshot1("星海旅人/01.xml"), testenv.Snapshot1("星海旅人/01/a.xml"),
@@ -237,7 +237,7 @@ func TestCreateFolderRejected(t *testing.T) {
 				testenv.Snapshot1("星海旅人/01.xml"),
 				testenv.Snapshot1(badName),
 			}, folderForm())
-			testutil.AssertAppError(t, err, http.StatusBadRequest, "不支持的弹幕文件格式（仅支持 .xml）："+badName)
+			testutil.AssertAppError(t, err, http.StatusBadRequest, "不支持的弹幕文件格式（仅支持 .xml、.json）："+badName)
 		}
 
 		if n := testenv.QueryInt(t, pool, `SELECT (SELECT count(*) FROM season_bindings) + (SELECT count(*) FROM bindings)`); n != 0 {

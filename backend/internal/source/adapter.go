@@ -70,15 +70,24 @@ type LinkResolver interface {
 	ParseLink(ctx context.Context, link string) (Ref, error)
 }
 
-// AuthStatus 源适配器的凭据配置状态。
+// AuthStatus 源适配器的凭据配置与健康状态。
 type AuthStatus struct {
 	Configured bool
 	Detail     string
+	Health     string     // 可选的内存态健康状态：""（未知）、"valid"（有效）、"invalid"（失效）
+	CheckedAt  *time.Time // 最近一次健康检测或状态变更时间
+	Checkable  bool       // 是否支持按需检测（由 Registry 自动填充）
 }
 
 // AuthReporter 上报源适配器凭据配置状态的可选接口；AuthStatus 返回 nil 表示该适配器无需凭据。
 type AuthReporter interface {
 	AuthStatus() *AuthStatus
+}
+
+// AuthChecker 支持按需检测当前凭据有效性的可选接口，由 Registry 统一收口探测。
+type AuthChecker interface {
+	AuthReporter
+	CheckAuth(ctx context.Context) (*AuthStatus, error)
 }
 
 // FetchTimeout 调用方给一次拉取的总时限，创建绑定时也包括解析链接（跟随短链也要联网），季绑定的预览、创建与补建也用它限定

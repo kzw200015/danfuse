@@ -109,18 +109,19 @@ func TestScheduledFetch(t *testing.T) {
 	})
 }
 
-// TestScheduledFetchWindow 只拉取建出不到 14 天、距上次尝试拉取满 12 小时、能重新拉取的绑定；弹幕源不存在时标为失效。
+// TestScheduledFetchWindow 只拉取窗口内到期且能重新拉取的绑定；弹幕源不存在时标为失效。
 func TestScheduledFetchWindow(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		src := &testenv.FakeCollector{Videos: testenv.FakeVideos("a", "b", "c")}
 		env := newFetchEnv(t, pool, src)
 		now := time.Now()
-		days13, overdue := now.Add(-13*24*time.Hour), now.Add(-testScheduledFetch.Interval-time.Hour)
-		env.bind("a", now.Add(-testScheduledFetch.Window), overdue)            // 建出满 14 天
-		env.bind("b", days13, overdue)                                         // 到期
-		env.bind("c", days13, now.Add(-testScheduledFetch.Interval+time.Hour)) // 还差一小时满 12 小时
-		d := env.bind("d", days13, overdue)                                    // 到期，但弹幕源已不存在
+		// 建出 2 天内属于第一阶梯（1x = 12h）；建出满窗口（60 天）的不再拉取
+		days2, overdue := now.Add(-2*24*time.Hour), now.Add(-testScheduledFetch.Interval-time.Hour)
+		env.bind("a", now.Add(-testScheduledFetch.Window), overdue)           // 建出满窗口
+		env.bind("b", days2, overdue)                                         // 到期
+		env.bind("c", days2, now.Add(-testScheduledFetch.Interval+time.Hour)) // 还差一小时满 12 小时
+		d := env.bind("d", days2, overdue)                                    // 到期，但弹幕源已不存在
 		// 用弹幕文件建的绑定不能重新拉取，没有 binding_remotes 行
 		if _, err := pool.Exec(t.Context(), `
 			WITH fs AS (INSERT INTO file_sets (file_count, created_at) VALUES (1, $1) RETURNING id),
@@ -128,7 +129,7 @@ func TestScheduledFetchWindow(t *testing.T) {
 			             SELECT id, 'f.xml', '\x01'::bytea, 1, 'x'::bytea, $1 FROM fs),
 			     b AS (INSERT INTO bindings (episode_id, kind, title, created_at) VALUES (1, 'file', '弹幕文件', $1) RETURNING id)
 			INSERT INTO binding_file_sources (binding_id, kind, file_set_id)
-			SELECT b.id, 'file', fs.id FROM b, fs`, days13); err != nil {
+			SELECT b.id, 'file', fs.id FROM b, fs`, days2); err != nil {
 			t.Fatal(err)
 		}
 
@@ -141,7 +142,7 @@ func TestScheduledFetchWindow(t *testing.T) {
 	})
 }
 
-// TestScheduledFetchFailed 拉取失败的绑定等满 12 小时再试，不每次扫描都重试；限流时结束这一轮，下一次扫描接着拉取剩下的。
+// TestScheduledFetchFailed 上游错误的绑定按当前阶梯间隔再试，不每次扫描都重试；限流时跳过同适配器剩余绑定并对限流项走短退避。
 func TestScheduledFetchFailed(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -154,10 +155,11 @@ func TestScheduledFetchFailed(t *testing.T) {
 		}
 		env := newFetchEnv(t, pool, src)
 		now := time.Now()
-		created := now.Add(-5 * 24 * time.Hour)
-		env.bind("a", created, now.Add(-3*24*time.Hour))
-		env.bind("b", created, now.Add(-2*24*time.Hour))
-		env.bind("c", created, now.Add(-24*time.Hour))
+		// 建出 1 天内属于第一阶梯（1x = 12h）
+		created := now.Add(-24 * time.Hour)
+		env.bind("a", created, now.Add(-20*time.Hour))
+		env.bind("b", created, now.Add(-18*time.Hour))
+		env.bind("c", created, now.Add(-15*time.Hour))
 
 		time.Sleep(service.ScheduledFetchScanInterval)
 		synctest.Wait()
@@ -170,10 +172,15 @@ func TestScheduledFetchFailed(t *testing.T) {
 		synctest.Wait()
 		assertFetched(t, "第二轮", src, "a", "b", "c")
 
-		src.FetchErrs = nil
+		// 解除错误：限流的 b 在短退避（20 分钟）后尽快重试，上游错误的 a 与成功的 c 等满 12 小时再拉
+		src.SetFetchErrs(nil)
+		time.Sleep(25 * time.Minute)
+		synctest.Wait()
+		assertFetched(t, "短退避后 b 重试", src, "a", "b", "c", "b")
+
 		time.Sleep(testScheduledFetch.Interval)
 		synctest.Wait()
-		assertFetched(t, "12 小时后", src, "a", "b", "c", "a", "b", "c")
+		assertFetched(t, "12 小时后全部再次拉取", src, "a", "b", "c", "b", "a", "c", "b")
 	})
 }
 

@@ -1,26 +1,62 @@
-import { DownloadIcon } from 'lucide-react'
+import { ChevronDownIcon, DownloadIcon } from 'lucide-react'
 
 import { Button, buttonVariants } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+
+export interface ExportOption {
+  href: string
+  label: string
+  description: string
+}
 
 /**
- * "导出 XML"：<a href download> 指向导出接口，由浏览器直接下载（见 api/export.ts）。
- * 没有可导出的内容时换成禁用的按钮：链接没有禁用状态。
+ * 导出按钮：单绑定直接下载 XML（label="导出 XML"）；集与季支持弹出菜单选择原始导出 (ZIP) 或合并导出 (XML/ZIP)。
+ * 没有可导出内容时禁用按钮并给出提示。
  */
 export default function ExportButton({
   href,
+  label = '导出 XML',
   title,
   disabled = false,
+  options,
 }: {
-  href: string
+  href?: string
+  label?: string
   title: string
   disabled?: boolean
+  /** 传入多项时展示选择菜单（原始导出 / 合并导出） */
+  options?: ExportOption[]
 }) {
   if (disabled) {
     return (
       <Button variant="outline" size="sm" title={title} disabled>
         <DownloadIcon />
-        导出 XML
+        {label}
       </Button>
+    )
+  }
+  if (options && options.length > 0) {
+    return (
+      <Popover>
+        <PopoverTrigger render={<Button variant="outline" size="sm" title={title} />}>
+          <DownloadIcon />
+          {label}
+          <ChevronDownIcon className="size-3.5 opacity-60" />
+        </PopoverTrigger>
+        <PopoverContent align="end" className="grid w-64 gap-1 p-1.5">
+          {options.map((opt) => (
+            <a
+              key={opt.href}
+              href={opt.href}
+              download
+              className="grid gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted"
+            >
+              <span className="text-xs font-medium">{opt.label}</span>
+              <span className="text-[11px] text-muted-foreground">{opt.description}</span>
+            </a>
+          ))}
+        </PopoverContent>
+      </Popover>
     )
   }
   return (
@@ -31,7 +67,7 @@ export default function ExportButton({
       title={title}
     >
       <DownloadIcon />
-      导出 XML
+      {label}
     </a>
   )
 }

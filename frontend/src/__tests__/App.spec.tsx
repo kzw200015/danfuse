@@ -128,7 +128,7 @@ describe('设置弹出层', () => {
     expect(await settingValue(dialog, '定时同步')).toBe('每 24 小时')
     expect(await settingValue(dialog, 'API key')).toBe('已配置')
     expect(await settingValue(dialog, '定时拉取')).toBe(
-      '绑定建出后 336 小时内，每 12 小时重新拉取一次',
+      '绑定建出后 60 天内按前密后疏阶梯拉取（0–3 天每 12 小时、3–7 天每 24 小时、7–14 天每 48 小时、14 天后每 96 小时），连续 3 次无新增自动停止',
     )
     const bili = await within(dialog).findByRole('region', { name: 'B 站' })
     expect(await settingValue(bili, '支持')).toBe('单集链接、合集链接')
@@ -274,7 +274,7 @@ describe('设置弹出层', () => {
     const dialog = await openSettings()
     expect(
       await within(dialog).findByText(
-        '屏蔽词与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效',
+        '外观、屏蔽词与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效',
       ),
     ).toBeInTheDocument()
     const group = await within(dialog).findByRole('group', { name: '简繁转换' })

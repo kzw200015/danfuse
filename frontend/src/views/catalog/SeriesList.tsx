@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { ListFilterIcon, RadioTowerIcon, SearchIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 
+import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -17,16 +18,22 @@ import { cn } from '@/lib/utils'
 
 import {
   categorySearch,
+  defaultSeriesFilters,
   filterSeries,
-  parseCategory,
+  parseCatalogQuery,
   seriesCategories,
+  seriesFilterOptions,
   seriesMeta,
+  seriesSorts,
+  updateCatalogSearch,
+  type SeriesFilters,
+  type SeriesSort,
 } from './catalog'
 import { Hint, Poster, scrollIntoView, useCatalogPath } from './shared'
 
 /**
- * 左栏：剧列表，按分类（地址栏的 ?type=）、剧名或原名筛选，筛选条件弹出层里可以只看追更中的、没有 TMDB ID 的，按首播日期倒序。
- * 切换分类时选中的剧不变。没有 TMDB ID 的剧标出警告：同步时按标题和年份对应，Jellyfin 里改了标题或年份会多出一部剧
+ * 左栏：剧列表，按分类、搜索词、筛选条件与排序过滤（全部保存在 URL 查询参数中，切页或刷新保留）。
+ * 支持按 "/" 快捷键聚焦搜索框；空目录提供前往同步页的引导。
  */
 export default function SeriesList({
   selectedId,
@@ -35,14 +42,58 @@ export default function SeriesList({
   selectedId?: number
   className?: string
 }) {
-  const [keyword, setKeyword] = useState('')
-  const [filters, setFilters] = useState<Filters>({ followingOnly: false, noTmdbIdOnly: false })
   const { pathname } = useLocation()
-  const [searchParams] = useSearchParams()
-  const category = parseCategory(searchParams)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const { keyword, category, filters, sort } = parseCatalogQuery(searchParams)
   const path = useCatalogPath()
   const { data, error } = useSeriesList()
-  const list = data ? filterSeries(data, { keyword, category, ...filters }) : []
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  const list = data ? filterSeries(data, { keyword, category, ...filters, sort }) : []
+
+  const updateQuery = (
+    patch: Parameters<typeof updateCatalogSearch>[1],
+    { replace = false }: { replace?: boolean } = {},
+  ) => {
+    setSearchParams(updateCatalogSearch(searchParams, patch), { replace })
+  }
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (!searchInputRef.current || searchInputRef.current.offsetParent === null) return
+      e.preventDefault()
+      searchInputRef.current.focus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const activeFilterChips = seriesFilterOptions.filter((o) => filters[o.key])
+  const hasActiveConstraints =
+    keyword.trim().length > 0 ||
+    category !== 'all' ||
+    activeFilterChips.length > 0 ||
+    sort !== 'premiere'
+
+  const clearAll = () => {
+    updateQuery({
+      keyword: '',
+      category: 'all',
+      filters: defaultSeriesFilters,
+      sort: 'premiere',
+    })
+  }
 
   return (
     <aside className={cn('flex min-h-0 flex-col md:border-r', className)}>
@@ -50,25 +101,31 @@ export default function SeriesList({
         <div className="relative min-w-0 flex-1">
           <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
+            ref={searchInputRef}
             className={cn('pl-8', keyword && 'pr-8')}
-            placeholder="筛选剧名 / 原名"
+            placeholder="筛选剧名 / 原名（/）"
             aria-label="筛选剧名或原名"
             value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
+            onChange={(e) => updateQuery({ keyword: e.target.value }, { replace: true })}
           />
           {keyword && (
             <button
               type="button"
               aria-label="清除搜索"
               title="清除搜索"
-              onClick={() => setKeyword('')}
+              onClick={() => updateQuery({ keyword: '' }, { replace: true })}
               className="absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground coarse:after:absolute coarse:after:-inset-2 coarse:after:content-['']"
             >
               <XIcon className="size-3.5" />
             </button>
           )}
         </div>
-        <FiltersPopover value={filters} onChange={setFilters} />
+        <FiltersPopover
+          filters={filters}
+          sort={sort}
+          onChangeFilters={(next) => updateQuery({ filters: next })}
+          onChangeSort={(next) => updateQuery({ sort: next })}
+        />
       </div>
       <nav aria-label="分类" className="flex gap-1 px-2 pb-2">
         {seriesCategories.map((c) => {
@@ -88,23 +145,80 @@ export default function SeriesList({
           )
         })}
       </nav>
+      {(activeFilterChips.length > 0 || sort !== 'premiere') && (
+        <div className="flex flex-wrap items-center gap-1 px-2 pb-2" aria-label="生效条件">
+          {activeFilterChips.map((chip) => (
+            <Badge key={chip.key} variant="secondary" className="gap-1 pr-1 text-[11px]">
+              {chip.label}
+              <button
+                type="button"
+                aria-label={`移除筛选 ${chip.label}`}
+                className="rounded-full p-0.5 hover:bg-muted-foreground/20"
+                onClick={() => updateQuery({ filters: { ...filters, [chip.key]: false } })}
+              >
+                <XIcon className="size-2.5" />
+              </button>
+            </Badge>
+          ))}
+          {sort !== 'premiere' && (
+            <Badge variant="outline" className="gap-1 pr-1 text-[11px]">
+              排序：{seriesSorts.find((s) => s.value === sort)?.label}
+              <button
+                type="button"
+                aria-label="恢复默认排序"
+                className="rounded-full p-0.5 hover:bg-muted-foreground/20"
+                onClick={() => updateQuery({ sort: 'premiere' })}
+              >
+                <XIcon className="size-2.5" />
+              </button>
+            </Badge>
+          )}
+          <button
+            type="button"
+            className="text-[11px] text-muted-foreground hover:text-foreground"
+            onClick={clearAll}
+          >
+            清空
+          </button>
+        </div>
+      )}
       {data ? (
         <>
-          <div className="px-3 pb-1 text-xs text-muted-foreground">{list.length} 部</div>
+          <div className="flex items-center justify-between px-3 pb-1 text-xs text-muted-foreground tabular-nums">
+            <span>
+              {hasActiveConstraints && list.length !== data.length
+                ? `${list.length} / ${data.length} 部`
+                : `${list.length} 部`}
+            </span>
+          </div>
           {list.length === 0 && (
-            <Hint>
-              {data.length === 0
-                ? '目录是空的，同步之后会出现在这里。'
-                : keyword.trim()
-                  ? '没有匹配的剧'
-                  : filters.followingOnly || filters.noTmdbIdOnly
-                    ? '没有符合筛选条件的剧'
-                    : `没有${seriesCategories.find((c) => c.value === category)?.label}`}
-            </Hint>
+            <div className="grid justify-items-start gap-2 px-4 py-4">
+              <p className="text-sm text-muted-foreground">
+                {data.length === 0
+                  ? '目录是空的，同步之后会出现在这里。'
+                  : keyword.trim()
+                    ? '没有匹配的剧'
+                    : activeFilterChips.length > 0
+                      ? '没有符合筛选条件的剧'
+                      : `没有${seriesCategories.find((c) => c.value === category)?.label}`}
+              </p>
+              {data.length === 0 ? (
+                <Link to="/sync" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+                  前往同步页
+                </Link>
+              ) : (
+                hasActiveConstraints && (
+                  <Button variant="outline" size="xs" onClick={clearAll}>
+                    清除筛选条件
+                  </Button>
+                )
+              )}
+            </div>
           )}
           <ul className="min-h-0 flex-1 overflow-y-auto">
             {list.map((s) => {
               const selected = s.id === selectedId
+              const totalIssues = s.deadBindingCount + s.seasonBindingErrorCount
               return (
                 <li key={s.id}>
                   <Link
@@ -122,7 +236,7 @@ export default function SeriesList({
                         <span className="truncate text-sm font-medium">{s.title}</span>
                         {s.following && (
                           <span role="img" aria-label="追更中" title="追更中" className="shrink-0">
-                            <RadioTowerIcon className="size-3 text-emerald-700" />
+                            <RadioTowerIcon className="size-3 text-emerald-700 dark:text-emerald-400" />
                           </span>
                         )}
                         {s.tmdbId === null && (
@@ -132,7 +246,7 @@ export default function SeriesList({
                             title="没有 TMDB ID：同步时按标题和年份对应，标题或年份变了会多出一部剧"
                             className="shrink-0"
                           >
-                            <TriangleAlertIcon className="size-3 text-amber-700" />
+                            <TriangleAlertIcon className="size-3 text-amber-700 dark:text-amber-400" />
                           </span>
                         )}
                       </div>
@@ -148,6 +262,15 @@ export default function SeriesList({
                       {s.deadBindingCount > 0 && (
                         <div className="text-destructive">{s.deadBindingCount} 失效</div>
                       )}
+                      {s.seasonBindingErrorCount > 0 && (
+                        <div
+                          className="text-destructive"
+                          title={`共 ${s.seasonBindingErrorCount} 处季绑定合集失效或补建失败`}
+                        >
+                          {s.seasonBindingErrorCount} 季异常
+                        </div>
+                      )}
+                      {totalIssues === 0 && null}
                     </div>
                   </Link>
                 </li>
@@ -162,26 +285,20 @@ export default function SeriesList({
   )
 }
 
-/** 筛选条件弹出层里的条件，同时生效 */
-interface Filters {
-  followingOnly: boolean
-  noTmdbIdOnly: boolean
-}
-
-const filterOptions: { key: keyof Filters; label: string }[] = [
-  { key: 'followingOnly', label: '只看追更中' },
-  { key: 'noTmdbIdOnly', label: '只看没有 TMDB ID 的' },
-]
-
-/** 筛选条件：放在弹出层里，有条件生效时按钮高亮 */
+/** 筛选与排序：放在弹出层里，有筛选或非默认排序时按钮高亮 */
 function FiltersPopover({
-  value,
-  onChange,
+  filters,
+  sort,
+  onChangeFilters,
+  onChangeSort,
 }: {
-  value: Filters
-  onChange: (value: Filters) => void
+  filters: SeriesFilters
+  sort: SeriesSort
+  onChangeFilters: (value: SeriesFilters) => void
+  onChangeSort: (value: SeriesSort) => void
 }) {
-  const activeCount = filterOptions.filter((o) => value[o.key]).length
+  const activeCount =
+    seriesFilterOptions.filter((o) => filters[o.key]).length + (sort !== 'premiere' ? 1 : 0)
   const active = activeCount > 0
   return (
     <Popover>
@@ -192,7 +309,7 @@ function FiltersPopover({
             size="icon"
             className="relative"
             aria-label="筛选条件"
-            title="筛选条件"
+            title="筛选与排序"
           />
         }
       >
@@ -206,29 +323,48 @@ function FiltersPopover({
           </span>
         )}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-56 gap-2">
+      <PopoverContent align="end" className="w-60 gap-2.5">
         <PopoverHeader>
           <PopoverTitle>筛选条件</PopoverTitle>
         </PopoverHeader>
-        {filterOptions.map((o) => (
-          <label
-            key={o.key}
-            className="flex cursor-pointer items-center gap-2 text-sm coarse:min-h-10"
-          >
-            <Checkbox
-              checked={value[o.key]}
-              onCheckedChange={(checked) => onChange({ ...value, [o.key]: checked })}
-            />
-            {o.label}
-          </label>
-        ))}
+        <div className="grid gap-1.5">
+          {seriesFilterOptions.map((o) => (
+            <label
+              key={o.key}
+              className="flex cursor-pointer items-center gap-2 text-sm coarse:min-h-10"
+            >
+              <Checkbox
+                checked={filters[o.key]}
+                onCheckedChange={(checked) => onChangeFilters({ ...filters, [o.key]: checked })}
+              />
+              {o.optionLabel}
+            </label>
+          ))}
+        </div>
+        <div className="grid gap-1.5 border-t pt-2">
+          <div className="text-xs font-medium">排序方式</div>
+          <div role="group" aria-label="排序方式" className="flex flex-wrap gap-1">
+            {seriesSorts.map((s) => (
+              <Button
+                key={s.value}
+                type="button"
+                size="xs"
+                variant={sort === s.value ? 'secondary' : 'outline'}
+                aria-pressed={sort === s.value}
+                onClick={() => onChangeSort(s.value)}
+              >
+                {s.label}
+              </Button>
+            ))}
+          </div>
+        </div>
         <div className="grid gap-1 border-t pt-2 text-xs text-muted-foreground">
           <div className="flex items-center gap-1.5">
-            <RadioTowerIcon className="size-3 shrink-0 text-emerald-700" />
+            <RadioTowerIcon className="size-3 shrink-0 text-emerald-700 dark:text-emerald-400" />
             <span>追更中（已开启合集追更）</span>
           </div>
           <div className="flex items-start gap-1.5">
-            <TriangleAlertIcon className="mt-0.5 size-3 shrink-0 text-amber-700" />
+            <TriangleAlertIcon className="mt-0.5 size-3 shrink-0 text-amber-700 dark:text-amber-400" />
             <span>无 TMDB ID（改标题或年份会新建剧）</span>
           </div>
         </div>

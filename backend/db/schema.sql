@@ -17,6 +17,10 @@ CREATE TABLE public.binding_remotes (
     status text DEFAULT 'active'::text NOT NULL,
     last_fetched_at timestamp with time zone NOT NULL,
     fetch_attempted_at timestamp with time zone NOT NULL,
+    last_error text,
+    consecutive_empty_fetches smallint DEFAULT 0 NOT NULL,
+    retry_after timestamp with time zone,
+    CONSTRAINT binding_remotes_consecutive_empty_fetches_check CHECK ((consecutive_empty_fetches >= 0)),
     CONSTRAINT binding_remotes_duration_check CHECK (((duration IS NULL) OR (duration >= 0))),
     CONSTRAINT binding_remotes_kind_check CHECK ((kind = 'remote'::text)),
     CONSTRAINT binding_remotes_status_check CHECK ((status = ANY (ARRAY['active'::text, 'dead'::text])))
@@ -188,6 +192,8 @@ CREATE TABLE public.season_binding_collections (
     status text DEFAULT 'active'::text NOT NULL,
     last_error text,
     last_checked_at timestamp with time zone,
+    finished boolean DEFAULT false NOT NULL,
+    retry_after timestamp with time zone,
     CONSTRAINT season_binding_collections_kind_check CHECK ((kind = 'collection'::text)),
     CONSTRAINT season_binding_collections_status_check CHECK ((status = ANY (ARRAY['active'::text, 'dead'::text])))
 );
@@ -220,6 +226,8 @@ CREATE TABLE public.season_bindings (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     episode_patterns text[] NOT NULL,
     kind text NOT NULL,
+    default_offset double precision DEFAULT 0 NOT NULL,
+    CONSTRAINT season_bindings_default_offset_check CHECK (((default_offset >= ('-86400'::integer)::double precision) AND (default_offset <= (86400)::double precision))),
     CONSTRAINT season_bindings_episode_patterns_check CHECK ((cardinality(episode_patterns) >= 1)),
     CONSTRAINT season_bindings_kind_check CHECK ((kind = ANY (ARRAY['collection'::text, 'folder'::text]))),
     CONSTRAINT season_bindings_mapping_from_check CHECK ((mapping_from >= 0)),
@@ -267,6 +275,7 @@ CREATE TABLE public.series (
     tmdb_id bigint,
     catalog_source_id text,
     premiere_date date,
+    poster_tag text DEFAULT ''::text NOT NULL,
     CONSTRAINT series_tmdb_id_check CHECK ((tmdb_id > 0)),
     CONSTRAINT series_type_check CHECK ((type = ANY (ARRAY['tv'::text, 'movie'::text])))
 );

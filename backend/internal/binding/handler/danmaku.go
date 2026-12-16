@@ -27,7 +27,7 @@ func (h *Handler) ListDanmaku(w http.ResponseWriter, r *http.Request) error {
 		ms := int32(v)
 		fromMs = &ms
 	}
-	page, err := h.svc.ListDanmaku(r.Context(), id, fromMs, q.Get("after"))
+	page, err := h.svc.ListDanmaku(r.Context(), id, fromMs, q.Get("after"), q.Get("q"))
 	if err != nil {
 		return err
 	}

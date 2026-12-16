@@ -18,10 +18,13 @@ package bilibili
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
+	"sync"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -70,6 +73,12 @@ func (v ref) encode() source.Ref {
 type Adapter struct {
 	client           *client
 	fetchConcurrency int // 拉取一个弹幕源时同时进行的请求数：分段与 XML 一起算
+
+	// 内存态 SESSDATA 健康状态（不入库，遵守 ADR 0013）
+	authMu        sync.RWMutex
+	authHealth    string // "", "valid", "invalid"
+	authDetail    string
+	authCheckedAt *time.Time
 }
 
 var (
@@ -77,11 +86,14 @@ var (
 	_ source.LinkResolver      = (*Adapter)(nil)
 	_ source.CollectionAdapter = (*Adapter)(nil)
 	_ source.AuthReporter      = (*Adapter)(nil)
+	_ source.AuthChecker       = (*Adapter)(nil)
 )
 
 // New 不连 B 站。同一个进程里只应有一个 Adapter：令牌桶在它里面，所有绑定共用。
 func New(cfg config.Bilibili, logger *slog.Logger) *Adapter {
-	return &Adapter{client: newClient(cfg, logger), fetchConcurrency: cfg.FetchConcurrency}
+	a := &Adapter{client: newClient(cfg, logger), fetchConcurrency: cfg.FetchConcurrency}
+	a.client.onAuthRequired = a.markAuthSuspectInvalid
+	return a
 }
 
 // ID 存入 binding_remotes.adapter，一经发布不能再改。
@@ -90,15 +102,74 @@ func (a *Adapter) ID() string { return "bilibili" }
 // Name 展示给用户的来源名称。
 func (a *Adapter) Name() string { return "B 站" }
 
-// AuthStatus 上报 SESSDATA 凭据是否配置；未配置时适配器仍正常工作，只是弹幕可能不全。
+// AuthStatus 上报 SESSDATA 凭据是否配置及内存态健康状态；未配置时适配器仍正常工作，只是弹幕可能不全。
 func (a *Adapter) AuthStatus() *source.AuthStatus {
-	if a.client.sessdata != "" {
-		return &source.AuthStatus{Configured: true}
+	if a.client.sessdata == "" {
+		return &source.AuthStatus{
+			Configured: false,
+			Detail:     "以未登录的身份拉取，弹幕可能不全",
+		}
+	}
+	a.authMu.RLock()
+	health, detail, checkedAt := a.authHealth, a.authDetail, a.authCheckedAt
+	a.authMu.RUnlock()
+	var checkedCopy *time.Time
+	if checkedAt != nil {
+		t := *checkedAt
+		checkedCopy = &t
 	}
 	return &source.AuthStatus{
-		Configured: false,
-		Detail:     "以未登录的身份拉取，弹幕可能不全",
+		Configured: true,
+		Detail:     detail,
+		Health:     health,
+		CheckedAt:  checkedCopy,
 	}
+}
+
+// markAuthSuspectInvalid 在运行中收到 AuthRequired 且已配置 SESSDATA 时自动标记凭据疑似失效。
+func (a *Adapter) markAuthSuspectInvalid() {
+	if a.client.sessdata == "" {
+		return
+	}
+	now := time.Now().UTC()
+	a.authMu.Lock()
+	a.authHealth = "invalid"
+	a.authDetail = "最近拉取提示登录失效，请检测或更换 SESSDATA"
+	a.authCheckedAt = &now
+	a.authMu.Unlock()
+}
+
+// CheckAuth 按需请求 B 站导航接口校验当前 SESSDATA 是否有效，更新内存态健康状态并返回最新结果。
+func (a *Adapter) CheckAuth(ctx context.Context) (*source.AuthStatus, error) {
+	if a.client.sessdata == "" {
+		return a.AuthStatus(), nil
+	}
+	var nav struct {
+		IsLogin bool `json:"isLogin"`
+	}
+	err := a.client.getJSON(ctx, apiURL+"/x/web-interface/nav", &nav)
+	now := time.Now().UTC()
+	if err != nil {
+		if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired {
+			a.setAuthHealth("invalid", "登录态已失效，请更换 SESSDATA", now)
+			return a.AuthStatus(), nil
+		}
+		return nil, err
+	}
+	if nav.IsLogin {
+		a.setAuthHealth("valid", "登录态有效", now)
+	} else {
+		a.setAuthHealth("invalid", "登录态已失效，请更换 SESSDATA", now)
+	}
+	return a.AuthStatus(), nil
+}
+
+func (a *Adapter) setAuthHealth(health, detail string, checkedAt time.Time) {
+	a.authMu.Lock()
+	a.authHealth = health
+	a.authDetail = detail
+	a.authCheckedAt = &checkedAt
+	a.authMu.Unlock()
 }
 
 // Describe 投稿显示由 aid 算出的 BV 号，分 P 不是第 1 个时加上 P 几；番剧显示 ep 号。

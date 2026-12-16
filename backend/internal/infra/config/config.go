@@ -241,7 +241,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("follow.check_interval", 12*time.Hour)
 
 	v.SetDefault("scheduled_fetch.interval", 12*time.Hour)
-	v.SetDefault("scheduled_fetch.window", 14*24*time.Hour)
+	v.SetDefault("scheduled_fetch.window", 60*24*time.Hour)
 
 	v.SetDefault("sources.bilibili.sessdata", "")
 	v.SetDefault("sources.bilibili.requests_per_second", 3.0)

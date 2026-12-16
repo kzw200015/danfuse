@@ -23,7 +23,7 @@ func (q *Queries) DeleteSeasonBindingEntries(ctx context.Context, ids []int64) e
 const insertFolderSeasonBinding = `-- name: InsertFolderSeasonBinding :one
 INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns)
 VALUES ($1, 'folder', $2, $3::int, $4::int, $5::text[])
-RETURNING id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind
+RETURNING id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind, default_offset
 `
 
 type InsertFolderSeasonBindingParams struct {
@@ -53,6 +53,7 @@ func (q *Queries) InsertFolderSeasonBinding(ctx context.Context, arg InsertFolde
 		&i.CreatedAt,
 		&i.EpisodePatterns,
 		&i.Kind,
+		&i.DefaultOffset,
 	)
 	return i, err
 }
@@ -220,7 +221,7 @@ SET title            = $1,
     mapping_to       = $3::int,
     episode_patterns = $4::text[]
 WHERE id = $5
-RETURNING id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind
+RETURNING id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind, default_offset
 `
 
 type UpdateFolderSeasonBindingParams struct {
@@ -250,6 +251,7 @@ func (q *Queries) UpdateFolderSeasonBinding(ctx context.Context, arg UpdateFolde
 		&i.CreatedAt,
 		&i.EpisodePatterns,
 		&i.Kind,
+		&i.DefaultOffset,
 	)
 	return i, err
 }

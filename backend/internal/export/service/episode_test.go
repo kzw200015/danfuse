@@ -14,7 +14,7 @@ import (
 // exportEpisode 导出集 id 并读回 zip。
 func exportEpisode(t *testing.T, svc *service.Service, id int64) exportedZip {
 	t.Helper()
-	return exportZip(t, func(open service.Open) error { return svc.ExportEpisode(t.Context(), id, open) })
+	return exportZip(t, func(open service.Open) error { return svc.ExportEpisode(t.Context(), id, service.Options{}, open) })
 }
 
 // TestExportEpisode 一集导出为 <剧名> S01E01.zip，里面平铺各绑定的 <绑定标题>.xml（按创建顺序），
@@ -141,7 +141,7 @@ func TestExportEpisodeNothingToExport(t *testing.T) {
 		{99, "集不存在"},
 	}
 	for _, tt := range tests {
-		err := svc.ExportEpisode(t.Context(), tt.id, func(name string) io.Writer {
+		err := svc.ExportEpisode(t.Context(), tt.id, service.Options{}, func(name string) io.Writer {
 			t.Errorf("集 %d：给出了文件名 %q", tt.id, name)
 			return io.Discard
 		})

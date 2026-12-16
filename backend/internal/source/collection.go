@@ -28,6 +28,9 @@ type CollectionRef []byte
 type CollectionCandidate struct {
 	Kind string // 适配器自己定义的种类标识，例如 B 站的番剧、投稿合集、多 P 投稿；创建季绑定时用它选候选
 	Ref  CollectionRef
+	// Collection 可选：当 ParseCollectionLink 在解析候选时已经拿到完整的合集条目（如动画疯多分组、B 站多 P / ep）时直接附带，
+	// 供预览与保存复用，避免立刻重复请求同一远端接口。
+	Collection *Collection
 }
 
 // Collection 列出的合集。

@@ -2,11 +2,15 @@ import { useQuery } from '@tanstack/react-query'
 
 import { getSettings, type Settings, type SourceCapabilities } from '@/api/settings'
 
-export const DEFAULT_DANMAKU_EXTENSIONS = ['.xml'] as const
+export const DEFAULT_DANMAKU_EXTENSIONS = ['.xml', '.json'] as const
 
-/** 只读的配置。改配置要重启服务，页面打开期间不会变，取一次就够了 */
+export const settingsKeys = {
+  detail: ['settings'] as const,
+}
+
+/** 只读的配置。改配置要重启服务，页面打开期间不会变，取一次就够了（凭据检测后由前端局部刷新） */
 export function useSettings() {
-  return useQuery({ queryKey: ['settings'], queryFn: getSettings, staleTime: Infinity })
+  return useQuery({ queryKey: settingsKeys.detail, queryFn: getSettings, staleTime: Infinity })
 }
 
 /** 是否有已启用的远端源具备指定能力；设置尚未加载时默认返回 true，避免入口先隐藏再闪现 */

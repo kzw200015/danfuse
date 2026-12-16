@@ -3,10 +3,15 @@
 package handler
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
@@ -27,8 +32,24 @@ type sourceCapabilitiesSettings struct {
 }
 
 type sourceAuthSettings struct {
-	Configured bool   `json:"configured"`
-	Detail     string `json:"detail,omitempty"`
+	Configured bool       `json:"configured"`
+	Detail     string     `json:"detail,omitempty"`
+	Health     string     `json:"health,omitempty"`
+	CheckedAt  *time.Time `json:"checkedAt,omitempty"`
+	Checkable  bool       `json:"checkable,omitempty"`
+}
+
+func toSourceAuthSettings(auth *source.AuthStatus) *sourceAuthSettings {
+	if auth == nil {
+		return nil
+	}
+	return &sourceAuthSettings{
+		Configured: auth.Configured,
+		Detail:     auth.Detail,
+		Health:     auth.Health,
+		CheckedAt:  auth.CheckedAt,
+		Checkable:  auth.Checkable,
+	}
 }
 
 type sourceSettings struct {
@@ -86,18 +107,11 @@ func (h *Handler) Get(w http.ResponseWriter, _ *http.Request) error {
 	descs := h.sources.Descriptors()
 	sources := make([]sourceSettings, 0, len(descs))
 	for _, desc := range descs {
-		var auth *sourceAuthSettings
-		if desc.Auth != nil {
-			auth = &sourceAuthSettings{
-				Configured: desc.Auth.Configured,
-				Detail:     desc.Auth.Detail,
-			}
-		}
 		sources = append(sources, sourceSettings{
 			ID:           desc.ID,
 			Name:         desc.Name,
 			Capabilities: sourceCapabilitiesSettings(desc.Capabilities),
-			Auth:         auth,
+			Auth:         toSourceAuthSettings(desc.Auth),
 		})
 	}
 
@@ -125,4 +139,30 @@ func (h *Handler) Get(w http.ResponseWriter, _ *http.Request) error {
 		}
 	}
 	return response.OK(w, resp)
+}
+
+// CheckSourceAuth POST /api/sources/{id}/auth-check
+// 按需检测指定源适配器的登录凭据是否有效（纯内存状态更新，不访问数据库）。
+func (h *Handler) CheckSourceAuth(w http.ResponseWriter, r *http.Request) error {
+	id := request.PathParam(r, "id")
+	if id == "" {
+		return request.InvalidParam("缺少弹幕源 ID")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), source.FetchTimeout)
+	defer cancel()
+
+	status, err := h.sources.CheckAuth(ctx, id)
+	if err != nil {
+		switch {
+		case errors.Is(err, source.ErrAdapterNotFound):
+			return apierr.ErrNotFound.WithMessage("找不到这个弹幕源")
+		case errors.Is(err, source.ErrAuthCheckUnsupported):
+			return apierr.ErrBadRequest.WithMessage("该弹幕源不支持凭据检测")
+		}
+		if srcErr, ok := errors.AsType[*source.Error](err); ok {
+			return apierr.ErrBadGateway.WithMessage(srcErr.Message).Wrap(srcErr.Err)
+		}
+		return err
+	}
+	return response.OK(w, toSourceAuthSettings(status))
 }

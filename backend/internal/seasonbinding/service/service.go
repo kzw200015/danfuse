@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -46,6 +47,12 @@ const (
 // "补建中"以按季绑定的租约（database.LeaseSeasonBackfill）为准，多实例同样成立，季绑定上不存运行状态。
 // 网络请求都在事务之外；写入事务的第一句锁季，再锁季绑定，写一集的绑定之前先锁那一集。不死锁靠先锁季：
 // 删季的第一步也是锁季，两边在这里排队，之后的顺序不必与删季的级联（季 → 集 → 季绑定 → 绑定）一致。
+type listedSnapshot struct {
+	adapter string
+	ref     string // CanonicalRef
+	col     source.Collection
+}
+
 type Service struct {
 	pool     *pgxpool.Pool // 开事务，拿按季绑定的租约
 	q        *dao.Queries
@@ -54,18 +61,45 @@ type Service struct {
 	follow   config.Follow       // 追更的时间规则
 	logger   *slog.Logger
 	loop     *background.Loop // Run 的循环：追更的扫描与手动触发，进行中的扫描和补建
+
+	snapMu           sync.Mutex
+	pendingSnapshots map[int64]listedSnapshot // 创建/保存后供紧接的补建消费一次，避免 1 秒内重复列合集
 }
 
 func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindingsvc.Service, follow config.Follow, logger *slog.Logger) *Service {
 	return &Service{
-		pool:     pool,
-		q:        dao.New(pool),
-		sources:  sources,
-		bindings: bindings,
-		follow:   follow,
-		logger:   logger,
-		loop:     background.NewLoop(),
+		pool:             pool,
+		q:                dao.New(pool),
+		sources:          sources,
+		bindings:         bindings,
+		follow:           follow,
+		logger:           logger,
+		loop:             background.NewLoop(),
+		pendingSnapshots: make(map[int64]listedSnapshot),
 	}
+}
+
+func (s *Service) putPendingSnapshot(id int64, adapter string, ref source.CollectionRef, col source.Collection) {
+	s.snapMu.Lock()
+	s.pendingSnapshots[id] = listedSnapshot{
+		adapter: adapter,
+		ref:     source.CanonicalRef(source.Ref(ref)),
+		col:     col,
+	}
+	s.snapMu.Unlock()
+}
+
+func (s *Service) takePendingSnapshot(id int64, adapter string, ref source.CollectionRef) (source.Collection, bool) {
+	s.snapMu.Lock()
+	snap, ok := s.pendingSnapshots[id]
+	if ok {
+		delete(s.pendingSnapshots, id)
+	}
+	s.snapMu.Unlock()
+	if !ok || snap.adapter != adapter || snap.ref != source.CanonicalRef(source.Ref(ref)) {
+		return source.Collection{}, false
+	}
+	return snap.col, true
 }
 
 // getSeasonBinding 读季绑定连同合集子表信息，不存在时返回 gone（管理 API 为 404，补建时为 errSeasonBindingGone）。

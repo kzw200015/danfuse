@@ -91,10 +91,14 @@ type Saved struct {
 	fetched source.Fetched
 }
 
+// rateLimitBackoff 定时拉取遇平台限流时的短退避时长，避免直接等待完整间隔（默认 12 小时）。
+const rateLimitBackoff = 20 * time.Minute
+
 type remoteInsertParams struct {
 	EpisodeID       int64
 	Adapter         string
 	Ref             []byte
+	Offset          float64
 	SeasonBindingID *int64
 	CreatedAt       time.Time
 }
@@ -109,6 +113,7 @@ func insertRemoteBinding(ctx context.Context, q *dao.Queries, p remoteInsertPara
 	id, err := q.InsertBinding(ctx, dao.InsertBindingParams{
 		EpisodeID:       p.EpisodeID,
 		Title:           fetched.Title,
+		BindingOffset:   p.Offset,
 		SeasonBindingID: p.SeasonBindingID,
 		CreatedAt:       p.CreatedAt,
 	})
@@ -146,7 +151,7 @@ func (s *Service) LogFetched(ctx context.Context, saved Saved) {
 
 // Refetch 重新拉取一个绑定的全部弹幕，返回更新后的绑定和新增条数，见 refetch；适配器的错误转成管理 API 的错误。
 func (s *Service) Refetch(ctx context.Context, id int64, replace bool) (View, int64, error) {
-	view, added, err := s.refetch(ctx, id, replace)
+	view, added, err := s.refetch(ctx, id, replace, false)
 	return view, added, SourceAPIError(err)
 }
 
@@ -155,11 +160,12 @@ func (s *Service) Refetch(ctx context.Context, id int64, replace bool) (View, in
 //   - replace 为 false（重新拉取）：只插入新弹幕，从不删除，平台上已经删掉的弹幕继续保留。
 //   - replace 为 true（清空后重新拉取，即管理 API 的 clear）：拉取成功后，在同一个事务里删掉这个绑定的全部弹幕、
 //     写入这次的结果；新增条数为这次的总条数。
+//   - scheduled 为 true（定时拉取）：成功且无新增弹幕或标失效时递增连续空拉计数；遇限流写短退避而不递增空拉计数。
 //
-// 拉取失败时只记下尝试拉取的时间（定时拉取等满一个间隔再试）；弹幕源不存在（NotFound）时把绑定标为失效，已保存的弹幕保留；
-// 失效的绑定拉取成功后恢复正常。
+// 拉取失败时记下尝试拉取的时间与失败原因；弹幕源不存在（NotFound）时把绑定标为失效，已保存的弹幕保留；
+// 失效的绑定拉取成功后恢复正常并清除失败原因。
 // 拉取期间绑定被删除时返回 404"绑定已被删除"，拉取结果丢弃。用弹幕文件建的绑定不能重新拉取（400）。
-func (s *Service) refetch(ctx context.Context, id int64, replace bool) (View, int64, error) {
+func (s *Service) refetch(ctx context.Context, id int64, replace, scheduled bool) (View, int64, error) {
 	b, err := s.getBinding(ctx, id)
 	if err != nil {
 		return View{}, 0, err
@@ -179,11 +185,16 @@ func (s *Service) refetch(ctx context.Context, id int64, replace bool) (View, in
 		switch srcErr, ok := errors.AsType[*source.Error](err); {
 		case !ok || ctx.Err() != nil: // 服务器内部错误、关闭服务：不算一次尝试
 		case srcErr.Kind == source.NotFound:
-			if err := s.markDead(ctx, b.Binding.ID, adapter.ID(), srcErr); err != nil {
+			if err := s.markDead(ctx, b.Binding.ID, adapter.ID(), srcErr, scheduled); err != nil {
+				return View{}, 0, err
+			}
+		case srcErr.Kind == source.RateLimited:
+			retryAt := time.Now().Add(rateLimitBackoff)
+			if err := s.recordFetchAttempt(ctx, b.Binding.ID, &srcErr.Message, &retryAt); err != nil {
 				return View{}, 0, err
 			}
 		default:
-			if err := s.recordFetchAttempt(ctx, b.Binding.ID); err != nil {
+			if err := s.recordFetchAttempt(ctx, b.Binding.ID, &srcErr.Message, nil); err != nil {
 				return View{}, 0, err
 			}
 		}
@@ -210,7 +221,17 @@ func (s *Service) refetch(ctx context.Context, id int64, replace bool) (View, in
 		}
 		var err error
 		updated, added, err = writeDanmaku(ctx, q, id, fetched.Danmaku, replace)
-		return err
+		if err != nil {
+			return err
+		}
+		if err := q.UpdateRemoteEmptyFetches(ctx, dao.UpdateRemoteEmptyFetchesParams{
+			BindingID: id,
+			Added:     added,
+			Scheduled: scheduled,
+		}); err != nil {
+			return fmt.Errorf("update empty fetch count of binding %d: %w", id, err)
+		}
+		return nil
 	})
 	if err != nil {
 		return View{}, 0, err
@@ -220,15 +241,20 @@ func (s *Service) refetch(ctx context.Context, id int64, replace bool) (View, in
 	return view, added, err
 }
 
-// markDead 重新拉取时弹幕源已不存在：把绑定标为失效，已保存的弹幕保留。
+// markDead 重新拉取时弹幕源已不存在：把绑定标为失效并记录原因，已保存的弹幕保留。
 // 成功后记一条 info 日志，连同适配器给的原因：422 不经过 errorHandler 的日志，定时拉取时也能看出绑定失效了。
-func (s *Service) markDead(ctx context.Context, bindingID int64, adapterID string, reason error) error {
+func (s *Service) markDead(ctx context.Context, bindingID int64, adapterID string, reason *source.Error, scheduled bool) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if err := lockBinding(ctx, q, bindingID); err != nil {
 			return err
 		}
-		if err := q.MarkBindingRemoteDead(ctx, dao.MarkBindingRemoteDeadParams{BindingID: bindingID, FetchedAt: time.Now()}); err != nil {
+		if err := q.MarkBindingRemoteDead(ctx, dao.MarkBindingRemoteDeadParams{
+			BindingID: bindingID,
+			Error:     &reason.Message,
+			Scheduled: scheduled,
+			FetchedAt: time.Now(),
+		}); err != nil {
 			return fmt.Errorf("mark binding %d dead: %w", bindingID, err)
 		}
 		return nil
@@ -241,9 +267,14 @@ func (s *Service) markDead(ctx context.Context, bindingID int64, adapterID strin
 	return nil
 }
 
-// recordFetchAttempt 拉取失败（弹幕源不存在之外）时记下尝试拉取的时间，单条语句；绑定已被删除时什么都不做。
-func (s *Service) recordFetchAttempt(ctx context.Context, id int64) error {
-	if err := s.q.RecordRemoteFetchAttempt(ctx, dao.RecordRemoteFetchAttemptParams{BindingID: id, AttemptedAt: time.Now()}); err != nil {
+// recordFetchAttempt 拉取失败（弹幕源不存在之外）时记下尝试拉取的时间、原因与可选短退避，单条语句；绑定已被删除时什么都不做。
+func (s *Service) recordFetchAttempt(ctx context.Context, id int64, message *string, retryAfter *time.Time) error {
+	if err := s.q.RecordRemoteFetchAttempt(ctx, dao.RecordRemoteFetchAttemptParams{
+		BindingID:   id,
+		AttemptedAt: time.Now(),
+		Error:       message,
+		RetryAfter:  retryAfter,
+	}); err != nil {
 		return fmt.Errorf("record fetch attempt of binding %d: %w", id, err)
 	}
 	return nil

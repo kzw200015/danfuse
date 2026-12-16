@@ -166,7 +166,7 @@ func (biliXMLFormat) Parse(data []byte) ([]danmaku.Danmaku, error) {
 	return bilifmt.Decode(data, danmaku.PlatformNone)
 }
 
-var defaultRegistry = NewRegistry(biliXMLFormat{})
+var defaultRegistry = NewRegistry(biliXMLFormat{}, dandanJSONFormat{})
 
 // File 上传的一份弹幕文件，单集上传（binding）和按季上传文件夹（seasonbinding）共用。
 type File struct {

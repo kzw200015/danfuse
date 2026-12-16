@@ -106,10 +106,28 @@ async function sha256(file: File) {
 
 /**
  * 算出各条目每份文件的 SHA-256（顺序与文件相同），预览时代替文件本身发给后端：
- * 编辑时后端按"名称 + 文件哈希的集合"与保存的条目对上
+ * 编辑时后端按"名称 + 文件哈希的集合"与保存的条目对上。
+ * 顺序处理并在文件间让出主线程，避免 HTTP 内网环境下纯 JS 哈希阻塞界面，同时通过 onProgress 汇报进度。
  */
-export async function hashEntries(entries: readonly UploadEntry[]): Promise<EntryHashes[]> {
-  return Promise.all(
-    entries.map(async (e) => ({ label: e.label, sha256s: await Promise.all(e.files.map(sha256)) })),
-  )
+export async function hashEntries(
+  entries: readonly UploadEntry[],
+  onProgress?: (done: number, total: number) => void,
+): Promise<EntryHashes[]> {
+  const total = entries.reduce((sum, e) => sum + e.files.length, 0)
+  let done = 0
+  const result: EntryHashes[] = []
+  for (const entry of entries) {
+    const sha256s: string[] = []
+    for (const file of entry.files) {
+      sha256s.push(await sha256(file))
+      done++
+      onProgress?.(done, total)
+      // 仅在文件数量较多且非最后一份时让出主线程，避免卡顿且不拖慢小批量单测
+      if (done < total && !globalThis.crypto?.subtle) {
+        await new Promise((r) => setTimeout(r, 0))
+      }
+    }
+    result.push({ label: entry.label, sha256s })
+  }
+  return result
 }

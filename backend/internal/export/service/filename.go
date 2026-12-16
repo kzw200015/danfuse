@@ -62,13 +62,22 @@ func (n fileNames) add(title string) string {
 	return name
 }
 
-// episodeZipName 一集导出的 zip 的文件名：<剧名> S01E03.zip（withSeriesTitle、episodeCode）；电影为 <片名>.zip，
-// 和界面上电影不显示季号集号一致，片名为空（或只有空白）时用"弹幕"。
-func episodeZipName(seriesTitle string, seriesType naming.SeriesType, season, episode int32) string {
+// episodeBaseName 一集导出的基础文件名（不含扩展名）：<剧名> S01E03；电影为 <片名>。
+func episodeBaseName(seriesTitle string, seriesType naming.SeriesType, season, episode int32) string {
 	if seriesType != naming.TypeMovie {
-		return withSeriesTitle(seriesTitle, episodeCode(season, episode)) + ".zip"
+		return withSeriesTitle(seriesTitle, episodeCode(season, episode))
 	}
-	return titleName(seriesTitle) + ".zip"
+	return titleName(seriesTitle)
+}
+
+// episodeZipName 一集原始导出的 zip 文件名：<剧名> S01E03.zip（电影为 <片名>.zip）。
+func episodeZipName(seriesTitle string, seriesType naming.SeriesType, season, episode int32) string {
+	return episodeBaseName(seriesTitle, seriesType, season, episode) + ".zip"
+}
+
+// episodeXMLName 一集合并导出的 XML 文件名：<剧名> S01E03.xml（电影为 <片名>.xml）。
+func episodeXMLName(seriesTitle string, seriesType naming.SeriesType, season, episode int32) string {
+	return episodeBaseName(seriesTitle, seriesType, season, episode) + ".xml"
 }
 
 // seasonDirName 一季导出的 zip 的文件名（加 .zip）与里面的根目录名：<剧名> S01（withSeriesTitle、seasonCode）。

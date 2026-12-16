@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -27,6 +28,9 @@ type CollectionForm struct {
 	CollectionKind string // 选哪个候选；链接只有一个候选时可以为空；预览列出全部候选，不看它
 	Mapping        seasonbinding.Mapping
 	Rule           seasonbinding.EpisodeRule // 集号规则；合集不按规则编号时也照样保存，不起作用
+	Follow         *bool                     // 新建时可选指定是否开启追更；nil 时默认开启（true）
+	Refresh        bool                      // 编辑预览时强制请求远端平台列出最新合集；默认 false 优先复用本地已保存条目
+	DefaultOffset  float64                   // 新建时可选默认偏移（秒）
 }
 
 // CreateCollection 创建合集的季绑定：在事务之外识别链接、按 collectionKind 选候选、列出合集，
@@ -48,6 +52,10 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 		if err := lockSeason(ctx, q, seasonID, errSeasonDeleted); err != nil {
 			return err
 		}
+		follow := true
+		if f.Follow != nil {
+			follow = *f.Follow
+		}
 		var err error
 		id, err = q.InsertSeasonBinding(ctx, dao.InsertSeasonBindingParams{
 			SeasonID:        seasonID,
@@ -55,6 +63,7 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 			MappingFrom:     int32(f.Mapping.From),
 			MappingTo:       int32(f.Mapping.To),
 			EpisodePatterns: f.Rule.Patterns(),
+			DefaultOffset:   f.DefaultOffset,
 		})
 		if err != nil {
 			return fmt.Errorf("insert season binding of season %d: %w", seasonID, err)
@@ -65,6 +74,8 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 			Ref:             r.ref,
 			Link:            nullIfEmpty(f.Link),
 			NumberedByRule:  r.col.NumberedByRule,
+			Finished:        r.col.Finished,
+			Follow:          follow,
 		}); err != nil {
 			return fmt.Errorf("insert season binding collection of season binding %d: %w", id, err)
 		}
@@ -73,6 +84,7 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 	if err != nil {
 		return Detail{}, err
 	}
+	s.putPendingSnapshot(id, r.adapter.ID(), r.ref, r.col)
 	s.startBackfill(ctx, id)
 	return s.Get(ctx, id)
 }
@@ -100,7 +112,7 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 	defer lease.Release()       // 出错返回时；写完之后在补建之前就释放
 	leaseCtx := lease.Context() // 租约丢失时随即停下
 
-	r, err := s.resolve(leaseCtx, f.Link, f.CollectionKind)
+	r, err := s.resolveWithCurrent(leaseCtx, f.Link, f.CollectionKind, emptyIfNull(sb.Adapter), sb.Ref)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -116,6 +128,7 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 	lease.Release() // 随后的补建才拿得到租约
 	s.logger.InfoContext(ctx, "season binding saved",
 		"season_binding_id", id, "adapter", r.adapter.ID(), "ref", string(r.ref), "removed_bindings", removed)
+	s.putPendingSnapshot(id, r.adapter.ID(), r.ref, r.col)
 	s.startBackfill(ctx, id)
 	return s.Get(ctx, id)
 }
@@ -136,6 +149,7 @@ func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, seasonID, id 
 		Ref:             r.ref,
 		Link:            nullIfEmpty(f.Link),
 		NumberedByRule:  r.col.NumberedByRule,
+		Finished:        r.col.Finished,
 	}); err != nil {
 		return 0, fmt.Errorf("save form of season binding %d: %w", id, err)
 	}
@@ -162,14 +176,59 @@ func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f Co
 	return s.previewCollection(ctx, seasonID, nil, "", nil, f)
 }
 
-// PreviewCollectionEdit 编辑的预览：同新建的预览，另外按这个季绑定现在的槽位派生（保存后要替换、删除哪些），
-// 标出 ref 与保存的合集相同的候选。不写库。季绑定不存在为 404，文件夹的季绑定为 400，其余错误见 listCandidates。
+// PreviewCollectionEdit 编辑的预览：
+//   - 当未要求刷新（!f.Refresh）、链接与当前保存链接一致且库内已有已保存条目时，直接基于库内条目本地派生预览（零远端请求）；
+//   - 否则重新请求远端平台列出全部候选，标出 ref 与保存的合集相同的候选。
+//
+// 不写库。季绑定不存在为 404，文件夹的季绑定为 400，其余错误见 listCandidates。
 func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f CollectionForm) (Preview, error) {
 	sb, err := s.getCollection(ctx, id)
 	if err != nil {
 		return Preview{}, err
 	}
+	if !f.Refresh && sb.Adapter != nil && strings.TrimSpace(f.Link) == strings.TrimSpace(emptyIfNull(sb.Link)) {
+		if preview, ok, err := s.previewCollectionLocal(ctx, sb, f); err != nil {
+			return Preview{}, err
+		} else if ok {
+			return preview, nil
+		}
+	}
 	return s.previewCollection(ctx, sb.SeasonBinding.SeasonID, &sb.SeasonBinding.ID, emptyIfNull(sb.Adapter), sb.Ref, f)
+}
+
+func (s *Service) previewCollectionLocal(ctx context.Context, sb dao.GetSeasonBindingRow, f CollectionForm) (Preview, bool, error) {
+	itemRows, err := s.q.ListSeasonBindingItems(ctx, sb.SeasonBinding.ID)
+	if err != nil {
+		return Preview{}, false, fmt.Errorf("list items of season binding %d: %w", sb.SeasonBinding.ID, err)
+	}
+	if len(itemRows) == 0 {
+		return Preview{}, false, nil
+	}
+	adapter, err := s.sources.GetCollection(*sb.Adapter)
+	if err != nil {
+		return Preview{}, false, fmt.Errorf("season binding %d: %w", sb.SeasonBinding.ID, err)
+	}
+	d, err := adapter.DescribeCollection(sb.Ref)
+	if err != nil {
+		return Preview{}, false, fmt.Errorf("describe season binding %d: %w", sb.SeasonBinding.ID, err)
+	}
+	episodes, err := episodeSlots(ctx, s.q, sb.SeasonBinding.SeasonID, &sb.SeasonBinding.ID, *sb.Adapter)
+	if err != nil {
+		return Preview{}, false, err
+	}
+	col := storedCollection(sb.NumberedByRule, itemRows)
+	col.Title = sb.SeasonBinding.Title
+	if sb.Finished != nil {
+		col.Finished = *sb.Finished
+	}
+	c := newCandidate(Derive(collectionEntries(col, f.Rule), f.Mapping, episodes))
+	c.Title = col.Title
+	c.SourceURL = nullIfEmpty(d.URL)
+	c.SourceLabel = new(d.Label)
+	c.Finished = col.Finished
+	c.NumberedByRule = col.NumberedByRule
+	c.Current = true
+	return Preview{Candidates: []Candidate{c}}, true, nil
 }
 
 func (s *Service) previewCollection(ctx context.Context, seasonID int64, seasonBindingID *int64, savedAdapter string, savedRef source.CollectionRef, f CollectionForm) (Preview, error) {
@@ -205,9 +264,14 @@ func (s *Service) listCandidates(ctx context.Context, link string) (source.Colle
 	}
 	listed := make([]listedCandidate, len(candidates))
 	for i, c := range candidates {
-		col, err := adapter.ListCollection(netCtx, c.Ref)
-		if err != nil {
-			return nil, nil, bindingsvc.SourceAPIError(err)
+		var col source.Collection
+		if c.Collection != nil {
+			col = *c.Collection
+		} else {
+			col, err = adapter.ListCollection(netCtx, c.Ref)
+			if err != nil {
+				return nil, nil, bindingsvc.SourceAPIError(err)
+			}
 		}
 		listed[i] = listedCandidate{CollectionCandidate: c, col: col}
 	}
@@ -246,30 +310,52 @@ type resolved struct {
 // resolve 创建、保存时重新识别链接、按 kind 选候选，再列出合集；识别与列出共用 source.FetchTimeout。
 // 链接无法识别、不能作为合集绑定、选不出候选为 400；合集不存在为 422；上游故障、限流、超时为 502。
 func (s *Service) resolve(ctx context.Context, link, kind string) (resolved, error) {
+	return s.resolveWithCurrent(ctx, link, kind, "", nil)
+}
+
+func (s *Service) resolveWithCurrent(ctx context.Context, link, kind, savedAdapter string, savedRef source.CollectionRef) (resolved, error) {
 	netCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
 	defer cancel()
 	adapter, candidates, err := s.sources.ParseCollectionLink(netCtx, link)
 	if err != nil {
 		return resolved{}, bindingsvc.SourceAPIError(err)
 	}
-	chosen, err := chooseCandidate(candidates, kind)
+	var current source.CollectionRef
+	if savedAdapter == adapter.ID() {
+		current = savedRef
+	}
+	chosen, err := chooseCandidate(candidates, kind, current)
 	if err != nil {
 		return resolved{}, err
 	}
-	col, err := adapter.ListCollection(netCtx, chosen.Ref)
-	if err != nil {
-		return resolved{}, bindingsvc.SourceAPIError(err)
+	var col source.Collection
+	if chosen.Collection != nil {
+		col = *chosen.Collection
+	} else {
+		col, err = adapter.ListCollection(netCtx, chosen.Ref)
+		if err != nil {
+			return resolved{}, bindingsvc.SourceAPIError(err)
+		}
 	}
 	return resolved{adapter: adapter, ref: chosen.Ref, col: col}, nil
 }
 
-// chooseCandidate 按 kind 选候选：只有一个候选时 kind 可以为空；有多个候选而没给 kind、或 kind 不在候选里时为 400。
-func chooseCandidate(candidates []source.CollectionCandidate, kind string) (source.CollectionCandidate, error) {
+// chooseCandidate 按 kind 选候选：只有一个候选时 kind 可以为空；有多个候选且 kind 为空时，
+// 若编辑保存且其中恰好有一个候选与当前已保存 ref 相同，则默认沿用该候选；否则返回 400。
+func chooseCandidate(candidates []source.CollectionCandidate, kind string, current source.CollectionRef) (source.CollectionCandidate, error) {
 	if kind == "" {
-		if len(candidates) != 1 {
-			return source.CollectionCandidate{}, errKindRequired
+		if len(candidates) == 1 {
+			return candidates[0], nil
 		}
-		return candidates[0], nil
+		if current != nil {
+			want := source.CanonicalRef(source.Ref(current))
+			for _, c := range candidates {
+				if source.CanonicalRef(source.Ref(c.Ref)) == want {
+					return c, nil
+				}
+			}
+		}
+		return source.CollectionCandidate{}, errKindRequired
 	}
 	i := slices.IndexFunc(candidates, func(c source.CollectionCandidate) bool { return c.Kind == kind })
 	if i < 0 {
