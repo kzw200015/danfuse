@@ -13,6 +13,8 @@ export interface SearchInputProps extends Omit<
   /** 点击清除按钮时在 onValueChange('') 之后额外执行的回调 */
   onClear?: () => void
   clearLabel?: string
+  /** 搜索框为空且未聚焦时在右侧展示的快捷键角标（触屏自动隐藏） */
+  shortcut?: string
   size?: 'sm' | 'default'
   containerClassName?: string
 }
@@ -23,6 +25,7 @@ export function SearchInput({
   onValueChange,
   onClear,
   clearLabel = '清除搜索',
+  shortcut,
   size = 'default',
   containerClassName,
   className,
@@ -30,7 +33,7 @@ export function SearchInput({
 }: SearchInputProps) {
   const sm = size === 'sm'
   return (
-    <div className={cn('relative', containerClassName)}>
+    <div className={cn('group relative', containerClassName)}>
       <SearchIcon
         className={cn(
           'pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground',
@@ -41,9 +44,13 @@ export function SearchInput({
         {...props}
         value={value}
         onChange={(e) => onValueChange(e.target.value)}
-        className={cn(sm ? 'h-7 pl-7 text-xs' : 'pl-8', value && (sm ? 'pr-7' : 'pr-8'), className)}
+        className={cn(
+          sm ? 'h-7 pl-7 text-xs' : 'pl-8',
+          (value || shortcut) && (sm ? 'pr-7' : 'pr-8'),
+          className,
+        )}
       />
-      {value && (
+      {value ? (
         <button
           type="button"
           aria-label={clearLabel}
@@ -59,6 +66,15 @@ export function SearchInput({
         >
           <XIcon className={sm ? 'size-3' : 'size-3.5'} />
         </button>
+      ) : (
+        shortcut && (
+          <kbd
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 right-2 inline-flex h-5 min-w-5 -translate-y-1/2 items-center justify-center rounded border bg-muted/60 px-1 font-mono text-[11px] text-muted-foreground select-none group-focus-within:hidden coarse:hidden"
+          >
+            {shortcut}
+          </kbd>
+        )
       )}
     </div>
   )

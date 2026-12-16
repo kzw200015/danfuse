@@ -506,8 +506,8 @@ describe('绑定', () => {
       expect(screen.getByText(/季 ID 11/)).toBeInTheDocument()
     })
 
-    it('不能删除、追加文件，原来删除的位置是"在季绑定里改 →"，悬停说明原因，点它跳到季面板', async () => {
-      const { router } = renderRoutes('/catalog/1/11/110')
+    it('不能删除或追加文件，不重复展示底部跳转入口，其余操作照旧', async () => {
+      renderRoutes('/catalog/1/11/110')
       const link = await card('弹幕源 3')
       const file = await card('20130709')
 
@@ -518,20 +518,12 @@ describe('绑定', () => {
       expect(file.getByRole('button', { name: '重新解析' })).toBeInTheDocument()
       for (const c of [link, file]) {
         expect(c.queryByRole('button', { name: '删除' })).not.toBeInTheDocument()
-        expect(c.getByRole('link', { name: '在季绑定里改 →' })).toHaveAttribute(
-          'title',
-          '季绑定建出的绑定不能单独删除或追加文件：要去掉或换掉这一集，编辑季绑定的集号对应、合集或文件夹',
-        )
+        expect(c.queryByRole('link', { name: '在季绑定里改 →' })).not.toBeInTheDocument()
       }
       expect(file.queryByRole('button', { name: '追加文件' })).not.toBeInTheDocument()
       expect(file.queryByLabelText('追加文件')).not.toBeInTheDocument()
       // 手动绑定的照旧
       expect((await card('弹幕源 1')).getByRole('button', { name: '删除' })).toBeInTheDocument()
-
-      fireEvent.click(file.getByRole('link', { name: '在季绑定里改 →' }))
-
-      await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/1/11/season'))
-      expect(screen.getByText(/季 ID 11/)).toBeInTheDocument()
     })
 
     it('建出的文件绑定的文件在条目上，文件列表不显示加入时间', async () => {

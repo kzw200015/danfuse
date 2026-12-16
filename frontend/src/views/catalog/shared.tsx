@@ -1,11 +1,11 @@
 import { useCallback, useState, type ReactNode } from 'react'
-import { ArrowLeftIcon, ExternalLinkIcon, ImageOffIcon } from 'lucide-react'
+import { ArrowLeftIcon, ExternalLinkIcon, ImageOffIcon, InfoIcon } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 
 import { imageUrl } from '@/api/images'
-import { InfoTip } from '@/components/InfoTip'
-import { Badge } from '@/components/ui/badge'
+import { Badge, badgeVariants } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { formatAgo, formatDateTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
@@ -136,12 +136,24 @@ export function StatusBadge({ dead, deadTitle }: { dead: boolean; deadTitle: str
     )
   }
   return (
-    <span className="inline-flex shrink-0 items-center gap-1">
-      <Badge variant="destructive" title={deadTitle}>
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            title={deadTitle}
+            className={cn(
+              badgeVariants({ variant: 'destructive' }),
+              'cursor-pointer hover:bg-destructive/20 dark:hover:bg-destructive/30',
+            )}
+          />
+        }
+      >
         失效
-      </Badge>
-      <InfoTip label="失效状态说明" content={deadTitle} />
-    </span>
+        <InfoIcon data-icon="inline-end" aria-hidden="true" />
+      </PopoverTrigger>
+      <PopoverContent className="w-64 p-2.5 text-xs leading-relaxed">{deadTitle}</PopoverContent>
+    </Popover>
   )
 }
 

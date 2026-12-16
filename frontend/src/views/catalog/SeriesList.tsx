@@ -100,8 +100,9 @@ export default function SeriesList({
         <SearchInput
           ref={searchInputRef}
           containerClassName="min-w-0 flex-1"
-          placeholder="筛选剧名 / 原名（/）"
+          placeholder="筛选剧名 / 原名"
           aria-label="筛选剧名或原名"
+          shortcut="/"
           value={keyword}
           onValueChange={(value) => updateQuery({ keyword: value }, { replace: true })}
         />

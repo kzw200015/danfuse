@@ -148,9 +148,9 @@ export default function SeasonBindingCard({
       )}
     >
       <div className="flex items-start gap-2">
-        {collection && <StatusBadge dead={dead} deadTitle={deadCollectionTip} />}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex flex-wrap items-center gap-1.5">
+            {collection && <StatusBadge dead={dead} deadTitle={deadCollectionTip} />}
             {collection?.sourceUrl ? (
               <SourceLink href={collection.sourceUrl}>{name}</SourceLink>
             ) : (

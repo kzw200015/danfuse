@@ -10,7 +10,7 @@ import type { Season } from '@/api/series'
 import { ConfirmButton } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Badge } from '@/components/ui/badge'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { bindingKeys } from '@/hooks/use-bindings'
 import { useReloadSeries } from '@/hooks/use-series'
@@ -24,9 +24,6 @@ import { durationMismatch, MAX_OFFSET, parseOffset } from './catalog'
 import ExportButton from './ExportButton'
 import { seasonBindingTag } from './season-binding'
 import { RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
-
-const derivedHint =
-  '季绑定建出的绑定不能单独删除或追加文件：要去掉或换掉这一集，编辑季绑定的集号对应、合集或文件夹'
 
 const deadBindingTip = '上次拉取时弹幕源已不存在；已保存的弹幕仍照常输出'
 
@@ -140,16 +137,16 @@ export default function BindingCard({
       )}
     >
       <div className="flex flex-wrap items-start gap-2">
-        <StatusBadge dead={dead} deadTitle={deadBindingTip} />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 space-y-0.5">
           {titleDraft !== null ? (
             <form
-              className="flex items-center gap-1"
+              className="flex items-center gap-1.5"
               onSubmit={(e) => {
                 e.preventDefault()
                 commitTitle()
               }}
             >
+              <StatusBadge dead={dead} deadTitle={deadBindingTip} />
               <Input
                 aria-label="绑定标题"
                 className="h-7 flex-1 text-sm"
@@ -183,7 +180,8 @@ export default function BindingCard({
               </Button>
             </form>
           ) : (
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge dead={dead} deadTitle={deadBindingTip} />
               {binding.sourceUrl ? (
                 <SourceLink href={binding.sourceUrl}>{binding.title}</SourceLink>
               ) : (
@@ -287,19 +285,6 @@ export default function BindingCard({
                 </ConfirmButton>
               )}
             </div>
-          )}
-          {tag && (
-            <Link
-              to={tag.to}
-              className={buttonVariants({
-                variant: 'ghost',
-                size: 'sm',
-                className: 'text-muted-foreground',
-              })}
-              title={derivedHint}
-            >
-              在季绑定里改 →
-            </Link>
           )}
         </div>
       </div>
