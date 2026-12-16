@@ -356,13 +356,15 @@ export function parseOffset(text: string) {
 const MAX_TIME_MS = 2 ** 31 - 1
 
 /**
- * 跳转输入的时间：秒、m:ss 或 h:mm:ss（冒号后的分、秒为 0～59，可省去前导 0），返回毫秒；不合法或超出范围时为 null。
+ * 跳转或对轴输入的时间：秒、m:ss 或 h:mm:ss（冒号后的分、秒为 0～59，可省去前导 0，秒后可带最多 3 位小数），
+ * 返回毫秒；不合法或超出范围时为 null。
  */
 export function parseTimestamp(text: string) {
   const s = text.trim()
-  if (!/^\d+(:[0-5]?\d){0,2}$/.test(s)) return null
-  const seconds = s.split(':').reduce((acc, part) => acc * 60 + Number(part), 0)
-  const ms = seconds * 1000
+  if (!/^\d+(?::[0-5]?\d){0,2}(?:\.\d{1,3})?$/.test(s)) return null
+  const [whole = '', frac = ''] = s.split('.')
+  const seconds = whole.split(':').reduce((acc, part) => acc * 60 + Number(part), 0)
+  const ms = seconds * 1000 + (frac ? Number(frac.padEnd(3, '0')) : 0)
   return ms <= MAX_TIME_MS ? ms : null
 }
 

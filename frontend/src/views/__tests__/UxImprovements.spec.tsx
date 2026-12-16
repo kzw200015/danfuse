@@ -525,4 +525,37 @@ describe('体验优化端到端交互', () => {
     expect(input).toHaveValue('-5')
     expect(updateBinding).not.toHaveBeenCalled()
   })
+
+  it('对轴参考保留毫秒精度：刚点定位时预填不产生截断偏移且禁用应用，修改后才计算新偏移', async () => {
+    vi.mocked(listBindingDanmaku).mockResolvedValue({
+      items: [{ timeMs: 281, mode: 1, color: 0xffffff, text: '5' }],
+      next: null,
+    })
+    vi.mocked(updateBindingOffset).mockImplementation(async (id, offset) => {
+      const b = all[0]!.seasons[0]!.episodes[0]!.bindings.find((x) => x.id === id)!
+      b.offset = offset
+      return b
+    })
+
+    renderRoutes('/catalog/1/11/110')
+    // 文件绑定 2 的初始偏移为 0
+    const fileCard = await card('手传弹幕')
+    fireEvent.click(fileCard.getByRole('button', { name: /弹幕 .* 条/ }))
+
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByText('5')).toBeInTheDocument()
+
+    fireEvent.click(dialog.getByRole('button', { name: '设为对轴参考' }))
+    const targetInput = dialog.getByRole('textbox', { name: '目标本地时间' })
+    expect(targetInput).toHaveValue('0:00.281')
+    expect(dialog.queryByText(/→ 偏移/)).not.toBeInTheDocument()
+    expect(dialog.getByRole('button', { name: '应用偏移' })).toBeDisabled()
+
+    fireEvent.change(targetInput, { target: { value: '0:05.281' } })
+    expect(dialog.getByText(/→ 偏移/)).toHaveTextContent('→ 偏移 5 秒')
+    const applyBtn = dialog.getByRole('button', { name: '应用偏移' })
+    expect(applyBtn).toBeEnabled()
+    fireEvent.click(applyBtn)
+    await waitFor(() => expect(updateBindingOffset).toHaveBeenCalledWith(2, 5))
+  })
 })

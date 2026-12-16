@@ -151,6 +151,7 @@ function DanmakuList({
     alignRef && parsedTargetMs !== null
       ? computeOffsetForTarget(alignRef.timeMs, parsedTargetMs)
       : null
+  const alignChanged = computedOffset !== null && computedOffset !== binding.offset
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -226,8 +227,8 @@ function DanmakuList({
           <div className="flex items-start justify-between gap-2">
             <span className="min-w-0 flex-1 break-all">
               对轴参考：
-              <span className="font-medium tabular-nums">{formatTime(alignRef.timeMs)}</span>「
-              {alignRef.text}」
+              <span className="font-medium tabular-nums">{formatTimePrecise(alignRef.timeMs)}</span>
+              「{alignRef.text}」
             </span>
             <button
               type="button"
@@ -248,18 +249,18 @@ function DanmakuList({
             <Input
               id="align-target-time"
               aria-label="目标本地时间"
-              className="h-7 w-24 tabular-nums"
+              className="h-7 w-28 tabular-nums"
               placeholder="m:ss 或秒"
               aria-invalid={targetTimeText.trim() !== '' && computedOffset === null}
               value={targetTimeText}
               onChange={(e) => setTargetTimeText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && computedOffset !== null && !savingOffset) {
+                if (e.key === 'Enter' && alignChanged && !savingOffset) {
                   void submitOffset(computedOffset, true)
                 }
               }}
             />
-            {computedOffset !== null && (
+            {alignChanged && (
               <span className="text-muted-foreground tabular-nums">
                 → 偏移 <strong className="text-foreground">{computedOffset}</strong> 秒
               </span>
@@ -267,9 +268,9 @@ function DanmakuList({
             <Button
               type="button"
               size="xs"
-              disabled={savingOffset || computedOffset === null}
+              disabled={savingOffset || !alignChanged}
               onClick={() => {
-                if (computedOffset === null) return
+                if (!alignChanged) return
                 void submitOffset(computedOffset, true)
               }}
             >
@@ -289,7 +290,7 @@ function DanmakuList({
         onSelectAlign={(item) => {
           setAlignRef(item)
           const corrected = item.timeMs + Math.round(binding.offset * 1000)
-          setTargetTimeText(corrected >= 0 ? formatTime(corrected) : '')
+          setTargetTimeText(corrected >= 0 ? formatTimePrecise(corrected) : '')
         }}
       />
     </div>
@@ -451,6 +452,16 @@ function TimeSlider({
 /** 弹幕源时间（毫秒）显示为 m:ss 或 h:mm:ss，不足一秒的舍去；弹幕文件里的时间可能为负 */
 function formatTime(ms: number) {
   return formatDuration(Math.trunc(ms / 1000))
+}
+
+/** 对轴用精确时间（保留非零毫秒并去掉末尾 0，如 0:00.281、0:00.5、1:30） */
+function formatTimePrecise(ms: number) {
+  const neg = ms < 0
+  const abs = Math.abs(ms)
+  const base = formatDuration(Math.trunc(abs / 1000))
+  const rem = abs % 1000
+  const frac = rem === 0 ? '' : `.${String(rem).padStart(3, '0').replace(/0+$/, '')}`
+  return `${neg ? '-' : ''}${base}${frac}`
 }
 
 function DanmakuTable({
