@@ -2,7 +2,7 @@ import { useCallback, useState, type ReactNode } from 'react'
 import { ArrowLeftIcon, ExternalLinkIcon, ImageOffIcon, InfoIcon } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 
-import { imageUrl } from '@/api/images'
+import { seriesPosterUrl } from '@/api/poster'
 import { Badge, badgeVariants } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -12,13 +12,22 @@ import { cn } from '@/lib/utils'
 import { catalogPath } from './catalog'
 
 /**
- * 剧的海报。没有海报时显示占位图；图片加载失败时也显示占位图（例如同步换了海报、剧列表还没刷新时旧图已被删除）。
+ * 剧的海报。没有海报时显示占位图；图片加载失败时也显示占位图（例如同步清空海报或剧已被删除）。
  * 旁边总有剧名，图片只作装饰，alt 为空。
  */
-export function Poster({ imageId, className }: { imageId: number | null; className?: string }) {
-  const [failedId, setFailedId] = useState<number | null>(null)
+export function Poster({
+  seriesId,
+  posterHash,
+  className,
+}: {
+  seriesId: number
+  posterHash: string | null
+  className?: string
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const base = 'aspect-[2/3] shrink-0 rounded-md bg-muted'
-  if (imageId === null || imageId === failedId) {
+  const src = posterHash === null ? null : seriesPosterUrl(seriesId, posterHash)
+  if (src === null || src === failedSrc) {
     return (
       <div
         className={cn(base, 'flex items-center justify-center text-muted-foreground', className)}
@@ -30,10 +39,10 @@ export function Poster({ imageId, className }: { imageId: number | null; classNa
   }
   return (
     <img
-      src={imageUrl(imageId)}
+      src={src}
       alt=""
       loading="lazy"
-      onError={() => setFailedId(imageId)}
+      onError={() => setFailedSrc(src)}
       className={cn(base, 'object-cover', className)}
     />
   )

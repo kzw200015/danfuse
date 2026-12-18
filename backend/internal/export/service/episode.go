@@ -48,7 +48,7 @@ func (s *Service) ExportEpisode(ctx context.Context, id int64, opts Options, ope
 			}
 			bindings := make([]mergedBinding, len(bindingRows))
 			for i, b := range bindingRows {
-				bindings[i] = mergedBinding{id: b.ID, offset: b.Offset}
+				bindings[i] = mergedBinding{id: b.ID, offsetMs: b.OffsetMs}
 			}
 			items, err = mergedEpisodeDanmaku(ctx, q, bindings, pipe)
 			if err != nil {

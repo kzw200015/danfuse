@@ -10,23 +10,6 @@ import (
 	"time"
 )
 
-const addFileSetFileCount = `-- name: AddFileSetFileCount :exec
-UPDATE file_sets
-SET file_count = file_count + $1::int
-WHERE id = $2
-`
-
-type AddFileSetFileCountParams struct {
-	Files int32
-	ID    int64
-}
-
-// 把新加入的份数计入 file_sets.file_count，与文件在同一个事务里。
-func (q *Queries) AddFileSetFileCount(ctx context.Context, arg AddFileSetFileCountParams) error {
-	_, err := q.db.Exec(ctx, addFileSetFileCount, arg.Files, arg.ID)
-	return err
-}
-
 const deleteFileSetFile = `-- name: DeleteFileSetFile :exec
 DELETE FROM file_set_files
 WHERE file_set_id = $1
@@ -86,15 +69,15 @@ func (q *Queries) InsertBindingFileSource(ctx context.Context, arg InsertBinding
 }
 
 const insertFileBinding = `-- name: InsertFileBinding :one
-INSERT INTO bindings (episode_id, kind, title, "offset", season_binding_id)
-VALUES ($1, 'file', $2, $3::double precision, $4::bigint)
+INSERT INTO bindings (episode_id, kind, title, offset_ms, season_binding_id)
+VALUES ($1, 'file', $2, $3::int, $4::bigint)
 RETURNING id
 `
 
 type InsertFileBindingParams struct {
 	EpisodeID       int64
 	Title           string
-	BindingOffset   float64
+	OffsetMs        int32
 	SeasonBindingID *int64
 }
 
@@ -103,7 +86,7 @@ func (q *Queries) InsertFileBinding(ctx context.Context, arg InsertFileBindingPa
 	row := q.db.QueryRow(ctx, insertFileBinding,
 		arg.EpisodeID,
 		arg.Title,
-		arg.BindingOffset,
+		arg.OffsetMs,
 		arg.SeasonBindingID,
 	)
 	var id int64
@@ -112,14 +95,13 @@ func (q *Queries) InsertFileBinding(ctx context.Context, arg InsertFileBindingPa
 }
 
 const insertFileSet = `-- name: InsertFileSet :one
-INSERT INTO file_sets (file_count, created_at)
-VALUES (0, $1)
+INSERT INTO file_sets DEFAULT VALUES
 RETURNING id
 `
 
-// 创建一个空文件集，file_count 随后在同一个事务里随文件插入按实际新增份数累加。
-func (q *Queries) InsertFileSet(ctx context.Context, createdAt time.Time) (int64, error) {
-	row := q.db.QueryRow(ctx, insertFileSet, createdAt)
+// 创建一个文件集，随后在同一个事务里写入文件。
+func (q *Queries) InsertFileSet(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, insertFileSet)
 	var id int64
 	err := row.Scan(&id)
 	return id, err

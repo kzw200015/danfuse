@@ -28,7 +28,7 @@ func (s *Service) ExportBinding(ctx context.Context, id int64, open Open) error 
 			return fmt.Errorf("get binding %d: %w", id, err)
 		}
 		title = b.Title
-		items, err = bindingDanmaku(ctx, q, id, b.Offset)
+		items, err = bindingDanmaku(ctx, q, id, b.OffsetMs)
 		return err
 	})
 	if err != nil {
@@ -54,7 +54,7 @@ func danmakuFromRow(platform, sourceID string, timeMs int32, mode int16, color i
 
 // bindingDanmaku 一个绑定保存的全部弹幕，按偏移校正到本地视频的时间轴（danmaku.Correct，校正后为负的丢弃），
 // 按校正后的时间升序、同一时间按原始 ID（ListDanmakuByBinding 的顺序，校正不改变先后）。
-func bindingDanmaku(ctx context.Context, q *dao.Queries, bindingID int64, offset float64) ([]danmaku.Danmaku, error) {
+func bindingDanmaku(ctx context.Context, q *dao.Queries, bindingID int64, offsetMs int32) ([]danmaku.Danmaku, error) {
 	rows, err := q.ListDanmakuByBinding(ctx, bindingID)
 	if err != nil {
 		return nil, fmt.Errorf("list danmaku of binding %d: %w", bindingID, err)
@@ -62,7 +62,7 @@ func bindingDanmaku(ctx context.Context, q *dao.Queries, bindingID int64, offset
 	items := make([]danmaku.Danmaku, 0, len(rows))
 	for _, r := range rows {
 		d := danmakuFromRow(r.Platform, r.SourceID, r.TimeMs, r.Mode, r.Color, r.Text)
-		if d, ok := danmaku.Correct(d, offset); ok {
+		if d, ok := danmaku.Correct(d, offsetMs); ok {
 			items = append(items, d)
 		}
 	}

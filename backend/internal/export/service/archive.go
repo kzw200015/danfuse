@@ -62,7 +62,7 @@ func addEpisode(ctx context.Context, q *dao.Queries, a *archive, dir string, epi
 	}
 	names := fileNames{}
 	for _, b := range bindings {
-		items, err := bindingDanmaku(ctx, q, b.ID, b.Offset)
+		items, err := bindingDanmaku(ctx, q, b.ID, b.OffsetMs)
 		if err != nil {
 			return err
 		}

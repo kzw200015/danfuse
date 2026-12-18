@@ -48,13 +48,17 @@ func insertBinding(t *testing.T, pool *pgxpool.Pool, episodeID int64, title stri
 	for _, d := range ds {
 		maxMs = max(maxMs, d.TimeMs)
 	}
+	offsetMs, ok := danmaku.OffsetToMs(offset)
+	if !ok {
+		t.Fatalf("invalid offset %v", offset)
+	}
 	var id int64
 	err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
 		now := time.Now().UTC()
 		if err := tx.QueryRow(t.Context(), `
-			INSERT INTO bindings (episode_id, kind, title, "offset", danmaku_count, max_time_ms, created_at)
+			INSERT INTO bindings (episode_id, kind, title, offset_ms, danmaku_count, max_time_ms, created_at)
 			VALUES ($1, 'remote', $2, $3, $4, $5, $6)
-			RETURNING id`, episodeID, title, offset, len(ds), maxMs, now).Scan(&id); err != nil {
+			RETURNING id`, episodeID, title, offsetMs, len(ds), maxMs, now).Scan(&id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(t.Context(), `

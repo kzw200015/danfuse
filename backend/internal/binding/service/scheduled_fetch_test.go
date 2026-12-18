@@ -124,9 +124,9 @@ func TestScheduledFetchWindow(t *testing.T) {
 		d := env.bind("d", days2, overdue)                                    // 到期，但弹幕源已不存在
 		// 用弹幕文件建的绑定不能重新拉取，没有 binding_remotes 行
 		if _, err := pool.Exec(t.Context(), `
-			WITH fs AS (INSERT INTO file_sets (file_count, created_at) VALUES (1, $1) RETURNING id),
+			WITH fs AS (INSERT INTO file_sets DEFAULT VALUES RETURNING id),
 			     fsf AS (INSERT INTO file_set_files (file_set_id, name, sha256, size, content, uploaded_at)
-			             SELECT id, 'f.xml', '\x01'::bytea, 1, 'x'::bytea, $1 FROM fs),
+			             SELECT id, 'f.xml', sha256('x'::bytea), 1, 'x'::bytea, $1 FROM fs),
 			     b AS (INSERT INTO bindings (episode_id, kind, title, created_at) VALUES (1, 'file', '弹幕文件', $1) RETURNING id)
 			INSERT INTO binding_file_sources (binding_id, kind, file_set_id)
 			SELECT b.id, 'file', fs.id FROM b, fs`, days2); err != nil {

@@ -8,19 +8,38 @@ import "math"
 // MaxOffsetSeconds 弹幕偏移绝对值的上限（秒，正负一天）。
 const MaxOffsetSeconds = 86400
 
-// NormalizeOffset 校验偏移是否在 [-MaxOffsetSeconds, MaxOffsetSeconds] 内并按毫秒取整（消除 -0）。
-func NormalizeOffset(v float64) (float64, bool) {
+// MaxOffsetMs 弹幕偏移绝对值的上限（毫秒，正负一天）。
+const MaxOffsetMs = MaxOffsetSeconds * 1000
+
+// OffsetToMs 校验偏移（秒）是否在 [-MaxOffsetSeconds, MaxOffsetSeconds] 内并四舍五入为毫秒整数。
+func OffsetToMs(v float64) (int32, bool) {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, false
 	}
-	rounded := math.Round(v*1000) / 1000
-	if rounded == 0 {
-		rounded = 0
-	}
-	if rounded < -MaxOffsetSeconds || rounded > MaxOffsetSeconds {
+	ms := math.Round(v * 1000)
+	if ms < -MaxOffsetMs || ms > MaxOffsetMs {
 		return 0, false
 	}
-	return rounded, true
+	return int32(ms), true
+}
+
+// ValidOffsetMs 校验毫秒偏移是否在 [-MaxOffsetMs, MaxOffsetMs] 内。
+func ValidOffsetMs(ms int32) bool {
+	return ms >= -MaxOffsetMs && ms <= MaxOffsetMs
+}
+
+// AddOffsetMs 将毫秒偏移叠加 deltaMs，结果超出 [-MaxOffsetMs, MaxOffsetMs] 时返回 false。
+func AddOffsetMs(base, delta int32) (int32, bool) {
+	sum := int64(base) + int64(delta)
+	if sum < -MaxOffsetMs || sum > MaxOffsetMs {
+		return 0, false
+	}
+	return int32(sum), true
+}
+
+// MsToOffset 把毫秒整数偏移换算为秒（用于对外 JSON 输出）。
+func MsToOffset(ms int32) float64 {
+	return float64(ms) / 1000
 }
 
 // Platform 弹幕所在的平台；空串表示没有平台（用弹幕文件建的绑定）。

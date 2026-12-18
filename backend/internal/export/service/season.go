@@ -41,7 +41,7 @@ func (s *Service) ExportSeason(ctx context.Context, id int64, opts Options, open
 			}
 			bindingsByEpisode := make(map[int64][]mergedBinding)
 			for _, b := range seasonBindings {
-				bindingsByEpisode[b.EpisodeID] = append(bindingsByEpisode[b.EpisodeID], mergedBinding{id: b.ID, offset: b.Offset})
+				bindingsByEpisode[b.EpisodeID] = append(bindingsByEpisode[b.EpisodeID], mergedBinding{id: b.ID, offsetMs: b.OffsetMs})
 			}
 			for _, ep := range episodes {
 				items, err := mergedEpisodeDanmaku(ctx, q, bindingsByEpisode[ep.ID], pipe)

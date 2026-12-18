@@ -30,7 +30,7 @@ func (q *Queries) GetSeason(ctx context.Context, id int64) (GetSeasonRow, error)
 }
 
 const listBindingsBySeason = `-- name: ListBindingsBySeason :many
-SELECT b.episode_id, b.id, b."offset"
+SELECT b.episode_id, b.id, b.offset_ms
 FROM bindings b
 JOIN episodes e ON e.id = b.episode_id
 WHERE e.season_id = $1 AND b.danmaku_count > 0
@@ -40,7 +40,7 @@ ORDER BY b.episode_id, b.id
 type ListBindingsBySeasonRow struct {
 	EpisodeID int64
 	ID        int64
-	Offset    float64
+	OffsetMs  int32
 }
 
 // 一季全部有弹幕的绑定，按集与创建顺序：供合并导出一季按集分组复用，消除每集一次绑定查询。
@@ -53,7 +53,7 @@ func (q *Queries) ListBindingsBySeason(ctx context.Context, seasonID int64) ([]L
 	var items []ListBindingsBySeasonRow
 	for rows.Next() {
 		var i ListBindingsBySeasonRow
-		if err := rows.Scan(&i.EpisodeID, &i.ID, &i.Offset); err != nil {
+		if err := rows.Scan(&i.EpisodeID, &i.ID, &i.OffsetMs); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -83,10 +83,10 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 			if h.Catalog != nil {
 				g.Get("/series", server.Handle(h.Catalog.ListSeries))
 				g.Get("/series/{id}", server.Handle(h.Catalog.GetSeries))
+				g.Get("/series/{id}/poster", server.Handle(h.Catalog.GetSeriesPoster))
 				g.Delete("/series/{id}", server.Handle(h.Catalog.DeleteSeries))
 				g.Delete("/seasons/{id}", server.Handle(h.Catalog.DeleteSeason))
 				g.Delete("/episodes/{id}", server.Handle(h.Catalog.DeleteEpisode))
-				g.Get("/images/{id}", server.Handle(h.Catalog.GetImage))
 			}
 
 			if h.Sync != nil {

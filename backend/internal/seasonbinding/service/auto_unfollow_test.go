@@ -88,7 +88,7 @@ func TestAutoUnfollowAndLocalPreviewAndRateLimitBackoff(t *testing.T) {
 			f := collectionForm("list/old")
 			off := false
 			f.Follow = &off
-			f.DefaultOffset = 5.5
+			f.DefaultOffsetMs = 5500
 			d := env.createWith(f)
 			synctest.Wait()
 
@@ -96,25 +96,25 @@ func TestAutoUnfollowAndLocalPreviewAndRateLimitBackoff(t *testing.T) {
 			if got.Follow || got.DefaultOffset != 5.5 {
 				t.Fatalf("got follow=%v defaultOffset=%v, want false, 5.5", got.Follow, got.DefaultOffset)
 			}
-			var boundOffset float64
-			if err := pool.QueryRow(t.Context(), `SELECT "offset" FROM bindings WHERE season_binding_id = $1`, d.ID).Scan(&boundOffset); err != nil {
+			var boundOffsetMs int32
+			if err := pool.QueryRow(t.Context(), `SELECT offset_ms FROM bindings WHERE season_binding_id = $1`, d.ID).Scan(&boundOffsetMs); err != nil {
 				t.Fatalf("query offset: %v", err)
 			}
-			if boundOffset != 5.5 {
-				t.Errorf("新建槽位偏移 = %v, want 5.5", boundOffset)
+			if boundOffsetMs != 5500 {
+				t.Errorf("新建槽位偏移 = %dms, want 5500ms", boundOffsetMs)
 			}
 
 			// 批量 delta 偏移并同步更新默认偏移
 			if _, err := env.svc.UpdateOffset(t.Context(), d.ID, service.OffsetUpdate{
-				Mode: service.OffsetModeDelta, Value: -1.5, UpdateDefault: true, ApplyToSlots: true,
+				Mode: service.OffsetModeDelta, ValueMs: -1500, UpdateDefault: true, ApplyToSlots: true,
 			}); err != nil {
 				t.Fatalf("UpdateOffset delta: %v", err)
 			}
-			if err := pool.QueryRow(t.Context(), `SELECT "offset" FROM bindings WHERE season_binding_id = $1`, d.ID).Scan(&boundOffset); err != nil {
+			if err := pool.QueryRow(t.Context(), `SELECT offset_ms FROM bindings WHERE season_binding_id = $1`, d.ID).Scan(&boundOffsetMs); err != nil {
 				t.Fatalf("query offset after delta: %v", err)
 			}
-			if boundOffset != 4 {
-				t.Errorf("delta 后槽位偏移 = %v, want 4", boundOffset)
+			if boundOffsetMs != 4000 {
+				t.Errorf("delta 后槽位偏移 = %dms, want 4000ms", boundOffsetMs)
 			}
 		})
 	})

@@ -1,7 +1,7 @@
 -- name: InsertSeasonBinding :one
 -- 合集的季绑定主表行。同一季可以多次绑定同一个合集。
-INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns, default_offset)
-VALUES (@season_id, 'collection', @title, @mapping_from::int, @mapping_to::int, @episode_patterns::text[], @default_offset::double precision)
+INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns, default_offset_ms)
+VALUES (@season_id, 'collection', @title, @mapping_from::int, @mapping_to::int, @episode_patterns::text[], @default_offset_ms::int)
 RETURNING id;
 
 -- name: InsertSeasonBindingCollection :exec

@@ -18,6 +18,8 @@ type collectionForm struct {
 	Refresh        bool     `json:"refresh"`        // 编辑预览时为 true 强制刷新远端合集
 	DefaultOffset  *float64 `json:"defaultOffset"`  // 新建时可选默认偏移（秒）
 	ruleForm
+
+	defaultOffsetMs int32
 }
 
 // Validate 校验并整理表单：链接为空时 400，集号规则与集号对应见 ruleForm.parse。
@@ -28,29 +30,25 @@ func (f *collectionForm) Validate() error {
 	}
 	f.CollectionKind = strings.TrimSpace(f.CollectionKind)
 	if f.DefaultOffset != nil {
-		normalized, ok := danmaku.NormalizeOffset(*f.DefaultOffset)
+		ms, ok := danmaku.OffsetToMs(*f.DefaultOffset)
 		if !ok {
 			return request.InvalidParam("默认偏移必须在正负一天以内")
 		}
-		f.DefaultOffset = &normalized
+		f.defaultOffsetMs = ms
 	}
 	return f.parse()
 }
 
 // form 交给 service 的表单，Validate 之后调用。
 func (f *collectionForm) form() service.CollectionForm {
-	var defaultOffset float64
-	if f.DefaultOffset != nil {
-		defaultOffset = *f.DefaultOffset
-	}
 	return service.CollectionForm{
-		Link:           f.Link,
-		CollectionKind: f.CollectionKind,
-		Mapping:        f.mapping,
-		Rule:           f.rule,
-		Follow:         f.Follow,
-		Refresh:        f.Refresh,
-		DefaultOffset:  defaultOffset,
+		Link:            f.Link,
+		CollectionKind:  f.CollectionKind,
+		Mapping:         f.mapping,
+		Rule:            f.rule,
+		Follow:          f.Follow,
+		Refresh:         f.Refresh,
+		DefaultOffsetMs: f.defaultOffsetMs,
 	}
 }
 

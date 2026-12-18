@@ -4,15 +4,15 @@
 
 ## 同步与海报
 
-- 剧的身份见 ADR 0007：`sync_write.go` 的 `upsertSeries` 分三步，有 TMDB ID 先按（类型，TMDB ID）更新（`UpdateSeriesByTMDBID`，标题、年份、原名、首播日期都覆盖），没找到再按自然键在 `tmdb_id IS NULL` 的剧里找并补上 TMDB ID（`AdoptSeriesByNaturalKey`），都没有才 `InsertSeries`。不用一条 ON CONFLICT：同步持有租约，没有并发的写入者。表上 `UNIQUE (type, tmdb_id)`，自然键的唯一索引是 `WHERE tmdb_id IS NULL` 的部分索引（迁移 00005）。季、集仍按季号、集号 upsert（一季的集一条语句写完，标题、时长没变的集不重写；搜索列同样只写变了的）。
+- 剧的身份见 ADR 0007：`sync_write.go` 的 `upsertSeries` 分三步，有 TMDB ID 先按（类型，TMDB ID）更新（`UpdateSeriesByTMDBID`，标题、年份、原名、首播日期都覆盖），没找到再按自然键在 `tmdb_id IS NULL` 的剧里找并补上 TMDB ID（`AdoptSeriesByNaturalKey`），都没有才 `InsertSeries`。不用一条 ON CONFLICT：同步持有租约，没有并发的写入者。表上按 `(tmdb_id, type) WHERE tmdb_id IS NOT NULL` 建部分唯一索引（兼顾按 TMDB ID 精确查找），自然键的唯一索引是 `WHERE tmdb_id IS NULL` 的部分索引（迁移 00005）。季、集仍按季号、集号 upsert（一季的集一条语句写完，标题、时长没变的集不重写；搜索列同样只写变了的）。
 - Jellyfin 适配器只同步刮削过的剧和电影：列清单时带上 `Fields=ProviderIds`（Jellyfin 默认不返回），有任意一个非空的外部 id 才算刮削过；没刮削的产出 `Series` 为 nil 的 Item 和一条警告，不取季和集、不下载海报。没刮削的剧标题、年份取自文件夹名，刮削后会变，没有 TMDB ID 的剧按自然键（类型、标题、年份）对应就对不上，同步就会多出一部剧。文件夹名里的 `[tmdbid-123]` 这类 id 也会进 ProviderIds，同样算刮削过。这是 Jellyfin 适配器的规则，目录核心不知道"刮削"。
 - TMDB ID 由 `mapping.go` 的 `tmdbID` 取 ProviderIds 里键为 `Tmdb` 的值（剧和电影都是这个键，电影的 `TmdbCollection` 不算），只认正整数；不合法的（手写 NFO 写错）当作没有，并给这部剧记一条警告，剧照常同步。列里有 `CHECK (tmdb_id > 0)`，核心的 `Validate` 也拒绝非正数的 TMDB ID，都是防御，Jellyfin 适配器交出的值不会触发。
 - 目录源 ID（`series.catalog_source_id`，Jellyfin 适配器给条目 Id）不参与身份：`upsertSeries` 三步都随目录源覆盖它，同一个身份出现多次时与标题一样后写的覆盖先写的。它只用来生成剧详情里的 `sourceLink`：`catalog.Service` 持有目录源，调用 `Source.Link`（纯计算，Jellyfin 优先用配置的 `public_url`，为空时沿用 `url`，保留子路径后拼 `/web/#/details?id=<Id>`；不带 serverId，网页客户端用当前登录的服务器）；没有目录源 ID 或未配置目录源时为 null。目录源里已经删掉的剧留着旧 ID，链接打开是目录源的"找不到"，不处理。
 - Jellyfin 的同步和海报请求始终用 `url`，`public_url` 只用于浏览器链接。两个地址在配置加载时分别整理、校验（http(s)、可带子路径、不能含查询串或片段）；设置接口分别返回 `url` 和 `publicUrl`，后者为空表示未配置。链接在读剧详情时生成，不入库，修改公网地址并重启后，已有目录源 ID 的剧无需重新同步。
 - 首播日期（`series.premiere_date`，`date`）与目录源 ID 一样不参与身份，`upsertSeries` 三步都随目录源覆盖，目录源没给时写 null。Jellyfin 适配器取 `PremiereDate`（默认返回，不用请求 `Fields`）开头的年月日：Jellyfin 毫秒为 0 时写成带 `Z` 的 7 位小数，否则按 .NET 的默认格式，没标时区时末尾没有 `Z`，所以不按 `time.Time` 解析整个值。接口里输出成 `2019-04-06` 这样的字符串（`pgtype.Date` 的 JSON）。剧列表的排序在前端（`catalog.ts` 的 `filterSeries`）：按首播日期倒序，没有首播日期的按年份排在那一年有日期的剧后面。
 - 目录源返回 `*catalog.Error`：同步页上的失败原因和海报警告只显示它的 Message。
-- `series.poster_image_id` 不级联，顺序固定：同步换图为插入新图 → 剧指向新图 → 删除旧图；同时在 `series.poster_tag` 缓存目录源海报版本标识（如 Jellyfin `ImageTags.Primary`），tag 未变且本地图仍存在时直接跳过重复下载。删除剧为先删剧、再删图：用 `DeleteSeries` 的 `RETURNING poster_image_id` 拿到海报 ID，在同一个事务里再删这张图，不先 SELECT。
-- 图片接口 `GET /api/images/:id` 是统一响应的例外：成功时直接返回原始字节和存下的 content-type（`c.Blob`），加 `Cache-Control: public, max-age=31536000, immutable`（海报换了会换新的图片 ID）；出错时照常 return error，由 errorHandler 输出统一结构。前端用 `src/api/images.ts` 的 `imageUrl(id)` 交给 `<img>` 加载，不经过 `request()`。
+- 海报内联在 `series` 表（`poster_content_type`、`poster_data`、`poster_sha256`、`poster_tag`，同表 `CHECK` 守住有图/无图列一致，删剧自动一起删除、无孤儿图）：同步换图为单条 `UPDATE series` 覆盖；同时在 `series.poster_tag` 缓存目录源海报版本标识（如 Jellyfin `ImageTags.Primary`），tag 未变且本地图仍存在时直接跳过重复下载。列表与详情查询显式列举不含 `poster_data` 的列，仅读 `poster_sha256` 算出前 16 位 hex 作为 `posterHash`。
+- 海报接口 `GET /api/series/:id/poster[?v=<hash>]` 是统一响应的例外：成功时直接返回原始字节和存下的 content-type；查询参数 `v` 与当前 `posterHash` 一致时加 `Cache-Control: public, max-age=31536000, immutable`，否则返回 `Cache-Control: no-cache`；出错时照常 return error，由 errorHandler 输出统一结构。前端用 `src/api/poster.ts` 的 `seriesPosterUrl(seriesId, posterHash)` 交给 `<img>` 加载，不经过 `request()`。
 
 ## 剧列表统计与删除回收（ADR 0012）
 
@@ -20,7 +20,7 @@
 - 删除剧、季、集（`service/series.go`）全部在显式事务内按自顶向下顺序 `FOR UPDATE` 加锁，阻塞并发的同步写入、单集上传与按季上传，并在级联删除之后显式调用 `binding.Service.DeleteFileSetsInTx` 回收不再被引用的 `file_sets`（不靠数据库触发器，外键 `ON DELETE RESTRICT` 兜底）：
   - `DeleteEpisode`：锁 `episode`（`FOR UPDATE`），**只收集该集上 `season_binding_id IS NULL` 的独立文件绑定的 `file_set_id`**（`ListStandaloneFileSetIDsByEpisode`，绝不回收季绑定槽位引用的文件夹条目 `file_set`），删集后回收。
   - `DeleteSeason`：锁 `season` → 按 `id` 升序锁本季全部 `episodes`（`FOR UPDATE`），收集本季全部独立文件绑定与本季所有文件夹条目的 `file_set_id`（`ListFileSetIDsBySeason`），删季后批量回收。
-  - `DeleteSeries`：按 `series` → `seasons (ORDER BY id)` → `episodes (ORDER BY id)` 自顶向下 `FOR UPDATE` 加锁，收集本剧全部独立文件绑定与文件夹条目的 `file_set_id`（`ListFileSetIDsBySeries`），删剧并删海报后再批量回收。
+  - `DeleteSeries`：按 `series` → `seasons (ORDER BY id)` → `episodes (ORDER BY id)` 自顶向下 `FOR UPDATE` 加锁，收集本剧全部独立文件绑定与文件夹条目的 `file_set_id`（`ListFileSetIDsBySeries`），删剧（连同内联海报）后再批量回收。
 
 ## 管理界面的同步状态
 

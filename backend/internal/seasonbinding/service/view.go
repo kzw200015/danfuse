@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 )
 
@@ -173,7 +174,7 @@ func (s *Service) view(row dao.GetSeasonBindingSummaryRow) (View, error) {
 		EpisodePatterns: sb.EpisodePatterns,
 		MappingFrom:     sb.MappingFrom,
 		MappingTo:       sb.MappingTo,
-		DefaultOffset:   sb.DefaultOffset,
+		DefaultOffset:   danmaku.MsToOffset(sb.DefaultOffsetMs),
 		BindingCount:    row.BindingCount,
 		CreatedAt:       sb.CreatedAt,
 	}

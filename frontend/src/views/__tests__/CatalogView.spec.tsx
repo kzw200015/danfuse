@@ -54,7 +54,7 @@ const tv: SeriesDetail = {
   year: 2019,
   premiereDate: '2019-04-06',
   tmdbId: 60735,
-  posterImageId: 5,
+  posterHash: 'abcdef0123456789',
   sourceLink: { url: 'https://media.example.com/jellyfin/web/#/details?id=jf1', label: 'Jellyfin' },
   seasons: [
     {
@@ -219,7 +219,7 @@ describe('CatalogView', () => {
     const posters = screen.getAllByRole('presentation')
     expect(posters).toHaveLength(2)
     for (const img of posters) {
-      expect(img).toHaveAttribute('src', '/api/images/5')
+      expect(img).toHaveAttribute('src', '/api/series/1/poster?v=abcdef0123456789')
     }
     const list = within(screen.getByRole('complementary'))
     expect(

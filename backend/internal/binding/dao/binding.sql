@@ -23,11 +23,10 @@ SELECT sqlc.embed(b),
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,
-       fs.file_count
+       (SELECT count(*) FROM file_set_files fsf WHERE fsf.file_set_id = bfs.file_set_id)::int AS file_count
 FROM bindings b
 LEFT JOIN binding_remotes br ON br.binding_id = b.id
 LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
-LEFT JOIN file_sets fs ON fs.id = bfs.file_set_id
 WHERE b.id = $1;
 
 -- name: LockBinding :one
@@ -52,8 +51,8 @@ FOR UPDATE OF b;
 -- name: UpdateBinding :one
 -- 部分更新绑定的偏移和/或标题，未传列保持不变；content_version 不变。
 UPDATE bindings
-SET "offset" = COALESCE(sqlc.narg(binding_offset)::double precision, "offset"),
-    title    = COALESCE(sqlc.narg(title)::text, title)
+SET offset_ms = COALESCE(sqlc.narg(offset_ms)::int, offset_ms),
+    title     = COALESCE(sqlc.narg(title)::text, title)
 WHERE id = @id
 RETURNING id;
 
@@ -73,12 +72,11 @@ SELECT sqlc.embed(b),
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,
-       fs.file_count
+       (SELECT count(*) FROM file_set_files fsf WHERE fsf.file_set_id = bfs.file_set_id)::int AS file_count
 FROM bindings b
 JOIN episodes e ON e.id = b.episode_id
 JOIN seasons se ON se.id = e.season_id
 LEFT JOIN binding_remotes br ON br.binding_id = b.id
 LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
-LEFT JOIN file_sets fs ON fs.id = bfs.file_set_id
 WHERE se.series_id = $1
 ORDER BY b.id;

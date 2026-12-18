@@ -39,7 +39,7 @@ function summary(
     year,
     premiereDate: null,
     tmdbId: null,
-    posterImageId: null,
+    posterHash: null,
     seasonCount: 1,
     episodeCount: 1,
     boundEpisodeCount: 0,
@@ -206,7 +206,7 @@ describe('resolveSelection', () => {
     year: 2019,
     premiereDate: null,
     tmdbId: null,
-    posterImageId: null,
+    posterHash: null,
     sourceLink: null,
     seasons: [season(10, 0, [100]), season(11, 1, [110, 111])],
   }
@@ -282,7 +282,7 @@ describe('deletionImpact', () => {
     year: 2019,
     premiereDate: null,
     tmdbId: null,
-    posterImageId: null,
+    posterHash: null,
     sourceLink: null,
     seasons: [season(10, 0), s1, s2],
   }

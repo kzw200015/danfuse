@@ -17,7 +17,7 @@ func TestUpdateOffset(t *testing.T) {
 	id := createS1(t, svc)
 	before := getBinding(t, pool, id)
 
-	got, err := svc.Update(t.Context(), id, new(-2.5), nil)
+	got, err := svc.Update(t.Context(), id, new(int32(-2500)), nil)
 	if err != nil {
 		t.Fatalf("Update offset: %v", err)
 	}
@@ -25,12 +25,12 @@ func TestUpdateOffset(t *testing.T) {
 		t.Errorf("Update() = %+v, want 偏移 -2.5、3 条弹幕", got)
 	}
 	// 改偏移不改 content_version
-	if after := getBinding(t, pool, id); after.Binding.Offset != -2.5 || after.Binding.ContentVersion != before.Binding.ContentVersion {
-		t.Errorf("偏移 %v、content_version %d，want -2.5、%d",
-			after.Binding.Offset, after.Binding.ContentVersion, before.Binding.ContentVersion)
+	if after := getBinding(t, pool, id); after.Binding.OffsetMs != -2500 || after.Binding.ContentVersion != before.Binding.ContentVersion {
+		t.Errorf("偏移 %dms、content_version %d，want -2500ms、%d",
+			after.Binding.OffsetMs, after.Binding.ContentVersion, before.Binding.ContentVersion)
 	}
 
-	_, err = svc.Update(t.Context(), 2, new(1.0), nil)
+	_, err = svc.Update(t.Context(), 2, new(int32(1000)), nil)
 	testutil.AssertAppError(t, err, http.StatusNotFound, "绑定不存在")
 }
 

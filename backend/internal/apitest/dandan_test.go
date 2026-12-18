@@ -556,10 +556,10 @@ func newCommentServer(t *testing.T) *server.Server {
 	syncCatalog(t, cfg, pluginCatalog()...)
 	pool := dbtest.Open(t, cfg)
 	_, err := pool.Exec(t.Context(), `
-		INSERT INTO bindings (episode_id, kind, title, "offset", danmaku_count) VALUES
-			(1, 'remote', '星海旅人 / 第 1 话', 0, 4),  -- 绑定 1
-			(1, 'remote', '星海旅人 启程', 10, 3),     -- 绑定 2：失效，弹幕延后 10 秒
-			(1, 'remote', '没有平台的弹幕源', 0, 1);    -- 绑定 3
+		INSERT INTO bindings (episode_id, kind, title, offset_ms, danmaku_count) VALUES
+			(1, 'remote', '星海旅人 / 第 1 话', 0, 4),   -- 绑定 1
+			(1, 'remote', '星海旅人 启程', 10000, 3),    -- 绑定 2：失效，弹幕延后 10 秒
+			(1, 'remote', '没有平台的弹幕源', 0, 1);     -- 绑定 3
 		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, last_fetched_at, fetch_attempted_at)
 		SELECT b.id, b.episode_id, 'remote', v.adapter, v.ref, v.duration, v.status, b.created_at, b.created_at
 		FROM bindings b

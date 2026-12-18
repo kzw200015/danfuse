@@ -215,7 +215,7 @@ export default function SeriesList({
                       selected && 'bg-muted',
                     )}
                   >
-                    <Poster imageId={s.posterImageId} className="w-8 rounded-sm" />
+                    <Poster seriesId={s.id} posterHash={s.posterHash} className="w-8 rounded-sm" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1">
                         <span className="truncate text-sm font-medium">{s.title}</span>

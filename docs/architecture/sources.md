@@ -43,10 +43,10 @@
   - 业务在 `internal/binding/service/file.go`（在集上上传的创建、追加文件、重新解析、文件列表）。
 - 一条弹幕的字段映射与清洗是 `bilifmt.NewDanmaku`，B 站的 XML、protobuf 与 B 站 XML 弹幕文件共用：正文去掉非法的 UTF-8 字节和 NUL（PostgreSQL 的 text 存不了），以及 XML 1.0 不允许的其他字符（`\x01`–`\x08`、`\x0B`、`\x0C`、`\x0E`–`\x1F`、U+FFFE、U+FFFF，导出的 XML 要能被严格的解析器打开，见 [`export.md`](export.md)），去掉之后正文只剩空白的丢弃。库里在加上这条之前存下的弹幕不清洗。
 - **统一文件集（`file_sets` / `file_set_files`）**：
-  - 所有上传的原始文件统一存在 `file_sets`（`id`、`file_count`、`created_at`）与 `file_set_files`（`id`、`file_set_id`、`name`、`sha256`、`size`、`content`、`uploaded_at` 可空；同一文件集内按 `(file_set_id, sha256)` 去重；删除 `file_sets` 级联删除 `file_set_files`）。`file_sets` 与 `file_set_files` 的写入和删除全部归 `binding` 领域所有（`CreateFileSetInTx`、`DeleteFileSetsInTx`）。
+  - 所有上传的原始文件统一存在 `file_sets`（仅保留主键 `id`）与 `file_set_files`（`id`、`file_set_id`、`name`、`sha256`、`size`、`content`、`uploaded_at` 可空；同一文件集内按 `(file_set_id, sha256)` 去重；删除 `file_sets` 级联删除 `file_set_files`）。`file_sets` 与 `file_set_files` 的写入和删除全部归 `binding` 领域所有（`CreateFileSetInTx`、`DeleteFileSetsInTx`）。
   - 单集上传的文件绑定独占一个 `file_set`（`uploaded_at` 写入上传时间），删除独立文件绑定时在事务里先 `FOR UPDATE` 锁绑定、校验非季绑定建出（409），删绑定后显式调用 `DeleteFileSetsInTx` 回收其 `file_set`。
   - `file_set_files` 不持久化格式名；重新解析（`Reparse`）时按保存的 `file_set_id` 逐份读出文件并交由 `danmakufile.Parse` 动态探测解析。
-- `binding.Service` 的 `describe` 按 `kind` 组装视图：文件绑定的 `status` 恒为 `"active"`、`duration` 和 `sourceUrl` 为 `nil`，`sourceLabel` 写明 `file_sets.file_count`；只对一种绑定有效的操作用在另一种上时返回 400。
+- `binding.Service` 的 `describe` 按 `kind` 组装视图：文件绑定的 `status` 恒为 `"active"`、`duration` 和 `sourceUrl` 为 `nil`，`sourceLabel` 写明该文件集的 `file_set_files` 份数；只对一种绑定有效的操作用在另一种上时返回 400。
 - 上传的 handler 直接调用 `request.ReadFiles(w, r, limits)`（`internal/infra/httpx/request`，单集上传和按季上传共用；文件可以省略的请求用 `request.ReadOptionalFiles`，上限经 `request.FileLimits` 传入）：它给请求体套上 `http.MaxBytesReader`，用 `MultipartReader` 逐个 part 流式读取，边读边查份数、单份和合计大小（合计或请求体超限返回 413），不落临时文件，也没有 `ParseMultipartForm` 的 1000 个 part 上限；文件以外的普通表单字段（合计最多 1 MB）一并收集成 `url.Values` 直接返回给 handler 解析。文件名取请求里原样的 filename，不像 `Part.FileName` 那样去掉目录（按季上传用它传相对路径）；单集上传由 `danmakufile.ParseAll` 统一取 base name。
 
 ### 按季上传

@@ -23,15 +23,15 @@ func (q *Queries) EpisodeExists(ctx context.Context, id int64) (bool, error) {
 }
 
 const insertBinding = `-- name: InsertBinding :one
-INSERT INTO bindings (episode_id, kind, title, "offset", season_binding_id, created_at)
-VALUES ($1, 'remote', $2, $3::double precision, $4::bigint, $5)
+INSERT INTO bindings (episode_id, kind, title, offset_ms, season_binding_id, created_at)
+VALUES ($1, 'remote', $2, $3::int, $4::bigint, $5)
 RETURNING id
 `
 
 type InsertBindingParams struct {
 	EpisodeID       int64
 	Title           string
-	BindingOffset   float64
+	OffsetMs        int32
 	SeasonBindingID *int64
 	CreatedAt       time.Time
 }
@@ -41,7 +41,7 @@ func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (i
 	row := q.db.QueryRow(ctx, insertBinding,
 		arg.EpisodeID,
 		arg.Title,
-		arg.BindingOffset,
+		arg.OffsetMs,
 		arg.SeasonBindingID,
 		arg.CreatedAt,
 	)

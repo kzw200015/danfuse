@@ -20,7 +20,7 @@
 ## 数据
 
 - `season_bindings` 公共主表与形态扩展子表（ADR 0012）：
-  - `season_bindings` 只保留两种共用的表单列：`season_id`、`kind`（`collection` / `folder`）、标题（`title`）、集号规则（`episode_patterns`）、集号对应（`mapping_from`/`mapping_to`）、默认偏移（`default_offset`，新建或替换槽位绑定时继承，亦可通过 `PATCH /api/season-bindings/{id}/offset` 批量设定或叠加）、`created_at`，并建立 `(id, kind)` 唯一约束供子表复合外键引用。
+  - `season_bindings` 只保留两种共用的表单列：`season_id`、`kind`（`collection` / `folder`）、标题（`title`）、集号规则（`episode_patterns`）、集号对应（`mapping_from`/`mapping_to`）、默认偏移（`default_offset_ms`，整数毫秒，新建或替换槽位绑定时继承，亦可通过 `PATCH /api/season-bindings/{id}/offset` 批量设定或叠加）、`created_at`，并建立 `(id, kind)` 唯一约束供子表复合外键引用。
   - 没有按季、合集的唯一约束：同一个合集可以在一季绑定多次（ADR 0011），同一个文件夹也可以在一季上传多次。`season_id` 上是普通索引。
   - 合集子表 `season_binding_collections`（主键 `season_binding_id`，复合外键 `(season_binding_id, kind)` 指向 `season_bindings` 级联删除，`CHECK (kind = 'collection')`）：保存 `adapter`、`ref`、可空的 `link`（贴的链接原样保存只用来编辑时预填，空串规整为 `NULL` 以兼容未来无链接合集，合集以 `ref` 为准）、`numbered_by_rule`、`finished`（平台完结标志）、`follow`、`status`、`last_error`、`last_checked_at`、`retry_after`（补建遇限流时的 20 分钟短退避截止时间）。
 - `season_binding_collection_items` 是合集上次列出的结果，不是表单。外键指向 `season_binding_collections (season_binding_id) ON DELETE CASCADE`，主键 `(season_binding_id, ref)`。`saveItems` 每次列出成功后按规范化的 ref 去重、增改，删掉不在了的。`number` 只存平台给的集号，按规则编号的合集为空，读取时再按季绑定现在的集号规则编号。`last_error`、`last_error_at` 是条目上次补建失败的原因，补建成功、或撞上同源约束跳过后清掉。条目的状态读取时现算，不存储。

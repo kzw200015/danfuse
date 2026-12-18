@@ -19,7 +19,7 @@ var (
 	errSeriesNotFound  = apierr.ErrNotFound.WithMessage("剧不存在")
 	errSeasonNotFound  = apierr.ErrNotFound.WithMessage("季不存在")
 	errEpisodeNotFound = apierr.ErrNotFound.WithMessage("集不存在")
-	errImageNotFound   = apierr.ErrNotFound.WithMessage("图片不存在")
+	errPosterNotFound  = apierr.ErrNotFound.WithMessage("海报不存在")
 )
 
 // Service 管理界面浏览目录，以及手动删除剧、季、集。

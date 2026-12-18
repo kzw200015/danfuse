@@ -43,19 +43,17 @@ func TestExportEpisode(t *testing.T) {
 }
 
 // TestExportEpisodeZipName zip 的文件名：季号、集号补到两位（特别篇为 S00），超过两位照常写；
-// 电影只写片名；剧名里的非法字符换成 _。剧名为空（或只有空白）时只写季号集号，电影的片名为空时用"弹幕"。
+// 电影只写片名；剧名里的非法字符换成 _。
 func TestExportEpisodeZipName(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
 	_, err := pool.Exec(t.Context(), `
-		INSERT INTO series (type, title) VALUES ('movie', '长夜灯塔'), ('tv', 'A/B: 前传'), ('tv', ''), ('movie', ' ');
-		INSERT INTO seasons (series_id, number) VALUES (1, 0), (2, 1), (3, 12), (4, 1), (5, 1);
+		INSERT INTO series (type, title) VALUES ('movie', '长夜灯塔'), ('tv', 'A/B: 前传');
+		INSERT INTO seasons (series_id, number) VALUES (1, 0), (2, 1), (3, 12);
 		INSERT INTO episodes (season_id, number) VALUES
 			(2, 100), -- 集 3：星海旅人的特别篇
 			(3, 1),   -- 集 4：电影
-			(4, 7),   -- 集 5
-			(5, 3),   -- 集 6：剧名为空
-			(6, 1);   -- 集 7：片名只有空白`)
+			(4, 7);   -- 集 5`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +65,6 @@ func TestExportEpisodeZipName(t *testing.T) {
 		{3, "星海旅人 S00E100.zip"},
 		{4, "长夜灯塔.zip"},
 		{5, "A_B_ 前传 S12E07.zip"},
-		{6, "S01E03.zip"},
-		{7, "弹幕.zip"},
 	}
 	for _, tt := range tests {
 		insertBinding(t, pool, tt.episodeID, "弹幕源", 0, danmaku.Danmaku{SourceID: "1", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"})

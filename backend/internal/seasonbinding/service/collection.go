@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
@@ -24,19 +25,22 @@ var (
 
 // CollectionForm 合集的表单：贴的链接、选的候选、集号对应、集号规则。
 type CollectionForm struct {
-	Link           string // 原样保存，编辑时预填
-	CollectionKind string // 选哪个候选；链接只有一个候选时可以为空；预览列出全部候选，不看它
-	Mapping        seasonbinding.Mapping
-	Rule           seasonbinding.EpisodeRule // 集号规则；合集不按规则编号时也照样保存，不起作用
-	Follow         *bool                     // 新建时可选指定是否开启追更；nil 时默认开启（true）
-	Refresh        bool                      // 编辑预览时强制请求远端平台列出最新合集；默认 false 优先复用本地已保存条目
-	DefaultOffset  float64                   // 新建时可选默认偏移（秒）
+	Link            string // 原样保存，编辑时预填
+	CollectionKind  string // 选哪个候选；链接只有一个候选时可以为空；预览列出全部候选，不看它
+	Mapping         seasonbinding.Mapping
+	Rule            seasonbinding.EpisodeRule // 集号规则；合集不按规则编号时也照样保存，不起作用
+	Follow          *bool                     // 新建时可选指定是否开启追更；nil 时默认开启（true）
+	Refresh         bool                      // 编辑预览时强制请求远端平台列出最新合集；默认 false 优先复用本地已保存条目
+	DefaultOffsetMs int32                     // 新建时可选默认偏移（毫秒）
 }
 
 // CreateCollection 创建合集的季绑定：在事务之外识别链接、按 collectionKind 选候选、列出合集，
 // 事务里写季绑定和这次列出的结果，随即在后台补建，返回详情。季不存在为 404，保存前被删除为 404"这一季已被删除"；
 // 其余错误见 resolve。新建的季绑定开着追更。同一季可以多次绑定同一个合集，各用自己的集号规则和集号对应（ADR 0011）。
 func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f CollectionForm) (Detail, error) {
+	if !danmaku.ValidOffsetMs(f.DefaultOffsetMs) {
+		return Detail{}, apierr.ErrBadRequest.WithMessage("默认偏移超出正负一天范围")
+	}
 	if err := s.checkSeason(ctx, seasonID); err != nil {
 		return Detail{}, err
 	}
@@ -63,7 +67,7 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 			MappingFrom:     int32(f.Mapping.From),
 			MappingTo:       int32(f.Mapping.To),
 			EpisodePatterns: f.Rule.Patterns(),
-			DefaultOffset:   f.DefaultOffset,
+			DefaultOffsetMs: f.DefaultOffsetMs,
 		})
 		if err != nil {
 			return fmt.Errorf("insert season binding of season %d: %w", seasonID, err)

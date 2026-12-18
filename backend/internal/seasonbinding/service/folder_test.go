@@ -71,7 +71,7 @@ func (e *seasonEnv) saveFolder(id int64, f service.FolderForm, files ...danmakuf
 func (e *seasonEnv) slots() []string {
 	e.t.Helper()
 	rows, err := e.pool.Query(e.t.Context(), `
-		SELECT format('%s %s #%s %s', e.number, b.title, b.id, b."offset")
+		SELECT format('%s %s #%s %s', e.number, b.title, b.id, b.offset_ms::double precision / 1000)
 		FROM bindings b
 		JOIN episodes e ON e.id = b.episode_id
 		WHERE b.season_binding_id IS NOT NULL
@@ -95,7 +95,7 @@ func TestSaveFolder(t *testing.T) {
 		id := env.createFolder(
 			testenv.Snapshot1("星海旅人/01.xml"), testenv.Snapshot1("星海旅人/02.xml"), testenv.Snapshot1("星海旅人/03.xml"),
 		).ID
-		env.exec(`UPDATE bindings SET "offset" = 2.5`)
+		env.exec(`UPDATE bindings SET offset_ms = 2500`)
 		before := env.slots()
 		assertStrings(t, "创建后的绑定", before, []string{"1 01 #1 2.5", "2 02 #2 2.5", "3 03 #3 2.5"})
 
@@ -141,7 +141,7 @@ func TestChangeFolder(t *testing.T) {
 		id := env.createFolder(
 			testenv.Snapshot1("星海旅人/01.xml"), testenv.Snapshot1("星海旅人/02.xml"), testenv.Snapshot1("星海旅人/03.xml"),
 		).ID
-		env.exec(`UPDATE bindings SET "offset" = 2.5`)
+		env.exec(`UPDATE bindings SET offset_ms = 2500`)
 		files := []danmakufile.File{
 			testenv.Snapshot1("星海旅人 BD/01.xml"), testenv.Snapshot2("星海旅人 BD/02.xml"), testenv.Snapshot1("星海旅人 BD/04.xml"),
 		}
@@ -197,7 +197,7 @@ func TestBackfillFolder(t *testing.T) {
 		id := env.createFolder(
 			testenv.Snapshot1("星海旅人/01.xml"), testenv.Snapshot1("星海旅人/02.xml"), testenv.Snapshot1("星海旅人/03.xml"),
 		).ID
-		env.exec(`UPDATE bindings SET "offset" = 2.5`)
+		env.exec(`UPDATE bindings SET offset_ms = 2500`)
 		// 第 3 集的绑定没了，集号对应改成第 1 集为本地第 2 集：01 → 2、02 → 3、03 → 4（目录里没有）
 		env.exec(`DELETE FROM bindings WHERE title = '03'`)
 		env.exec(`UPDATE season_bindings SET mapping_to = 2`)

@@ -11,7 +11,7 @@
   - `service/`：业务规则、事务、后台循环与读写数据库（经本领域 `dao`）；不碰 HTTP（不依赖 `net/http`、`chi`、`httpx/request`、`httpx/response`），业务错误返回 `apierr`（`dandan` 除外，按弹弹play 协议输出错误，不依赖 `apierr`）。
   - `dao/`：`.sql` 查询和 sqlc 生成代码，不手改生成的 `.go` 文件。
 - 领域子包统一命名为 `handler`、`service`、`dao`，跨包引用时起别名 `<领域>svc`、`<领域>handler`（如 `bindingsvc`、`bindinghandler`）；持有 service 的变量用复数或清晰语义名。
-- 领域之间只调用对方 `Service` 的方法，不引用对方的 `dao`，依赖不成环（catalog → seasonbinding → binding，dandan → binding、blockword、chconvert；export 不调用其他领域）；要查别的领域的表时在自己的 `dao` 里写查询。每张表只由一个领域写入，别的领域只读（删剧、删季时外键级联删掉的行除外）：catalog 写 `series`、`seasons`、`episodes`、`images`、`sync_runs`；seasonbinding 写 `season_bindings`、`season_binding_collections`、`season_binding_collection_items`、`season_binding_folder_entries`；binding 写 `bindings`、`binding_remotes`、`binding_file_sources`、`file_sets`、`file_set_files`、`danmaku`；blockword 写 `blocked_words`；chconvert 写 `ch_convert_settings`；dandan、export 只读；`leases` 由 `infra/database` 写。新增表时写明归属。需要同一个事务时，调用方开事务，把 `pgx.Tx` 传给对方的 `XxxInTx` 方法（如季绑定补建时的 `binding.Service.CreateRemoteSlotInTx`、创建与回收文件集时的 `CreateFileSetInTx` / `DeleteFileSetsInTx`），提交之后的收尾（如 `LogFetched`）由调用方做。
+- 领域之间只调用对方 `Service` 的方法，不引用对方的 `dao`，依赖不成环（catalog → seasonbinding → binding，dandan → binding、blockword、chconvert；export 不调用其他领域）；要查别的领域的表时在自己的 `dao` 里写查询。每张表只由一个领域写入，别的领域只读（删剧、删季时外键级联删掉的行除外）：catalog 写 `series`、`seasons`、`episodes`、`sync_runs`；seasonbinding 写 `season_bindings`、`season_binding_collections`、`season_binding_collection_items`、`season_binding_folder_entries`；binding 写 `bindings`、`binding_remotes`、`binding_file_sources`、`file_sets`、`file_set_files`、`danmaku`；blockword 写 `blocked_words`；chconvert 写 `ch_convert_settings`；dandan、export 只读；`leases` 由 `infra/database` 写。新增表时写明归属。需要同一个事务时，调用方开事务，把 `pgx.Tx` 传给对方的 `XxxInTx` 方法（如季绑定补建时的 `binding.Service.CreateRemoteSlotInTx`、创建与回收文件集时的 `CreateFileSetInTx` / `DeleteFileSetsInTx`），提交之后的收尾（如 `LogFetched`）由调用方做。
 - 适配器（如 `catalog/jellyfin`、`source/*`，仅由 `internal/app` 装配）、`catalog`/`seasonbinding`/`chconvert` 的根包（目录源接口与交换类型、集号规则与映射、简繁转换纯计算）和纯计算包（`source`、`danmaku`、`danmakufile`、`fulltext`、`naming`）只放接口、类型、纯计算与外部适配，不访问数据库，也不依赖 `httpx`。
 - 基础设施都在 `internal/infra/`（`server`、`config`、`database`、`logger`、`httpx`、`background`、`testutil`），不依赖业务包；`infra/server` 只认 `[]server.Mount{Prefix, Register}` 与扁平配置 `server.Options{SkipLogPaths, PathRedactor}`（不依赖业务包或 `web`，也不硬编码 `/api`）；`apierr` 不依赖路由库；`background` 不碰 HTTP，给用户的错误由调用它的 service 转换。
 - service 返回自己定义的视图类型，不把 sqlc 生成的行类型直接交给 handler 输出：`sqlc.yaml` 不生成 JSON tag 也不开启 `emit_empty_slices`，JSON 形状不随查询列变化，空切片在视图层显式构造 `[]`。字段与行一一对应时直接用结构体类型转换（`SyncRun(row)`），dao 的字段变了会编译失败。
@@ -27,10 +27,10 @@
 - 一个事务要锁一个层级以下的多行时，第一句先锁它们共同的上层行（目前是季，`FOR KEY SHARE`）。删季的第一步也是锁季，两边在季上排队，所以之后的加锁顺序不必与删季的级联（季 → 集 → 季绑定 → 绑定、条目表、条目、条目文件）一致，季绑定的写入就是季 → 季绑定 → 集 → 绑定；只删一集时先锁集、再删它的绑定，写入也要先锁集、再写这一集的绑定。
 - 拉取前的查重只为省一次请求，并发唯一性以数据库唯一约束为准（`database.IsUniqueViolation`）；查无记录比较 `pgx.ErrNoRows`。
 - 写回时只更新自己负责的列（例如拉取不覆盖 offset）。
-- 批量写/删使用数组参数（`ANY(@ids::bigint[])` 或 `unnest`）在单条 SQL 内完成，需要去重时用 `ON CONFLICT DO NOTHING`、`:execrows` 返回实际插入条数；`danmaku_count`、`file_count` 这类计数在同一个事务里按插入条数维护，读取时不 COUNT。
+- 批量写/删使用数组参数（`ANY(@ids::bigint[])` 或 `unnest`）在单条 SQL 内完成，需要去重时用 `ON CONFLICT DO NOTHING`、`:execrows` 返回实际插入条数；`danmaku_count` 这类大表计数在同一个事务里按插入条数维护，读取时不 COUNT。
 - 业务时间戳（含 `updated_at`、追更、定时拉取等）一律由应用侧 `time.Now()` 作为参数传入 SQL，便于 `testing/synctest` 控制时间；分布式租约（`leases`）例外，按数据库 `now()` 判断过期以统一多实例时钟。
 - 从数据库读出的 `timestamptz` 统一经 `database.ScanTimesInUTC` 按 UTC 解码输出，前端按本地时区展示。
-- 列名是 SQL 保留字时加双引号（如 `"offset"`、`"position"`）。
+- 列名是 SQL 保留字时加双引号（如 `"position"`）。
 
 ## 错误与日志
 
@@ -50,7 +50,7 @@
 
 ## 前端
 
-- 请求都经 `src/api/request.ts` 的 `request<T>()`；每个后端模块对应 `src/api/<module>.ts`，只放请求函数和手写的类型（与后端 camelCase JSON 对齐）。服务端要等较久的请求在 API 模块里用 `slowRequestTimeout` 放宽超时，界面上用 `useElapsed` 显示已用秒数；上传文件用 `uploadRequestTimeout`（不设超时）。交给浏览器直接加载或下载的地址（`<img>` 的 `src/api/images.ts`、`<a href download>` 的 `src/api/export.ts`）不经过 `request()`，模块里只放给出地址的函数。
+- 请求都经 `src/api/request.ts` 的 `request<T>()`；每个后端模块对应 `src/api/<module>.ts`，只放请求函数和手写的类型（与后端 camelCase JSON 对齐）。服务端要等较久的请求在 API 模块里用 `slowRequestTimeout` 放宽超时，界面上用 `useElapsed` 显示已用秒数；上传文件用 `uploadRequestTimeout`（不设超时）。交给浏览器直接加载或下载的地址（`<img>` 的 `src/api/poster.ts`、`<a href download>` 的 `src/api/export.ts`）不经过 `request()`，模块里只放给出地址的函数。
 - 服务端数据一律用 TanStack Query：查询键与查询 hook 放在 `src/hooks/use-<资源>.ts`；键为列表 `['<资源>']`、详情 `['<资源>', id]`；`useMutation` 成功后 `invalidateQueries` 刷新。跨组件共享的客户端状态用 Zustand（`src/stores/`），局部状态用 `useState`。
 - 操作反馈：成功用 toast；失败用 `components/ErrorNote` 显示在出错的位置，保留到下次操作或手动关闭（例外：立即补建被拒绝的 409 用 toast；交给浏览器直接下载的导出失败时由浏览器显示为下载失败，页面上不提示，见 `docs/architecture/export.md`）。
 - 删除这类不可恢复的操作先用 `components/ConfirmButton` 确认，确认框写明后果；确认后确认框随即关闭，进行中的状态和失败提示显示在页面上，不留在确认框里。

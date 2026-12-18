@@ -180,14 +180,20 @@ func upsertEpisodes(ctx context.Context, q *dao.Queries, seasonID int64, episode
 	return q.UpsertEpisodes(ctx, p)
 }
 
-// upsertSeries 按身份写入一部剧（见 docs/adr/0007），返回写入后的行和是否新增：
+type seriesPosterState struct {
+	ID           int64
+	PosterSha256 []byte
+	PosterTag    string
+}
+
+// upsertSeries 按身份写入一部剧（见 docs/adr/0007），返回写入后的 ID、现有海报摘要和是否新增：
 //  1. 有 TMDB ID 时先按（类型，TMDB ID）找，找到就覆盖标题、年份、原名、首播日期和目录源 ID；
 //  2. 没找到（或没有 TMDB ID）再按（类型，标题，年份）在没有 TMDB ID 的剧里找，找到就覆盖原名、首播日期和目录源 ID、补上 TMDB ID。
 //     只在没有 TMDB ID 的剧里找：已有 TMDB ID 的剧标题年份相同也是另一部，在 Jellyfin 里重新识别成另一个条目按新剧处理；
 //  3. 都没找到就新增。
 //
 // 分三步而不是一条 ON CONFLICT：同步持有租约，没有并发的写入者；同步进行中删除的剧，下一步按新行处理即可。
-func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, updatedAt time.Time) (dao.Series, bool, error) {
+func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, updatedAt time.Time) (seriesPosterState, bool, error) {
 	if series.TMDBID != nil {
 		row, err := q.UpdateSeriesByTMDBID(ctx, dao.UpdateSeriesByTMDBIDParams{
 			Type:            string(series.Type),
@@ -200,10 +206,10 @@ func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, up
 			UpdatedAt:       updatedAt,
 		})
 		if err == nil {
-			return row, false, nil
+			return seriesPosterState(row), false, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return dao.Series{}, false, fmt.Errorf("update series by tmdb id: %w", err)
+			return seriesPosterState{}, false, fmt.Errorf("update series by tmdb id: %w", err)
 		}
 	}
 
@@ -218,13 +224,13 @@ func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, up
 		UpdatedAt:       updatedAt,
 	})
 	if err == nil {
-		return row, false, nil
+		return seriesPosterState(row), false, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return dao.Series{}, false, fmt.Errorf("update series by natural key: %w", err)
+		return seriesPosterState{}, false, fmt.Errorf("update series by natural key: %w", err)
 	}
 
-	row, err = q.InsertSeries(ctx, dao.InsertSeriesParams{
+	id, err := q.InsertSeries(ctx, dao.InsertSeriesParams{
 		Type:            string(series.Type),
 		Title:           series.Title,
 		OriginalTitle:   nullIfEmpty(series.OriginalTitle),
@@ -235,9 +241,9 @@ func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, up
 		Now:             updatedAt,
 	})
 	if err != nil {
-		return dao.Series{}, false, fmt.Errorf("insert series: %w", err)
+		return seriesPosterState{}, false, fmt.Errorf("insert series: %w", err)
 	}
-	return row, true, nil
+	return seriesPosterState{ID: id}, true, nil
 }
 
 // writeSearchVectors 重算一部剧所有季的搜索列，在这部剧的事务里调用。包括这次目录源没有给出的季：
@@ -258,18 +264,19 @@ func writeSearchVectors(ctx context.Context, q *dao.Queries, seriesID int64, ser
 	return nil
 }
 
-// writePoster 按标记与 sha256 处理一部剧的海报，在这部剧的事务里调用（upsert 已锁住剧这一行）。
-// 每张图只被一部剧引用，换下来的旧图直接删除：
+// writePoster 按标记与 sha256 处理一部剧的内联海报，在这部剧的事务里调用（upsert 已锁住剧这一行）：
 //   - 目录源标记未变且库内海报与标记一致：跳过；否则清空标记待下次重新下载；
-//   - 没有图：清空剧的海报 → 删除旧图；
+//   - 没有图：清空剧的海报与标记；
 //   - 与旧图的 sha256 相同：仅在标记变更时更新标记；
-//   - 不同（或原来没有海报）：插入新图 → 剧指向新图 → 删除旧图。
-func writePoster(ctx context.Context, q *dao.Queries, seriesRow dao.Series, series catalog.Series) error {
-	seriesID, oldID, oldTag := seriesRow.ID, seriesRow.PosterImageID, seriesRow.PosterTag
+//   - 不同（或原来没有海报）：单条语句直接覆盖海报字节、content-type、sha256 与标记。
+//
+// 数据库约束 series_poster_check 已保证无图时 poster_tag 恒为空串。
+func writePoster(ctx context.Context, q *dao.Queries, seriesRow seriesPosterState, series catalog.Series) error {
+	seriesID, oldSum, oldTag := seriesRow.ID, seriesRow.PosterSha256, seriesRow.PosterTag
 	if series.PosterUnchanged {
-		if (oldID == nil || oldTag != series.PosterTag) && oldTag != "" {
-			if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{
-				ID: seriesID, PosterImageID: oldID, PosterTag: "",
+		if oldTag != "" && oldTag != series.PosterTag {
+			if err := q.SetSeriesPosterTag(ctx, dao.SetSeriesPosterTagParams{
+				ID: seriesID, PosterTag: "",
 			}); err != nil {
 				return fmt.Errorf("reset poster tag: %w", err)
 			}
@@ -277,49 +284,33 @@ func writePoster(ctx context.Context, q *dao.Queries, seriesRow dao.Series, seri
 		return nil
 	}
 	if series.Poster == nil {
-		if oldID == nil && oldTag == "" {
+		if len(oldSum) == 0 {
 			return nil
 		}
-		if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: nil, PosterTag: ""}); err != nil {
-			return fmt.Errorf("set poster: %w", err)
-		}
-		if oldID != nil {
-			if err := q.DeleteImage(ctx, *oldID); err != nil {
-				return fmt.Errorf("delete poster %d: %w", *oldID, err)
-			}
+		if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterTag: ""}); err != nil {
+			return fmt.Errorf("clear poster: %w", err)
 		}
 		return nil
 	}
 	sum := sha256.Sum256(series.Poster.Data)
-	if oldID != nil {
-		oldSum, err := q.GetImageSHA256(ctx, *oldID)
-		if err != nil {
-			return fmt.Errorf("get poster %d: %w", *oldID, err)
-		}
-		if bytes.Equal(oldSum, sum[:]) {
-			if oldTag != series.PosterTag {
-				if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: oldID, PosterTag: series.PosterTag}); err != nil {
-					return fmt.Errorf("update poster tag: %w", err)
-				}
+	if len(oldSum) > 0 && bytes.Equal(oldSum, sum[:]) {
+		if oldTag != series.PosterTag {
+			if err := q.SetSeriesPosterTag(ctx, dao.SetSeriesPosterTagParams{
+				ID: seriesID, PosterTag: series.PosterTag,
+			}); err != nil {
+				return fmt.Errorf("update poster tag: %w", err)
 			}
-			return nil
 		}
+		return nil
 	}
-	id, err := q.InsertImage(ctx, dao.InsertImageParams{
-		ContentType: series.Poster.ContentType,
+	if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{
+		ID:          seriesID,
+		ContentType: &series.Poster.ContentType,
 		Data:        series.Poster.Data,
 		Sha256:      sum[:],
-	})
-	if err != nil {
-		return fmt.Errorf("insert poster: %w", err)
-	}
-	if err := q.SetSeriesPoster(ctx, dao.SetSeriesPosterParams{ID: seriesID, PosterImageID: &id, PosterTag: series.PosterTag}); err != nil {
+		PosterTag:   series.PosterTag,
+	}); err != nil {
 		return fmt.Errorf("set poster: %w", err)
-	}
-	if oldID != nil {
-		if err := q.DeleteImage(ctx, *oldID); err != nil {
-			return fmt.Errorf("delete poster %d: %w", *oldID, err)
-		}
 	}
 	return nil
 }

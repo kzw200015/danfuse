@@ -91,10 +91,9 @@ func SyncTest(t *testing.T, f func(t *testing.T, pool *pgxpool.Pool)) {
 //  3. 1:1 bindings <-> binding_remotes / binding_file_sources 且不跨 kind
 //  4. 1:1 season_bindings <-> season_binding_collections；folder 无 collection 子表、无 collection_items 且 >= 1 folder_entries
 //  5. 槽位绑定同季同类型，且文件槽位的 file_set_id 指向同 season_binding_id 的文件夹条目
-//  6. file_sets.file_count == count(file_set_files) 且 >= 1
+//  6. 每个 file_set 至少包含 1 份 file_set_files
 //  7. 无孤立 file_sets（每条均被 binding_file_sources 或 season_binding_folder_entries 引用）
 //  8. 独立文件绑定的 file_set 不与文件夹条目或其他独立绑定共享
-//  9. images 表里没有不被任何剧引用的图片
 func AssertInvariants(t testing.TB, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background() // 在 t.Cleanup 里调用时 t.Context() 已经取消
@@ -183,11 +182,10 @@ func AssertInvariants(t testing.TB, pool *pgxpool.Pool) {
 			WHERE b.season_binding_id IS NOT NULL
 			  AND b.kind = 'file'
 			  AND (fe.id IS NULL OR fe.season_binding_id <> b.season_binding_id)`},
-		{"文件集 %v 的 file_count 与实际 file_set_files 份数不符或小于 1", `
+		{"文件集 %v 没有任何弹幕文件（file_set_files）", `
 			SELECT fs.id
 			FROM file_sets fs
-			WHERE fs.file_count < 1
-			   OR fs.file_count <> (SELECT count(*) FROM file_set_files fsf WHERE fsf.file_set_id = fs.id)`},
+			WHERE NOT EXISTS (SELECT 1 FROM file_set_files fsf WHERE fsf.file_set_id = fs.id)`},
 		{"存在孤立文件集 %v（未被任何绑定或文件夹条目引用）", `
 			SELECT fs.id
 			FROM file_sets fs
@@ -202,10 +200,6 @@ func AssertInvariants(t testing.TB, pool *pgxpool.Pool) {
 			      EXISTS (SELECT 1 FROM season_binding_folder_entries fe WHERE fe.file_set_id = bfs.file_set_id)
 			      OR EXISTS (SELECT 1 FROM binding_file_sources o WHERE o.file_set_id = bfs.file_set_id AND o.binding_id <> bfs.binding_id)
 			  )`},
-		{"images 里有不被任何剧引用的图片：%v", `
-			SELECT i.id
-			FROM images i
-			WHERE NOT EXISTS (SELECT 1 FROM series s WHERE s.poster_image_id = i.id)`},
 	} {
 		var ids []int64
 		if err := pool.QueryRow(ctx, `SELECT coalesce(array_agg(id ORDER BY id), '{}') FROM (`+check.sql+`) AS v (id)`).Scan(&ids); err != nil {

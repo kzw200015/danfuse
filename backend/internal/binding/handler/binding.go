@@ -16,6 +16,8 @@ const maxBindingTitleLen = 200
 type updateBindingRequest struct {
 	Offset *float64 `json:"offset"`
 	Title  *string  `json:"title"`
+
+	offsetMs *int32
 }
 
 func (r *updateBindingRequest) Validate() error {
@@ -23,11 +25,11 @@ func (r *updateBindingRequest) Validate() error {
 		return request.InvalidParam("没有要修改的内容")
 	}
 	if r.Offset != nil {
-		normalized, ok := danmaku.NormalizeOffset(*r.Offset)
+		ms, ok := danmaku.OffsetToMs(*r.Offset)
 		if !ok {
 			return request.InvalidParam("偏移必须是 -86400 到 86400 之间的秒数")
 		}
-		r.Offset = &normalized
+		r.offsetMs = &ms
 	}
 	if r.Title != nil {
 		trimmed := strings.TrimSpace(*r.Title)
@@ -53,7 +55,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	binding, err := h.svc.Update(r.Context(), id, req.Offset, req.Title)
+	binding, err := h.svc.Update(r.Context(), id, req.offsetMs, req.Title)
 	if err != nil {
 		return err
 	}

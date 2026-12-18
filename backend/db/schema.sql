@@ -20,6 +20,7 @@ CREATE TABLE public.binding_remotes (
     last_error text,
     consecutive_empty_fetches smallint DEFAULT 0 NOT NULL,
     retry_after timestamp with time zone,
+    CONSTRAINT binding_remotes_adapter_check CHECK ((adapter <> ''::text)),
     CONSTRAINT binding_remotes_consecutive_empty_fetches_check CHECK ((consecutive_empty_fetches >= 0)),
     CONSTRAINT binding_remotes_duration_check CHECK (((duration IS NULL) OR (duration >= 0))),
     CONSTRAINT binding_remotes_kind_check CHECK ((kind = 'remote'::text)),
@@ -29,7 +30,6 @@ CREATE TABLE public.binding_remotes (
 CREATE TABLE public.bindings (
     id bigint NOT NULL,
     episode_id bigint NOT NULL,
-    "offset" double precision DEFAULT 0 NOT NULL,
     content_version integer DEFAULT 0 NOT NULL,
     danmaku_count integer DEFAULT 0 NOT NULL,
     title text NOT NULL,
@@ -37,7 +37,12 @@ CREATE TABLE public.bindings (
     season_binding_id bigint,
     kind text NOT NULL,
     max_time_ms integer DEFAULT 0 NOT NULL,
-    CONSTRAINT bindings_kind_check CHECK ((kind = ANY (ARRAY['remote'::text, 'file'::text])))
+    offset_ms integer DEFAULT 0 NOT NULL,
+    CONSTRAINT bindings_content_version_check CHECK ((content_version >= 0)),
+    CONSTRAINT bindings_danmaku_count_check CHECK ((danmaku_count >= 0)),
+    CONSTRAINT bindings_kind_check CHECK ((kind = ANY (ARRAY['remote'::text, 'file'::text]))),
+    CONSTRAINT bindings_max_time_ms_check CHECK ((max_time_ms >= 0)),
+    CONSTRAINT bindings_offset_ms_check CHECK (((offset_ms >= '-86400000'::integer) AND (offset_ms <= 86400000)))
 );
 
 ALTER TABLE public.bindings ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
@@ -55,7 +60,9 @@ CREATE TABLE public.blocked_words (
     pattern text NOT NULL,
     dedup_key text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT blocked_words_kind_check CHECK ((kind = ANY (ARRAY['keyword'::text, 'regex'::text])))
+    CONSTRAINT blocked_words_dedup_key_check CHECK ((dedup_key <> ''::text)),
+    CONSTRAINT blocked_words_kind_check CHECK ((kind = ANY (ARRAY['keyword'::text, 'regex'::text]))),
+    CONSTRAINT blocked_words_pattern_check CHECK ((pattern <> ''::text))
 );
 
 ALTER TABLE public.blocked_words ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
@@ -83,7 +90,9 @@ CREATE TABLE public.danmaku (
     color integer NOT NULL,
     text text NOT NULL,
     platform text DEFAULT ''::text NOT NULL,
-    CONSTRAINT danmaku_color_check CHECK (((color >= 0) AND (color <= 16777215)))
+    CONSTRAINT danmaku_color_check CHECK (((color >= 0) AND (color <= 16777215))),
+    CONSTRAINT danmaku_mode_check CHECK ((mode = ANY (ARRAY[1, 4, 5, 6]))),
+    CONSTRAINT danmaku_source_id_check CHECK ((source_id <> ''::text))
 );
 
 CREATE TABLE public.episodes (
@@ -94,6 +103,7 @@ CREATE TABLE public.episodes (
     duration integer,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT episodes_duration_check CHECK (((duration IS NULL) OR (duration >= 0))),
     CONSTRAINT episodes_number_check CHECK ((number >= 0))
 );
 
@@ -113,7 +123,10 @@ CREATE TABLE public.file_set_files (
     sha256 bytea NOT NULL,
     size integer NOT NULL,
     content bytea NOT NULL,
-    uploaded_at timestamp with time zone
+    uploaded_at timestamp with time zone,
+    CONSTRAINT file_set_files_name_check CHECK ((name <> ''::text)),
+    CONSTRAINT file_set_files_sha256_check CHECK ((octet_length(sha256) = 32)),
+    CONSTRAINT file_set_files_size_check CHECK (((size >= 0) AND (size = octet_length(content))))
 );
 
 ALTER TABLE public.file_set_files ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
@@ -126,31 +139,11 @@ ALTER TABLE public.file_set_files ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTI
 );
 
 CREATE TABLE public.file_sets (
-    id bigint NOT NULL,
-    file_count integer DEFAULT 0 NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT file_sets_file_count_check CHECK ((file_count >= 0))
+    id bigint NOT NULL
 );
 
 ALTER TABLE public.file_sets ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME public.file_sets_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-CREATE TABLE public.images (
-    id bigint NOT NULL,
-    content_type text NOT NULL,
-    data bytea NOT NULL,
-    sha256 bytea NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-ALTER TABLE public.images ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME public.images_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -178,7 +171,9 @@ CREATE TABLE public.season_binding_collection_items (
     number integer,
     label text NOT NULL,
     last_error text,
-    last_error_at timestamp with time zone
+    last_error_at timestamp with time zone,
+    CONSTRAINT season_binding_collection_items_error_pair_check CHECK (((last_error IS NULL) = (last_error_at IS NULL))),
+    CONSTRAINT season_binding_collection_items_position_check CHECK (("position" >= 1))
 );
 
 CREATE TABLE public.season_binding_collections (
@@ -194,7 +189,9 @@ CREATE TABLE public.season_binding_collections (
     last_checked_at timestamp with time zone,
     finished boolean DEFAULT false NOT NULL,
     retry_after timestamp with time zone,
+    CONSTRAINT season_binding_collections_adapter_check CHECK ((adapter <> ''::text)),
     CONSTRAINT season_binding_collections_kind_check CHECK ((kind = 'collection'::text)),
+    CONSTRAINT season_binding_collections_link_check CHECK (((link IS NULL) OR (link <> ''::text))),
     CONSTRAINT season_binding_collections_status_check CHECK ((status = ANY (ARRAY['active'::text, 'dead'::text])))
 );
 
@@ -205,7 +202,9 @@ CREATE TABLE public.season_binding_folder_entries (
     label text NOT NULL,
     "position" integer NOT NULL,
     file_set_id bigint NOT NULL,
-    CONSTRAINT season_binding_folder_entries_kind_check CHECK ((kind = 'folder'::text))
+    CONSTRAINT season_binding_folder_entries_kind_check CHECK ((kind = 'folder'::text)),
+    CONSTRAINT season_binding_folder_entries_label_check CHECK ((label <> ''::text)),
+    CONSTRAINT season_binding_folder_entries_position_check CHECK (("position" >= 1))
 );
 
 ALTER TABLE public.season_binding_folder_entries ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
@@ -226,9 +225,10 @@ CREATE TABLE public.season_bindings (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     episode_patterns text[] NOT NULL,
     kind text NOT NULL,
-    default_offset double precision DEFAULT 0 NOT NULL,
-    CONSTRAINT season_bindings_default_offset_check CHECK (((default_offset >= ('-86400'::integer)::double precision) AND (default_offset <= (86400)::double precision))),
+    default_offset_ms integer DEFAULT 0 NOT NULL,
+    CONSTRAINT season_bindings_default_offset_ms_check CHECK (((default_offset_ms >= '-86400000'::integer) AND (default_offset_ms <= 86400000))),
     CONSTRAINT season_bindings_episode_patterns_check CHECK ((cardinality(episode_patterns) >= 1)),
+    CONSTRAINT season_bindings_episode_patterns_elements_check CHECK (((array_ndims(episode_patterns) = 1) AND (array_position(episode_patterns, NULL::text) IS NULL))),
     CONSTRAINT season_bindings_kind_check CHECK ((kind = ANY (ARRAY['collection'::text, 'folder'::text]))),
     CONSTRAINT season_bindings_mapping_from_check CHECK ((mapping_from >= 0)),
     CONSTRAINT season_bindings_mapping_to_check CHECK ((mapping_to >= 0))
@@ -271,11 +271,15 @@ CREATE TABLE public.series (
     year integer,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    poster_image_id bigint,
     tmdb_id bigint,
     catalog_source_id text,
     premiere_date date,
     poster_tag text DEFAULT ''::text NOT NULL,
+    poster_content_type text,
+    poster_data bytea,
+    poster_sha256 bytea,
+    CONSTRAINT series_poster_check CHECK ((((poster_data IS NULL) AND (poster_content_type IS NULL) AND (poster_sha256 IS NULL) AND (poster_tag = ''::text)) OR ((poster_data IS NOT NULL) AND (poster_content_type IS NOT NULL) AND (poster_content_type <> ''::text) AND (poster_sha256 IS NOT NULL) AND (octet_length(poster_sha256) = 32)))),
+    CONSTRAINT series_title_check CHECK ((btrim(title) <> ''::text)),
     CONSTRAINT series_tmdb_id_check CHECK ((tmdb_id > 0)),
     CONSTRAINT series_type_check CHECK ((type = ANY (ARRAY['tv'::text, 'movie'::text])))
 );
@@ -303,8 +307,11 @@ CREATE TABLE public.sync_runs (
     warnings jsonb DEFAULT '[]'::jsonb NOT NULL,
     warning_count integer DEFAULT 0 NOT NULL,
     error text,
+    CONSTRAINT sync_runs_counts_check CHECK ((((total IS NULL) OR (total >= 0)) AND (done >= 0) AND (created_series >= 0) AND (created_seasons >= 0) AND (created_episodes >= 0) AND (warning_count >= 0))),
+    CONSTRAINT sync_runs_state_check CHECK ((((status = 'running'::text) AND (finished_at IS NULL) AND (error IS NULL)) OR ((status = 'succeeded'::text) AND (finished_at IS NOT NULL) AND (error IS NULL)) OR ((status = 'failed'::text) AND (finished_at IS NOT NULL)) OR ((status = 'interrupted'::text) AND (error IS NULL)))),
     CONSTRAINT sync_runs_status_check CHECK ((status = ANY (ARRAY['running'::text, 'succeeded'::text, 'failed'::text, 'interrupted'::text]))),
-    CONSTRAINT sync_runs_trigger_check CHECK ((trigger = ANY (ARRAY['manual'::text, 'schedule'::text])))
+    CONSTRAINT sync_runs_trigger_check CHECK ((trigger = ANY (ARRAY['manual'::text, 'schedule'::text]))),
+    CONSTRAINT sync_runs_warnings_check CHECK (((jsonb_typeof(warnings) = 'array'::text) AND (warning_count >= jsonb_array_length(warnings))))
 );
 
 ALTER TABLE public.sync_runs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
@@ -334,9 +341,6 @@ ALTER TABLE ONLY public.bindings
 ALTER TABLE ONLY public.bindings
     ADD CONSTRAINT bindings_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY public.bindings
-    ADD CONSTRAINT bindings_season_binding_id_episode_id_key UNIQUE (season_binding_id, episode_id);
-
 ALTER TABLE ONLY public.blocked_words
     ADD CONSTRAINT blocked_words_kind_dedup_key_key UNIQUE (kind, dedup_key);
 
@@ -363,9 +367,6 @@ ALTER TABLE ONLY public.file_set_files
 
 ALTER TABLE ONLY public.file_sets
     ADD CONSTRAINT file_sets_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.images
-    ADD CONSTRAINT images_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.leases
     ADD CONSTRAINT leases_pkey PRIMARY KEY (key);
@@ -400,12 +401,6 @@ ALTER TABLE ONLY public.seasons
 ALTER TABLE ONLY public.series
     ADD CONSTRAINT series_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY public.series
-    ADD CONSTRAINT series_poster_image_id_key UNIQUE (poster_image_id);
-
-ALTER TABLE ONLY public.series
-    ADD CONSTRAINT series_type_tmdb_id_key UNIQUE (type, tmdb_id);
-
 ALTER TABLE ONLY public.sync_runs
     ADD CONSTRAINT sync_runs_pkey PRIMARY KEY (id);
 
@@ -415,13 +410,23 @@ CREATE INDEX bindings_episode_id_idx ON public.bindings USING btree (episode_id)
 
 CREATE INDEX bindings_remote_created_at_idx ON public.bindings USING btree (created_at) WHERE (kind = 'remote'::text);
 
+CREATE UNIQUE INDEX bindings_season_binding_id_episode_id_idx ON public.bindings USING btree (season_binding_id, episode_id) WHERE (season_binding_id IS NOT NULL);
+
 CREATE INDEX danmaku_binding_id_time_ms_idx ON public.danmaku USING btree (binding_id, time_ms);
+
+CREATE INDEX season_binding_collection_items_error_idx ON public.season_binding_collection_items USING btree (season_binding_id) WHERE (last_error IS NOT NULL);
+
+CREATE INDEX season_binding_collections_follow_idx ON public.season_binding_collections USING btree (last_checked_at NULLS FIRST, season_binding_id) WHERE follow;
 
 CREATE INDEX season_bindings_season_id_idx ON public.season_bindings USING btree (season_id);
 
 CREATE INDEX seasons_search_vector_idx ON public.seasons USING gin (search_vector);
 
 CREATE UNIQUE INDEX series_natural_key_idx ON public.series USING btree (type, title, year) NULLS NOT DISTINCT WHERE (tmdb_id IS NULL);
+
+CREATE UNIQUE INDEX series_tmdb_id_type_idx ON public.series USING btree (tmdb_id, type) WHERE (tmdb_id IS NOT NULL);
+
+CREATE UNIQUE INDEX sync_runs_single_running_idx ON public.sync_runs USING btree ((true)) WHERE (status = 'running'::text);
 
 ALTER TABLE ONLY public.binding_file_sources
     ADD CONSTRAINT binding_file_sources_binding_id_kind_fkey FOREIGN KEY (binding_id, kind) REFERENCES public.bindings(id, kind) ON DELETE CASCADE;
@@ -464,6 +469,3 @@ ALTER TABLE ONLY public.season_bindings
 
 ALTER TABLE ONLY public.seasons
     ADD CONSTRAINT seasons_series_id_fkey FOREIGN KEY (series_id) REFERENCES public.series(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.series
-    ADD CONSTRAINT series_poster_image_id_fkey FOREIGN KEY (poster_image_id) REFERENCES public.images(id);

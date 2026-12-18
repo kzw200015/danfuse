@@ -123,7 +123,7 @@ func (s *Service) EpisodeTracks(ctx context.Context, episodeID int64) ([]danmaku
 	ids := make([]int64, len(bindings))
 	byBinding := make(map[int64][]danmaku.Danmaku, len(bindings))
 	for i, b := range bindings {
-		tracks[i] = danmaku.Track{BindingID: b.ID, Offset: b.Offset}
+		tracks[i] = danmaku.Track{BindingID: b.ID, OffsetMs: b.OffsetMs}
 		ids[i] = b.ID
 		byBinding[b.ID] = make([]danmaku.Danmaku, 0, b.DanmakuCount)
 	}

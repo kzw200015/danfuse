@@ -169,11 +169,11 @@ func (s *Service) dueParams(id *int64) dao.ListDueSeasonBindingsParams {
 
 // backfillRound 一轮补建的进度与结果。
 type backfillRound struct {
-	id            int64
-	start         time.Time // 这一轮的开始时间，结束时写为上次检查时间
-	seasonID      int64     // 读到季绑定之后才有
-	defaultOffset float64   // 季绑定默认偏移，新建或替换槽位时继承
-	finished      bool      // 本轮列出的合集是否已完结
+	id              int64
+	start           time.Time // 这一轮的开始时间，结束时写为上次检查时间
+	seasonID        int64     // 读到季绑定之后才有
+	defaultOffsetMs int32     // 季绑定默认偏移（毫秒），新建或替换槽位时继承
+	finished        bool      // 本轮列出的合集是否已完结
 
 	items        int   // 列出的合集条目数
 	created      int   // 新建的绑定
@@ -312,7 +312,7 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *
 			return fmt.Errorf("record season binding %d listed: %w", r.id, err)
 		}
 		form := dao.SeasonBinding(listed)
-		r.defaultOffset = form.DefaultOffset
+		r.defaultOffsetMs = form.DefaultOffsetMs
 		if err := saveItems(ctx, q, r.id, col); err != nil {
 			return err
 		}
@@ -406,7 +406,7 @@ func (s *Service) saveSlot(lease *database.Lease, r *backfillRound, adapterID st
 		}
 		var err error
 		saved, err = s.bindings.CreateRemoteSlotInTx(ctx, tx, bindingsvc.RemoteSlot{
-			SeasonBindingID: r.id, EpisodeID: it.EpisodeID, Adapter: adapterID, Ref: ref, Offset: r.defaultOffset, Fetched: fetched, CreatedAt: now,
+			SeasonBindingID: r.id, EpisodeID: it.EpisodeID, Adapter: adapterID, Ref: ref, OffsetMs: r.defaultOffsetMs, Fetched: fetched, CreatedAt: now,
 		})
 		if err != nil {
 			return err

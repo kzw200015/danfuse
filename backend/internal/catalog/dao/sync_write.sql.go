@@ -23,7 +23,7 @@ WHERE type = $6
   AND title = $7
   AND year IS NOT DISTINCT FROM $8::int
   AND tmdb_id IS NULL
-RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date, poster_tag
+RETURNING id, poster_sha256, poster_tag
 `
 
 type AdoptSeriesByNaturalKeyParams struct {
@@ -37,9 +37,15 @@ type AdoptSeriesByNaturalKeyParams struct {
 	Year            *int32
 }
 
+type AdoptSeriesByNaturalKeyRow struct {
+	ID           int64
+	PosterSha256 []byte
+	PosterTag    string
+}
+
 // 按自然键 (type, title, year) 在没有 TMDB ID 的剧里找一部，覆盖原名、首播日期、目录源 ID 并补上 TMDB ID（目录源没给时仍为空）。
 // 年份都为空也算同一部剧。没有这部剧时没有行。
-func (q *Queries) AdoptSeriesByNaturalKey(ctx context.Context, arg AdoptSeriesByNaturalKeyParams) (Series, error) {
+func (q *Queries) AdoptSeriesByNaturalKey(ctx context.Context, arg AdoptSeriesByNaturalKeyParams) (AdoptSeriesByNaturalKeyRow, error) {
 	row := q.db.QueryRow(ctx, adoptSeriesByNaturalKey,
 		arg.OriginalTitle,
 		arg.PremiereDate,
@@ -50,21 +56,8 @@ func (q *Queries) AdoptSeriesByNaturalKey(ctx context.Context, arg AdoptSeriesBy
 		arg.Title,
 		arg.Year,
 	)
-	var i Series
-	err := row.Scan(
-		&i.ID,
-		&i.Type,
-		&i.Title,
-		&i.OriginalTitle,
-		&i.Year,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.PosterImageID,
-		&i.TmdbID,
-		&i.CatalogSourceID,
-		&i.PremiereDate,
-		&i.PosterTag,
-	)
+	var i AdoptSeriesByNaturalKeyRow
+	err := row.Scan(&i.ID, &i.PosterSha256, &i.PosterTag)
 	return i, err
 }
 
@@ -72,7 +65,7 @@ const insertSeries = `-- name: InsertSeries :one
 INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5,
         $6, $7, $8::timestamptz, $8::timestamptz)
-RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date, poster_tag
+RETURNING id
 `
 
 type InsertSeriesParams struct {
@@ -86,7 +79,7 @@ type InsertSeriesParams struct {
 	Now             time.Time
 }
 
-func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (Series, error) {
+func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (int64, error) {
 	row := q.db.QueryRow(ctx, insertSeries,
 		arg.Type,
 		arg.Title,
@@ -97,29 +90,16 @@ func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (Ser
 		arg.CatalogSourceID,
 		arg.Now,
 	)
-	var i Series
-	err := row.Scan(
-		&i.ID,
-		&i.Type,
-		&i.Title,
-		&i.OriginalTitle,
-		&i.Year,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.PosterImageID,
-		&i.TmdbID,
-		&i.CatalogSourceID,
-		&i.PremiereDate,
-		&i.PosterTag,
-	)
-	return i, err
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const listKnownPosterTags = `-- name: ListKnownPosterTags :many
 SELECT catalog_source_id, poster_tag
 FROM series
 WHERE catalog_source_id IS NOT NULL
-  AND poster_image_id IS NOT NULL
+  AND poster_data IS NOT NULL
   AND poster_tag <> ''
 `
 
@@ -171,20 +151,47 @@ func (q *Queries) SetSeasonSearchVectors(ctx context.Context, arg SetSeasonSearc
 
 const setSeriesPoster = `-- name: SetSeriesPoster :exec
 UPDATE series
-SET poster_image_id = $2,
-    poster_tag      = $3
-WHERE id = $1
+SET poster_content_type = $1::text,
+    poster_data         = $2::bytea,
+    poster_sha256       = $3::bytea,
+    poster_tag          = $4::text
+WHERE id = $5
 `
 
 type SetSeriesPosterParams struct {
-	ID            int64
-	PosterImageID *int64
-	PosterTag     string
+	ContentType *string
+	Data        []byte
+	Sha256      []byte
+	PosterTag   string
+	ID          int64
 }
 
-// 剧指向新的海报与标记，没有图时 poster_image_id 为 null、poster_tag 为空串。
+// 更新或清空剧的内联海报与标记，清空时 content_type/data/sha256 为 null、poster_tag 为空串。
 func (q *Queries) SetSeriesPoster(ctx context.Context, arg SetSeriesPosterParams) error {
-	_, err := q.db.Exec(ctx, setSeriesPoster, arg.ID, arg.PosterImageID, arg.PosterTag)
+	_, err := q.db.Exec(ctx, setSeriesPoster,
+		arg.ContentType,
+		arg.Data,
+		arg.Sha256,
+		arg.PosterTag,
+		arg.ID,
+	)
+	return err
+}
+
+const setSeriesPosterTag = `-- name: SetSeriesPosterTag :exec
+UPDATE series
+SET poster_tag = $1::text
+WHERE id = $2
+`
+
+type SetSeriesPosterTagParams struct {
+	PosterTag string
+	ID        int64
+}
+
+// 海报字节未变时仅更新标记（或重置空标记）。
+func (q *Queries) SetSeriesPosterTag(ctx context.Context, arg SetSeriesPosterTagParams) error {
+	_, err := q.db.Exec(ctx, setSeriesPosterTag, arg.PosterTag, arg.ID)
 	return err
 }
 
@@ -198,7 +205,7 @@ SET title             = $1,
     updated_at        = $6
 WHERE type = $7
   AND tmdb_id = $8::bigint
-RETURNING id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date, poster_tag
+RETURNING id, poster_sha256, poster_tag
 `
 
 type UpdateSeriesByTMDBIDParams struct {
@@ -212,9 +219,15 @@ type UpdateSeriesByTMDBIDParams struct {
 	TmdbID          int64
 }
 
+type UpdateSeriesByTMDBIDRow struct {
+	ID           int64
+	PosterSha256 []byte
+	PosterTag    string
+}
+
 // 按身份 (type, tmdb_id) 更新一部剧：标题、年份、原名、首播日期、目录源 ID 都随目录源覆盖（见 docs/adr/0007）。没有这部剧时没有行。
-// 海报由同步核心随后按 sha256 处理，带回整行是为了剧现在的海报。
-func (q *Queries) UpdateSeriesByTMDBID(ctx context.Context, arg UpdateSeriesByTMDBIDParams) (Series, error) {
+// 仅带回海报比对所需的列（poster_sha256 / poster_tag），不拉取 poster_data。
+func (q *Queries) UpdateSeriesByTMDBID(ctx context.Context, arg UpdateSeriesByTMDBIDParams) (UpdateSeriesByTMDBIDRow, error) {
 	row := q.db.QueryRow(ctx, updateSeriesByTMDBID,
 		arg.Title,
 		arg.OriginalTitle,
@@ -225,21 +238,8 @@ func (q *Queries) UpdateSeriesByTMDBID(ctx context.Context, arg UpdateSeriesByTM
 		arg.Type,
 		arg.TmdbID,
 	)
-	var i Series
-	err := row.Scan(
-		&i.ID,
-		&i.Type,
-		&i.Title,
-		&i.OriginalTitle,
-		&i.Year,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.PosterImageID,
-		&i.TmdbID,
-		&i.CatalogSourceID,
-		&i.PremiereDate,
-		&i.PosterTag,
-	)
+	var i UpdateSeriesByTMDBIDRow
+	err := row.Scan(&i.ID, &i.PosterSha256, &i.PosterTag)
 	return i, err
 }
 

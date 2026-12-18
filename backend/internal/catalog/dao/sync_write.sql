@@ -1,6 +1,6 @@
 -- name: UpdateSeriesByTMDBID :one
 -- 按身份 (type, tmdb_id) 更新一部剧：标题、年份、原名、首播日期、目录源 ID 都随目录源覆盖（见 docs/adr/0007）。没有这部剧时没有行。
--- 海报由同步核心随后按 sha256 处理，带回整行是为了剧现在的海报。
+-- 仅带回海报比对所需的列（poster_sha256 / poster_tag），不拉取 poster_data。
 UPDATE series
 SET title             = sqlc.arg(title),
     original_title    = sqlc.arg(original_title),
@@ -10,7 +10,7 @@ SET title             = sqlc.arg(title),
     updated_at        = sqlc.arg(updated_at)
 WHERE type = sqlc.arg(type)
   AND tmdb_id = sqlc.arg(tmdb_id)::bigint
-RETURNING *;
+RETURNING id, poster_sha256, poster_tag;
 
 -- name: AdoptSeriesByNaturalKey :one
 -- 按自然键 (type, title, year) 在没有 TMDB ID 的剧里找一部，覆盖原名、首播日期、目录源 ID 并补上 TMDB ID（目录源没给时仍为空）。
@@ -25,28 +25,36 @@ WHERE type = sqlc.arg(type)
   AND title = sqlc.arg(title)
   AND year IS NOT DISTINCT FROM sqlc.narg(year)::int
   AND tmdb_id IS NULL
-RETURNING *;
+RETURNING id, poster_sha256, poster_tag;
 
 -- name: InsertSeries :one
 INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, created_at, updated_at)
 VALUES (sqlc.arg(type), sqlc.arg(title), sqlc.arg(original_title), sqlc.arg(year), sqlc.arg(premiere_date),
         sqlc.arg(tmdb_id), sqlc.arg(catalog_source_id), sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz)
-RETURNING *;
+RETURNING id;
 
 -- name: ListKnownPosterTags :many
 -- 同步前读取已有海报及标记的剧，供目录源跳过未变海报的重复下载。
 SELECT catalog_source_id, poster_tag
 FROM series
 WHERE catalog_source_id IS NOT NULL
-  AND poster_image_id IS NOT NULL
+  AND poster_data IS NOT NULL
   AND poster_tag <> '';
 
 -- name: SetSeriesPoster :exec
--- 剧指向新的海报与标记，没有图时 poster_image_id 为 null、poster_tag 为空串。
+-- 更新或清空剧的内联海报与标记，清空时 content_type/data/sha256 为 null、poster_tag 为空串。
 UPDATE series
-SET poster_image_id = $2,
-    poster_tag      = $3
-WHERE id = $1;
+SET poster_content_type = sqlc.narg(content_type)::text,
+    poster_data         = sqlc.narg(data)::bytea,
+    poster_sha256       = sqlc.narg(sha256)::bytea,
+    poster_tag          = sqlc.arg(poster_tag)::text
+WHERE id = sqlc.arg(id);
+
+-- name: SetSeriesPosterTag :exec
+-- 海报字节未变时仅更新标记（或重置空标记）。
+UPDATE series
+SET poster_tag = sqlc.arg(poster_tag)::text
+WHERE id = sqlc.arg(id);
 
 -- name: UpsertSeason :one
 -- 按自然键 (series_id, number) 写入一季：匹配上就用目录源的数据覆盖键以外的字段，匹配不上就新增。

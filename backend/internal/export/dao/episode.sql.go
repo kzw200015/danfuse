@@ -38,16 +38,16 @@ func (q *Queries) GetEpisode(ctx context.Context, id int64) (GetEpisodeRow, erro
 }
 
 const listBindingsByEpisode = `-- name: ListBindingsByEpisode :many
-SELECT id, title, "offset"
+SELECT id, title, offset_ms
 FROM bindings
 WHERE episode_id = $1 AND danmaku_count > 0
 ORDER BY id
 `
 
 type ListBindingsByEpisodeRow struct {
-	ID     int64
-	Title  string
-	Offset float64
+	ID       int64
+	Title    string
+	OffsetMs int32
 }
 
 // 一集有弹幕的绑定（失效的、季绑定建出的都在），按创建顺序：重名后缀按这个顺序编号。
@@ -61,7 +61,7 @@ func (q *Queries) ListBindingsByEpisode(ctx context.Context, episodeID int64) ([
 	var items []ListBindingsByEpisodeRow
 	for rows.Next() {
 		var i ListBindingsByEpisodeRow
-		if err := rows.Scan(&i.ID, &i.Title, &i.Offset); err != nil {
+		if err := rows.Scan(&i.ID, &i.Title, &i.OffsetMs); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

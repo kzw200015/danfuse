@@ -113,21 +113,21 @@ func readSeries(t *testing.T, pool *pgxpool.Pool) []string {
 	return result
 }
 
-// poster 一部剧的海报：图片 ID（没有海报时为 0），以及 "content-type|内容"（没有海报时为空）。
+// poster 一部剧的内联海报：版本哈希（没有海报时为空），以及 "content-type|内容"（没有海报时为空）。
 type poster struct {
-	id   int64
+	hash string
 	text string
 }
 
-// readPoster 读出剧名为 title 的那部剧（目录里只有一部同名的剧）的海报。
+// readPoster 读出剧名为 title 的那部剧（目录里只有一部同名的剧）的内联海报。
 func readPoster(t *testing.T, pool *pgxpool.Pool, title string) poster {
 	t.Helper()
 	var p poster
 	err := pool.QueryRow(t.Context(), `
-		SELECT coalesce(i.id, 0), coalesce(i.content_type || '|' || convert_from(i.data, 'UTF8'), '')
-		FROM series s
-		LEFT JOIN images i ON i.id = s.poster_image_id
-		WHERE s.title = $1`, title).Scan(&p.id, &p.text)
+		SELECT coalesce(left(encode(poster_sha256, 'hex'), 16), ''),
+		       coalesce(poster_content_type || '|' || convert_from(poster_data, 'UTF8'), '')
+		FROM series
+		WHERE title = $1`, title).Scan(&p.hash, &p.text)
 	if err != nil {
 		t.Fatalf("读出「%s」的海报：%v", title, err)
 	}

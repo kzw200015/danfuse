@@ -64,24 +64,18 @@ func InsertFolderSeasonBinding(t testing.TB, pool *pgxpool.Pool, seasonID int64,
 				t.Fatalf("InsertFolderSeasonBinding: entry %q has no files", e.Label)
 			}
 			var fsID int64
-			if err := tx.QueryRow(ctx, `INSERT INTO file_sets (file_count) VALUES (0) RETURNING id`).Scan(&fsID); err != nil {
+			if err := tx.QueryRow(ctx, `INSERT INTO file_sets DEFAULT VALUES RETURNING id`).Scan(&fsID); err != nil {
 				return err
 			}
-			var fileCount int
 			for _, f := range e.Files {
 				sum := sha256.Sum256(f.Data)
-				tag, err := tx.Exec(ctx, `
+				if _, err := tx.Exec(ctx, `
 					INSERT INTO file_set_files (file_set_id, name, sha256, size, content, uploaded_at)
 					VALUES ($1, $2, $3, $4, $5, NULL)
 					ON CONFLICT (file_set_id, sha256) DO NOTHING`,
-					fsID, path.Base(f.Name), sum[:], len(f.Data), f.Data)
-				if err != nil {
+					fsID, path.Base(f.Name), sum[:], len(f.Data), f.Data); err != nil {
 					return err
 				}
-				fileCount += int(tag.RowsAffected())
-			}
-			if _, err := tx.Exec(ctx, `UPDATE file_sets SET file_count = $2 WHERE id = $1`, fsID, fileCount); err != nil {
-				return err
 			}
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO season_binding_folder_entries (season_binding_id, kind, label, "position", file_set_id)

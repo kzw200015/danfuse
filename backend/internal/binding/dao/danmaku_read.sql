@@ -1,6 +1,6 @@
 -- name: ListBindingsByEpisode :many
 -- 读取一集的弹幕用：这一集的全部绑定（含失效的），按创建顺序排列。集不存在时没有行。
-SELECT id, "offset", danmaku_count
+SELECT id, offset_ms, danmaku_count
 FROM bindings
 WHERE episode_id = $1
 ORDER BY id;

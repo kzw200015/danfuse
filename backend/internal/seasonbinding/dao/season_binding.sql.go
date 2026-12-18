@@ -22,7 +22,7 @@ func (q *Queries) DeleteSeasonBinding(ctx context.Context, id int64) error {
 }
 
 const getSeasonBinding = `-- name: GetSeasonBinding :one
-SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind, sb.default_offset,
+SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind, sb.default_offset_ms,
        sbc.adapter,
        sbc.ref,
        sbc.link,
@@ -63,7 +63,7 @@ func (q *Queries) GetSeasonBinding(ctx context.Context, id int64) (GetSeasonBind
 		&i.SeasonBinding.CreatedAt,
 		&i.SeasonBinding.EpisodePatterns,
 		&i.SeasonBinding.Kind,
-		&i.SeasonBinding.DefaultOffset,
+		&i.SeasonBinding.DefaultOffsetMs,
 		&i.Adapter,
 		&i.Ref,
 		&i.Link,
@@ -78,7 +78,7 @@ func (q *Queries) GetSeasonBinding(ctx context.Context, id int64) (GetSeasonBind
 }
 
 const getSeasonBindingSummary = `-- name: GetSeasonBindingSummary :one
-SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind, sb.default_offset,
+SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind, sb.default_offset_ms,
        sbc.adapter,
        sbc.ref,
        sbc.link,
@@ -136,7 +136,7 @@ func (q *Queries) GetSeasonBindingSummary(ctx context.Context, arg GetSeasonBind
 		&i.SeasonBinding.CreatedAt,
 		&i.SeasonBinding.EpisodePatterns,
 		&i.SeasonBinding.Kind,
-		&i.SeasonBinding.DefaultOffset,
+		&i.SeasonBinding.DefaultOffsetMs,
 		&i.Adapter,
 		&i.Ref,
 		&i.Link,
@@ -183,7 +183,7 @@ func (q *Queries) ListFolderEntryFileSetIDs(ctx context.Context, seasonBindingID
 }
 
 const listSeasonBindingSummariesBySeries = `-- name: ListSeasonBindingSummariesBySeries :many
-SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind, sb.default_offset,
+SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind, sb.default_offset_ms,
        sbc.adapter,
        sbc.ref,
        sbc.link,
@@ -248,7 +248,7 @@ func (q *Queries) ListSeasonBindingSummariesBySeries(ctx context.Context, arg Li
 			&i.SeasonBinding.CreatedAt,
 			&i.SeasonBinding.EpisodePatterns,
 			&i.SeasonBinding.Kind,
-			&i.SeasonBinding.DefaultOffset,
+			&i.SeasonBinding.DefaultOffsetMs,
 			&i.Adapter,
 			&i.Ref,
 			&i.Link,
@@ -289,7 +289,7 @@ func (q *Queries) LockSeason(ctx context.Context, id int64) (int64, error) {
 }
 
 const lockSeasonBindingForUpdate = `-- name: LockSeasonBindingForUpdate :one
-SELECT id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind, default_offset
+SELECT id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind, default_offset_ms
 FROM season_bindings
 WHERE id = $1
 FOR UPDATE
@@ -308,7 +308,7 @@ func (q *Queries) LockSeasonBindingForUpdate(ctx context.Context, id int64) (Sea
 		&i.CreatedAt,
 		&i.EpisodePatterns,
 		&i.Kind,
-		&i.DefaultOffset,
+		&i.DefaultOffsetMs,
 	)
 	return i, err
 }
@@ -327,18 +327,18 @@ func (q *Queries) SeasonExists(ctx context.Context, id int64) (bool, error) {
 
 const setSeasonBindingDefaultOffset = `-- name: SetSeasonBindingDefaultOffset :exec
 UPDATE season_bindings
-SET default_offset = $1::double precision
+SET default_offset_ms = $1::int
 WHERE id = $2
 `
 
 type SetSeasonBindingDefaultOffsetParams struct {
-	DefaultOffset float64
-	ID            int64
+	DefaultOffsetMs int32
+	ID              int64
 }
 
-// 更新季绑定的默认偏移（调用方已锁住季与季绑定）。
+// 更新季绑定的默认偏移（毫秒，调用方已锁住季与季绑定）。
 func (q *Queries) SetSeasonBindingDefaultOffset(ctx context.Context, arg SetSeasonBindingDefaultOffsetParams) error {
-	_, err := q.db.Exec(ctx, setSeasonBindingDefaultOffset, arg.DefaultOffset, arg.ID)
+	_, err := q.db.Exec(ctx, setSeasonBindingDefaultOffset, arg.DefaultOffsetMs, arg.ID)
 	return err
 }
 

@@ -69,11 +69,11 @@ func seedBindings(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
-// readImages images 表里每张图片的内容，按 ID 排序。
-func readImages(t *testing.T, pool *pgxpool.Pool) []string {
+// readPosters 各部剧内联海报的内容，按剧 ID 排序。
+func readPosters(t *testing.T, pool *pgxpool.Pool) []string {
 	t.Helper()
 	var images []string
-	err := pool.QueryRow(t.Context(), `SELECT coalesce(array_agg(convert_from(data, 'UTF8') ORDER BY id), '{}') FROM images`).Scan(&images)
+	err := pool.QueryRow(t.Context(), `SELECT coalesce(array_agg(convert_from(poster_data, 'UTF8') ORDER BY id), '{}') FROM series WHERE poster_data IS NOT NULL`).Scan(&images)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestDeleteCatalog(t *testing.T) {
 				if got := readContents(t, pool); !slices.Equal(got, tt.want) {
 					t.Errorf("目录 = %q\nwant %q", got, tt.want)
 				}
-				if got := readImages(t, pool); !slices.Equal(got, tt.wantImages) {
+				if got := readPosters(t, pool); !slices.Equal(got, tt.wantImages) {
 					t.Errorf("图片 = %q, want %q", got, tt.wantImages)
 				}
 				testutil.AssertAppError(t, tt.del(svc, t.Context(), tt.id), http.StatusNotFound, tt.wantMessage)
@@ -161,11 +161,10 @@ func TestDeleteDuringSync(t *testing.T) {
 		id          int64
 		wantCounts  string
 		wantRenewed []string // 换了新 ID 的集
-		wantPoster  bool     // 海报换了新图：随剧删掉，又随剧建回来
 	}{
-		{"剧", (*service.Service).DeleteSeries, 1, "succeeded 2/2 新增剧 1 季 2 集 3", []string{e11, e12, e21}, true},
-		{"季", (*service.Service).DeleteSeason, 1, "succeeded 2/2 新增剧 0 季 1 集 2", []string{e11, e12}, false},
-		{"集", (*service.Service).DeleteEpisode, 1, "succeeded 2/2 新增剧 0 季 0 集 1", []string{e11}, false},
+		{"剧", (*service.Service).DeleteSeries, 1, "succeeded 2/2 新增剧 1 季 2 集 3", []string{e11, e12, e21}},
+		{"季", (*service.Service).DeleteSeason, 1, "succeeded 2/2 新增剧 0 季 1 集 2", []string{e11, e12}},
+		{"集", (*service.Service).DeleteEpisode, 1, "succeeded 2/2 新增剧 0 季 0 集 1", []string{e11}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -209,11 +208,8 @@ func TestDeleteDuringSync(t *testing.T) {
 					t.Errorf("换了新 ID 的集 = %q\nwant %q", renewed, tt.wantRenewed)
 				}
 				poster := readPoster(t, pool, "星海旅人")
-				if poster.text != posterBefore.text {
-					t.Errorf("海报 = %q, want %q", poster.text, posterBefore.text)
-				}
-				if newPoster := poster.id != posterBefore.id; newPoster != tt.wantPoster {
-					t.Errorf("海报的图片 ID %d → %d，want 换了新图 = %v", posterBefore.id, poster.id, tt.wantPoster)
+				if poster.text != posterBefore.text || poster.hash != posterBefore.hash {
+					t.Errorf("海报 = (%q, %q), want (%q, %q)", poster.hash, poster.text, posterBefore.hash, posterBefore.text)
 				}
 			})
 		})
@@ -402,8 +398,8 @@ func TestDeleteFileSetReclamation(t *testing.T) {
 			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 1 {
 				t.Errorf("删剧 1 后剩余 file_sets = %d, want 1（仅剧 2 的）", n)
 			}
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM images`); n != 0 {
-				t.Errorf("删剧 1 后剩余 images = %d, want 0", n)
+			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM series WHERE poster_data IS NOT NULL`); n != 0 {
+				t.Errorf("删剧 1 后剩余海报 = %d, want 0", n)
 			}
 		})
 	})

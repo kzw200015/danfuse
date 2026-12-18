@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
@@ -70,19 +71,15 @@ func (s *Service) describe(r dao.GetBindingRow) (View, error) {
 		ID:              b.ID,
 		Kind:            b.Kind,
 		Title:           b.Title,
-		Offset:          b.Offset,
+		Offset:          danmaku.MsToOffset(b.OffsetMs),
 		DanmakuCount:    b.DanmakuCount,
 		ContentVersion:  b.ContentVersion,
 		MaxTimeMs:       b.MaxTimeMs,
 		SeasonBindingID: b.SeasonBindingID,
 	}
 	if b.Kind == KindFile {
-		var files int32
-		if r.FileCount != nil {
-			files = *r.FileCount
-		}
 		v.Status = "active"
-		v.SourceLabel = fmt.Sprintf("弹幕文件 · %d 份", files)
+		v.SourceLabel = fmt.Sprintf("弹幕文件 · %d 份", r.FileCount)
 		return v, nil
 	}
 	if r.Status == nil {
@@ -110,12 +107,15 @@ func (s *Service) describe(r dao.GetBindingRow) (View, error) {
 	return v, nil
 }
 
-// Update 部分更新绑定的偏移和/或标题（content_version 不变）：
-//   - offset 任意绑定都可修改；
+// Update 部分更新绑定的偏移（毫秒）和/或标题（content_version 不变）：
+//   - offsetMs 任意绑定都可修改；
 //   - title 仅允许用于独立文件绑定（kind = 'file' 且 season_binding_id IS NULL），远端绑定返回 400，季绑定建出的返回 409。
-func (s *Service) Update(ctx context.Context, id int64, offset *float64, title *string) (View, error) {
-	if title == nil && offset != nil {
-		if _, err := s.q.UpdateBinding(ctx, dao.UpdateBindingParams{ID: id, BindingOffset: offset}); err != nil {
+func (s *Service) Update(ctx context.Context, id int64, offsetMs *int32, title *string) (View, error) {
+	if offsetMs != nil && !danmaku.ValidOffsetMs(*offsetMs) {
+		return View{}, errInvalidOffset
+	}
+	if title == nil && offsetMs != nil {
+		if _, err := s.q.UpdateBinding(ctx, dao.UpdateBindingParams{ID: id, OffsetMs: offsetMs}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return View{}, errBindingNotFound
 			}
@@ -140,11 +140,11 @@ func (s *Service) Update(ctx context.Context, id int64, offset *float64, title *
 				return err
 			}
 		}
-		if offset != nil || title != nil {
+		if offsetMs != nil || title != nil {
 			if _, err := q.UpdateBinding(ctx, dao.UpdateBindingParams{
-				ID:            id,
-				BindingOffset: offset,
-				Title:         title,
+				ID:       id,
+				OffsetMs: offsetMs,
+				Title:    title,
 			}); err != nil {
 				return fmt.Errorf("update binding %d: %w", id, err)
 			}

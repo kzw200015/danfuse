@@ -105,7 +105,7 @@ func (r *updateSeasonBindingOffsetRequest) Validate() error {
 	if r.Value == nil {
 		return request.InvalidParam("偏移必须在正负一天以内")
 	}
-	normalized, ok := danmaku.NormalizeOffset(*r.Value)
+	ms, ok := danmaku.OffsetToMs(*r.Value)
 	if !ok {
 		return request.InvalidParam("偏移必须在正负一天以内")
 	}
@@ -116,7 +116,7 @@ func (r *updateSeasonBindingOffsetRequest) Validate() error {
 	}
 	r.update = service.OffsetUpdate{
 		Mode:          mode,
-		Value:         normalized,
+		ValueMs:       ms,
 		UpdateDefault: updateDefault,
 		ApplyToSlots:  applyToSlots,
 	}
