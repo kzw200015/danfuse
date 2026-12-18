@@ -263,7 +263,7 @@ export function seasonStatusSummary(season: Season) {
   const seasonErrors = season.seasonBindings.reduce(
     (sum, sb) =>
       sb.kind === 'collection'
-        ? sum + (sb.status === 'dead' || sb.lastError !== null ? 1 : 0) + (sb.failedItemCount ?? 0)
+        ? sum + (sb.status === 'dead' || sb.lastError !== null ? 1 : 0) + sb.failedItemCount
         : sum,
     0,
   )
@@ -282,13 +282,12 @@ export function seasonStatusSummary(season: Season) {
 
 /** 键盘事件目标是否处于文本编辑元素内，全局快捷键应忽略 */
 export function isEditableTarget(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null
-  if (!el) return false
+  if (!(target instanceof HTMLElement)) return false
   return (
-    el.tagName === 'INPUT' ||
-    el.tagName === 'TEXTAREA' ||
-    el.tagName === 'SELECT' ||
-    el.isContentEditable
+    target.tagName === 'INPUT' ||
+    target.tagName === 'TEXTAREA' ||
+    target.tagName === 'SELECT' ||
+    target.isContentEditable
   )
 }
 
@@ -342,6 +341,12 @@ export function parseOffset(text: string) {
   if (!/^[+-]?(\d+(\.\d{0,3})?|\.\d{1,3})$/.test(s)) return null
   const offset = Number(s)
   return Math.abs(offset) <= MAX_OFFSET ? offset : null
+}
+
+/** 正在输入正负号或小数点的中间态，不提前标红 */
+export function isIntermediateOffset(text: string) {
+  const s = text.trim()
+  return s === '-' || s === '+' || s === '.' || s === '-.' || s === '+.'
 }
 
 /** 弹幕时间（int32 毫秒）的上限 */

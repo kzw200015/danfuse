@@ -2,29 +2,19 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useMemo,
-  useRef,
   useState,
   type ComponentProps,
-  type PointerEvent,
   type UIEvent,
 } from 'react'
-import { Slider } from '@base-ui/react/slider'
 import { useMutation } from '@tanstack/react-query'
-import {
-  BanIcon,
-  CopyIcon,
-  CrosshairIcon,
-  Loader2Icon,
-  MessageSquareTextIcon,
-  XIcon,
-} from 'lucide-react'
+import { BanIcon, CopyIcon, CrosshairIcon, Loader2Icon, MessageSquareTextIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import type { Binding, DanmakuItem, DanmakuMode } from '@/api/bindings'
 import { createBlockedWord } from '@/api/blocked-words'
 import { ErrorNote } from '@/components/ErrorNote'
-import { InfoTip } from '@/components/InfoTip'
 import { SearchInput } from '@/components/SearchInput'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -48,10 +38,12 @@ import {
 import { useBindingDanmaku } from '@/hooks/use-bindings'
 import { useReloadBlockedWords } from '@/hooks/use-blocked-words'
 import { copyText } from '@/lib/clipboard'
-import { formatDuration } from '@/lib/time'
+import { formatDurationMs } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
-import { computeOffsetForTarget, parseOffset, parseTimestamp } from './catalog'
+import { isIntermediateOffset, parseOffset } from './catalog'
+import DanmakuAlignCalculator from './DanmakuAlignCalculator'
+import DanmakuTimeControls from './DanmakuTimeControls'
 
 /** 离列表底部不到这么多像素时加载下一页 */
 const LOAD_MORE_THRESHOLD = 200
@@ -153,11 +145,11 @@ function DanmakuList({
 
       {actionError && <ErrorNote onClose={() => setActionError(null)}>{actionError}</ErrorNote>}
 
-      <JumpControls maxTimeMs={binding.maxTimeMs} fromMs={fromMs} onJump={setFromMs} />
+      <DanmakuTimeControls maxTimeMs={binding.maxTimeMs} fromMs={fromMs} onJump={setFromMs} />
 
       {alignSelection && onApplyOffset && (
-        <AlignCalculator
-          key={alignSelection.seq}
+        <DanmakuAlignCalculator
+          key={`${alignSelection.seq}:${binding.offset}`}
           item={alignSelection.item}
           currentOffset={binding.offset}
           saving={savingOffset}
@@ -221,19 +213,21 @@ function DialogOffsetControl({
   saving: boolean
   onSubmit: (next: number) => Promise<void>
 }) {
+  const inputId = useId()
   const [draft, setDraft] = useState(String(offset))
   const parsed = parseOffset(draft)
   const dirty = parsed !== null && parsed !== offset
+  const invalid = parsed === null && !isIntermediateOffset(draft)
 
   return (
     <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-      <label htmlFor="danmaku-dialog-offset">当前偏移</label>
+      <label htmlFor={inputId}>当前偏移</label>
       <Input
-        id="danmaku-dialog-offset"
+        id={inputId}
         aria-label="当前偏移（秒）"
         className="h-7 w-20 text-right tabular-nums"
         inputMode="decimal"
-        aria-invalid={parsed === null}
+        aria-invalid={invalid}
         value={draft}
         disabled={saving}
         onChange={(e) => setDraft(e.target.value)}
@@ -256,254 +250,6 @@ function DialogOffsetControl({
       )}
     </div>
   )
-}
-
-/** 对轴计算器：按参考弹幕源时间与期望本地时间计算新偏移，输入态留在局部 */
-function AlignCalculator({
-  item,
-  currentOffset,
-  saving,
-  onClose,
-  onApply,
-}: {
-  item: DanmakuItem
-  currentOffset: number
-  saving: boolean
-  onClose: () => void
-  onApply: (offset: number) => void
-}) {
-  const [targetTimeText, setTargetTimeText] = useState(() => {
-    const corrected = item.timeMs + Math.round(currentOffset * 1000)
-    return corrected >= 0 ? formatTimePrecise(corrected) : ''
-  })
-
-  const parsedTargetMs = parseTimestamp(targetTimeText)
-  const computedOffset =
-    parsedTargetMs !== null ? computeOffsetForTarget(item.timeMs, parsedTargetMs) : null
-  const alignChanged = computedOffset !== null && computedOffset !== currentOffset
-
-  return (
-    <div aria-label="对轴计算器" className="grid gap-1.5 rounded-md border bg-muted/40 p-2 text-xs">
-      <div className="flex items-start justify-between gap-2">
-        <span className="min-w-0 flex-1 break-all">
-          对轴参考：
-          <span className="font-medium tabular-nums">{formatTimePrecise(item.timeMs)}</span>「
-          {item.text}」
-        </span>
-        <button
-          type="button"
-          aria-label="关闭对轴"
-          className="text-muted-foreground hover:text-foreground"
-          onClick={onClose}
-        >
-          <XIcon className="size-3.5" />
-        </button>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor="align-target-time" className="text-muted-foreground">
-          本地视频应出现于
-        </label>
-        <Input
-          id="align-target-time"
-          aria-label="目标本地时间"
-          className="h-7 w-28 tabular-nums"
-          placeholder="m:ss 或秒"
-          aria-invalid={targetTimeText.trim() !== '' && computedOffset === null}
-          value={targetTimeText}
-          onChange={(e) => setTargetTimeText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && alignChanged && !saving) {
-              onApply(computedOffset)
-            }
-          }}
-        />
-        {alignChanged && (
-          <span className="text-muted-foreground tabular-nums">
-            → 偏移 <strong className="text-foreground">{computedOffset}</strong> 秒
-          </span>
-        )}
-        <Button
-          type="button"
-          size="xs"
-          disabled={saving || !alignChanged}
-          onClick={() => {
-            if (!alignChanged) return
-            onApply(computedOffset)
-          }}
-        >
-          {saving && <Loader2Icon className="size-3 animate-spin" />}
-          应用偏移
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-/**
- * 拖动条与时间输入框：拖动时输入框跟着显示时间，松手时跳转；输入时间点跳转或回车，清空后回到开头。
- * 拖动、输入中的状态留在这里，不让表格跟着每次拖动重新渲染。
- */
-function JumpControls({
-  maxTimeMs,
-  fromMs,
-  onJump,
-}: {
-  maxTimeMs: number
-  fromMs: number | null
-  onJump: (fromMs: number | null) => void
-}) {
-  const [text, setText] = useState('')
-  // 拖动中的位置，没在拖动时为 null
-  const [dragMs, setDragMs] = useState<number | null>(null)
-
-  const jump = (ms: number | null) => {
-    setDragMs(null)
-    setText(ms === null ? '' : formatTime(ms))
-    onJump(ms)
-  }
-  const typed = parseTimestamp(text)
-  const empty = text.trim() === ''
-  const submit = () => {
-    if (empty) jump(null)
-    else if (typed !== null) jump(typed)
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
-      {maxTimeMs > 0 && (
-        <TimeSlider
-          max={Math.ceil(maxTimeMs / 1000) * 1000}
-          value={dragMs ?? fromMs ?? 0}
-          dragging={dragMs !== null}
-          onDrag={(value) => {
-            setDragMs(value)
-            setText(formatTime(value))
-          }}
-          // 拖回 0 即回到开头（也包括时间为负的弹幕）
-          onCommit={(value) => jump(value > 0 ? value : null)}
-        />
-      )}
-      <div className="flex shrink-0 items-center gap-1.5">
-        <Input
-          aria-label="跳到弹幕源时间"
-          title="输入秒、m:ss 或 h:mm:ss，回车或点跳转；清空后回到开头"
-          className="h-7 w-20 shrink-0 tabular-nums"
-          placeholder="m:ss"
-          aria-invalid={!empty && typed === null}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') submit()
-          }}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={!empty && typed === null}
-          onClick={submit}
-        >
-          跳转
-        </Button>
-        <InfoTip
-          label="跳转格式说明"
-          content="输入秒、m:ss 或 h:mm:ss，点击跳转或按回车；留空点击跳转可回到开头"
-        />
-      </div>
-    </div>
-  )
-}
-
-/** 弹幕源时间轴：每格 1 秒；鼠标悬停或触屏拖动时在上方显示对应时间 */
-function TimeSlider({
-  max,
-  value,
-  dragging,
-  onDrag,
-  onCommit,
-}: {
-  max: number
-  value: number
-  dragging: boolean
-  onDrag: (ms: number) => void
-  onCommit: (ms: number) => void
-}) {
-  // 悬停的位置：相对拖动条宽度的百分比（0~100）与对应的时间；指针离开时为 null
-  const [hover, setHover] = useState<{ percent: number; ms: number } | null>(null)
-  const thumbRef = useRef<HTMLDivElement>(null)
-  const onPointerMove = (e: PointerEvent<HTMLElement>) => {
-    // 触屏拖动由 dragging 状态驱动气泡，忽略 touch 指针避免轻点轨道后悬停气泡残留
-    if (e.pointerType === 'touch') return
-    const rect = e.currentTarget.getBoundingClientRect()
-    if (rect.width <= 0) return
-    // 滑块贴边对齐：0 和最大值分别在两端向内半个滑块处
-    const thumb = thumbRef.current?.offsetWidth ?? 0
-    const x = Math.min(Math.max(e.clientX - rect.left, 0), rect.width)
-    const ratio = Math.min(Math.max((x - thumb / 2) / (rect.width - thumb), 0), 1)
-    const ms = Math.round((ratio * max) / 1000) * 1000
-    setHover({ percent: (x / rect.width) * 100, ms })
-  }
-  const dragPercent = max > 0 ? Math.min(Math.max((value / max) * 100, 0), 100) : 0
-  const tip = dragging ? { percent: dragPercent, ms: value } : hover
-  return (
-    <div
-      className="relative min-w-[12rem] flex-1"
-      onPointerMove={onPointerMove}
-      onPointerLeave={() => setHover(null)}
-      onPointerCancel={() => setHover(null)}
-    >
-      {/* 直接用 Base UI 的原件拼，样式取自 shadcn 的 slider：只要一个滑块，读屏读出 m:ss，点击区域加大 */}
-      <Slider.Root
-        min={0}
-        max={max}
-        step={1000}
-        value={value}
-        thumbAlignment="edge"
-        onValueChange={onDrag}
-        onValueCommitted={(v) => {
-          setHover(null)
-          onCommit(v)
-        }}
-      >
-        {/* 触屏端加厚点击轨道，拖动更稳 */}
-        <Slider.Control className="relative flex w-full cursor-pointer touch-none items-center py-2 select-none coarse:py-3">
-          <Slider.Track className="relative h-1 w-full grow overflow-hidden rounded-full bg-muted select-none">
-            <Slider.Indicator className="h-full bg-primary select-none" />
-          </Slider.Track>
-          <Slider.Thumb
-            ref={thumbRef}
-            aria-label="弹幕源时间轴"
-            getAriaValueText={(_, v) => formatTime(v)}
-            className="relative block size-3 shrink-0 rounded-full border border-ring bg-white ring-ring/50 transition-[color,box-shadow] select-none after:absolute after:-inset-2 hover:ring-3 focus-visible:ring-3 focus-visible:outline-hidden active:ring-3 coarse:size-4 coarse:after:-inset-3"
-          />
-        </Slider.Control>
-      </Slider.Root>
-      {tip && (
-        // 水平锚点随进度从左对齐 (0%) 线性过渡到右对齐 (-100%)，两端不会溢出轨道或被弹窗边缘裁切
-        <span
-          role="tooltip"
-          className="pointer-events-none absolute bottom-full rounded bg-foreground px-1.5 py-0.5 text-xs text-background tabular-nums"
-          style={{ left: `${tip.percent}%`, transform: `translateX(-${tip.percent}%)` }}
-        >
-          {formatTime(tip.ms)}
-        </span>
-      )}
-    </div>
-  )
-}
-
-/** 弹幕源时间（毫秒）显示为 m:ss 或 h:mm:ss，不足一秒的舍去；弹幕文件里的时间可能为负 */
-function formatTime(ms: number) {
-  return formatDuration(Math.trunc(ms / 1000))
-}
-
-/** 对轴用精确时间（保留非零毫秒并去掉末尾 0，如 0:00.281、0:00.5、1:30） */
-function formatTimePrecise(ms: number) {
-  const neg = ms < 0
-  const abs = Math.abs(ms)
-  const base = formatDuration(Math.trunc(abs / 1000))
-  const rem = abs % 1000
-  const frac = rem === 0 ? '' : `.${String(rem).padStart(3, '0').replace(/0+$/, '')}`
-  return `${neg ? '-' : ''}${base}${frac}`
 }
 
 const DanmakuTable = memo(function DanmakuTable({
@@ -595,8 +341,12 @@ const DanmakuTable = memo(function DanmakuTable({
               item={d}
               offsetMs={offsetMs}
               canAlign={canAlign}
+              blocking={quickBlock.isPending}
               onAlign={() => onSelectAlign(d)}
-              onBlock={() => quickBlock.mutate(d.text)}
+              onCopy={() => void copyContent(d.text, onActionError)}
+              onBlock={() => {
+                if (!quickBlock.isPending) quickBlock.mutate(d.text)
+              }}
             />
           ))}
         </TableBody>
@@ -616,9 +366,10 @@ const DanmakuTable = memo(function DanmakuTable({
   )
 })
 
-async function copyContent(text: string) {
+async function copyContent(text: string, onActionError: (message: string | null) => void) {
+  onActionError(null)
   if (await copyText(text)) toast.success('已复制弹幕正文')
-  else toast.error('浏览器不允许写剪贴板')
+  else onActionError('浏览器不允许写剪贴板')
 }
 
 /** 表格所在的区域：占满弹窗剩余高度并在区域内滚动；加载中、出错、没有弹幕的提示也放在这里 */
@@ -631,13 +382,17 @@ function DanmakuRow({
   item,
   offsetMs,
   canAlign,
+  blocking,
   onAlign,
+  onCopy,
   onBlock,
 }: {
   item: DanmakuItem
   offsetMs: number
   canAlign: boolean
+  blocking: boolean
   onAlign: () => void
+  onCopy: () => void
   onBlock: () => void
 }) {
   const color = `#${item.color.toString(16).padStart(6, '0')}`
@@ -647,10 +402,10 @@ function DanmakuRow({
   return (
     <TableRow className={cn(skipped && 'opacity-50')}>
       <TableCell className="px-1.5 text-muted-foreground tabular-nums sm:px-2">
-        {formatTime(item.timeMs)}
+        {formatDurationMs(item.timeMs)}
       </TableCell>
       <TableCell className="px-1.5 tabular-nums sm:px-2">
-        <span>{formatTime(localMs)}</span>
+        <span>{formatDurationMs(localMs)}</span>
         {skipped && (
           <Badge variant="outline" className="ml-1 h-4 px-1 text-[10px]">
             播放时跳过
@@ -689,7 +444,7 @@ function DanmakuRow({
             size="icon-xs"
             aria-label="复制正文"
             title="复制正文"
-            onClick={() => void copyContent(item.text)}
+            onClick={onCopy}
           >
             <CopyIcon className="size-3" />
           </Button>
@@ -699,6 +454,7 @@ function DanmakuRow({
             size="icon-xs"
             aria-label="快捷屏蔽"
             title="加入关键词屏蔽词"
+            disabled={blocking}
             onClick={onBlock}
           >
             <BanIcon className="size-3" />

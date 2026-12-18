@@ -108,14 +108,16 @@ func TestParseCollectionLink(t *testing.T) {
 			samples: map[string][]response{"short-b23.tv-ss41410": {redirectResponse("https://www.bilibili.com/bangumi/play/ss41410")}},
 			want:    bangumi, requests: []string{"short-b23.tv-ss41410"},
 		},
-		// 空间里的合集页：mid 取自接口，不取链接里的
+		// 空间里的合集页：mid 取自接口，不取链接里的，且直接附带完整合集避免再次请求
 		{
 			name: "新版合集页", link: "https://space.bilibili.com/1/lists/8597253?type=season&spm_id_from=333.1387",
-			samples: map[string][]response{"archives-8597253-1": {ewcArchives(t)}}, want: []candidate{ugc}, requests: []string{"archives-8597253-1"},
+			samples: map[string][]response{"archives-8597253-1": {ewcArchives(t)}, testView: {collectionView(t, 1)}},
+			want:    []candidate{ugc}, requests: []string{"archives-8597253-1", testView},
 		},
 		{
 			name: "旧版合集页", link: "space.bilibili.com/50329118/channel/collectiondetail?sid=8597253",
-			samples: map[string][]response{"archives-8597253-1": {ewcArchives(t)}}, want: []candidate{ugc}, requests: []string{"archives-8597253-1"},
+			samples: map[string][]response{"archives-8597253-1": {ewcArchives(t)}, testView: {collectionView(t, 1)}},
+			want:    []candidate{ugc}, requests: []string{"archives-8597253-1", testView},
 		},
 		{
 			name: "合集不存在", link: "https://space.bilibili.com/1/lists/999?type=season",
@@ -438,7 +440,10 @@ func TestDescribeCollection(t *testing.T) {
 func TestDescribeCollectionRoundTrip(t *testing.T) {
 	fake := newFake(t, map[string][]response{
 		"archives-8597253-1": {ewcArchives(t)},
-		testView:             {viewResponse(t, "多 P", viewPage{Page: 1, CID: 101}, viewPage{Page: 2, CID: 102})},
+		testView: {
+			collectionView(t, 1),
+			viewResponse(t, "多 P", viewPage{Page: 1, CID: 101}, viewPage{Page: 2, CID: 102}),
+		},
 	})
 	a := fake.adapter()
 	for _, ref := range []string{bangumiRef, ugcSeasonRef, multiPageRef} {
@@ -482,8 +487,8 @@ func TestInvalidCollectionRef(t *testing.T) {
 	}
 }
 
-// TestUGCSeasonFirstPageReused 解析投稿合集链接后紧接 ListCollection，复用第 1 页不再重复请求 archives-*-1。
-func TestUGCSeasonFirstPageReused(t *testing.T) {
+// TestUGCSeasonCandidateCarriesCollection 解析投稿合集链接时直接附带完整合集，无需再调 ListCollection。
+func TestUGCSeasonCandidateCarriesCollection(t *testing.T) {
 	fake := newFake(t, map[string][]response{
 		"archives-8597253-1": {ewcArchives(t)},
 		testView:             {collectionView(t, 1)},
@@ -493,9 +498,9 @@ func TestUGCSeasonFirstPageReused(t *testing.T) {
 	if err != nil || len(cands) != 1 {
 		t.Fatalf("ParseCollectionLink = (%+v, %v)", cands, err)
 	}
-	col, err := a.ListCollection(t.Context(), cands[0].Ref)
-	if err != nil {
-		t.Fatalf("ListCollection: %v", err)
+	col := cands[0].Collection
+	if col == nil {
+		t.Fatal("expected pre-populated Collection on candidate")
 	}
 	if col.Title != "2026EWC" || len(col.Items) == 0 {
 		t.Fatalf("unexpected collection: %+v", col)

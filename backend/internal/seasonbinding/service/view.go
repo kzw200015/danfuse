@@ -85,8 +85,10 @@ type SlotView struct {
 }
 
 // Preview 预览：合集按候选各一组，文件夹只有一组。不保存任何东西。
+// FromSavedItems 为 true 表示这次编辑预览直接使用了库内上次保存的合集条目（未请求远端或远端预览缓存）。
 type Preview struct {
-	Candidates []Candidate `json:"candidates"`
+	Candidates     []Candidate `json:"candidates"`
+	FromSavedItems bool        `json:"fromSavedItems"`
 }
 
 // Candidate 预览的一组：合集的一个候选，或文件夹。Items、Removed、Summary 由 newCandidate 从派生的结果填好，其余由调用方填。

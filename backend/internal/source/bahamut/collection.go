@@ -224,12 +224,7 @@ func cleanAnimeTitle(info videoResponse) string {
 }
 
 func parsePositiveEpisodeInt(s string) (int, bool) {
-	if s == "" {
-		return 0, false
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n <= 0 {
-		return 0, false
-	}
-	return n, true
+	// ParseUint(..., 10, 31) 不接受正负号且避免超过 int32 上限后向下游转换截断。
+	n, err := strconv.ParseUint(s, 10, 31)
+	return int(n), err == nil && n > 0
 }

@@ -6,13 +6,12 @@ import { toast } from 'sonner'
 import { createFileBinding } from '@/api/bindings'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { useReloadSeries } from '@/hooks/use-series'
 import { danmakuFileAccept, useSettings } from '@/hooks/use-settings'
 import { cn } from '@/lib/utils'
 
-import { FormFrame, takeFiles } from './shared'
+import { FormFrame, takeFiles, UploadProgress } from './shared'
 
 /**
  * 集面板上"上传弹幕文件"展开的表单：点击选择或拖进来，可以多选，选好就上传；一次上传的几份文件合起来是一个弹幕源。
@@ -99,12 +98,7 @@ export default function AddFileBindingForm({
           onChange={(e) => upload(takeFiles(e.target))}
         />
       </label>
-      {create.isPending && (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Progress className="flex-1" value={progress} aria-label="上传进度" />
-          <span className="tabular-nums">{progress}%</span>
-        </div>
-      )}
+      {create.isPending && <UploadProgress progress={progress} text={`${progress}%`} />}
       {create.error && <ErrorNote onClose={create.reset}>{create.error.message}</ErrorNote>}
       <Button variant="ghost" className="w-fit" disabled={create.isPending} onClick={onClose}>
         取消

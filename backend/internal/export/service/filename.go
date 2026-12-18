@@ -70,16 +70,6 @@ func episodeBaseName(seriesTitle string, seriesType naming.SeriesType, season, e
 	return titleName(seriesTitle)
 }
 
-// episodeZipName 一集原始导出的 zip 文件名：<剧名> S01E03.zip（电影为 <片名>.zip）。
-func episodeZipName(seriesTitle string, seriesType naming.SeriesType, season, episode int32) string {
-	return episodeBaseName(seriesTitle, seriesType, season, episode) + ".zip"
-}
-
-// episodeXMLName 一集合并导出的 XML 文件名：<剧名> S01E03.xml（电影为 <片名>.xml）。
-func episodeXMLName(seriesTitle string, seriesType naming.SeriesType, season, episode int32) string {
-	return episodeBaseName(seriesTitle, seriesType, season, episode) + ".xml"
-}
-
 // seasonDirName 一季导出的 zip 的文件名（加 .zip）与里面的根目录名：<剧名> S01（withSeriesTitle、seasonCode）。
 func seasonDirName(seriesTitle string, season int32) string {
 	return withSeriesTitle(seriesTitle, seasonCode(season))

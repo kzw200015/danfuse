@@ -153,7 +153,9 @@ func TestListCollectionFinishedOngoingAndNonIntegerEpisodes(t *testing.T) {
 						{"episode":"02","videoSn":102},
 						{"episode":12.5,"videoSn":103},
 						{"episode":"OVA","videoSn":104},
-						{"episode":"電影","videoSn":105}
+						{"episode":"電影","videoSn":105},
+						{"episode":"+3","videoSn":106},
+						{"episode":"2147483648","videoSn":107}
 					]
 				}
 			}
@@ -171,6 +173,8 @@ func TestListCollectionFinishedOngoingAndNonIntegerEpisodes(t *testing.T) {
 			{Ref: ref{VideoSN: 103}.encode(), Unmatched: source.NotInteger("12.5"), Label: "測試番劇 / [12.5]"},
 			{Ref: ref{VideoSN: 104}.encode(), Unmatched: source.NotInteger("OVA"), Label: "測試番劇 / [OVA]"},
 			{Ref: ref{VideoSN: 105}.encode(), Unmatched: source.NotInteger("電影"), Label: "測試番劇 / [電影]"},
+			{Ref: ref{VideoSN: 106}.encode(), Unmatched: source.NotInteger("+3"), Label: "測試番劇 / [+3]"},
+			{Ref: ref{VideoSN: 107}.encode(), Unmatched: source.NotInteger("2147483648"), Label: "測試番劇 / [2147483648]"},
 		}
 		if diff := cmp.Diff(want, col.Items); diff != "" {
 			t.Errorf("Items (-want +got):\n%s", diff)

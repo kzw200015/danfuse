@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 // scheduledFetchScanInterval 定时拉取的扫描间隔：到期的绑定最迟过这么久开始拉取。
@@ -55,22 +53,8 @@ func (s *ScheduledFetchService) Run(ctx context.Context) {
 	background.RunPeriodic(ctx, scheduledFetchScanInterval, scheduledFetchScanInterval, s.scan)
 }
 
-// scheduledFetchRound 一轮定时拉取的结果，只用于日志与按适配器隔离本轮限流。
-type scheduledFetchRound struct {
-	fetched      int   // 拉取成功的
-	failed       int   // 拉取失败的（弹幕源不存在而标为失效的另计）
-	dead         int   // 弹幕源不存在、标为失效的
-	danmakuAdded int64 // 新增的弹幕条数
-
-	rateLimitedAdapters map[string]struct{} // 本轮已触发限流的适配器 ID，只跳过同适配器剩余绑定
-}
-
-func (r *scheduledFetchRound) isRateLimited() bool {
-	return len(r.rateLimitedAdapters) > 0
-}
-
 // scan 一轮定时拉取：列出到期的绑定（ListDueScheduledFetches），有到期的才拿租约（其他实例正在拉取时拿不到，跳过这次扫描），
-// 按上次尝试拉取的时间从早到晚一个接一个地重新拉取（只增不删，见 fetchOne）；限流时结束这一轮，下一次扫描接着做。
+// 按上次尝试拉取的时间从早到晚一个接一个地重新拉取（只增不删，见 fetchOne）；限流时本轮跳过该适配器剩余绑定，下一次扫描接着做。
 // 列出时不持有租约：其他实例可能刚拉取过其中一些，fetchOne 拉取每个绑定之前会再确认一次仍然到期。
 // 有到期的绑定时，结束时记一条 "scheduled fetch finished"；没有的不记，免得每次扫描一条。
 func (s *ScheduledFetchService) scan(ctx context.Context) {
@@ -98,12 +82,12 @@ func (s *ScheduledFetchService) scan(ctx context.Context) {
 	defer lease.Release()
 	ctx = lease.Context()
 
-	r := &scheduledFetchRound{rateLimitedAdapters: make(map[string]struct{})}
+	r := newRefetchBatchRound()
 	for _, item := range due {
-		if _, limited := r.rateLimitedAdapters[item.Adapter]; limited {
+		if r.skipped(item.Adapter) {
 			continue
 		}
-		if err = s.fetchOne(ctx, r, item); err != nil {
+		if err = s.fetchOne(ctx, lease, r, item); err != nil {
 			break
 		}
 	}
@@ -149,8 +133,8 @@ func (s *ScheduledFetchService) dueParams(id *int64) dao.ListDueScheduledFetches
 
 // fetchOne 重新拉取一个到期的绑定。拉取之前用同一条查询按当时的时间再确认一次仍然到期：列出之后它可能刚被手动重新拉取过，
 // 或者已被删除，都跳过。复用 Service.refetch：失败时记下尝试拉取的时间，弹幕源不存在时标为失效；
-// 限流记在 r.rateLimitedAdapters 上，本轮只跳过该适配器剩余的绑定。返回的错误是服务器内部错误（或 ctx 的错误），结束这一轮。
-func (s *ScheduledFetchService) fetchOne(ctx context.Context, r *scheduledFetchRound, item dao.ListDueScheduledFetchesRow) error {
+// 限流记在 r.rateLimited 上，本轮只跳过该适配器剩余的绑定。返回的错误是服务器内部错误（或 ctx 的错误），结束这一轮。
+func (s *ScheduledFetchService) fetchOne(ctx context.Context, lease *database.Lease, r *refetchBatchRound, item dao.ListDueScheduledFetchesRow) error {
 	due, err := s.q.ListDueScheduledFetches(ctx, s.dueParams(&item.ID))
 	if err != nil {
 		return fmt.Errorf("check binding %d due: %w", item.ID, err)
@@ -159,22 +143,6 @@ func (s *ScheduledFetchService) fetchOne(ctx context.Context, r *scheduledFetchR
 		return nil
 	}
 
-	_, added, err := s.bindings.refetch(ctx, item.ID, false, true)
-	switch srcErr, _ := errors.AsType[*source.Error](err); {
-	case err == nil:
-		r.fetched++
-		r.danmakuAdded += added
-	case ctx.Err() != nil:
-		return ctx.Err()
-	case srcErr != nil && srcErr.Kind == source.RateLimited:
-		r.rateLimitedAdapters[item.Adapter] = struct{}{}
-	case srcErr != nil && srcErr.Kind == source.NotFound: // 已标为失效
-		r.dead++
-	case srcErr != nil: // 其余上游错误满一个间隔再试
-		r.failed++
-	case errors.Is(err, errBindingNotFound), errors.Is(err, errBindingDeleted): // 用户刚删掉了这个绑定
-	default:
-		return err
-	}
-	return nil
+	_, added, err := s.bindings.refetch(ctx, lease, item.ID, false, true)
+	return r.record(ctx, item.Adapter, added, err)
 }

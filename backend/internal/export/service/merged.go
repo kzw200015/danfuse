@@ -69,7 +69,7 @@ func mergedEpisodeDanmaku(ctx context.Context, q *dao.Queries, bindings []merged
 	}
 	rows, err := q.ListDanmakuByBindings(ctx, bindingIDs)
 	if err != nil {
-		return nil, fmt.Errorf("list danmaku of bindings %v: %w", bindingIDs, err)
+		return nil, fmt.Errorf("list danmaku of %d bindings: %w", len(bindingIDs), err)
 	}
 	if len(rows) == 0 {
 		return nil, nil

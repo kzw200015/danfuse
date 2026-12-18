@@ -124,7 +124,7 @@ func (s Series) Validate() error {
 		if strings.TrimSpace(s.Poster.ContentType) == "" {
 			return errors.New("海报 content-type 为空")
 		}
-		if s.Poster.Data == nil {
+		if len(s.Poster.Data) == 0 {
 			return errors.New("海报内容为空")
 		}
 	}

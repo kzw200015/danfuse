@@ -2,10 +2,11 @@
 //   - service.go：Service、错误，以及包内共用的取、锁；
 //   - binding.go：不分种类的绑定操作：JSON 视图、剧详情里按集列出、改偏移、删除；
 //   - remote.go：贴链接创建（拉取弹幕源的全部弹幕落库）、重新拉取、失效与恢复；
-//   - file.go：用弹幕文件建的绑定（创建、追加文件、重新解析）；
+//   - file.go：用弹幕文件建的绑定（创建、追加文件、重新解析、列出与删除单份文件）；
 //   - danmaku_write.go：把弹幕写进绑定，远端、文件、槽位共用；danmaku_read.go：查看保存的弹幕、读取一集各绑定的弹幕；
 //   - season_slot.go：供季绑定与目录领域调用的事务内方法（CreateFileSetInTx、DeleteFileSetsInTx、
-//     CreateRemoteSlotInTx、CreateFileSlotInTx、DeleteSlotsInTx）；建出的绑定不能单独删除、追加文件；
+//     CreateRemoteSlotInTx、CreateFileSlotInTx、DeleteSlotsInTx、SetSeasonBindingSlotOffsetsInTx、
+//     DeltaSeasonBindingSlotOffsetsInTx）；建出的绑定不能单独删除、追加文件；
 //   - scheduled_fetch.go：定时拉取；
 //   - season_refetch.go：按季批量重新拉取（按季租约防重入、按适配器具限流中止）。
 package service
@@ -21,6 +22,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
@@ -69,6 +71,14 @@ func NewService(pool *pgxpool.Pool, sources *source.Registry, logger *slog.Logge
 // Run 运行按季批量重新拉取的后台循环，阻塞到 ctx 取消并等待进行中的批量重拉收尾。
 func (s *Service) Run(ctx context.Context) {
 	s.refetchLoop.Run(ctx, nil, nil)
+}
+
+// inTx 在短事务里执行 fn；持有租约时先校验 fencing token 并收紧服务端事务超时。
+func (s *Service) inTx(ctx context.Context, lease *database.Lease, fn func(pgx.Tx) error) error {
+	if lease != nil {
+		return lease.InTx(ctx, fn)
+	}
+	return pgx.BeginFunc(ctx, s.pool, fn)
 }
 
 // lockEpisode 写入事务里锁住一集到提交（FOR KEY SHARE），期间删不掉它；这一集已被删除时返回 gone。

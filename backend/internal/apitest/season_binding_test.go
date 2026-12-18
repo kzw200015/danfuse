@@ -220,7 +220,7 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 		// 新建的预览：每个候选一组，条目里没有失败原因的字段
 		_, _, data := call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection/preview",
 			`{"link": " fakelist/s ", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": `+patterns+`}`, http.StatusOK)
-		testutil.AssertJSON(t, data, `{"candidates": [{
+		testutil.AssertJSON(t, data, `{"fromSavedItems": false, "candidates": [{
 			"collectionKind": "list", "title": "合集 s", "sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
 			"finished": false, "numberedByRule": false, "current": false,
 			"items": [
@@ -239,7 +239,7 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 		// 编辑的预览：链接未变且未传 refresh 时基于已保存条目本地预览；传 refresh=true 时重新请求平台
 		shifted := `{"link": "fakelist/s", "mappingFrom": 2, "mappingTo": 1, "episodePatterns": ` + patterns + `}`
 		_, _, data = call(t, srv, http.MethodPost, "/api/season-bindings/1/collection/preview", shifted, http.StatusOK)
-		testutil.AssertJSON(t, data, `{"candidates": [{
+		testutil.AssertJSON(t, data, `{"fromSavedItems": true, "candidates": [{
 			"collectionKind": null, "title": "合集 s", "sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
 			"finished": false, "numberedByRule": false, "current": true,
 			"items": [
@@ -253,7 +253,7 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 		}]}`)
 		shiftedRefresh := `{"link": "fakelist/s", "refresh": true, "mappingFrom": 2, "mappingTo": 1, "episodePatterns": ` + patterns + `}`
 		_, _, data = call(t, srv, http.MethodPost, "/api/season-bindings/1/collection/preview", shiftedRefresh, http.StatusOK)
-		testutil.AssertJSON(t, data, `{"candidates": [{
+		testutil.AssertJSON(t, data, `{"fromSavedItems": false, "candidates": [{
 			"collectionKind": "list", "title": "合集 s", "sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
 			"finished": false, "numberedByRule": false, "current": true,
 			"items": [
@@ -328,7 +328,7 @@ func TestFolderSeasonBindingAPI(t *testing.T) {
 		// 预览新建：只传文件夹名、条目名称和文件哈希
 		_, _, data := call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/folder/preview",
 			`{"folder": "来自新世界", "entries": `+entries+`, `+folderRules(1)+`}`, http.StatusOK)
-		testutil.AssertJSON(t, data, `{"candidates": [{
+		testutil.AssertJSON(t, data, `{"fromSavedItems": false, "candidates": [{
 			"collectionKind": null, "title": "来自新世界", "sourceUrl": null, "sourceLabel": null, "finished": false,
 			"numberedByRule": true, "current": false,
 			"items": [

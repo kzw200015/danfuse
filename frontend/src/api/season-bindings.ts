@@ -151,9 +151,11 @@ export interface Candidate {
   summary: Summary
 }
 
-/** 预览：合集按候选各一组，文件夹只有一组。不保存任何东西，合集每次都请求平台 */
+/** 预览：合集按候选各一组，文件夹只有一组。不保存任何东西 */
 export interface Preview {
   candidates: Candidate[]
+  /** 为 true 表示编辑预览直接使用了库内已保存的合集条目（未请求远端或远端预览缓存） */
+  fromSavedItems: boolean
 }
 
 /** 两种表单共有的部分：集号规则与集号对应 */

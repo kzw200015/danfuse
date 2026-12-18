@@ -19,7 +19,7 @@ import (
 //   - 领域 service（非测试）不碰 HTTP（chi、httpx/request、httpx/response、infra/server、任何 handler）
 //   - danfuse 专项守卫：
 //   - dandan（含测试）不依赖 infra/httpx/apierr（弹弹 API 按官方协议自行输出错误）
-//   - 外部适配器（catalog/jellyfin、source/bilibili）只允许 internal/app（及自身包与测试）引用
+//   - 外部适配器（catalog/jellyfin、source/*）只允许 internal/app（及自身包与测试）引用
 //   - 纯计算包与适配器不访问数据库、不碰 httpx、不碰 chi；纯计算包还不读 infra/config
 func TestArchitectureBoundaries(t *testing.T) {
 	modPath := readModulePath(t, filepath.Join("..", "go.mod"))

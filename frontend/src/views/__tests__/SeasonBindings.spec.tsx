@@ -308,6 +308,7 @@ describe('绑定合集', () => {
     vi.mocked(previewNewCollection).mockImplementation(async (_, form) => {
       const shifted = form.mappingFrom === 13
       return {
+        fromSavedItems: false,
         candidates: [
           candidate({
             items: [
@@ -451,6 +452,7 @@ describe('绑定合集', () => {
       items: [item('01', 1)],
     })
     vi.mocked(previewNewCollection).mockImplementation(async (_, form) => ({
+      fromSavedItems: false,
       candidates: [
         pages,
         candidate({
@@ -531,6 +533,7 @@ describe('绑定合集', () => {
     expect(form.getByRole('button', { name: '创建' })).toBeDisabled()
 
     vi.mocked(previewNewCollection).mockResolvedValue({
+      fromSavedItems: false,
       candidates: [candidate({ items: [item('第13话 回顾', 13, { status: 'noEpisode' })] })],
     })
     vi.mocked(createCollection).mockRejectedValue(new ApiError('B 站接口异常', 1, 502))
@@ -551,6 +554,7 @@ describe('绑定合集', () => {
 describe('编辑合集的季绑定', () => {
   it('打开就按保存的表单预览、选中保存的候选；没改也能保存，没有删除和替换时直接保存', async () => {
     vi.mocked(previewCollectionEdit).mockResolvedValue({
+      fromSavedItems: false,
       candidates: [
         candidate({
           title: '星海旅人 第一季',
@@ -607,6 +611,7 @@ describe('编辑合集的季绑定', () => {
   it('有删除或替换时先确认，逐条列出要删的绑定、说明偏移归零；正在补建时的 409 留在表单里', async () => {
     const old = { episodeNumber: 1, bindingId: 1, title: '弹幕源 1', dead: false }
     vi.mocked(previewCollectionEdit).mockResolvedValue({
+      fromSavedItems: false,
       candidates: [
         candidate({
           current: true,
@@ -853,6 +858,7 @@ const archiveEntries = [
 
 /** 存档按条目派生的预览：第 1、2 集新建，SP 对不上；条目名称由后端给出 */
 const archivePreview = {
+  fromSavedItems: false,
   candidates: [
     candidate({
       collectionKind: null,
@@ -1025,6 +1031,7 @@ describe('编辑文件夹的季绑定', () => {
   it('打开就按保存的条目预览，不换文件夹时只发集号规则、集号对应；换了文件夹带上文件夹和条目预览，保存时上传', async () => {
     addBinding(folderSeasonBinding(2, { title: '星海旅人' }))
     vi.mocked(previewFolderEdit).mockResolvedValue({
+      fromSavedItems: false,
       candidates: [{ ...archivePreview.candidates[0]!, current: true }],
     })
     vi.mocked(saveFolder).mockImplementation(async (id) => folderDetail(id))

@@ -7,7 +7,7 @@ export function followRuleText(follow: FollowSettings) {
 }
 
 /** 开着追更的代价：定期检查合集 */
-export function followCostText(follow: FollowSettings) {
+function followCostText(follow: FollowSettings) {
   return `每 ${formatSeconds(follow.checkInterval)}检查一次合集`
 }
 

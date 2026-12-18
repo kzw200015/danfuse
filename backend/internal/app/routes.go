@@ -170,6 +170,7 @@ func (h Handlers) registerDandan(maxBodyBytes int64) server.RegisterFunc {
 			if h.Dandan.HasToken() {
 				r.Use(h.Dandan.CheckToken(http.HandlerFunc(server.NotFound)))
 			}
+			// CheckToken 未通过返回 404；CORS 故意挂在 r.Route 上而非内层 r.Group，确保未命中子路径的 404 响应同样携带 CORS 头。
 			r.Use(
 				h.Dandan.CORS,
 				chimiddleware.Compress(5),

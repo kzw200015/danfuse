@@ -1,0 +1,163 @@
+import { useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { Loader2Icon, SlidersHorizontalIcon } from 'lucide-react'
+import { toast } from 'sonner'
+
+import {
+  updateSeasonBindingOffset,
+  type SeasonBinding,
+  type SeasonBindingOffsetMode,
+  type UpdateSeasonBindingOffsetInput,
+} from '@/api/season-bindings'
+import { ErrorNote } from '@/components/ErrorNote'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import {
+  Popover,
+  PopoverContent,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import { useWatchSeasonBinding } from '@/hooks/use-season-bindings'
+
+import { isIntermediateOffset, MAX_OFFSET, parseOffset } from './catalog'
+
+/** 批量调整季绑定默认偏移与已建槽位偏移 */
+export default function BatchOffsetPopover({
+  binding,
+  disabled,
+}: {
+  binding: SeasonBinding
+  disabled: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [mode, setMode] = useState<SeasonBindingOffsetMode>('set')
+  const [text, setText] = useState(String(binding.defaultOffset))
+  const [updateDefault, setUpdateDefault] = useState(true)
+  const [applyToSlots, setApplyToSlots] = useState(true)
+  const watch = useWatchSeasonBinding()
+
+  const parsed = parseOffset(text)
+  const invalid = text.trim() !== '' && parsed === null && !isIntermediateOffset(text)
+  const save = useMutation({
+    mutationFn: (input: UpdateSeasonBindingOffsetInput) =>
+      updateSeasonBindingOffset(binding.id, input),
+    onSuccess: (detail, vars) => {
+      toast.success(
+        vars.mode === 'set'
+          ? `已批量设置偏移为 ${vars.value} 秒`
+          : `已批量增减偏移 ${vars.value} 秒`,
+      )
+      setOpen(false)
+      return watch(detail)
+    },
+  })
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (next) {
+          setText(mode === 'set' ? String(binding.defaultOffset) : '')
+          save.reset()
+        }
+      }}
+    >
+      <PopoverTrigger
+        render={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            title="批量调整默认偏移或全部已建槽位绑定的偏移"
+          />
+        }
+      >
+        <SlidersHorizontalIcon />
+        批量偏移
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 text-xs">
+        <form
+          className="grid gap-2.5"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (save.isPending || parsed === null || (!updateDefault && !applyToSlots)) return
+            save.mutate({ mode, value: parsed, updateDefault, applyToSlots })
+          }}
+        >
+          <PopoverHeader>
+            <PopoverTitle>批量调整偏移</PopoverTitle>
+          </PopoverHeader>
+          <div role="group" aria-label="偏移模式" className="flex gap-1">
+            <Button
+              type="button"
+              size="xs"
+              variant={mode === 'set' ? 'secondary' : 'outline'}
+              aria-pressed={mode === 'set'}
+              onClick={() => {
+                setMode('set')
+                setText(String(binding.defaultOffset))
+              }}
+            >
+              统一设为
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant={mode === 'delta' ? 'secondary' : 'outline'}
+              aria-pressed={mode === 'delta'}
+              onClick={() => {
+                setMode('delta')
+                setText('')
+              }}
+            >
+              增减偏移
+            </Button>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Input
+              aria-label="批量偏移（秒）"
+              className="h-7 flex-1 text-right tabular-nums"
+              inputMode="decimal"
+              placeholder={mode === 'set' ? '例如 -3.5' : '例如 +2 或 -1.5'}
+              aria-invalid={invalid}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+            <span className="text-muted-foreground">秒</span>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            正数表示弹幕延后，负数表示提前（范围 ±{MAX_OFFSET} 秒）。
+          </p>
+          <div className="grid gap-1.5">
+            <label className="flex cursor-pointer items-center gap-2">
+              <Checkbox checked={applyToSlots} onCheckedChange={(v) => setApplyToSlots(v)} />
+              应用到已建出的 {binding.bindingCount} 个槽位绑定
+            </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <Checkbox checked={updateDefault} onCheckedChange={(v) => setUpdateDefault(v)} />
+              同步更新默认偏移（新补建或替换时继承）
+            </label>
+          </div>
+          {save.error && <ErrorNote onClose={save.reset}>{save.error.message}</ErrorNote>}
+          <div className="flex justify-end gap-1.5">
+            <Button type="button" size="xs" variant="ghost" onClick={() => setOpen(false)}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              size="xs"
+              disabled={save.isPending || parsed === null || (!updateDefault && !applyToSlots)}
+            >
+              {save.isPending && <Loader2Icon className="size-3 animate-spin" />}
+              应用
+            </Button>
+          </div>
+        </form>
+      </PopoverContent>
+    </Popover>
+  )
+}

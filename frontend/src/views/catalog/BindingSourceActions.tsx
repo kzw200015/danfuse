@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { FilePlusIcon, Loader2Icon, RefreshCwIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -7,14 +7,13 @@ import { appendBindingFiles, refetchBinding, reparseBinding, type Binding } from
 import { isApiStatus } from '@/api/request'
 import { ConfirmButton } from '@/components/ConfirmButton'
 import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
-import { bindingKeys } from '@/hooks/use-bindings'
+import { bindingKeys, useRefreshBindingFiles } from '@/hooks/use-bindings'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { useReloadSeries } from '@/hooks/use-series'
 import { danmakuFileAccept, useSettings } from '@/hooks/use-settings'
 
 import { appendFilesMessage } from './catalog'
-import { takeFiles } from './shared'
+import { takeFiles, UploadProgress } from './shared'
 
 /**
  * 绑定卡片上按弹幕源形态不同的写操作（远端：重新拉取、清空后重新拉取；文件：追加文件、重新解析）。
@@ -26,17 +25,11 @@ export function useBindingSourceActions(
   { onStart, onError }: { onStart: () => void; onError: (e: Error) => void },
 ) {
   const reload = useReloadSeries()
-  const queryClient = useQueryClient()
+  const refreshFiles = useRefreshBindingFiles(binding.id)
   const { data: settings } = useSettings()
   const accept = danmakuFileAccept(settings)
   const input = useRef<HTMLInputElement>(null)
   const [appendProgress, setAppendProgress] = useState(0)
-
-  const refreshFiles = () =>
-    Promise.all([
-      reload(),
-      queryClient.invalidateQueries({ queryKey: bindingKeys.files(binding.id) }),
-    ])
 
   const refetch = useMutation({
     mutationKey: bindingKeys.refetch(binding.id),
@@ -170,12 +163,11 @@ export function useBindingSourceActions(
   }
 
   const progressBar = append.isPending ? (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <Progress className="flex-1" value={appendProgress} aria-label="追加上传进度" />
-      <span className="tabular-nums">
-        {appendProgress >= 100 ? '正在解析…' : `上传中 ${appendProgress}%`}
-      </span>
-    </div>
+    <UploadProgress
+      progress={appendProgress}
+      label="追加上传进度"
+      text={appendProgress >= 100 ? '正在解析…' : undefined}
+    />
   ) : null
 
   return { renderPrimaryActions, renderDestructiveAction, progressBar }

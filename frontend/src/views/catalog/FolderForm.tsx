@@ -16,7 +16,6 @@ import {
 } from '@/api/season-bindings'
 import { ErrorNote } from '@/components/ErrorNote'
 import { InfoTip } from '@/components/InfoTip'
-import { Progress } from '@/components/ui/progress'
 import { useElapsed } from '@/hooks/use-elapsed'
 import {
   seasonBindingKeys,
@@ -29,7 +28,7 @@ import { cn } from '@/lib/utils'
 import { defaultRules, savedRules } from './season-binding'
 import { groupFolderFiles, hashEntries, type UploadEntry } from './season-upload'
 import { AddFormFrame, PreviewSection, RuleFields, useRuleDraft } from './SeasonBindingFormParts'
-import { FormFrame, takeFiles } from './shared'
+import { FormFrame, takeFiles, UploadProgress } from './shared'
 
 /**
  * 季面板上"上传弹幕文件夹"展开的表单：选文件夹（每个子目录或顶层的每份弹幕文件是一个条目），按集号规则、集号对应
@@ -167,6 +166,7 @@ function FolderFormBody({
     },
   })
   const uploading = save.isPending && picked !== null
+  const savingElapsed = useElapsed(uploading && progress >= 100)
 
   async function pick(files: File[]) {
     if (files.length === 0) return
@@ -262,23 +262,18 @@ function FolderFormBody({
         saveError={save.error}
         onSave={handleSave}
         onDismissSaveError={save.reset}
-        progress={uploading && <UploadProgress progress={progress} />}
+        progress={
+          uploading &&
+          (progress >= 100 ? (
+            <span className="min-w-40 flex-1 text-xs text-muted-foreground">
+              正在保存 {savingElapsed}s…
+            </span>
+          ) : (
+            <UploadProgress progress={progress} className="min-w-40 flex-1" />
+          ))
+        }
         onCancel={onClose}
       />
     </>
-  )
-}
-
-/** 上传进行中：进度条与百分比，传完之后是"正在保存"和已用秒数 */
-function UploadProgress({ progress }: { progress: number }) {
-  const saving = progress >= 100
-  const elapsed = useElapsed(saving)
-  return saving ? (
-    <span className="text-xs text-muted-foreground">正在保存 {elapsed}s…</span>
-  ) : (
-    <span className="flex min-w-40 flex-1 items-center gap-2 text-xs text-muted-foreground">
-      <Progress className="flex-1" value={progress} aria-label="上传进度" />
-      上传中 {progress}%
-    </span>
   )
 }

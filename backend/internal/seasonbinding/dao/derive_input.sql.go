@@ -81,52 +81,53 @@ func (q *Queries) ListSeasonBindingItemsBySeasonBindings(ctx context.Context, se
 	return items, nil
 }
 
-const listSeasonEpisodeSlots = `-- name: ListSeasonEpisodeSlots :many
+const listSeasonEpisodeBindings = `-- name: ListSeasonEpisodeBindings :many
 SELECT e.id,
        e.number,
-       b.id            AS binding_id,
-       br.ref          AS binding_ref,
-       bfs.file_set_id AS binding_file_set_id,
-       b.title         AS binding_title,
-       br.status       AS binding_status
+       b.id              AS binding_id,
+       b.season_binding_id,
+       br.adapter        AS binding_adapter,
+       br.ref            AS binding_ref,
+       bfs.file_set_id   AS binding_file_set_id,
+       b.title           AS binding_title,
+       br.status         AS binding_status
 FROM episodes e
-LEFT JOIN bindings b ON b.episode_id = e.id AND b.season_binding_id = $1::bigint
+LEFT JOIN bindings b ON b.episode_id = e.id
 LEFT JOIN binding_remotes br ON br.binding_id = b.id
 LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
-WHERE e.season_id = $2
-ORDER BY e.number
+WHERE e.season_id = $1
+ORDER BY e.number, b.id
 `
 
-type ListSeasonEpisodeSlotsParams struct {
-	SeasonBindingID *int64
-	SeasonID        int64
-}
-
-type ListSeasonEpisodeSlotsRow struct {
+type ListSeasonEpisodeBindingsRow struct {
 	ID               int64
 	Number           int32
 	BindingID        *int64
+	SeasonBindingID  *int64
+	BindingAdapter   *string
 	BindingRef       []byte
 	BindingFileSetID *int64
 	BindingTitle     *string
 	BindingStatus    *string
 }
 
-// 派生的输入：一季的全部集，连同季绑定 season_binding_id 在各集的槽位（它建出的绑定，没有时各列为 null）。
-// season_binding_id 为 null（新建的预览）时都没有槽位。按集号排列。
-func (q *Queries) ListSeasonEpisodeSlots(ctx context.Context, arg ListSeasonEpisodeSlotsParams) ([]ListSeasonEpisodeSlotsRow, error) {
-	rows, err := q.db.Query(ctx, listSeasonEpisodeSlots, arg.SeasonBindingID, arg.SeasonID)
+// 派生的输入：一季的全部集，连同各集上的全部绑定（没有绑定时绑定列为 null）。
+// 单条查询在同一次 MVCC 快照内同时提供槽位与占用源，避免两段查询之间的快照不一致。
+func (q *Queries) ListSeasonEpisodeBindings(ctx context.Context, seasonID int64) ([]ListSeasonEpisodeBindingsRow, error) {
+	rows, err := q.db.Query(ctx, listSeasonEpisodeBindings, seasonID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListSeasonEpisodeSlotsRow
+	var items []ListSeasonEpisodeBindingsRow
 	for rows.Next() {
-		var i ListSeasonEpisodeSlotsRow
+		var i ListSeasonEpisodeBindingsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Number,
 			&i.BindingID,
+			&i.SeasonBindingID,
+			&i.BindingAdapter,
 			&i.BindingRef,
 			&i.BindingFileSetID,
 			&i.BindingTitle,
@@ -142,148 +143,59 @@ func (q *Queries) ListSeasonEpisodeSlots(ctx context.Context, arg ListSeasonEpis
 	return items, nil
 }
 
-const listSeasonEpisodeSlotsBySeasons = `-- name: ListSeasonEpisodeSlotsBySeasons :many
+const listSeasonEpisodeBindingsBySeasons = `-- name: ListSeasonEpisodeBindingsBySeasons :many
 SELECT e.season_id,
        e.id,
        e.number,
+       b.id              AS binding_id,
        b.season_binding_id,
-       b.id            AS binding_id,
-       br.ref          AS binding_ref,
-       bfs.file_set_id AS binding_file_set_id,
-       b.title         AS binding_title,
-       br.status       AS binding_status
+       br.adapter        AS binding_adapter,
+       br.ref            AS binding_ref,
+       bfs.file_set_id   AS binding_file_set_id,
+       b.title           AS binding_title,
+       br.status         AS binding_status
 FROM episodes e
-LEFT JOIN bindings b ON b.episode_id = e.id AND b.season_binding_id = ANY($1::bigint[])
+LEFT JOIN bindings b ON b.episode_id = e.id
 LEFT JOIN binding_remotes br ON br.binding_id = b.id
 LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
-WHERE e.season_id = ANY($2::bigint[])
-ORDER BY e.season_id, e.number
+WHERE e.season_id = ANY($1::bigint[])
+ORDER BY e.season_id, e.number, b.id
 `
 
-type ListSeasonEpisodeSlotsBySeasonsParams struct {
-	SeasonBindingIds []int64
-	SeasonIds        []int64
-}
-
-type ListSeasonEpisodeSlotsBySeasonsRow struct {
+type ListSeasonEpisodeBindingsBySeasonsRow struct {
 	SeasonID         int64
 	ID               int64
 	Number           int32
-	SeasonBindingID  *int64
 	BindingID        *int64
+	SeasonBindingID  *int64
+	BindingAdapter   *string
 	BindingRef       []byte
 	BindingFileSetID *int64
 	BindingTitle     *string
 	BindingStatus    *string
 }
 
-// 批量读取多个季的全部集，连同指定季绑定在各集的槽位（没有槽位时绑定列为 null）。
-func (q *Queries) ListSeasonEpisodeSlotsBySeasons(ctx context.Context, arg ListSeasonEpisodeSlotsBySeasonsParams) ([]ListSeasonEpisodeSlotsBySeasonsRow, error) {
-	rows, err := q.db.Query(ctx, listSeasonEpisodeSlotsBySeasons, arg.SeasonBindingIds, arg.SeasonIds)
+// 批量读取多个季的全部集及其全部绑定，供 ListBySeries 在内存中按季绑定装配派生输入。
+func (q *Queries) ListSeasonEpisodeBindingsBySeasons(ctx context.Context, seasonIds []int64) ([]ListSeasonEpisodeBindingsBySeasonsRow, error) {
+	rows, err := q.db.Query(ctx, listSeasonEpisodeBindingsBySeasons, seasonIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListSeasonEpisodeSlotsBySeasonsRow
+	var items []ListSeasonEpisodeBindingsBySeasonsRow
 	for rows.Next() {
-		var i ListSeasonEpisodeSlotsBySeasonsRow
+		var i ListSeasonEpisodeBindingsBySeasonsRow
 		if err := rows.Scan(
 			&i.SeasonID,
 			&i.ID,
 			&i.Number,
-			&i.SeasonBindingID,
 			&i.BindingID,
+			&i.SeasonBindingID,
+			&i.BindingAdapter,
 			&i.BindingRef,
 			&i.BindingFileSetID,
 			&i.BindingTitle,
 			&i.BindingStatus,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSeasonOccupiedSources = `-- name: ListSeasonOccupiedSources :many
-SELECT e.number, br.ref
-FROM episodes e
-JOIN bindings b ON b.episode_id = e.id
-JOIN binding_remotes br ON br.binding_id = b.id
-WHERE e.season_id = $1
-  AND br.adapter = $2::text
-  AND ($3::bigint IS NULL
-    OR b.season_binding_id IS DISTINCT FROM $3::bigint)
-`
-
-type ListSeasonOccupiedSourcesParams struct {
-	SeasonID        int64
-	Adapter         string
-	SeasonBindingID *int64
-}
-
-type ListSeasonOccupiedSourcesRow struct {
-	Number int32
-	Ref    []byte
-}
-
-// 派生的输入（只对合集）：一季各集上、不是季绑定 season_binding_id 建出的、适配器为 adapter 的绑定的弹幕源。
-// season_binding_id 为 null（新建的预览）时为全部绑定，手动建的也算。
-func (q *Queries) ListSeasonOccupiedSources(ctx context.Context, arg ListSeasonOccupiedSourcesParams) ([]ListSeasonOccupiedSourcesRow, error) {
-	rows, err := q.db.Query(ctx, listSeasonOccupiedSources, arg.SeasonID, arg.Adapter, arg.SeasonBindingID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSeasonOccupiedSourcesRow
-	for rows.Next() {
-		var i ListSeasonOccupiedSourcesRow
-		if err := rows.Scan(&i.Number, &i.Ref); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSeasonOccupiedSourcesBySeasons = `-- name: ListSeasonOccupiedSourcesBySeasons :many
-SELECT e.season_id, e.number, b.season_binding_id, br.adapter, br.ref
-FROM episodes e
-JOIN bindings b ON b.episode_id = e.id
-JOIN binding_remotes br ON br.binding_id = b.id
-WHERE e.season_id = ANY($1::bigint[])
-`
-
-type ListSeasonOccupiedSourcesBySeasonsRow struct {
-	SeasonID        int64
-	Number          int32
-	SeasonBindingID *int64
-	Adapter         string
-	Ref             []byte
-}
-
-// 批量读取多个季各集上的远端绑定，用于在内存中按 (season_id, adapter) 排除指定季绑定后汇总已占用弹幕源。
-func (q *Queries) ListSeasonOccupiedSourcesBySeasons(ctx context.Context, seasonIds []int64) ([]ListSeasonOccupiedSourcesBySeasonsRow, error) {
-	rows, err := q.db.Query(ctx, listSeasonOccupiedSourcesBySeasons, seasonIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSeasonOccupiedSourcesBySeasonsRow
-	for rows.Next() {
-		var i ListSeasonOccupiedSourcesBySeasonsRow
-		if err := rows.Scan(
-			&i.SeasonID,
-			&i.Number,
-			&i.SeasonBindingID,
-			&i.Adapter,
-			&i.Ref,
 		); err != nil {
 			return nil, err
 		}

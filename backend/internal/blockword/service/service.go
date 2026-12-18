@@ -107,12 +107,7 @@ func (s *Service) BatchCreate(ctx context.Context, words []danmaku.BlockedWord) 
 	res.Skipped = len(words) - len(rows)
 	res.Items = make([]BlockedWord, len(rows))
 	for i, r := range rows {
-		res.Items[i] = BlockedWord{
-			ID:        r.ID,
-			Kind:      danmaku.BlockedWordKind(r.Kind),
-			Pattern:   r.Pattern,
-			CreatedAt: r.CreatedAt,
-		}
+		res.Items[i] = BlockedWord{ID: r.ID, Kind: danmaku.BlockedWordKind(r.Kind), Pattern: r.Pattern, CreatedAt: r.CreatedAt}
 	}
 	return res, nil
 }

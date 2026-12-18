@@ -4,14 +4,13 @@ import { FlaskConicalIcon, ListPlusIcon, Loader2Icon, PlusIcon, Trash2Icon } fro
 import { toast } from 'sonner'
 
 import {
-  batchCreateBlockedWords,
   createBlockedWord,
   deleteBlockedWord,
-  testBlockedWord,
   type BlockedWord,
   type BlockedWordKind,
 } from '@/api/blocked-words'
 import { ErrorNote } from '@/components/ErrorNote'
+import { BatchImportPanel, DryRunTestPanel } from '@/components/BlockedWordsPanels'
 import { SearchInput } from '@/components/SearchInput'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -24,8 +23,6 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useBlockedWords, useReloadBlockedWords } from '@/hooks/use-blocked-words'
-import { parseId } from '@/lib/route'
-import { formatDuration } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
 const blockedWordKindLabels: Record<BlockedWordKind, string> = {
@@ -83,11 +80,7 @@ function AddBlockedWordForm({
   const [kind, setKind] = useState<BlockedWordKind>('keyword')
   const [pattern, setPattern] = useState('')
   const [batchOpen, setBatchOpen] = useState(false)
-  const [batchText, setBatchText] = useState('')
   const [testOpen, setTestOpen] = useState(false)
-  const [episodeIdText, setEpisodeIdText] = useState(
-    defaultEpisodeId ? String(defaultEpisodeId) : '',
-  )
 
   const create = useMutation({
     mutationFn: ({ k, p }: { k: BlockedWordKind; p: string }) => createBlockedWord(k, p),
@@ -98,32 +91,6 @@ function AddBlockedWordForm({
       return reload()
     },
   })
-
-  const batch = useMutation({
-    mutationFn: (lines: string[]) =>
-      batchCreateBlockedWords(lines.map((line) => ({ kind, pattern: line }))),
-    onSuccess: (res) => {
-      toast.success(
-        res.skipped > 0
-          ? `已新增 ${res.created} 条，跳过重复 ${res.skipped} 条`
-          : `已新增 ${res.created} 条屏蔽词`,
-      )
-      setBatchText('')
-      setBatchOpen(false)
-      return reload()
-    },
-  })
-
-  const dryRun = useMutation({
-    mutationFn: ({ k, p, epId }: { k: BlockedWordKind; p: string; epId: number }) =>
-      testBlockedWord(k, p, epId),
-  })
-
-  const parsedEpId = parseId(episodeIdText.trim())
-  const batchLines = batchText
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
 
   return (
     <div className="grid gap-2">
@@ -140,43 +107,30 @@ function AddBlockedWordForm({
               size="xs"
               variant={kind === k ? 'secondary' : 'ghost'}
               aria-pressed={kind === k}
-              onClick={() => {
-                setKind(k)
-                dryRun.reset()
-              }}
+              onClick={() => setKind(k)}
             >
               {blockedWordKindLabels[k]}
             </Button>
           ))}
         </div>
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            size="xs"
-            variant={testOpen ? 'secondary' : 'ghost'}
-            aria-expanded={testOpen}
-            onClick={() => {
-              setTestOpen((v) => !v)
-              dryRun.reset()
-            }}
-          >
-            <FlaskConicalIcon className="size-3.5" />
-            试测
-          </Button>
-          <Button
-            type="button"
-            size="xs"
-            variant={batchOpen ? 'secondary' : 'ghost'}
-            aria-expanded={batchOpen}
-            onClick={() => {
-              setBatchOpen((v) => !v)
-              batch.reset()
-            }}
-          >
-            <ListPlusIcon className="size-3.5" />
-            批量添加
-          </Button>
-        </div>
+        {!batchOpen && (
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              size="xs"
+              variant={testOpen ? 'secondary' : 'ghost'}
+              aria-expanded={testOpen}
+              onClick={() => setTestOpen((v) => !v)}
+            >
+              <FlaskConicalIcon className="size-3.5" />
+              试测
+            </Button>
+            <Button type="button" size="xs" variant="ghost" onClick={() => setBatchOpen(true)}>
+              <ListPlusIcon className="size-3.5" />
+              批量添加
+            </Button>
+          </div>
+        )}
       </div>
 
       {!batchOpen ? (
@@ -197,10 +151,7 @@ function AddBlockedWordForm({
               placeholder={placeholders[kind]}
               maxLength={100}
               value={pattern}
-              onChange={(e) => {
-                setPattern(e.target.value)
-                if (dryRun.data || dryRun.error) dryRun.reset()
-              }}
+              onChange={(e) => setPattern(e.target.value)}
             />
             <Button type="submit" disabled={create.isPending || !pattern.trim()}>
               {create.isPending ? <Loader2Icon className="animate-spin" /> : <PlusIcon />}
@@ -210,95 +161,19 @@ function AddBlockedWordForm({
           {create.error && <ErrorNote onClose={create.reset}>{create.error.message}</ErrorNote>}
         </form>
       ) : (
-        <div className="grid gap-1.5 rounded-md border bg-muted/20 p-2.5">
-          <textarea
-            aria-label="批量屏蔽词"
-            rows={4}
-            className={cn(
-              'w-full resize-y rounded-md border bg-background px-2.5 py-1.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50',
-              kind === 'regex' && 'font-mono',
-            )}
-            placeholder={`每行一条${blockedWordKindLabels[kind]}，空行自动忽略，重复自动跳过`}
-            value={batchText}
-            onChange={(e) => setBatchText(e.target.value)}
-          />
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>共 {batchLines.length} 条</span>
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                disabled={batch.isPending}
-                onClick={() => setBatchOpen(false)}
-              >
-                取消
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                disabled={batch.isPending || batchLines.length === 0}
-                onClick={() => batch.mutate(batchLines)}
-              >
-                {batch.isPending && <Loader2Icon className="size-3 animate-spin" />}
-                导入 {batchLines.length > 0 ? `${batchLines.length} 条` : ''}
-              </Button>
-            </div>
-          </div>
-          {batch.error && <ErrorNote onClose={batch.reset}>{batch.error.message}</ErrorNote>}
-        </div>
+        <BatchImportPanel
+          kind={kind}
+          kindLabel={blockedWordKindLabels[kind]}
+          onImported={() => {
+            setBatchOpen(false)
+            return reload()
+          }}
+          onCancel={() => setBatchOpen(false)}
+        />
       )}
 
       {testOpen && !batchOpen && (
-        <div className="grid gap-1.5 rounded-md border bg-muted/20 p-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="blockword-test-episode" className="text-muted-foreground">
-              试测集 ID
-            </label>
-            <Input
-              id="blockword-test-episode"
-              aria-label="试测集 ID"
-              className="h-7 w-24 tabular-nums"
-              inputMode="numeric"
-              placeholder="集 ID"
-              value={episodeIdText}
-              onChange={(e) => setEpisodeIdText(e.target.value)}
-            />
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={dryRun.isPending || !pattern.trim() || !parsedEpId}
-              onClick={() => parsedEpId && dryRun.mutate({ k: kind, p: pattern, epId: parsedEpId })}
-            >
-              {dryRun.isPending && <Loader2Icon className="size-3 animate-spin" />}
-              开始试测
-            </Button>
-          </div>
-          {dryRun.error && <ErrorNote onClose={dryRun.reset}>{dryRun.error.message}</ErrorNote>}
-          {dryRun.data && (
-            <div className="grid gap-1">
-              <p className="text-muted-foreground">
-                命中 <span className="font-medium text-foreground">{dryRun.data.matched}</span> /{' '}
-                {dryRun.data.total} 条弹幕
-                {dryRun.data.matched > dryRun.data.samples.length &&
-                  `（仅展示前 ${dryRun.data.samples.length} 条）`}
-              </p>
-              {dryRun.data.samples.length > 0 && (
-                <ul className="max-h-32 divide-y overflow-y-auto rounded border bg-background">
-                  {dryRun.data.samples.map((s, i) => (
-                    <li key={i} className="flex gap-2 px-2 py-1">
-                      <span className="shrink-0 text-muted-foreground tabular-nums">
-                        {formatDuration(Math.trunc(s.timeMs / 1000))}
-                      </span>
-                      <span className="min-w-0 flex-1 break-all">{s.text}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </div>
+        <DryRunTestPanel kind={kind} pattern={pattern} defaultEpisodeId={defaultEpisodeId} />
       )}
     </div>
   )

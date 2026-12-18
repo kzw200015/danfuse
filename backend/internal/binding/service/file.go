@@ -123,6 +123,9 @@ func insertFileBinding(ctx context.Context, q *dao.Queries, p fileInsertParams, 
 // 绑定里已有内容相同的文件时跳过它，全部跳过时什么都不改（Files 为 0）。弹幕按主键去重。
 // 季绑定建出的文件绑定不能追加（409）。
 func (s *Service) AppendFiles(ctx context.Context, id int64, files []danmakufile.File) (FilesAdded, error) {
+	if len(files) == 0 {
+		return FilesAdded{}, apierr.ErrBadRequest.WithMessage("请选择要上传的文件")
+	}
 	b, fileSetID, err := s.getFileBinding(ctx, id)
 	if err != nil {
 		return FilesAdded{}, err

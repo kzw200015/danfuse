@@ -7,10 +7,9 @@
 //   - collection.go：source.Adapter 里合集的方法：合集 ref 的结构，季面板链接的识别，番剧的一季、投稿合集、多 P 投稿的列出；
 //   - link.go：链接解析（集面板与季面板共用，各自决定接受哪些）、短链跳转，BV 号与 aid 互转；
 //   - client.go：HTTP 层：UA、Referer 与 SESSDATA、全局令牌桶、重试与退避、错误归类与给用户的提示；
-//   - ugc.go：投稿（view 接口）的元数据，解析出 cid、标题、时长；带 redirect_url 的转给番剧；
+//   - ugc.go：投稿元数据解析（cid、标题、时长；带跳转目标的转给番剧）；
 //   - pgc.go：番剧单集的元数据，番剧一季的结构；
-//   - segment.go：protobuf 分段弹幕的拉取与 protowire 解码；
-//   - xml.go：XML 弹幕的拉取（解析在 danmaku/bilifmt），与 protobuf 的合并。
+//   - danmaku.go：并发拉取 protobuf 分段与 XML 弹幕、protowire 解码及合并。
 //
 // 测试平时只回放 testdata/ 里脱敏后的样本，不联网；请求真实 B 站的 live 模式见 live_test.go。
 package bilibili
@@ -21,14 +20,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-
-	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
@@ -70,26 +65,16 @@ func (v ref) encode() source.Ref {
 	return b
 }
 
-type cachedUGCPage struct {
-	data     archivesData
-	storedAt time.Time
-}
-
-const ugcFirstPageTTL = 30 * time.Second
-
 type Adapter struct {
 	client           *client
 	fetchConcurrency int // 拉取一个弹幕源时同时进行的请求数：分段与 XML 一起算
 
 	// 内存态 SESSDATA 健康状态（不入库，遵守 ADR 0013）
-	authMu        sync.RWMutex
-	authHealth    source.AuthHealth
-	authDetail    string
-	authCheckedAt *time.Time
-
-	// 投稿合集解析链接后供紧接的 ListCollection 一次性复用第 1 页，避免 1 秒内重拉同一接口
-	ugcPageMu     sync.Mutex
-	ugcFirstPages map[int64]cachedUGCPage
+	authMu          sync.RWMutex
+	authHealth      source.AuthHealth
+	authDetail      string
+	authCheckedAt   *time.Time // 对外展示的最近一次变更完成时刻
+	authObservedSeq uint64     // 触发当前状态的请求逻辑序号，单调比较以拦截乱序回调
 }
 
 var (
@@ -105,7 +90,6 @@ func New(cfg config.Bilibili, logger *slog.Logger) *Adapter {
 	a := &Adapter{
 		client:           newClient(cfg, logger),
 		fetchConcurrency: cfg.FetchConcurrency,
-		ugcFirstPages:    make(map[int64]cachedUGCPage),
 	}
 	a.client.onAuthRequired = a.markAuthSuspectInvalid
 	return a
@@ -142,11 +126,11 @@ func (a *Adapter) AuthStatus() *source.AuthStatus {
 }
 
 // markAuthSuspectInvalid 在运行中收到 AuthRequired 且已配置 SESSDATA 时自动标记凭据疑似失效。
-func (a *Adapter) markAuthSuspectInvalid() {
+func (a *Adapter) markAuthSuspectInvalid(seq uint64) {
 	if a.client.sessdata == "" {
 		return
 	}
-	a.setAuthHealth(source.AuthHealthInvalid, "最近拉取提示登录失效，请检测或更换 SESSDATA", time.Now().UTC())
+	a.updateAuthHealth(seq, source.AuthHealthInvalid, "最近拉取提示登录失效，请检测或更换 SESSDATA")
 }
 
 // CheckAuth 按需请求 B 站导航接口校验当前 SESSDATA 是否有效，更新内存态健康状态并返回最新结果。
@@ -154,63 +138,49 @@ func (a *Adapter) CheckAuth(ctx context.Context) (*source.AuthStatus, error) {
 	if a.client.sessdata == "" {
 		return a.AuthStatus(), nil
 	}
+	seq := a.client.nextAuthSeq()
 	var nav struct {
 		IsLogin bool `json:"isLogin"`
 	}
 	err := a.client.getJSONDirect(ctx, apiURL+"/x/web-interface/nav", &nav)
-	now := time.Now().UTC()
 	if err != nil {
 		if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired {
-			return a.setAuthHealth(source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA", now), nil
+			return a.updateAuthHealth(seq, source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA"), nil
 		}
 		return nil, err
 	}
 	if nav.IsLogin {
-		return a.setAuthHealth(source.AuthHealthValid, "登录态有效", now), nil
+		return a.updateAuthHealth(seq, source.AuthHealthValid, "登录态有效"), nil
 	}
-	return a.setAuthHealth(source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA", now), nil
+	return a.updateAuthHealth(seq, source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA"), nil
 }
 
-func (a *Adapter) setAuthHealth(health source.AuthHealth, detail string, checkedAt time.Time) *source.AuthStatus {
-	stored := checkedAt
+// updateAuthHealth 唯一的 SESSDATA 健康态写入入口：按请求发起序号单调比较，
+// 跳过早于最近一次已采纳请求的乱序回调（无论是滞后的拉取还是滞后的 CheckAuth），始终返回更新后的内存态快照。
+func (a *Adapter) updateAuthHealth(seq uint64, health source.AuthHealth, detail string) *source.AuthStatus {
+	checkedAt := time.Now().UTC()
 	a.authMu.Lock()
-	a.authHealth = health
-	a.authDetail = detail
-	a.authCheckedAt = &stored
+	if seq > a.authObservedSeq {
+		stored := checkedAt
+		a.authHealth = health
+		a.authDetail = detail
+		a.authObservedSeq = seq
+		a.authCheckedAt = &stored
+	}
+	curHealth, curDetail, curChecked := a.authHealth, a.authDetail, a.authCheckedAt
 	a.authMu.Unlock()
-	checkedCopy := checkedAt
+
+	var checkedCopy *time.Time
+	if curChecked != nil {
+		t := *curChecked
+		checkedCopy = &t
+	}
 	return &source.AuthStatus{
 		Configured: true,
-		Detail:     detail,
-		Health:     health,
-		CheckedAt:  &checkedCopy,
+		Detail:     curDetail,
+		Health:     curHealth,
+		CheckedAt:  checkedCopy,
 	}
-}
-
-func (a *Adapter) putUGCFirstPage(seasonID int64, data archivesData) {
-	now := time.Now()
-	a.ugcPageMu.Lock()
-	defer a.ugcPageMu.Unlock()
-	for id, item := range a.ugcFirstPages {
-		if now.Sub(item.storedAt) > ugcFirstPageTTL {
-			delete(a.ugcFirstPages, id)
-		}
-	}
-	a.ugcFirstPages[seasonID] = cachedUGCPage{data: data, storedAt: now}
-}
-
-func (a *Adapter) takeUGCFirstPage(seasonID int64) (archivesData, bool) {
-	now := time.Now()
-	a.ugcPageMu.Lock()
-	defer a.ugcPageMu.Unlock()
-	item, ok := a.ugcFirstPages[seasonID]
-	if ok {
-		delete(a.ugcFirstPages, seasonID)
-	}
-	if !ok || now.Sub(item.storedAt) > ugcFirstPageTTL {
-		return archivesData{}, false
-	}
-	return item.data, true
 }
 
 // Describe 投稿显示由 aid 算出的 BV 号，分 P 不是第 1 个时加上 P 几；番剧显示 ep 号。
@@ -290,29 +260,4 @@ func (a *Adapter) Fetch(ctx context.Context, r source.Ref) (source.Fetched, erro
 			slog.Int("overlap", overlap),
 		},
 	}, nil
-}
-
-// fetchDanmaku 并发拉取 cid 的 XML 和全部 protobuf 分段：段数为 ceil(时长 / 360)（至少 1 段），按段的顺序拼接。
-// 同时进行的请求不超过 fetchConcurrency 个；任何一个最终失败都整体失败，不返回部分弹幕。
-// 配置了 SESSDATA 也照样拉 XML：登录后的 protobuf 是否已经覆盖了它，还没有验证。
-func (a *Adapter) fetchDanmaku(ctx context.Context, cid int64, duration int) (proto, xml []danmaku.Danmaku, err error) {
-	parts := make([][]danmaku.Danmaku, max(1, (duration+segmentSeconds-1)/segmentSeconds))
-	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(a.fetchConcurrency)
-	g.Go(func() error {
-		var err error
-		xml, err = a.xmlDanmaku(ctx, cid)
-		return err
-	})
-	for i := range parts {
-		g.Go(func() error {
-			var err error
-			parts[i], err = a.segment(ctx, cid, i+1)
-			return err
-		})
-	}
-	if err := g.Wait(); err != nil {
-		return nil, nil, err
-	}
-	return slices.Concat(parts...), xml, nil
 }

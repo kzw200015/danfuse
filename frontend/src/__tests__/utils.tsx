@@ -253,7 +253,7 @@ function summarize({ seasons, ...series }: SeriesDetail): SeriesSummary {
         se.seasonBindings.reduce(
           (acc, sb) =>
             sb.kind === 'collection'
-              ? acc + (sb.status === 'dead' ? 1 : 0) + (sb.failedItemCount ?? 0)
+              ? acc + (sb.status === 'dead' || sb.lastError !== null ? 1 : 0) + sb.failedItemCount
               : acc,
           0,
         ),

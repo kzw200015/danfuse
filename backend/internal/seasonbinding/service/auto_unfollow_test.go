@@ -47,7 +47,7 @@ func TestAutoUnfollowAndLocalPreviewAndRateLimitBackoff(t *testing.T) {
 			if err != nil {
 				t.Fatalf("PreviewCollectionEdit local: %v", err)
 			}
-			if len(prev.Candidates) != 1 || !prev.Candidates[0].Current || !prev.Candidates[0].Finished {
+			if len(prev.Candidates) != 1 || !prev.Candidates[0].Current || !prev.Candidates[0].Finished || !prev.FromSavedItems {
 				t.Fatalf("unexpected local preview: %+v", prev)
 			}
 			if src.ListCount() != 1 {
@@ -200,16 +200,20 @@ func TestAutoUnfollowAndLocalPreviewAndRateLimitBackoff(t *testing.T) {
 			beforeRefresh := src.ListCount()
 			rf := collectionForm("list/cache")
 			rf.Refresh = true
-			if _, err := env.svc.PreviewCollectionEdit(t.Context(), d.ID, rf); err != nil {
+			if p, err := env.svc.PreviewCollectionEdit(t.Context(), d.ID, rf); err != nil {
 				t.Fatalf("PreviewCollectionEdit refresh: %v", err)
+			} else if p.FromSavedItems {
+				t.Errorf("显式刷新后 FromSavedItems = true, want false")
 			}
 			if src.ListCount() != beforeRefresh+1 {
 				t.Fatalf("显式刷新应请求远端，ListCount = %d, want %d", src.ListCount(), beforeRefresh+1)
 			}
 			rf.Refresh = false
 			rf.Mapping.From = 2
-			if _, err := env.svc.PreviewCollectionEdit(t.Context(), d.ID, rf); err != nil {
+			if p, err := env.svc.PreviewCollectionEdit(t.Context(), d.ID, rf); err != nil {
 				t.Fatalf("PreviewCollectionEdit after refresh: %v", err)
+			} else if p.FromSavedItems {
+				t.Errorf("刷新后复用远端缓存时 FromSavedItems = true, want false")
 			}
 			if src.ListCount() != beforeRefresh+1 {
 				t.Errorf("刷新后调规则应复用缓存，ListCount = %d, want %d", src.ListCount(), beforeRefresh+1)

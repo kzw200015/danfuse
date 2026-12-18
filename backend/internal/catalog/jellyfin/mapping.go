@@ -162,6 +162,7 @@ func mapEpisode(e item) (season int, eps []catalog.Episode, warning string) {
 // episodeLabel 警告里指代一个集条目：名称，加上所在季的名称和集号（有的话），方便用户在 Jellyfin 里定位。
 // 例如 集「雾港谜案」（第1季，第 2 集）。
 func episodeLabel(e item) string {
+	name := strings.TrimSpace(e.Name)
 	var where []string
 	if e.SeasonName != "" {
 		where = append(where, e.SeasonName)
@@ -170,9 +171,9 @@ func episodeLabel(e item) string {
 		where = append(where, fmt.Sprintf("第 %d 集", *e.IndexNumber))
 	}
 	if len(where) == 0 {
-		return fmt.Sprintf("集「%s」", e.Name)
+		return fmt.Sprintf("集「%s」", name)
 	}
-	return fmt.Sprintf("集「%s」（%s）", e.Name, strings.Join(where, "，"))
+	return fmt.Sprintf("集「%s」（%s）", name, strings.Join(where, "，"))
 }
 
 // displayName 剧在 Jellyfin 里的名称，用于警告和错误信息；名称为空时用条目 Id 代替。

@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { Loader2Icon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -13,8 +13,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import { bindingKeys, useBindingFiles } from '@/hooks/use-bindings'
-import { useReloadSeries } from '@/hooks/use-series'
+import { bindingKeys, useBindingFiles, useRefreshBindingFiles } from '@/hooks/use-bindings'
 import { formatDateTime } from '@/lib/time'
 
 import { formatFileSize } from './catalog'
@@ -49,8 +48,7 @@ export default function BindingFilesPopover({ binding }: { binding: FileBinding 
 
 function FileList({ binding }: { binding: FileBinding }) {
   const { data, error } = useBindingFiles(binding.id)
-  const reloadSeries = useReloadSeries()
-  const queryClient = useQueryClient()
+  const refreshFiles = useRefreshBindingFiles(binding.id)
   const standalone = binding.seasonBindingId === null
 
   const removeFile = useMutation({
@@ -58,10 +56,7 @@ function FileList({ binding }: { binding: FileBinding }) {
     mutationFn: (fileId: number) => deleteBindingFile(binding.id, fileId),
     onSuccess: (updated) => {
       toast.success(`已删除文件并重新解析，共 ${updated.danmakuCount.toLocaleString()} 条弹幕`)
-      return Promise.all([
-        reloadSeries(),
-        queryClient.invalidateQueries({ queryKey: bindingKeys.files(binding.id) }),
-      ])
+      return refreshFiles()
     },
   })
 

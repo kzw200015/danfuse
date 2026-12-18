@@ -172,6 +172,13 @@ func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, seasonID, id 
 	return len(episodeIDs), s.bindings.DeleteSlotsInTx(ctx, tx, id, episodeIDs)
 }
 
+type collectionPreviewTarget struct {
+	seasonID        int64
+	seasonBindingID *int64
+	savedAdapter    string
+	savedRef        source.CollectionRef
+}
+
 // PreviewNewCollection 新建的预览：识别链接、列出每个候选合集，按 f 里的集号规则和集号对应派生（这一季还没有这个季绑定的槽位），
 // 每个候选一组。未要求刷新（!f.Refresh）时复用近期同链接的短时预览缓存，调规则与集号对应不反复请求远端。
 // 不看 f.CollectionKind，不写库。季不存在为 404，其余错误见 listCandidates。
@@ -179,7 +186,13 @@ func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f Co
 	if err := s.checkSeason(ctx, seasonID); err != nil {
 		return Preview{}, err
 	}
-	return s.previewCollection(ctx, seasonID, nil, "", nil, f)
+	target := collectionPreviewTarget{seasonID: seasonID}
+	if !f.Refresh {
+		if adapter, listed, cached := s.getPreviewCache(f.Link); cached {
+			return s.renderCollectionPreview(ctx, target, f, adapter, listed)
+		}
+	}
+	return s.fetchAndRenderCollectionPreview(ctx, target, f)
 }
 
 // PreviewCollectionEdit 编辑的预览：
@@ -193,9 +206,15 @@ func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f Collect
 	if err != nil {
 		return Preview{}, err
 	}
+	target := collectionPreviewTarget{
+		seasonID:        sb.SeasonBinding.SeasonID,
+		seasonBindingID: &sb.SeasonBinding.ID,
+		savedAdapter:    emptyIfNull(sb.Adapter),
+		savedRef:        sb.Ref,
+	}
 	if !f.Refresh {
 		if adapter, listed, cached := s.getPreviewCache(f.Link); cached {
-			return s.renderCollectionPreview(ctx, sb.SeasonBinding.SeasonID, &sb.SeasonBinding.ID, emptyIfNull(sb.Adapter), sb.Ref, f, adapter, listed)
+			return s.renderCollectionPreview(ctx, target, f, adapter, listed)
 		}
 		if sb.Adapter != nil && strings.TrimSpace(f.Link) == strings.TrimSpace(emptyIfNull(sb.Link)) {
 			if preview, ok, err := s.previewCollectionLocal(ctx, sb, f); err != nil {
@@ -205,7 +224,7 @@ func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f Collect
 			}
 		}
 	}
-	return s.previewCollection(ctx, sb.SeasonBinding.SeasonID, &sb.SeasonBinding.ID, emptyIfNull(sb.Adapter), sb.Ref, f)
+	return s.fetchAndRenderCollectionPreview(ctx, target, f)
 }
 
 func (s *Service) previewCollectionLocal(ctx context.Context, sb dao.GetSeasonBindingRow, f CollectionForm) (Preview, bool, error) {
@@ -234,52 +253,33 @@ func (s *Service) previewCollectionLocal(ctx context.Context, sb dao.GetSeasonBi
 		col.Finished = *sb.Finished
 	}
 	c := newCandidate(Derive(collectionEntries(col, f.Rule), f.Mapping, episodes))
-	c.Title = col.Title
-	c.SourceURL = nullIfEmpty(d.URL)
-	c.SourceLabel = new(d.Label)
-	c.Finished = col.Finished
-	c.NumberedByRule = col.NumberedByRule
-	c.Current = true
-	return Preview{Candidates: []Candidate{c}}, true, nil
+	fillCandidateMeta(&c, col, d, true)
+	return Preview{Candidates: []Candidate{c}, FromSavedItems: true}, true, nil
 }
 
-func (s *Service) previewCollection(ctx context.Context, seasonID int64, seasonBindingID *int64, savedAdapter string, savedRef source.CollectionRef, f CollectionForm) (Preview, error) {
-	var (
-		adapter source.CollectionAdapter
-		listed  []listedCandidate
-		ok      bool
-		err     error
-	)
-	if !f.Refresh {
-		adapter, listed, ok = s.getPreviewCache(f.Link)
+func (s *Service) fetchAndRenderCollectionPreview(ctx context.Context, target collectionPreviewTarget, f CollectionForm) (Preview, error) {
+	adapter, listed, err := s.listCandidates(ctx, f.Link)
+	if err != nil {
+		return Preview{}, err
 	}
-	if !ok {
-		adapter, listed, err = s.listCandidates(ctx, f.Link)
-		if err != nil {
-			return Preview{}, err
-		}
-		s.putPreviewCache(f.Link, adapter, listed)
-	}
-	return s.renderCollectionPreview(ctx, seasonID, seasonBindingID, savedAdapter, savedRef, f, adapter, listed)
+	s.putPreviewCache(f.Link, adapter, listed)
+	return s.renderCollectionPreview(ctx, target, f, adapter, listed)
 }
 
 func (s *Service) renderCollectionPreview(
 	ctx context.Context,
-	seasonID int64,
-	seasonBindingID *int64,
-	savedAdapter string,
-	savedRef source.CollectionRef,
+	target collectionPreviewTarget,
 	f CollectionForm,
 	adapter source.CollectionAdapter,
 	listed []listedCandidate,
 ) (Preview, error) {
-	episodes, err := episodeSlots(ctx, s.q, seasonID, seasonBindingID, adapter.ID())
+	episodes, err := episodeSlots(ctx, s.q, target.seasonID, target.seasonBindingID, adapter.ID())
 	if err != nil {
 		return Preview{}, err
 	}
 	var current source.CollectionRef
-	if savedAdapter == adapter.ID() {
-		current = savedRef
+	if target.savedAdapter == adapter.ID() {
+		current = target.savedRef
 	}
 	return collectionPreview(adapter, listed, f, episodes, current)
 }
@@ -322,6 +322,15 @@ func (s *Service) listCandidates(ctx context.Context, link string) (source.Colle
 	return adapter, listed, nil
 }
 
+func fillCandidateMeta(c *Candidate, col source.Collection, d source.Display, current bool) {
+	c.Title = col.Title
+	c.SourceURL = nullIfEmpty(d.URL)
+	c.SourceLabel = new(d.Label)
+	c.Finished = col.Finished
+	c.NumberedByRule = col.NumberedByRule
+	c.Current = current
+}
+
 // collectionPreview 每个候选按 f 的集号规则编号、按 f 的集号对应和 episodes 派生，填上候选的信息；
 // current 不为 nil 时标出 ref 与它相同的候选（编辑时保存的合集）。
 func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidate, f CollectionForm, episodes map[int]Episode, current source.CollectionRef) (Preview, error) {
@@ -333,12 +342,8 @@ func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidat
 		}
 		c := newCandidate(Derive(collectionEntries(l.col, f.Rule), f.Mapping, episodes))
 		c.CollectionKind = new(l.Kind)
-		c.Title = l.col.Title
-		c.SourceURL = nullIfEmpty(d.URL)
-		c.SourceLabel = new(d.Label)
-		c.Finished = l.col.Finished
-		c.NumberedByRule = l.col.NumberedByRule
-		c.Current = current != nil && source.CanonicalRef(source.Ref(l.Ref)) == source.CanonicalRef(source.Ref(current))
+		isCurrent := current != nil && source.CanonicalRef(source.Ref(l.Ref)) == source.CanonicalRef(source.Ref(current))
+		fillCandidateMeta(&c, l.col, d, isCurrent)
 		p.Candidates[i] = c
 	}
 	return p, nil

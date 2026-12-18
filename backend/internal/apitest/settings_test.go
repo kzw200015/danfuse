@@ -21,6 +21,11 @@ type fakeAuthAdapter struct {
 	auth     *source.AuthStatus
 }
 
+var (
+	_ source.Adapter      = fakeAuthAdapter{}
+	_ source.AuthReporter = fakeAuthAdapter{}
+)
+
 func (a fakeAuthAdapter) ID() string                                  { return a.id }
 func (a fakeAuthAdapter) Name() string                                { return a.name }
 func (a fakeAuthAdapter) AuthStatus() *source.AuthStatus              { return a.auth }

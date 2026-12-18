@@ -39,3 +39,9 @@ export function formatDuration(seconds: number | null): string {
   const ss = String(seconds % 60).padStart(2, '0')
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
 }
+
+/** 弹幕源时间（毫秒）显示为 m:ss 或 h:mm:ss，不足一秒的向零截断；弹幕文件里的时间可能为负 */
+export function formatDurationMs(ms: number): string {
+  const body = formatDuration(Math.trunc(Math.abs(ms) / 1000))
+  return ms < 0 ? `-${body}` : body
+}

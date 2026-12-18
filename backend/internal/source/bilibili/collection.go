@@ -108,14 +108,17 @@ func bangumiCandidates(seasonID int64) []source.CollectionCandidate {
 func (a *Adapter) bangumiByEpisode(ctx context.Context, epID int64) ([]source.CollectionCandidate, error) {
 	s, err := a.season(ctx, epID)
 	if err != nil {
-		return nil, err
+		return nil, source.NotFoundAs(err, bangumiNotFound)
+	}
+	if s.SeasonID <= 0 {
+		return nil, sourceError(source.Upstream, fmt.Errorf("ep%d 所在的季 season_id 为 %d", epID, s.SeasonID))
 	}
 	col := buildBangumiCollection(s)
 	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionBangumi, SeasonID: s.SeasonID}, &col)}, nil
 }
 
-// ugcSeasonCandidates 空间里的合集页这一个候选：请求一次合集的条目列表，取作者的 mid，
-// 并短时暂存第 1 页供紧接的 ListCollection 一次性复用，避免立刻重拉同一接口。
+// ugcSeasonCandidates 空间里的合集页这一个候选：直接拉完合集并附带在 CollectionCandidate.Collection 上，
+// 遵守 source.CollectionCandidate 契约，无需在适配器内维护跨请求的隐式缓存。
 func (a *Adapter) ugcSeasonCandidates(ctx context.Context, seasonID int64) ([]source.CollectionCandidate, error) {
 	first, err := a.archives(ctx, seasonID, 1)
 	if err != nil {
@@ -124,8 +127,11 @@ func (a *Adapter) ugcSeasonCandidates(ctx context.Context, seasonID int64) ([]so
 	if first.Meta.Mid <= 0 {
 		return nil, sourceError(source.Upstream, fmt.Errorf("合集 %d 的作者 mid 为 %d", seasonID, first.Meta.Mid))
 	}
-	a.putUGCFirstPage(seasonID, first)
-	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: seasonID, Mid: first.Meta.Mid}, nil)}, nil
+	col, err := a.fetchUGCSeason(ctx, seasonID, first)
+	if err != nil {
+		return nil, err
+	}
+	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: seasonID, Mid: first.Meta.Mid}, &col)}, nil
 }
 
 // mediaSeason 作品页 md 换算成 season_id。md 不存在时接口照样成功，只是 season_id 为 0，按 NotFound 处理。
@@ -227,14 +233,14 @@ func episodeNumber(title string) (int, bool) {
 }
 
 func (a *Adapter) listUGCSeason(ctx context.Context, seasonID int64) (source.Collection, error) {
-	first, ok := a.takeUGCFirstPage(seasonID)
-	if !ok {
-		var err error
-		first, err = a.archives(ctx, seasonID, 1)
-		if err != nil {
-			return source.Collection{}, err
-		}
+	first, err := a.archives(ctx, seasonID, 1)
+	if err != nil {
+		return source.Collection{}, err
 	}
+	return a.fetchUGCSeason(ctx, seasonID, first)
+}
+
+func (a *Adapter) fetchUGCSeason(ctx context.Context, seasonID int64, first archivesData) (source.Collection, error) {
 	entries := first.Archives
 	for page := 2; len(entries) < first.Page.Total && page <= maxArchivePages; page++ {
 		next, err := a.archives(ctx, seasonID, page)
@@ -321,7 +327,7 @@ func pageLabel(title, part string) string {
 	return title + source.LabelSeparator + part
 }
 
-// archivesData x/polymer/web-space/seasons_archives_list 的 data：合集的一页条目，顺序与 view 里各小节展开后的顺序一致。
+// archivesData 投稿合集条目列表的 data：一页条目，顺序与各小节展开后的顺序一致。
 type archivesData struct {
 	Archives []archive     `json:"archives"`
 	Meta     archivesMeta  `json:"meta"`

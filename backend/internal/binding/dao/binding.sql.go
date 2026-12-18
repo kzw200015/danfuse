@@ -183,7 +183,7 @@ func (q *Queries) LockBinding(ctx context.Context, id int64) (int64, error) {
 	return id_2, err
 }
 
-const lockBindingForDelete = `-- name: LockBindingForDelete :one
+const lockBindingWithSource = `-- name: LockBindingWithSource :one
 SELECT b.id,
        b.kind,
        b.season_binding_id,
@@ -194,17 +194,17 @@ WHERE b.id = $1
 FOR UPDATE OF b
 `
 
-type LockBindingForDeleteRow struct {
+type LockBindingWithSourceRow struct {
 	ID              int64
 	Kind            string
 	SeasonBindingID *int64
 	FileSetID       *int64
 }
 
-// 删除绑定的写入事务第一句：锁住绑定并一步取出删除校验与 file_set 回收所需的列。绑定不存在时没有行。
-func (q *Queries) LockBindingForDelete(ctx context.Context, id int64) (LockBindingForDeleteRow, error) {
-	row := q.db.QueryRow(ctx, lockBindingForDelete, id)
-	var i LockBindingForDeleteRow
+// 修改标题或删除绑定的写入事务第一句：锁住绑定并一步取出校验与 file_set 回收所需的列。绑定不存在时没有行。
+func (q *Queries) LockBindingWithSource(ctx context.Context, id int64) (LockBindingWithSourceRow, error) {
+	row := q.db.QueryRow(ctx, lockBindingWithSource, id)
+	var i LockBindingWithSourceRow
 	err := row.Scan(
 		&i.ID,
 		&i.Kind,

@@ -111,10 +111,13 @@ func (s *Service) describe(r dao.GetBindingRow) (View, error) {
 //   - offsetMs 任意绑定都可修改；
 //   - title 仅允许用于独立文件绑定（kind = 'file' 且 season_binding_id IS NULL），远端绑定返回 400，季绑定建出的返回 409。
 func (s *Service) Update(ctx context.Context, id int64, offsetMs *int32, title *string) (View, error) {
+	if offsetMs == nil && title == nil {
+		return View{}, apierr.ErrBadRequest.WithMessage("没有要修改的内容")
+	}
 	if offsetMs != nil && !danmaku.ValidOffsetMs(*offsetMs) {
 		return View{}, errInvalidOffset
 	}
-	if title == nil && offsetMs != nil {
+	if title == nil {
 		if _, err := s.q.UpdateBinding(ctx, dao.UpdateBindingParams{ID: id, OffsetMs: offsetMs}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return View{}, errBindingNotFound
@@ -125,29 +128,25 @@ func (s *Service) Update(ctx context.Context, id int64, offsetMs *int32, title *
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		locked, err := q.LockBindingForDelete(ctx, id)
+		locked, err := q.LockBindingWithSource(ctx, id)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errBindingNotFound
 			}
 			return fmt.Errorf("lock binding %d: %w", id, err)
 		}
-		if title != nil {
-			if locked.Kind != KindFile {
-				return apierr.ErrBadRequest.WithMessage("只有用弹幕文件建的绑定才能修改标题")
-			}
-			if err := checkNotBuilt(ctx, q, locked.ID, locked.SeasonBindingID); err != nil {
-				return err
-			}
+		if locked.Kind != KindFile {
+			return apierr.ErrBadRequest.WithMessage("只有用弹幕文件建的绑定才能修改标题")
 		}
-		if offsetMs != nil || title != nil {
-			if _, err := q.UpdateBinding(ctx, dao.UpdateBindingParams{
-				ID:       id,
-				OffsetMs: offsetMs,
-				Title:    title,
-			}); err != nil {
-				return fmt.Errorf("update binding %d: %w", id, err)
-			}
+		if err := checkNotBuilt(ctx, q, locked.ID, locked.SeasonBindingID); err != nil {
+			return err
+		}
+		if _, err := q.UpdateBinding(ctx, dao.UpdateBindingParams{
+			ID:       id,
+			OffsetMs: offsetMs,
+			Title:    title,
+		}); err != nil {
+			return fmt.Errorf("update binding %d: %w", id, err)
 		}
 		return nil
 	})
@@ -162,7 +161,7 @@ func (s *Service) Update(ctx context.Context, id int64, offsetMs *int32, title *
 func (s *Service) Delete(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		b, err := q.LockBindingForDelete(ctx, id)
+		b, err := q.LockBindingWithSource(ctx, id)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errBindingNotFound

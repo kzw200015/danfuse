@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -65,7 +66,12 @@ type client struct {
 	limiter        *rate.Limiter // 全局令牌桶，所有绑定共用
 	retryDelay     time.Duration // 第一次重试前的等待，之后每次翻倍
 	logger         *slog.Logger
-	onAuthRequired func() // 收到 AuthRequired 时的通知回调（标记内存态凭据疑似失效）
+	authSeq        atomic.Uint64    // 单调递增的请求逻辑序号，用于拦截 SESSDATA 健康态的乱序回调
+	onAuthRequired func(seq uint64) // 收到 AuthRequired 时的通知回调（标记内存态凭据疑似失效）
+}
+
+func (c *client) nextAuthSeq() uint64 {
+	return c.authSeq.Add(1)
 }
 
 // newClient 按 cfg 建出 HTTP 客户端与全局令牌桶；整次拉取的总时限由调用方的 ctx 决定。
@@ -255,10 +261,14 @@ func binaryError(target string, body []byte) error {
 }
 
 func (c *client) retry(ctx context.Context, notifyAuth bool, attempt func() error) error {
-	err := source.Retry(ctx, c.logger, "bilibili request failed", c.retryDelay, attempt)
+	var seq uint64
 	if notifyAuth && c.onAuthRequired != nil {
+		seq = c.nextAuthSeq()
+	}
+	err := source.Retry(ctx, c.logger, "bilibili request failed", c.retryDelay, attempt)
+	if seq != 0 {
 		if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired {
-			c.onAuthRequired()
+			c.onAuthRequired(seq)
 		}
 	}
 	return err
