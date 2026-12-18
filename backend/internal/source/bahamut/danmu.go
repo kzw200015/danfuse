@@ -38,6 +38,7 @@ func mapDanmu(raw []rawDanmu) (items []danmaku.Danmaku, nativeCount, fpCount int
 	items = make([]danmaku.Danmaku, 0, len(raw))
 	var fp danmaku.Fingerprinter
 	for _, r := range raw {
+		// 单条弹幕容错：丢弃越界时间、未知位置和空白正文，不因单条异常让整集拉取失败。
 		if r.Time < 0 || r.Time > math.MaxInt32/100 {
 			continue
 		}
@@ -84,6 +85,7 @@ func mapPosition(pos int) (danmaku.Mode, bool) {
 	}
 }
 
+// parseColor 解析 6 位十六进制 RGB；格式异常时容错回退白色，避免单条坏数据导致整集失败。
 func parseColor(s string) uint32 {
 	hex := strings.TrimPrefix(strings.TrimSpace(s), "#")
 	if len(hex) != 6 {
@@ -93,5 +95,5 @@ func parseColor(s string) uint32 {
 	if err != nil {
 		return 0xFFFFFF
 	}
-	return uint32(v & 0xFFFFFF)
+	return uint32(v)
 }

@@ -152,7 +152,7 @@ SET status           = $1,
     warning_count    = $8,
     error            = $9,
     finished_at      = $10
-WHERE id = $11
+WHERE id = $11 AND status = 'running'
 `
 
 type UpdateSyncRunParams struct {
@@ -170,6 +170,7 @@ type UpdateSyncRunParams struct {
 }
 
 // 写入一次同步的进度或最终状态；状态不再是 running 时由应用侧传入 finished_at。warnings 为 null 时不改（警告没有新增的进度）。
+// 仅更新仍处于 running 的记录，防止租约丢失后旧实例把已被接管标为 interrupted 的记录覆写回 succeeded/failed。
 func (q *Queries) UpdateSyncRun(ctx context.Context, arg UpdateSyncRunParams) error {
 	_, err := q.db.Exec(ctx, updateSyncRun,
 		arg.Status,

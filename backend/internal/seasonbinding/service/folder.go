@@ -1,14 +1,12 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -89,7 +87,9 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 		if err != nil {
 			return err
 		}
-		res, err = s.writeFolderSlots(ctx, tx, sb.ID, sb.DefaultOffsetMs, entries, r, upload.entries, nil)
+		res, err = s.writeFolderSlots(ctx, tx, sb.ID, sb.DefaultOffsetMs, entries, r, func(i int) ([]danmaku.Danmaku, error) {
+			return upload.entries[i].mergedDanmaku(), nil
+		})
 		return err
 	})
 	if err != nil {
@@ -277,28 +277,30 @@ func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBindi
 		}
 	}
 
-	var (
-		uploaded []uploadedEntry
-		stored   map[int64][]dao.ListSeasonBindingEntryFilesRow
-	)
+	var danmakuOf func(i int) ([]danmaku.Danmaku, error)
 	if upload != nil {
 		if entries, err = writeEntries(ctx, tx, q, s.bindings, sb.ID, saved, entries, upload.entries); err != nil {
 			return folderResult{}, err
 		}
-		uploaded = upload.entries
+		danmakuOf = func(i int) ([]danmaku.Danmaku, error) {
+			return upload.entries[i].mergedDanmaku(), nil
+		}
 	} else {
-		if stored, err = storedEntryFiles(ctx, q, entries, r); err != nil {
+		stored, err := storedEntryFiles(ctx, q, entries, r)
+		if err != nil {
 			return folderResult{}, err
+		}
+		danmakuOf = func(i int) ([]danmaku.Danmaku, error) {
+			return parseStoredEntryFiles(stored[entries[i].fileSetID])
 		}
 	}
 
-	res, err := s.writeFolderSlots(ctx, tx, sb.ID, sb.DefaultOffsetMs, entries, r, uploaded, stored)
+	res, err := s.writeFolderSlots(ctx, tx, sb.ID, sb.DefaultOffsetMs, entries, r, danmakuOf)
 	res.removed = removed
 	return res, err
 }
 
-// writeFolderSlots 按派生结果 r 为 StatusCreate / StatusReplace 的条目建出文件绑定槽位。
-// uploaded 非 nil 时直接合并本次上传已解析的弹幕，否则从 stored 解析库内文件。
+// writeFolderSlots 按派生结果 r 为 StatusCreate / StatusReplace 的条目建出文件绑定槽位，danmakuOf 按条目下标提供待写入弹幕。
 func (s *Service) writeFolderSlots(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -306,27 +308,16 @@ func (s *Service) writeFolderSlots(
 	defaultOffsetMs int32,
 	entries []formEntry,
 	r Result,
-	uploaded []uploadedEntry,
-	stored map[int64][]dao.ListSeasonBindingEntryFilesRow,
+	danmakuOf func(i int) ([]danmaku.Danmaku, error),
 ) (folderResult, error) {
 	var res folderResult
 	for i, it := range r.Items {
 		if it.Status != StatusCreate && it.Status != StatusReplace {
 			continue
 		}
-		var (
-			items []danmaku.Danmaku
-			err   error
-		)
-		if uploaded != nil {
-			for _, f := range uploaded[i].files {
-				items = append(items, f.Danmaku...)
-			}
-		} else {
-			items, err = parseStoredEntryFiles(stored[entries[i].fileSetID])
-			if err != nil {
-				return folderResult{}, err
-			}
+		items, err := danmakuOf(i)
+		if err != nil {
+			return folderResult{}, err
 		}
 		err = s.bindings.CreateFileSlotInTx(ctx, tx, bindingsvc.FileSlot{
 			SeasonBindingID: sbID, EpisodeID: it.EpisodeID, FileSetID: entries[i].fileSetID, Title: entries[i].label, OffsetMs: defaultOffsetMs, Danmaku: items,
@@ -362,13 +353,26 @@ func (e formEntry) source() string {
 }
 
 func parseStoredEntryFiles(files []dao.ListSeasonBindingEntryFilesRow) ([]danmaku.Danmaku, error) {
-	var items []danmaku.Danmaku
-	for _, f := range files {
+	if len(files) == 1 {
+		parsed, err := danmakufile.Parse(files[0].Name, files[0].Content)
+		if err != nil {
+			return nil, bindingsvc.FileAPIError(err)
+		}
+		return parsed, nil
+	}
+	chunks := make([][]danmaku.Danmaku, len(files))
+	total := 0
+	for i, f := range files {
 		parsed, err := danmakufile.Parse(f.Name, f.Content)
 		if err != nil {
 			return nil, bindingsvc.FileAPIError(err)
 		}
-		items = append(items, parsed...)
+		chunks[i] = parsed
+		total += len(parsed)
+	}
+	items := make([]danmaku.Danmaku, 0, total)
+	for _, chunk := range chunks {
+		items = append(items, chunk...)
 	}
 	return items, nil
 }
@@ -440,20 +444,7 @@ func matchEntries(ctx context.Context, q *dao.Queries, id int64, saved []formEnt
 // entryKey 条目的"名称 + 文件哈希的集合"。
 type entryKey struct {
 	label  string
-	hashes string // 排序、去重后的文件哈希（原始字节，各 32 字节）首尾相接，与文件的顺序和重复无关
-}
-
-func hashSetKey(sums [][sha256.Size]byte) string {
-	sorted := slices.Clone(sums)
-	slices.SortFunc(sorted, func(a, b [sha256.Size]byte) int {
-		return bytes.Compare(a[:], b[:])
-	})
-	sorted = slices.Compact(sorted)
-	buf := make([]byte, 0, len(sorted)*sha256.Size)
-	for _, s := range sorted {
-		buf = append(buf, s[:]...)
-	}
-	return string(buf)
+	hashes string // 见 hashSetKey（folder_upload.go）
 }
 
 // writeEntries 新建或换文件夹时写条目：先删掉 saved 里没对上的条目（它们建出的槽位绑定已由 DeleteSlotsInTx 删掉），
@@ -523,113 +514,4 @@ func writeEntries(
 		}
 	}
 	return written, nil
-}
-
-// uploadedFolder 上传的文件夹：文件夹名，与按路径分好、逐份解析过的条目（按第一次出现的顺序）。
-type uploadedFolder struct {
-	name    string
-	entries []uploadedEntry
-}
-
-// uploadedEntry 上传的文件夹里的一个条目，文件都已解析。
-type uploadedEntry struct {
-	label string
-	files []danmakufile.ParsedFile
-}
-
-// hashes 各条目的名称和文件哈希，按名称和哈希对上保存的条目用。
-func (u uploadedFolder) hashes() []EntryHashes {
-	out := make([]EntryHashes, len(u.entries))
-	for i, e := range u.entries {
-		out[i] = EntryHashes{Label: e.label, SHA256s: make([][sha256.Size]byte, len(e.files))}
-		for j, f := range e.files {
-			out[i].SHA256s[j] = f.Sum
-		}
-	}
-	return out
-}
-
-// readFolder 把上传的文件按路径分成条目（结构不对时 400），再逐份解析（有一份失败就 422，提示带着它的相对路径）。
-func readFolder(files []danmakufile.File) (uploadedFolder, error) {
-	name, groups, err := groupFolder(files)
-	if err != nil {
-		return uploadedFolder{}, err
-	}
-	u := uploadedFolder{name: name, entries: make([]uploadedEntry, len(groups))}
-	for i, g := range groups {
-		parsed, err := danmakufile.ParseAll(g.files)
-		if err != nil {
-			return uploadedFolder{}, bindingsvc.FileAPIError(err)
-		}
-		u.entries[i] = uploadedEntry{label: g.label, files: parsed}
-	}
-	return u, nil
-}
-
-// folderGroup groupFolder 分出的一个条目：一个子目录，或顶层的一份文件。
-type folderGroup struct {
-	label string // 子目录名，或去掉扩展名的文件名
-	files []danmakufile.File
-}
-
-// groupFolder 按文件名（相对路径）把文件分成条目，前后端用同一套规则：每个路径是"文件夹/x.<ext>"或"文件夹/子目录/x.<ext>"
-// （最多两层），只认 danmakufile.Extensions() 声明的扩展名（不分大小写），文件夹名都相同；子目录里的文件合成一个条目，名称为子目录名，
-// 顶层的文件各自一个条目，名称为去掉扩展名的文件名；条目名称不能重复。不满足时 400。返回文件夹名和按第一次出现的顺序分好的条目。
-func groupFolder(files []danmakufile.File) (string, []folderGroup, error) {
-	type groupMeta struct {
-		idx int
-		dir bool
-	}
-	var (
-		name   string
-		groups []folderGroup
-	)
-	exts := danmakufile.Extensions()
-	index := make(map[string]groupMeta) // 条目名称 → 下标与是否为子目录条目
-	for i, f := range files {
-		p := f.Name
-		parts := strings.Split(p, "/")
-		if len(parts) > 3 {
-			return "", nil, apierr.ErrBadRequest.WithMessage("目录最多两层（文件夹 / 子目录 / 文件），这份文件超出了：" + p)
-		}
-		if len(parts) < 2 || slices.Contains(parts, "") {
-			return "", nil, apierr.ErrBadRequest.WithMessage("文件路径不合法：" + p)
-		}
-		if !danmakufile.SupportsExtension(p) {
-			return "", nil, apierr.ErrBadRequest.WithMessage("不支持的弹幕文件格式（仅支持 " + strings.Join(exts, "、") + "）：" + p)
-		}
-		if i == 0 {
-			name = parts[0]
-		}
-		if parts[0] != name {
-			return "", nil, apierr.ErrBadRequest.WithMessage("文件要在同一个文件夹里：" + p)
-		}
-		dir := len(parts) == 3
-		label := parts[1]
-		if !dir {
-			label = stripExtension(label)
-		}
-		meta, ok := index[label]
-		switch {
-		case !ok:
-			meta = groupMeta{idx: len(groups), dir: dir}
-			index[label] = meta
-			groups = append(groups, folderGroup{label: label})
-		case !dir || !meta.dir:
-			return "", nil, apierr.ErrBadRequest.WithMessage("条目名称重复：" + label)
-		}
-		groups[meta.idx].files = append(groups[meta.idx].files, f)
-	}
-	if len(groups) == 0 {
-		return "", nil, apierr.ErrBadRequest.WithMessage("请选择要上传的文件")
-	}
-	return name, groups, nil
-}
-
-// stripExtension 去掉最后一个扩展名（保留开头的点），与前端 frontend/src/views/catalog/season-upload.ts 保持一致，不做 TrimSpace。
-func stripExtension(name string) string {
-	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
-		return name[:dot]
-	}
-	return name
 }

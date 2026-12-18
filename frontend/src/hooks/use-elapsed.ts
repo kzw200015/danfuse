@@ -15,5 +15,5 @@ export function useElapsed(active: boolean, sinceIso?: string) {
       setSeconds(0)
     }
   }, [active, sinceIso])
-  return seconds
+  return active ? seconds : 0
 }

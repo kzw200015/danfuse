@@ -122,7 +122,7 @@ export async function hashEntries(
       sha256s.push(await sha256(file))
       done++
       onProgress?.(done, total)
-      // 仅在文件数量较多且非最后一份时让出主线程，避免卡顿且不拖慢小批量单测
+      // 无 Web Crypto（退回纯 JS SHA-256）且非最后一份时让出主线程，避免界面卡顿
       if (done < total && !globalThis.crypto?.subtle) {
         await new Promise((r) => setTimeout(r, 0))
       }

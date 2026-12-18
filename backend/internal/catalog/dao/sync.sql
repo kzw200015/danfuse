@@ -18,6 +18,7 @@ WHERE id NOT IN (SELECT id FROM sync_runs ORDER BY id DESC LIMIT sqlc.arg(keep))
 
 -- name: UpdateSyncRun :exec
 -- 写入一次同步的进度或最终状态；状态不再是 running 时由应用侧传入 finished_at。warnings 为 null 时不改（警告没有新增的进度）。
+-- 仅更新仍处于 running 的记录，防止租约丢失后旧实例把已被接管标为 interrupted 的记录覆写回 succeeded/failed。
 UPDATE sync_runs
 SET status           = sqlc.arg(status),
     total            = sqlc.arg(total),
@@ -29,7 +30,7 @@ SET status           = sqlc.arg(status),
     warning_count    = sqlc.arg(warning_count),
     error            = sqlc.arg(error),
     finished_at      = sqlc.narg(finished_at)
-WHERE id = sqlc.arg(id);
+WHERE id = sqlc.arg(id) AND status = 'running';
 
 -- name: ListSyncRuns :many
 -- 列表不带警告正文。

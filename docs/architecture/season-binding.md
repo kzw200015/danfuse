@@ -9,10 +9,11 @@
 | 文件 | 内容 |
 | --- | --- |
 | `derive.go` | 派生函数 `Derive` |
-| `derive_input.go` | 派生的输入从哪里来：`storedInput`（详情）、`collectionEntries`、`storedCollection`、`folderEntries`、`episodeSlots` |
+| `derive_input.go` | 派生的输入从哪里来：`collectionEntries`、`storedCollection`、`folderEntries`、`episodeSlots`、`episodeSlotsBatch` |
 | `collection.go` | 合集的预览、创建、保存：`listCandidates`、`resolve`、`chooseCandidate`、`saveItems`、`saveListed` |
 | `backfill.go` | 合集的后台循环、租约、追更的扫描、一轮补建 |
-| `folder.go` | 文件夹的分组、解析、对上条目、写条目，预览和四种写入（`applyFolder`） |
+| `folder.go` | 文件夹的预览与事务写入（`applyFolder`、`writeEntries`、`writeFolderSlots`） |
+| `folder_upload.go` | 上传文件夹的纯内存路径分组（`groupFolder`）、解析、条目比对与多文件合并 |
 | `service.go` | `Service`、构造、错误与共用的取、锁 |
 | `season_binding.go` | 不分种类的操作：详情 `Get`、剧详情里的列表 `ListBySeries`、开关追更 `SetFollow`、按种类分派的立即补建 `Backfill`、删除 `Delete` |
 | `view.go` | JSON：`View`（公共字段加 `*CollectionView` / `*FolderView`）、`Detail`、`ItemView`、`SlotView`、`Preview`、`Candidate`、`Summary` |
@@ -52,7 +53,7 @@
 - 输入从哪里来（`derive_input.go`）：
   - 合集的预览、保存、补建用这次列出的合集 `seasonbinding.NumberItems(col, 规则)`；详情用 `storedCollection` 把 `season_binding_collection_items` 拼回 `source.Collection` 再编号，番剧条目的 `number` 为空时原因写"平台没有给出整数集号"。
   - 文件夹的条目按"季绑定标题 / 条目名称"（`source.LabelSeparator`，和多 P 投稿的"稿件标题 / 分 P 标题"一致）用 `seasonbinding.NumberLabels` 认集号（`folderEntries`）。API 里文件夹条目的 `label` 也是拼好的名称；库里只存条目名称。新建、换文件夹时标题取这次的文件夹名。
-  - `episodeSlots` 查一季的集和槽位（`ListSeasonEpisodeSlots`，`LEFT JOIN binding_remotes` 与 `binding_file_sources`），合集另查 `ListSeasonOccupiedSources`。预览和详情在读取时查，保存和补建在写入事务里查。
+  - `episodeSlots` / `episodeSlotsBatch` 单条查询读出一季（或多季）的全部集及其绑定（`ListSeasonEpisodeBindings` / `ListSeasonEpisodeBindingsBySeasons`），在同一次 MVCC 快照内同时装配当前季绑定槽位与同适配器其他绑定的占用源。预览和详情在读取时查，保存和补建在写入事务里查。
 
 ## 写入
 
@@ -94,8 +95,8 @@
 
   每次保存都走这一套，不比较表单改没改：没改也能保存，用来清掉补建留下的空槽位。
 - **预览**：
-  - `PreviewNewCollection` 与 `PreviewCollectionEdit` 都由 `listCandidates` 列出链接的每个候选，各自派生成一组（`collectionPreview`）。
-  - 不看 `collectionKind`，不写库，不缓存，每次都请求平台。
+  - `PreviewNewCollection` 与 `PreviewCollectionEdit` 按需要命中近期同链接内存预览缓存、本地已保存条目（仅编辑态 `refresh=false` 且链接未变，响应 `fromSavedItems=true`）或经 `listCandidates` 请求远端列出全部候选（`fromSavedItems=false`），各自派生成一组（`collectionPreview`）。
+  - 不看 `collectionKind`，不写库。
   - 新建的预览没有槽位；编辑的预览按季绑定现在的槽位派生，`current` 标出 ref 与保存的合集相同的候选。
 - **开关追更**（`SetFollow`，`PATCH {follow}`）：不拿租约，不删绑定，打开时触发一次补建。
 - 适配器的错误经本包 `sourceAPIError` 转成 400/422/502，选不出候选为 400。
@@ -133,7 +134,7 @@
   - 创建 `CreateFolder`；
   - 保存表单 `SaveFolder`，不带文件时只改集号规则、集号对应，带文件时换文件夹；
   - 立即补建 `backfillFolder`，由 `Service.Backfill` 按种类分派，返回 200 和详情。
-- 有上传的文件时，先在事务之外由 `readFolder` 分成条目（`groupFolder`）、逐份解析并算哈希（`danmakufile.ParseAll`，与在集上上传弹幕文件同一套）。结构不对为 400，有一份解析失败为 422（提示带着它的相对路径），什么都不保存。分组规则与前端的 `groupFolderFiles` 相同：
+- 有上传的文件时，先在事务之外由 `folder_upload.go` 的 `readFolder` 分成条目（`groupFolder`）、逐份解析并算哈希（`danmakufile.ParseAll`，与在集上上传弹幕文件同一套）。结构不对为 400，有一份解析失败为 422（提示带着它的相对路径），什么都不保存。分组规则与前端的 `groupFolderFiles` 相同：
   - 路径是"文件夹/x.<ext>"或"文件夹/子目录/x.<ext>"，最多两层，文件夹名都相同；
   - 只认 `danmakufile.Extensions()` 声明的扩展名（前端取自 `settings.danmakuFile.extensions`），不分大小写；
   - 子目录合成一个条目，顶层的文件各自一个条目；

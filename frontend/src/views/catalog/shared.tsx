@@ -6,6 +6,7 @@ import { seriesPosterUrl } from '@/api/poster'
 import { Badge, badgeVariants } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Progress } from '@/components/ui/progress'
 import { formatAgo, formatDateTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
@@ -197,6 +198,26 @@ export function takeFiles(input: HTMLInputElement) {
   const files = Array.from(input.files ?? [])
   input.value = ''
   return files
+}
+
+/** 上传进度条：固定渲染进度条与右侧状态文字（默认"上传中 N%"） */
+export function UploadProgress({
+  progress,
+  label = '上传进度',
+  text,
+  className,
+}: {
+  progress: number
+  label?: string
+  text?: string
+  className?: string
+}) {
+  return (
+    <div className={cn('flex items-center gap-2 text-xs text-muted-foreground', className)}>
+      <Progress className="flex-1" value={progress} aria-label={label} />
+      <span className="tabular-nums">{text ?? `上传中 ${progress}%`}</span>
+    </div>
+  )
 }
 
 /** 在新标签页打开的外链，带外链图标；默认是弹幕源、合集标题的加粗样式，其他地方用 className 调整 */

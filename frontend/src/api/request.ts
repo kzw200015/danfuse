@@ -2,7 +2,7 @@ import axios, { type AxiosRequestConfig } from 'axios'
 
 import { CODE_FAIL, CODE_OK } from './errcode'
 
-/** 统一响应结构，对应后端 internal/pkg/response.Response */
+/** 统一响应结构，对应后端 backend/internal/infra/httpx/response/response.go */
 export interface ApiResponse<T = unknown> {
   /** 业务码，见 ./errcode.ts */
   code: number
@@ -24,7 +24,9 @@ export class ApiError extends Error {
 }
 
 function isApiResponse(body: unknown): body is ApiResponse {
-  return typeof body === 'object' && body !== null && typeof (body as ApiResponse).code === 'number'
+  return (
+    typeof body === 'object' && body !== null && 'code' in body && typeof body.code === 'number'
+  )
 }
 
 /** status 为给定 HTTP 状态码的 ApiError */

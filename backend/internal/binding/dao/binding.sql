@@ -37,8 +37,8 @@ FROM bindings
 WHERE id = $1
 FOR UPDATE;
 
--- name: LockBindingForDelete :one
--- 删除绑定的写入事务第一句：锁住绑定并一步取出删除校验与 file_set 回收所需的列。绑定不存在时没有行。
+-- name: LockBindingWithSource :one
+-- 修改标题或删除绑定的写入事务第一句：锁住绑定并一步取出校验与 file_set 回收所需的列。绑定不存在时没有行。
 SELECT b.id,
        b.kind,
        b.season_binding_id,

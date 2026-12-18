@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatDuration, formatSeconds } from '@/lib/time'
+import { formatDuration, formatDurationMs, formatSeconds } from '@/lib/time'
 
 describe('formatSeconds', () => {
   it.each([
@@ -27,5 +27,18 @@ describe('formatDuration', () => {
     [5405, '1:30:05'],
   ])('%j 秒', (seconds, want) => {
     expect(formatDuration(seconds)).toBe(want)
+  })
+})
+
+describe('formatDurationMs', () => {
+  it.each([
+    [0, '0:00'],
+    [999, '0:00'],
+    [1500, '0:01'],
+    [-500, '-0:00'],
+    [-1500, '-0:01'],
+    [-65000, '-1:05'],
+  ])('%d ms → %s', (ms, want) => {
+    expect(formatDurationMs(ms)).toBe(want)
   })
 })

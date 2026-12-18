@@ -84,6 +84,7 @@ func decodeDandanComment(c dandanJSONComment, fp *danmaku.Fingerprinter) (danmak
 		return danmaku.Danmaku{}, false
 	}
 
+	// 弹弹 JSON 协议容错：颜色缺失或越界时回退白色，避免单条异常导致整份导入失败。
 	colorNum, err := strconv.ParseUint(strings.TrimSpace(parts[2]), 10, 32)
 	if err != nil || colorNum > 0xFFFFFF {
 		colorNum = 0xFFFFFF

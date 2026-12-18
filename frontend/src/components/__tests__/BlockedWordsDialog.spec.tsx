@@ -5,6 +5,7 @@ import {
   createBlockedWord,
   deleteBlockedWord,
   listBlockedWords,
+  testBlockedWord,
   type BlockedWord,
 } from '@/api/blocked-words'
 import { ApiError } from '@/api/request'
@@ -100,5 +101,29 @@ describe('屏蔽词', () => {
     expect(await screen.findByText('已删除屏蔽词「剧透」')).toBeInTheDocument()
     expect(deleteBlockedWord).toHaveBeenCalledWith(1)
     await waitFor(() => expect(listed(dialog)).toEqual(['正则^\\d+$']))
+  })
+
+  it('试测后切换到批量添加再返回，不残留旧集的试测结果', async () => {
+    vi.mocked(testBlockedWord).mockResolvedValue({
+      total: 10,
+      matched: 2,
+      samples: [{ timeMs: 1500, text: '剧透警告' }],
+    })
+    const dialog = await openBlockedWords()
+
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '屏蔽词' }), {
+      target: { value: '剧透' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: '试测' }))
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '试测集 ID' }), {
+      target: { value: '42' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: '开始试测' }))
+    expect(await within(dialog).findByText('剧透警告')).toBeInTheDocument()
+
+    // 切到批量添加再点取消返回：DryRunTestPanel 重新挂载，旧结果不再错配显示
+    fireEvent.click(within(dialog).getByRole('button', { name: '批量添加' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(within(dialog).queryByText('剧透警告')).not.toBeInTheDocument()
   })
 })

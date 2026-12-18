@@ -10,7 +10,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 // SeasonRefetchResult 按季批量重新拉取的受理结果。
@@ -65,42 +64,29 @@ func (s *Service) RefetchSeason(ctx context.Context, seasonID int64, deadOnly bo
 func (s *Service) runSeasonRefetch(lease *database.Lease, seasonID int64, deadOnly bool, targets []dao.ListSeasonRemoteBindingsRow) {
 	ctx := lease.Context()
 	start := time.Now()
-	var (
-		fetched      int
-		failed       int
-		dead         int
-		danmakuAdded int64
-		rateLimited  = make(map[string]struct{})
-	)
+	r := newRefetchBatchRound()
 	for _, target := range targets {
 		if ctx.Err() != nil {
 			break
 		}
-		if _, limited := rateLimited[target.Adapter]; limited {
+		if r.skipped(target.Adapter) {
 			continue
 		}
-		_, added, err := s.refetch(ctx, target.ID, false, false)
-		switch srcErr, _ := errors.AsType[*source.Error](err); {
-		case err == nil:
-			fetched++
-			danmakuAdded += added
-		case ctx.Err() != nil:
-			s.logger.Info("season refetch interrupted", "season_id", seasonID, "cause", context.Cause(ctx))
-			return
-		case srcErr != nil && srcErr.Kind == source.RateLimited:
-			rateLimited[target.Adapter] = struct{}{}
-		case srcErr != nil && srcErr.Kind == source.NotFound:
-			dead++
-		case srcErr != nil:
-			failed++
-		case errors.Is(err, errBindingNotFound), errors.Is(err, errBindingDeleted):
-		default:
-			failed++
+		_, added, err := s.refetch(ctx, lease, target.ID, false, false)
+		if err := r.record(ctx, target.Adapter, added, err); err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			r.failed++
 			s.logger.Error("season refetch item failed", "season_id", seasonID, "binding_id", target.ID, "error", err)
 		}
 	}
+	if ctx.Err() != nil {
+		s.logger.Info("season refetch interrupted", "season_id", seasonID, "cause", context.Cause(ctx))
+		return
+	}
 	level := slog.LevelInfo
-	if failed > 0 || len(rateLimited) > 0 {
+	if r.failed > 0 || r.isRateLimited() {
 		level = slog.LevelWarn
 	}
 	s.logger.LogAttrs(ctx, level, "season refetch finished",
@@ -108,10 +94,10 @@ func (s *Service) runSeasonRefetch(lease *database.Lease, seasonID int64, deadOn
 		slog.Bool("dead_only", deadOnly),
 		slog.Duration("duration", time.Since(start)),
 		slog.Int("queued", len(targets)),
-		slog.Int("fetched", fetched),
-		slog.Int("failed", failed),
-		slog.Int("dead", dead),
-		slog.Int64("danmaku_added", danmakuAdded),
-		slog.Bool("rate_limited", len(rateLimited) > 0),
+		slog.Int("fetched", r.fetched),
+		slog.Int("failed", r.failed),
+		slog.Int("dead", r.dead),
+		slog.Int64("danmaku_added", r.danmakuAdded),
+		slog.Bool("rate_limited", r.isRateLimited()),
 	)
 }

@@ -112,7 +112,10 @@ func resolveConfig(origWD string, args []string) string {
 		return filepath.Join(origWD, args[0])
 	}
 	if cfg := os.Getenv("CONFIG"); cfg != "" {
-		return cfg
+		if filepath.IsAbs(cfg) {
+			return cfg
+		}
+		return filepath.Join(origWD, cfg)
 	}
 	return filepath.Join("configs", "config.yaml")
 }

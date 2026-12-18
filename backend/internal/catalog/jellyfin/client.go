@@ -15,8 +15,11 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 )
 
-// posterMaxWidth 海报按这个宽度缩小后下载，够管理界面显示。
-const posterMaxWidth = "400"
+// posterMaxWidth 海报按这个宽度缩小后下载，够管理界面显示；maxPosterBytes 限制单张海报体大小，防上游异常响应耗尽内存。
+const (
+	posterMaxWidth = "400"
+	maxPosterBytes = 10 << 20
+)
 
 // client Jellyfin 的 HTTP 客户端，超时都由 ctx 控制。鉴权固定用 `Authorization: MediaBrowser Token="<api_key>"` 请求头，
 // 不用查询参数，这样错误信息里的 URL 不会带上 key。api_key 不写日志。
@@ -99,7 +102,7 @@ func (c *client) primaryImage(ctx context.Context, itemID string) (*catalog.Imag
 	ctx, cancel := context.WithTimeout(ctx, c.posterTimeout)
 	defer cancel()
 
-	path := "/Items/" + itemID + "/Images/Primary"
+	path := "/Items/" + url.PathEscape(itemID) + "/Images/Primary"
 	resp, err := c.get(ctx, path, url.Values{"maxWidth": {posterMaxWidth}}, "")
 	if err != nil {
 		return nil, err
@@ -112,9 +115,15 @@ func (c *client) primaryImage(ctx context.Context, itemID string) (*catalog.Imag
 	case mediaType == "image/svg+xml":
 		return nil, &catalog.Error{Message: "不接受 SVG 格式的海报"}
 	}
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxPosterBytes+1))
 	if err != nil {
 		return nil, transportError("读取 Jellyfin 的响应失败", fmt.Errorf("GET %s: read response: %w", path, err))
+	}
+	if len(data) == 0 {
+		return nil, &catalog.Error{Message: "海报内容为空", Err: fmt.Errorf("GET %s: empty body", path)}
+	}
+	if len(data) > maxPosterBytes {
+		return nil, &catalog.Error{Message: fmt.Sprintf("海报超过 %d MB 上限", maxPosterBytes>>20), Err: fmt.Errorf("GET %s: body exceeds %d bytes", path, maxPosterBytes)}
 	}
 	return &catalog.Image{ContentType: contentType, Data: data}, nil
 }

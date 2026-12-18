@@ -1,6 +1,8 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useCallback } from 'react'
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { listBindingDanmaku, listBindingFiles } from '@/api/bindings'
+import { useReloadSeries } from '@/hooks/use-series'
 
 /**
  * 查询键：绑定里的弹幕文件 ['binding-files', id]，绑定保存的弹幕 ['binding-danmaku', id, 内容版本, 跳到的时间]。
@@ -19,6 +21,20 @@ export const bindingKeys = {
 /** 用弹幕文件建的绑定里的文件；只在弹出层挂载时取 */
 export function useBindingFiles(id: number) {
   return useQuery({ queryKey: bindingKeys.files(id), queryFn: () => listBindingFiles(id) })
+}
+
+/** 刷新剧详情及指定绑定的文件列表 */
+export function useRefreshBindingFiles(id: number) {
+  const reloadSeries = useReloadSeries()
+  const queryClient = useQueryClient()
+  return useCallback(
+    () =>
+      Promise.all([
+        reloadSeries(),
+        queryClient.invalidateQueries({ queryKey: bindingKeys.files(id) }),
+      ]),
+    [reloadSeries, queryClient, id],
+  )
 }
 
 /**

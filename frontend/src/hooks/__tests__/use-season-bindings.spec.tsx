@@ -21,6 +21,7 @@ import {
 
 function makePreview(title: string): Preview {
   return {
+    fromSavedItems: false,
     candidates: [
       {
         collectionKind: null,
@@ -207,5 +208,35 @@ describe('useSeasonBindingPreview', () => {
     expect(fetcher).toHaveBeenLastCalledWith({ v: 'B' })
     expect(result.current.forcing).toBe(false)
     expect(result.current.preview).toBe(previewB)
+  })
+
+  it('输入变为 null 后，早先在途请求晚到不得污染预览结果', async () => {
+    vi.useFakeTimers()
+    const slowA = deferred<Preview>()
+    const fetcher = vi.fn<(input: { v: string }) => Promise<Preview>>(() => slowA.promise)
+
+    const { result, rerender } = renderHook(
+      ({ input }: { input: { v: string } | null }) =>
+        useSeasonBindingPreview(['test-preview', 4], fetcher, input),
+      {
+        initialProps: { input: { v: 'A' } as { v: string } | null },
+        wrapper: createQueryWrapper(),
+      },
+    )
+    await flushQuery()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    // 输入清空（变为 null），防抖到期后禁用查询
+    rerender({ input: null })
+    await advance(previewDebounce)
+    await flushQuery()
+
+    // 早先请求晚到，但当前输入已无效，不应写入 lastPreview
+    await act(async () => {
+      slowA.resolve(makePreview('A-stale'))
+    })
+    await flushQuery()
+    expect(result.current.preview).toBeUndefined()
+    expect(result.current.current).toBe(false)
   })
 })

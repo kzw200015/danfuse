@@ -1,7 +1,8 @@
-// Package service 导出的业务层：把绑定保存的弹幕按偏移校正后写成 B 站格式的 XML（bilifmt.Encode），不做跨源去重、不屏蔽。
+// Package service 导出的业务层：原始导出把各绑定弹幕按偏移校正后写成 B 站格式的 XML（bilifmt.Encode），不做跨源去重与屏蔽；
+// 合并导出经 merged.go 做跨源去重、屏蔽词过滤与简繁转换后输出。
 // 剧、季、集、绑定与弹幕都由本领域 dao 里的查询读取，不调用别的领域的 Service；导出对所有表只读。
-// 文件：binding.go 导出一个绑定，episode.go 导出一集，season.go 导出一季，archive.go 集、季导出的 zip 与往里加一集的绑定，
-// filename.go 文件名的规则。
+// 文件：binding.go 导出一个绑定，episode.go 导出一集，season.go 导出一季，merged.go 合并导出的过滤/去重/转换管道，
+// archive.go 集、季导出的 zip 与往里加一集的绑定，filename.go 文件名的规则。
 package service
 
 import (

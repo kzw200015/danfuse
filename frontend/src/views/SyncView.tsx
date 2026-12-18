@@ -175,7 +175,12 @@ function SyncRunTable({
                 <TableCell className="tabular-nums">
                   {run.createdSeries} / {run.createdSeasons} / {run.createdEpisodes}
                 </TableCell>
-                <TableCell className={cn('tabular-nums', run.warningCount > 0 && 'text-amber-700')}>
+                <TableCell
+                  className={cn(
+                    'tabular-nums',
+                    run.warningCount > 0 && 'text-amber-700 dark:text-amber-400',
+                  )}
+                >
                   {run.warningCount}
                 </TableCell>
               </TableRow>
@@ -225,7 +230,7 @@ function SyncRunTable({
                       / {run.createdEpisodes}
                     </span>
                     {run.warningCount > 0 && (
-                      <span className="inline-flex items-center gap-0.5 font-medium text-amber-700">
+                      <span className="inline-flex items-center gap-0.5 font-medium text-amber-700 dark:text-amber-400">
                         <TriangleAlertIcon className="size-3" />
                         {run.warningCount}
                       </span>
@@ -262,7 +267,7 @@ function SyncRunPanel({ id }: { id: number }) {
           <CardDescription>多是目录源里的命名问题，修好后重新同步</CardDescription>
         </CardHeader>
         <CardContent>
-          <WarningList run={run} />
+          <WarningList key={run.id} run={run} />
         </CardContent>
       </Card>
     </div>
@@ -306,15 +311,17 @@ function SyncRunSummary({ run }: { run: SyncRunDetail }) {
 /** 警告：后端最多保存 200 条，另记总数；支持关键词过滤与一键复制 */
 function WarningList({ run }: { run: SyncRunDetail }) {
   const [filter, setFilter] = useState('')
+  const [copyError, setCopyError] = useState<string | null>(null)
   if (run.warningCount === 0) return <p className="text-xs text-muted-foreground">没有警告</p>
 
   const q = filter.trim().toLowerCase()
   const visible = q ? run.warnings.filter((w) => w.toLowerCase().includes(q)) : run.warnings
 
   async function copyWarnings() {
+    setCopyError(null)
     const ok = await copyText(visible.join('\n'))
     if (ok) toast.success(`已复制 ${visible.length} 条警告`)
-    else toast.error('浏览器不允许写剪贴板，请手动选中复制')
+    else setCopyError('浏览器不允许写剪贴板，请手动选中复制')
   }
 
   return (
@@ -336,6 +343,7 @@ function WarningList({ run }: { run: SyncRunDetail }) {
           复制全部警告
         </Button>
       </div>
+      {copyError && <ErrorNote onClose={() => setCopyError(null)}>{copyError}</ErrorNote>}
       <SearchInput
         size="sm"
         aria-label="筛选警告"

@@ -29,7 +29,7 @@ export const seasonBindingKeys = {
 }
 
 /** 默认的集号规则，写死在后端，取一次就不再刷新；查询键 ['episode-rules', 'default'] */
-export const defaultEpisodePatternsOptions = queryOptions({
+const defaultEpisodePatternsOptions = queryOptions({
   queryKey: ['episode-rules', 'default'],
   queryFn: async () => (await getDefaultEpisodePatterns()).episodePatterns,
   staleTime: Infinity,
@@ -118,39 +118,43 @@ export function useSeasonBindingPreview<T>(
   input: T | null,
 ) {
   const inputKey = hashKey([input])
-  // 按内容哈希稳定住引用，避免表单每次渲染新对象时重置防抖计时器
-  const [pending, setPending] = useState(() => ({ key: inputKey, value: input }))
-  if (pending.key !== inputKey) setPending({ key: inputKey, value: input })
+  const latestRef = useRef(input)
+  useEffect(() => {
+    latestRef.current = input
+  })
+
   const [debounced, setDebounced] = useState(() => ({
-    key: pending.key,
-    value: pending.value,
+    key: inputKey,
+    value: input,
     forceSeq: 0,
     force: false,
   }))
   useEffect(() => {
-    if (debounced.key === pending.key) return
+    if (debounced.key === inputKey) return
     const timer = setTimeout(
       () =>
         setDebounced((prev) => ({
-          key: pending.key,
-          value: pending.value,
+          key: inputKey,
+          value: latestRef.current,
           forceSeq: prev.forceSeq,
           force: false,
         })),
       previewDebounce,
     )
     return () => clearTimeout(timer)
-  }, [pending, debounced.key])
+  }, [inputKey, debounced.key])
 
   const forceRefresh = useCallback(() => {
-    if (pending.value === null) return
+    if (latestRef.current === null) return
     setDebounced((prev) => ({
-      key: pending.key,
-      value: pending.value,
+      key: inputKey,
+      value: latestRef.current,
       forceSeq: prev.forceSeq + 1,
       force: true,
     }))
-  }, [pending])
+  }, [inputKey])
+
+  const [lastPreview, setLastPreview] = useState<Preview | undefined>(undefined)
 
   const query = useQuery({
     queryKey: debounced.force
@@ -162,8 +166,7 @@ export function useSeasonBindingPreview<T>(
     gcTime: 0,
     staleTime: Infinity,
   })
-  const [lastPreview, setLastPreview] = useState<Preview | undefined>(undefined)
-  if (query.data && query.data !== lastPreview) setLastPreview(query.data)
+  if (query.data !== undefined && query.data !== lastPreview) setLastPreview(query.data)
 
   const settled = input !== null && debounced.key === inputKey
   return {

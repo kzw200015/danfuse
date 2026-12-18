@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { getSettings, type Settings, type SourceCapabilities } from '@/api/settings'
 
-export const DEFAULT_DANMAKU_EXTENSIONS = ['.xml', '.json'] as const
+const DEFAULT_DANMAKU_EXTENSIONS = ['.xml', '.json'] as const
 
 export const settingsKeys = {
   detail: ['settings'] as const,

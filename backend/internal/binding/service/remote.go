@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
@@ -148,12 +149,56 @@ func (s *Service) LogFetched(ctx context.Context, saved Saved) {
 
 // Refetch 重新拉取一个绑定的全部弹幕，返回更新后的绑定和新增条数，见 refetch；适配器的错误转成管理 API 的错误。
 func (s *Service) Refetch(ctx context.Context, id int64, replace bool) (View, int64, error) {
-	view, added, err := s.refetch(ctx, id, replace, false)
+	view, added, err := s.refetch(ctx, nil, id, replace, false)
 	return view, added, SourceAPIError(err)
 }
 
+// refetchBatchRound 一轮顺序批量拉取（定时拉取、按季批量重拉共用）的统计与适配器限流隔离。
+type refetchBatchRound struct {
+	fetched      int
+	failed       int
+	dead         int
+	danmakuAdded int64
+	rateLimited  map[string]struct{} // 本轮已触发限流的适配器 ID，只跳过同适配器剩余绑定
+}
+
+func newRefetchBatchRound() *refetchBatchRound {
+	return &refetchBatchRound{rateLimited: make(map[string]struct{})}
+}
+
+func (r *refetchBatchRound) isRateLimited() bool {
+	return len(r.rateLimited) > 0
+}
+
+func (r *refetchBatchRound) skipped(adapter string) bool {
+	_, limited := r.rateLimited[adapter]
+	return limited
+}
+
+// record 按 refetch 的返回归类统计；返回非 nil 错误时由调用方决定中止本轮还是继续下一条。
+func (r *refetchBatchRound) record(ctx context.Context, adapter string, added int64, err error) error {
+	switch srcErr, _ := errors.AsType[*source.Error](err); {
+	case err == nil:
+		r.fetched++
+		r.danmakuAdded += added
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case srcErr != nil && srcErr.Kind == source.RateLimited:
+		r.rateLimited[adapter] = struct{}{}
+	case srcErr != nil && srcErr.Kind == source.NotFound: // 已标为失效
+		r.dead++
+	case srcErr != nil:
+		r.failed++
+	case errors.Is(err, errBindingNotFound), errors.Is(err, errBindingDeleted): // 绑定刚被删除
+	default:
+		return err
+	}
+	return nil
+}
+
 // refetch Refetch 的实现，适配器的错误原样返回（*source.Error）。不依赖 HTTP 请求，
-// 定时拉取（ScheduledFetchService）也复用它，按 Kind 决定是否停下这一轮。
+// 定时拉取（ScheduledFetchService）和按季批量重拉（RefetchSeason）也复用它；
+// 持租约的调用方传入 lease，所有数据库写入均经 lease.InTx 校验 fencing token。
 //   - replace 为 false（重新拉取）：只插入新弹幕，从不删除，平台上已经删掉的弹幕继续保留。
 //   - replace 为 true（清空后重新拉取，即管理 API 的 clear）：拉取成功后，在同一个事务里删掉这个绑定的全部弹幕、
 //     写入这次的结果；新增条数为这次的总条数。
@@ -162,7 +207,7 @@ func (s *Service) Refetch(ctx context.Context, id int64, replace bool) (View, in
 // 拉取失败时记下尝试拉取的时间与失败原因；弹幕源不存在（NotFound）时把绑定标为失效，已保存的弹幕保留；
 // 失效的绑定拉取成功后恢复正常并清除失败原因。
 // 拉取期间绑定被删除时返回 404"绑定已被删除"，拉取结果丢弃。用弹幕文件建的绑定不能重新拉取（400）。
-func (s *Service) refetch(ctx context.Context, id int64, replace, scheduled bool) (View, int64, error) {
+func (s *Service) refetch(ctx context.Context, lease *database.Lease, id int64, replace, scheduled bool) (View, int64, error) {
 	b, err := s.getBinding(ctx, id)
 	if err != nil {
 		return View{}, 0, err
@@ -182,16 +227,16 @@ func (s *Service) refetch(ctx context.Context, id int64, replace, scheduled bool
 		switch srcErr, ok := errors.AsType[*source.Error](err); {
 		case !ok || ctx.Err() != nil: // 服务器内部错误、关闭服务：不算一次尝试
 		case srcErr.Kind == source.NotFound:
-			if err := s.markDead(ctx, b.Binding.ID, adapter.ID(), srcErr, scheduled); err != nil {
+			if err := s.markDead(ctx, lease, b.Binding.ID, adapter.ID(), srcErr, scheduled); err != nil {
 				return View{}, 0, err
 			}
 		case srcErr.Kind == source.RateLimited:
 			retryAt := time.Now().Add(source.RateLimitBackoff)
-			if err := s.recordFetchRateLimited(ctx, b.Binding.ID, &srcErr.Message, retryAt); err != nil {
+			if err := s.recordFetchRateLimited(ctx, lease, b.Binding.ID, &srcErr.Message, retryAt); err != nil {
 				return View{}, 0, err
 			}
 		default:
-			if err := s.recordFetchAttempt(ctx, b.Binding.ID, &srcErr.Message); err != nil {
+			if err := s.recordFetchAttempt(ctx, lease, b.Binding.ID, &srcErr.Message); err != nil {
 				return View{}, 0, err
 			}
 		}
@@ -203,7 +248,7 @@ func (s *Service) refetch(ctx context.Context, id int64, replace, scheduled bool
 		updated dao.Binding
 		added   int64
 	)
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = s.inTx(ctx, lease, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if err := lockBinding(ctx, q, id); err != nil {
 			return err
@@ -235,8 +280,9 @@ func (s *Service) refetch(ctx context.Context, id int64, replace, scheduled bool
 
 // markDead 重新拉取时弹幕源已不存在：把绑定标为失效并记录原因，已保存的弹幕保留。
 // 成功后记一条 info 日志，连同适配器给的原因：422 不经过 errorHandler 的日志，定时拉取时也能看出绑定失效了。
-func (s *Service) markDead(ctx context.Context, bindingID int64, adapterID string, reason *source.Error, scheduled bool) error {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+func (s *Service) markDead(ctx context.Context, lease *database.Lease, bindingID int64, adapterID string, reason *source.Error, scheduled bool) error {
+	fetchedAt := time.Now()
+	err := s.inTx(ctx, lease, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if err := lockBinding(ctx, q, bindingID); err != nil {
 			return err
@@ -245,7 +291,7 @@ func (s *Service) markDead(ctx context.Context, bindingID int64, adapterID strin
 			BindingID: bindingID,
 			Error:     &reason.Message,
 			Scheduled: scheduled,
-			FetchedAt: time.Now(),
+			FetchedAt: fetchedAt,
 		}); err != nil {
 			return fmt.Errorf("mark binding %d dead: %w", bindingID, err)
 		}
@@ -259,28 +305,42 @@ func (s *Service) markDead(ctx context.Context, bindingID int64, adapterID strin
 	return nil
 }
 
-// recordFetchAttempt 拉取失败（弹幕源不存在与限流之外）时记下尝试拉取的时间与原因，单条语句；绑定已被删除时什么都不做。
-func (s *Service) recordFetchAttempt(ctx context.Context, id int64, message *string) error {
-	if err := s.q.RecordRemoteFetchAttempt(ctx, dao.RecordRemoteFetchAttemptParams{
+// execWithLease 持租约时经 lease.InTx 校验 fencing token 执行单条写入，否则直接落库。
+func (s *Service) execWithLease(ctx context.Context, lease *database.Lease, fn func(*dao.Queries) error) error {
+	if lease != nil {
+		return lease.InTx(ctx, func(tx pgx.Tx) error { return fn(s.q.WithTx(tx)) })
+	}
+	return fn(s.q)
+}
+
+// recordFetchAttempt 拉取失败（弹幕源不存在与限流之外）时记下尝试拉取的时间与原因；绑定已被删除时什么都不做。
+func (s *Service) recordFetchAttempt(ctx context.Context, lease *database.Lease, id int64, message *string) error {
+	params := dao.RecordRemoteFetchAttemptParams{
 		BindingID:   id,
 		AttemptedAt: time.Now(),
 		Error:       message,
-	}); err != nil {
-		return fmt.Errorf("record fetch attempt of binding %d: %w", id, err)
 	}
-	return nil
+	return s.execWithLease(ctx, lease, func(q *dao.Queries) error {
+		if err := q.RecordRemoteFetchAttempt(ctx, params); err != nil {
+			return fmt.Errorf("record fetch attempt of binding %d: %w", id, err)
+		}
+		return nil
+	})
 }
 
 // recordFetchRateLimited 拉取遇限流时只写入原因与短退避截止时间，不覆盖 fetch_attempted_at。
-func (s *Service) recordFetchRateLimited(ctx context.Context, id int64, message *string, retryAfter time.Time) error {
-	if err := s.q.RecordRemoteFetchRateLimited(ctx, dao.RecordRemoteFetchRateLimitedParams{
+func (s *Service) recordFetchRateLimited(ctx context.Context, lease *database.Lease, id int64, message *string, retryAfter time.Time) error {
+	params := dao.RecordRemoteFetchRateLimitedParams{
 		BindingID:  id,
 		Error:      message,
 		RetryAfter: retryAfter,
-	}); err != nil {
-		return fmt.Errorf("record rate limit backoff of binding %d: %w", id, err)
 	}
-	return nil
+	return s.execWithLease(ctx, lease, func(q *dao.Queries) error {
+		if err := q.RecordRemoteFetchRateLimited(ctx, params); err != nil {
+			return fmt.Errorf("record rate limit backoff of binding %d: %w", id, err)
+		}
+		return nil
+	})
 }
 
 // logFetched 每次拉取结束记一条 info 日志：适配器自己的统计加上新增条数和拉取后的总条数；

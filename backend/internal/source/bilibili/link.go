@@ -3,6 +3,7 @@ package bilibili
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/url"
 	"slices"
 	"strconv"
@@ -133,18 +134,21 @@ func parseURL(u *url.URL) target {
 	return target{}
 }
 
+var linkPrefixKinds = map[string]string{"ep": targetEpisode, "ss": targetSeason, "md": targetMedia}
+
 // parseID 解析一个 ID，它在这个位置上只能以 prefixes 之一开头；投稿的分 P 取自查询串的 p。认不出时返回 target{}。
 func parseID(id string, prefixes []string, query url.Values) target {
 	if !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(id, p) }) {
 		return target{}
 	}
-	kinds := map[string]string{"ep": targetEpisode, "ss": targetSeason, "md": targetMedia}
-	if kind, ok := kinds[id[:2]]; ok {
-		n, ok := positiveInt(id[2:])
-		if !ok {
-			return target{}
+	if len(id) >= 2 {
+		if kind, ok := linkPrefixKinds[id[:2]]; ok {
+			n, ok := positiveInt(id[2:])
+			if !ok {
+				return target{}
+			}
+			return target{kind: kind, id: n}
 		}
-		return target{kind: kind, id: n}
 	}
 
 	aid, ok := parseVideoID(id)
@@ -153,7 +157,7 @@ func parseID(id string, prefixes []string, query url.Values) target {
 	}
 	page := int64(1)
 	if p, ok := query["p"]; ok {
-		if page, ok = positiveInt(p[0]); !ok {
+		if page, ok = positiveInt(p[0]); !ok || page > math.MaxInt {
 			return target{}
 		}
 	}

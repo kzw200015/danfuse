@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"regexp"
@@ -283,6 +284,29 @@ func (c *Config) normalize() {
 }
 
 func (c *Config) validate() error {
+	if err := c.validateServerAndLog(); err != nil {
+		return err
+	}
+	if err := c.validateDatabase(); err != nil {
+		return err
+	}
+	// "." 和 ".." 在路径里表示当前目录、上级目录，会被浏览器和反向代理改写
+	if t := c.Dandanplay.Token; !tokenPattern.MatchString(t) || t == "." || t == ".." {
+		return errors.New("config: dandanplay.token may only contain letters, digits, '-', '.', '_' and '~', and must not be '.' or '..'")
+	}
+	if err := c.validateCatalogAndJobs(); err != nil {
+		return err
+	}
+	if err := c.validateSources(); err != nil {
+		return err
+	}
+	if df := c.DanmakuFile; df.MaxFiles < 1 || df.MaxFileMB < 1 || df.MaxUploadMB < 1 || df.SeasonMaxFiles < 1 || df.SeasonMaxUploadMB < 1 {
+		return errors.New("config: danmaku_file.max_files, max_file_mb, max_upload_mb, season_max_files and season_max_upload_mb must be at least 1")
+	}
+	return nil
+}
+
+func (c *Config) validateServerAndLog() error {
 	if c.Server.Addr == "" {
 		return errors.New("config: server.addr is required")
 	}
@@ -314,6 +338,10 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf("config: invalid log.format %q (must be text or json)", c.Log.Format)
 	}
+	return nil
+}
+
+func (c *Config) validateDatabase() error {
 	if c.Database.DSN == "" {
 		return errors.New("config: database.dsn is required")
 	}
@@ -338,12 +366,10 @@ func (c *Config) validate() error {
 	if c.Database.MigrateTimeout <= 0 {
 		return errors.New("config: database.migrate_timeout must be positive")
 	}
+	return nil
+}
 
-	// "." 和 ".." 在路径里表示当前目录、上级目录，会被浏览器和反向代理改写
-	if t := c.Dandanplay.Token; !tokenPattern.MatchString(t) || t == "." || t == ".." {
-		return errors.New("config: dandanplay.token may only contain letters, digits, '-', '.', '_' and '~', and must not be '.' or '..'")
-	}
-
+func (c *Config) validateCatalogAndJobs() error {
 	switch c.CatalogSource.Kind {
 	case "":
 	case KindJellyfin:
@@ -371,7 +397,6 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf("config: catalog_source.kind must be empty or %q", KindJellyfin)
 	}
-
 	if c.Sync.Interval < 0 {
 		return errors.New("config: sync.interval must not be negative")
 	}
@@ -393,39 +418,42 @@ func (c *Config) validate() error {
 	if c.ScheduledFetch.Window < 0 {
 		return errors.New("config: scheduled_fetch.window must not be negative (0 disables scheduled fetching)")
 	}
+	return nil
+}
+
+func (c *Config) validateSources() error {
 	// 原样作为 Cookie 的值发送：只能是浏览器里看到的那一串（逗号编码成了 %2C）。
 	// 含有 Cookie 值不允许的字符时 net/http 会加引号或丢掉这些字符，登录态悄悄失效，不如启动时就报错
 	if strings.ContainsFunc(c.Sources.Bilibili.Sessdata, func(r rune) bool { return !isCookieOctet(r) }) {
 		return errors.New("config: sources.bilibili.sessdata must be the cookie value as shown in the browser (no spaces, commas, semicolons, quotes or backslashes)")
 	}
-	if c.Sources.Bilibili.RequestsPerSecond <= 0 {
-		return errors.New("config: sources.bilibili.requests_per_second must be positive")
-	}
-	if c.Sources.Bilibili.Burst < 1 {
-		return errors.New("config: sources.bilibili.burst must be at least 1")
+	if err := validateSourceRateLimit("sources.bilibili", c.Sources.Bilibili.RequestsPerSecond, c.Sources.Bilibili.Burst, c.Sources.Bilibili.RequestTimeout); err != nil {
+		return err
 	}
 	if c.Sources.Bilibili.FetchConcurrency < 1 {
 		return errors.New("config: sources.bilibili.fetch_concurrency must be at least 1")
 	}
-	if c.Sources.Bilibili.RequestTimeout <= 0 {
-		return errors.New("config: sources.bilibili.request_timeout must be positive")
-	}
-	if c.Sources.Bahamut.RequestsPerSecond <= 0 {
-		return errors.New("config: sources.bahamut.requests_per_second must be positive")
-	}
-	if c.Sources.Bahamut.Burst < 1 {
-		return errors.New("config: sources.bahamut.burst must be at least 1")
-	}
-	if c.Sources.Bahamut.RequestTimeout <= 0 {
-		return errors.New("config: sources.bahamut.request_timeout must be positive")
+	if err := validateSourceRateLimit("sources.bahamut", c.Sources.Bahamut.RequestsPerSecond, c.Sources.Bahamut.Burst, c.Sources.Bahamut.RequestTimeout); err != nil {
+		return err
 	}
 	if c.Sources.Bahamut.Proxy != "" {
 		if err := validateProxyURL("sources.bahamut.proxy", c.Sources.Bahamut.Proxy); err != nil {
 			return err
 		}
 	}
-	if df := c.DanmakuFile; df.MaxFiles < 1 || df.MaxFileMB < 1 || df.MaxUploadMB < 1 || df.SeasonMaxFiles < 1 || df.SeasonMaxUploadMB < 1 {
-		return errors.New("config: danmaku_file.max_files, max_file_mb, max_upload_mb, season_max_files and season_max_upload_mb must be at least 1")
+	return nil
+}
+
+func validateSourceRateLimit(prefix string, rps float64, burst int, timeout time.Duration) error {
+	// !(rps > 0) 同时拦截 NaN 和非正数，IsInf 拦截 +Inf，避免穿透后破坏 rate.Limiter。
+	if !(rps > 0) || math.IsInf(rps, 0) {
+		return fmt.Errorf("config: %s.requests_per_second must be positive", prefix)
+	}
+	if burst < 1 {
+		return fmt.Errorf("config: %s.burst must be at least 1", prefix)
+	}
+	if timeout <= 0 {
+		return fmt.Errorf("config: %s.request_timeout must be positive", prefix)
 	}
 	return nil
 }

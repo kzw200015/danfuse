@@ -46,7 +46,7 @@ func (h *Handler) SearchEpisodes(w http.ResponseWriter, r *http.Request) error {
 	query := formQuery(r)
 	keyword, ok := searchKeyword(query, "anime")
 	var episode *int
-	if n, err := strconv.Atoi(query.Get("episode")); err == nil && n > 0 {
+	if n, err := strconv.Atoi(strings.TrimSpace(query.Get("episode"))); err == nil && n > 0 {
 		episode = &n
 	}
 	var tmdbID *int64

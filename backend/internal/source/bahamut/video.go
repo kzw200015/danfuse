@@ -49,7 +49,11 @@ func (e *episodeLabel) UnmarshalJSON(b []byte) error {
 		*e = episodeLabel(strings.TrimSpace(str))
 		return nil
 	}
-	*e = episodeLabel(s)
+	var num json.Number
+	if err := json.Unmarshal(b, &num); err != nil {
+		return fmt.Errorf("bahamut: invalid episode label %q: %w", s, err)
+	}
+	*e = episodeLabel(num)
 	return nil
 }
 

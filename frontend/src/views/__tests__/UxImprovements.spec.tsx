@@ -137,7 +137,8 @@ describe('体验优化端到端交互', () => {
   })
 
   it('合集表单：修改链接未重新预览时禁用保存；编辑态默认本地预览，点刷新合集触发 refresh=true', async () => {
-    vi.mocked(previewCollectionEdit).mockResolvedValue({
+    vi.mocked(previewCollectionEdit).mockImplementation(async (_id, form) => ({
+      fromSavedItems: !form.refresh,
       candidates: [
         {
           collectionKind: 'bangumi',
@@ -161,7 +162,7 @@ describe('体验优化端到端交互', () => {
           summary: { create: 0, replace: 0, remove: 0, keep: 1 },
         },
       ],
-    })
+    }))
 
     renderRoutes('/catalog/1/11')
     const sbCard = await card('星海旅人 第一季')
@@ -478,6 +479,7 @@ describe('体验优化端到端交互', () => {
 
   it('新建合集表单：未完结默认开启追更，支持默认偏移并随提交传入', async () => {
     vi.mocked(previewNewCollection).mockResolvedValue({
+      fromSavedItems: false,
       candidates: [
         {
           collectionKind: 'bangumi',

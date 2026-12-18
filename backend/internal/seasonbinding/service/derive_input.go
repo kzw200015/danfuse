@@ -95,38 +95,73 @@ func slotFromBinding(bindingID int64, fileSetID *int64, ref []byte, title, statu
 }
 
 // episodeSlots 派生的输入 episodes（键为集号）：一季的全部集，连同季绑定 seasonBindingID 在各集的槽位
-// （为 nil 时，例如新建的预览，没有槽位）；adapter 不为空（合集）时另查各集上别的绑定占用的、这个适配器的弹幕源。
+// （为 nil 时，例如新建的预览，没有槽位）；adapter 不为空（合集）时同一次查询汇总各集上别的绑定占用的同适配器弹幕源。
 // 远端绑定的弹幕源为规范化的 ref，文件绑定的为 file_set_id。
 func episodeSlots(ctx context.Context, q *dao.Queries, seasonID int64, seasonBindingID *int64, adapter string) (map[int]Episode, error) {
-	rows, err := q.ListSeasonEpisodeSlots(ctx, dao.ListSeasonEpisodeSlotsParams{SeasonID: seasonID, SeasonBindingID: seasonBindingID})
+	rows, err := q.ListSeasonEpisodeBindings(ctx, seasonID)
 	if err != nil {
-		return nil, fmt.Errorf("list episodes of season %d: %w", seasonID, err)
+		return nil, fmt.Errorf("list episode bindings of season %d: %w", seasonID, err)
 	}
-	episodes := make(map[int]Episode, len(rows))
+	return assembleEpisodeSlots(rows, seasonBindingID, adapter), nil
+}
+
+// episodeSlotsBatch 批量装配多个季绑定的派生输入 episodes（按 season_binding_id 分组），
+// 供 ListBySeries 统计待补建数使用，与 episodeSlots 共用同一装配口径。
+func episodeSlotsBatch(ctx context.Context, q *dao.Queries, rows []dao.GetSeasonBindingSummaryRow) (map[int64]map[int]Episode, error) {
+	seen := make(map[int64]bool, len(rows))
+	seasonIDs := make([]int64, 0, len(rows))
 	for _, r := range rows {
-		ep := Episode{ID: r.ID}
-		if r.BindingID != nil {
-			slot := slotFromBinding(*r.BindingID, r.BindingFileSetID, r.BindingRef, r.BindingTitle, r.BindingStatus)
-			ep.Slot = &slot
+		if sid := r.SeasonBinding.SeasonID; !seen[sid] {
+			seen[sid] = true
+			seasonIDs = append(seasonIDs, sid)
 		}
-		episodes[int(r.Number)] = ep
 	}
-	if adapter == "" {
-		return episodes, nil
-	}
-	occupied, err := q.ListSeasonOccupiedSources(ctx, dao.ListSeasonOccupiedSourcesParams{
-		SeasonID: seasonID, Adapter: adapter, SeasonBindingID: seasonBindingID,
-	})
+	allRows, err := q.ListSeasonEpisodeBindingsBySeasons(ctx, seasonIDs)
 	if err != nil {
-		return nil, fmt.Errorf("list occupied sources of season %d: %w", seasonID, err)
+		return nil, fmt.Errorf("list episode bindings of seasons: %w", err)
 	}
-	for _, o := range occupied {
-		ep := episodes[int(o.Number)]
-		if ep.Occupied == nil {
-			ep.Occupied = make(map[string]bool)
+	bySeason := make(map[int64][]dao.ListSeasonEpisodeBindingsRow, len(seasonIDs))
+	for _, r := range allRows {
+		bySeason[r.SeasonID] = append(bySeason[r.SeasonID], dao.ListSeasonEpisodeBindingsRow{
+			ID:               r.ID,
+			Number:           r.Number,
+			BindingID:        r.BindingID,
+			SeasonBindingID:  r.SeasonBindingID,
+			BindingAdapter:   r.BindingAdapter,
+			BindingRef:       r.BindingRef,
+			BindingFileSetID: r.BindingFileSetID,
+			BindingTitle:     r.BindingTitle,
+			BindingStatus:    r.BindingStatus,
+		})
+	}
+	out := make(map[int64]map[int]Episode, len(rows))
+	for _, row := range rows {
+		sb := row.SeasonBinding
+		out[sb.ID] = assembleEpisodeSlots(bySeason[sb.SeasonID], &sb.ID, emptyIfNull(row.Adapter))
+	}
+	return out, nil
+}
+
+func assembleEpisodeSlots(rows []dao.ListSeasonEpisodeBindingsRow, seasonBindingID *int64, adapter string) map[int]Episode {
+	episodes := make(map[int]Episode)
+	for _, r := range rows {
+		num := int(r.Number)
+		ep, ok := episodes[num]
+		if !ok {
+			ep = Episode{ID: r.ID}
 		}
-		ep.Occupied[source.CanonicalRef(o.Ref)] = true
-		episodes[int(o.Number)] = ep
+		if r.BindingID != nil {
+			if seasonBindingID != nil && r.SeasonBindingID != nil && *r.SeasonBindingID == *seasonBindingID {
+				slot := slotFromBinding(*r.BindingID, r.BindingFileSetID, r.BindingRef, r.BindingTitle, r.BindingStatus)
+				ep.Slot = &slot
+			} else if adapter != "" && r.BindingAdapter != nil && *r.BindingAdapter == adapter {
+				if ep.Occupied == nil {
+					ep.Occupied = make(map[string]bool)
+				}
+				ep.Occupied[source.CanonicalRef(r.BindingRef)] = true
+			}
+		}
+		episodes[num] = ep
 	}
-	return episodes, nil
+	return episodes
 }

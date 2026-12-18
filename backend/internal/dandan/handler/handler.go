@@ -20,7 +20,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 )
 
-// Prefix 弹弹 API 的路径前缀，由 app 通过 server.WithExtraRoute 注册。
+// Prefix 弹弹 API 的路径前缀，在 internal/app/routes.go 的 Handlers.Mounts 中登记。
 const Prefix = "/dandanplay"
 
 // Handler 弹弹 API，接口在 match.go、search.go、bangumi.go、comment.go、related.go，中间件在 middleware.go。

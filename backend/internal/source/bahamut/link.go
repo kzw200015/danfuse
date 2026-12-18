@@ -40,7 +40,7 @@ func parseLink(raw string) (target, error) {
 	if err != nil || !strings.EqualFold(u.Hostname(), webHost) {
 		return target{}, source.ErrUnrecognized
 	}
-	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
+	if u.Scheme != "http" && u.Scheme != "https" {
 		return target{}, source.ErrUnrecognized
 	}
 

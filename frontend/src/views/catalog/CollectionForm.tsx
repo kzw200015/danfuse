@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { RefreshCwIcon, SearchIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -27,7 +27,7 @@ import { useSettings } from '@/hooks/use-settings'
 import { followRuleText } from '@/lib/follow'
 import { cn } from '@/lib/utils'
 
-import { MAX_OFFSET, parseOffset } from './catalog'
+import { isIntermediateOffset, MAX_OFFSET, parseOffset } from './catalog'
 import { candidateText, defaultRules, savedRules } from './season-binding'
 import { AddFormFrame, PreviewSection, RuleFields, useRuleDraft } from './SeasonBindingFormParts'
 import { FormFrame, SourceLink } from './shared'
@@ -98,13 +98,12 @@ function CollectionFormBody({
   initialRules: EpisodeRuleForm
   onClose: () => void
 }) {
+  const defaultOffsetId = useId()
   const { data: settings } = useSettings()
   const savedLink = target.kind === 'edit' ? (target.binding.link ?? '').trim() : ''
   const [link, setLink] = useState(savedLink)
   // 提交预览的链接
   const [submitted, setSubmitted] = useState(savedLink)
-  // 编辑态下是否已成功从远端刷新过合集，避免刷新完成后仍误标「基于已保存条目本地预览」
-  const [refreshedRemote, setRefreshedRemote] = useState(false)
   // 选中的候选；没选时用保存的候选（编辑），只有一个候选时就是它
   const [kind, setKind] = useState<string | null>(null)
   // 新建态追更开关（null 表示未手动改过，随所选候选的 finished 自动取默认）
@@ -125,18 +124,13 @@ function CollectionFormBody({
       : seasonBindingKeys.preview('new-collection', target.seasonId)
   const result = useSeasonBindingPreview(
     previewKey,
-    async (form, options) => {
-      if (target.kind === 'edit') {
-        const refresh = Boolean(options?.force)
-        const preview = await previewCollectionEdit(target.binding.id, { ...form, refresh })
-        if (refresh) setRefreshedRemote(true)
-        return preview
-      }
-      return previewNewCollection(target.seasonId, form)
-    },
+    (form, options) =>
+      target.kind === 'edit'
+        ? previewCollectionEdit(target.binding.id, { ...form, refresh: Boolean(options?.force) })
+        : previewNewCollection(target.seasonId, form),
     input,
   )
-  const isFromSavedItems = target.kind === 'edit' && submitted === savedLink && !refreshedRemote
+  const isFromSavedItems = Boolean(result.preview?.fromSavedItems)
   const isFastPreview = target.kind === 'edit' && submitted === savedLink && !result.forcing
   const candidates = result.preview?.candidates ?? []
   const selected = selectCandidate(candidates, kind)
@@ -286,15 +280,15 @@ function CollectionFormBody({
             )}
           </div>
           <div className="flex items-center gap-1.5">
-            <label htmlFor="collection-default-offset" className="text-muted-foreground">
+            <label htmlFor={defaultOffsetId} className="text-muted-foreground">
               默认偏移
             </label>
             <Input
-              id="collection-default-offset"
+              id={defaultOffsetId}
               aria-label="默认偏移（秒）"
               className="h-7 w-20 text-right tabular-nums"
               inputMode="decimal"
-              aria-invalid={parsedDefaultOffset === null}
+              aria-invalid={parsedDefaultOffset === null && !isIntermediateOffset(offsetText)}
               value={offsetText}
               disabled={save.isPending}
               onChange={(e) => setOffsetText(e.target.value)}

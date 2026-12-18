@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useIsMutating, useMutation } from '@tanstack/react-query'
 import { CheckIcon, Loader2Icon, LockIcon, PencilIcon, XIcon } from 'lucide-react'
 import { Link } from 'react-router'
@@ -22,6 +22,7 @@ import BindingFilesPopover from './BindingFilesPopover'
 import { useBindingSourceActions } from './BindingSourceActions'
 import { durationMismatch, MAX_OFFSET, parseOffset } from './catalog'
 import ExportButton from './ExportButton'
+import OffsetInput from './OffsetInput'
 import { seasonBindingTag } from './season-binding'
 import { RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
 
@@ -55,6 +56,7 @@ export default function BindingCard({
   const reload = useReloadSeries()
   const path = useCatalogPath()
 
+  // 弹窗调用 mutateAsync 时错误由弹窗自行展示，避免背后卡片同时重复报错
   const saveOffset = useMutation({
     mutationFn: (offset: number) => updateBinding(binding.id, { offset }),
     onMutate: clearError,
@@ -62,7 +64,6 @@ export default function BindingCard({
       toast.success(`偏移已改为 ${offset} 秒`)
       return reload()
     },
-    onError: showError,
   })
   const saveTitle = useMutation({
     mutationFn: (title: string) => updateBinding(binding.id, { title }),
@@ -101,7 +102,7 @@ export default function BindingCard({
     if (offset === null) {
       setError(invalidOffset)
     } else if (offset !== binding.offset) {
-      saveOffset.mutate(offset)
+      saveOffset.mutate(offset, { onError: showError })
     }
   }
 
@@ -294,134 +295,6 @@ export default function BindingCard({
       )}
       {error && <ErrorNote onClose={clearError}>{error}</ErrorNote>}
     </article>
-  )
-}
-
-/** 正在输入负号或小数点的中间态，不提前标红 */
-function isIntermediateOffset(text: string) {
-  const s = text.trim()
-  return s === '-' || s === '+' || s === '.' || s === '-.' || s === '+.'
-}
-
-/** 同时阻止 pointerdown 与 mousedown 转移焦点，避免点 ± 或保存时先触发 input.onBlur 提交旧值 */
-function keepFocus(e: { preventDefault: () => void }) {
-  e.preventDefault()
-}
-
-/** 偏移输入框：支持回车/失焦/保存提交、方向键步进（Shift 0.1s）与 Esc 撤销恢复 */
-function OffsetInput({
-  offset,
-  disabled,
-  onCommit,
-}: {
-  offset: number
-  disabled: boolean
-  onCommit: (text: string) => void
-}) {
-  const inputId = useId()
-  const [text, setText] = useState(String(offset))
-  const [focused, setFocused] = useState(false)
-  const cancelingRef = useRef(false)
-  const parsed = parseOffset(text)
-  const dirty = parsed !== null && parsed !== offset
-  const invalid = parsed === null && !isIntermediateOffset(text)
-
-  const flipSign = () => {
-    const trimmed = text.trim()
-    if (!trimmed) {
-      setText('-')
-      return
-    }
-    if (trimmed.startsWith('-')) setText(trimmed.slice(1))
-    else if (Number(trimmed) === 0) setText('-')
-    else if (trimmed.startsWith('+')) setText(`-${trimmed.slice(1)}`)
-    else setText(`-${trimmed}`)
-  }
-
-  const stepOffset = (delta: number) => {
-    const base = parsed ?? offset
-    const next = Math.min(
-      MAX_OFFSET,
-      Math.max(-MAX_OFFSET, Math.round((base + delta) * 1000) / 1000),
-    )
-    setText(String(next === 0 ? 0 : next))
-  }
-
-  return (
-    <div className="grid gap-1 text-xs text-muted-foreground">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <label htmlFor={inputId} title="正数表示弹幕延后，负数表示提前；可用 ↑↓ 键微调">
-          偏移
-        </label>
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          className="hidden coarse:inline-flex"
-          aria-label="切换偏移正负号"
-          title="切换正负号"
-          disabled={disabled}
-          onPointerDown={keepFocus}
-          onMouseDown={keepFocus}
-          onClick={flipSign}
-        >
-          ±
-        </Button>
-        <Input
-          id={inputId}
-          aria-label="偏移（秒）"
-          className="h-7 w-20 text-right tabular-nums"
-          inputMode="decimal"
-          aria-invalid={invalid}
-          value={text}
-          disabled={disabled}
-          onFocus={() => setFocused(true)}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={() => {
-            setFocused(false)
-            if (cancelingRef.current) {
-              cancelingRef.current = false
-              return
-            }
-            onCommit(text)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.currentTarget.blur()
-            } else if (e.key === 'Escape') {
-              e.preventDefault()
-              cancelingRef.current = true
-              setText(String(offset))
-              e.currentTarget.blur()
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault()
-              stepOffset(e.shiftKey ? 0.1 : 1)
-            } else if (e.key === 'ArrowDown') {
-              e.preventDefault()
-              stepOffset(e.shiftKey ? -0.1 : -1)
-            }
-          }}
-        />
-        <span>秒</span>
-        {dirty && (
-          <Button
-            type="button"
-            size="xs"
-            disabled={disabled}
-            onPointerDown={keepFocus}
-            onMouseDown={keepFocus}
-            onClick={() => onCommit(text)}
-          >
-            保存
-          </Button>
-        )}
-      </div>
-      {focused && (
-        <p className="text-[11px] text-muted-foreground">
-          正数弹幕延后、负数提前；↑↓ 步进 1 秒（Shift 0.1 秒），Esc 撤销
-        </p>
-      )}
-    </div>
   )
 }
 
