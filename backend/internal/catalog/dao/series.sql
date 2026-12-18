@@ -21,7 +21,7 @@ sbci_stats AS (
     WHERE sbci.last_error IS NOT NULL
     GROUP BY ese.series_id
 )
-SELECT s.id, s.type, s.title, s.original_title, s.year, s.premiere_date, s.tmdb_id, s.poster_image_id,
+SELECT s.id, s.type, s.title, s.original_title, s.year, s.premiere_date, s.tmdb_id, s.poster_sha256,
        count(DISTINCT se.id)::int                                         AS season_count,
        count(DISTINCT e.id)::int                                          AS episode_count,
        count(DISTINCT b.episode_id)::int                                  AS bound_episode_count,
@@ -40,9 +40,19 @@ GROUP BY s.id, sbc.col_errors, sbc.following, sbci.item_errors
 ORDER BY s.id;
 
 -- name: GetSeries :one
-SELECT *
+-- 不取 poster_data，仅带回 poster_sha256 供生成海报版本哈希。
+SELECT id, type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, poster_sha256
 FROM series
 WHERE id = $1;
+
+-- name: GetSeriesPoster :one
+-- 海报接口用：原始字节、content-type 与 sha256（无海报时无行）。
+SELECT poster_content_type AS content_type,
+       poster_data         AS data,
+       poster_sha256       AS sha256
+FROM series
+WHERE id = $1
+  AND poster_data IS NOT NULL;
 
 -- name: ListSeasonsBySeries :many
 -- 剧详情、同步重算搜索列用：只选这几列，不取搜索列本身。
@@ -97,11 +107,10 @@ JOIN seasons se ON se.id = sb.season_id
 WHERE se.series_id = $1
 ORDER BY file_set_id;
 
--- name: DeleteSeries :one
--- 删除一部剧，季、集、季绑定、绑定和弹幕随外键级联删除。带回它的海报 ID，由调用方在同一个事务里删掉这张图。
+-- name: DeleteSeries :exec
+-- 删除一部剧，季、集、季绑定、绑定、弹幕和内联海报一起删除。
 DELETE FROM series
-WHERE id = $1
-RETURNING poster_image_id;
+WHERE id = $1;
 
 -- name: LockSeasonForUpdate :one
 SELECT id

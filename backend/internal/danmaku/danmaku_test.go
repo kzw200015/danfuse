@@ -1,19 +1,53 @@
 package danmaku
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"testing"
 )
 
-// track 一个绑定的弹幕，未指定平台的条目默认填入 PlatformBilibili。
+// track 一个绑定的弹幕，未指定平台的条目默认填入 PlatformBilibili。offset 为秒，经 OffsetToMs 换算为毫秒。
 func track(bindingID int64, offset float64, items ...Danmaku) Track {
 	for i := range items {
 		if items[i].Platform == PlatformNone {
 			items[i].Platform = PlatformBilibili
 		}
 	}
-	return Track{BindingID: bindingID, Offset: offset, Items: items}
+	ms, ok := OffsetToMs(offset)
+	if !ok {
+		panic("invalid offset in test")
+	}
+	return Track{BindingID: bindingID, OffsetMs: ms, Items: items}
+}
+
+func TestOffsetConversion(t *testing.T) {
+	for _, tc := range []struct {
+		in     float64
+		wantMs int32
+		wantOK bool
+	}{
+		{0, 0, true},
+		{math.Copysign(0, -1), 0, true},
+		{0.0004, 0, true},
+		{0.0006, 1, true},
+		{-1.5, -1500, true},
+		{86400, MaxOffsetMs, true},
+		{-86400, -MaxOffsetMs, true},
+		{86400.001, 0, false},
+		{-86400.001, 0, false},
+		{math.NaN(), 0, false},
+		{math.Inf(1), 0, false},
+		{math.Inf(-1), 0, false},
+	} {
+		got, ok := OffsetToMs(tc.in)
+		if ok != tc.wantOK || got != tc.wantMs {
+			t.Errorf("OffsetToMs(%v) = (%d, %v), want (%d, %v)", tc.in, got, ok, tc.wantMs, tc.wantOK)
+		}
+	}
+	if got := MsToOffset(-12500); got != -12.5 {
+		t.Errorf("MsToOffset(-12500) = %v, want -12.5", got)
+	}
 }
 
 // dm 一条滚动、黑色的弹幕。
@@ -161,7 +195,7 @@ func TestMerge(t *testing.T) {
 			[]Track{
 				{
 					BindingID: 2,
-					Offset:    5,
+					OffsetMs:  5000,
 					Items: []Danmaku{
 						dmFor("dandan", "fp:abc", 1000, "旧"),
 						dmFor("dandan", "ext_only_2", 1000, "保留2"),

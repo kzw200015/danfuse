@@ -54,8 +54,8 @@ func loadMergedPipeline(ctx context.Context, q *dao.Queries, requested *chconver
 }
 
 type mergedBinding struct {
-	id     int64
-	offset float64
+	id       int64
+	offsetMs int32
 }
 
 // mergedEpisodeDanmaku 按与弹弹 API 相同的处理顺序（偏移校正 → 屏蔽词 → 跨源去重 → 字形简繁转换）生成一集合并后的弹幕。
@@ -84,7 +84,7 @@ func mergedEpisodeDanmaku(ctx context.Context, q *dao.Queries, bindings []merged
 		if len(items) == 0 {
 			continue
 		}
-		tracks = append(tracks, danmaku.Track{BindingID: b.id, Offset: b.offset, Items: items})
+		tracks = append(tracks, danmaku.Track{BindingID: b.id, OffsetMs: b.offsetMs, Items: items})
 	}
 	if len(tracks) == 0 {
 		return nil, nil

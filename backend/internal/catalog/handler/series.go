@@ -8,7 +8,7 @@ import (
 )
 
 // ListSeries GET /api/series
-// 全部剧，不分页，每项带海报的图片 ID、季数、集数与绑定统计。
+// 全部剧，不分页，每项带海报版本哈希、季数、集数与绑定统计。
 func (h *Handler) ListSeries(w http.ResponseWriter, r *http.Request) error {
 	series, err := h.svc.ListSeries(r.Context())
 	if err != nil {
@@ -31,22 +31,26 @@ func (h *Handler) GetSeries(w http.ResponseWriter, r *http.Request) error {
 	return response.OK(w, series)
 }
 
-// GetImage GET /api/images/{id}
+// GetSeriesPoster GET /api/series/{id}/poster[?v=<hash>]
 // 统一响应约定的例外：成功时直接返回原始字节和 content-type；出错时照常 return error，由全局 errorHandler 输出统一结构。
-// 海报内容变了会换成新的图片 ID，同一个 ID 的内容不会变，所以可以永久缓存。
-func (h *Handler) GetImage(w http.ResponseWriter, r *http.Request) error {
-	id, err := request.PathID(r, "id", "图片 ID 不合法")
+// 当查询参数 v 与当前海报版本哈希一致时可永久不可变缓存；否则返回 no-cache 避免误缓存旧版本链接。
+func (h *Handler) GetSeriesPoster(w http.ResponseWriter, r *http.Request) error {
+	id, err := request.PathID(r, "id", "剧 ID 不合法")
 	if err != nil {
 		return err
 	}
-	img, err := h.svc.GetImage(r.Context(), id)
+	poster, err := h.svc.GetSeriesPoster(r.Context(), id)
 	if err != nil {
 		return err
 	}
-	w.Header().Set("Content-Type", img.ContentType)
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("Content-Type", poster.ContentType)
+	if r.URL.Query().Get("v") == poster.Hash {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	w.WriteHeader(http.StatusOK)
-	_, err = w.Write(img.Data)
+	_, err = w.Write(poster.Data)
 	return err
 }
 

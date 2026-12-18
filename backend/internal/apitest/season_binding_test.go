@@ -660,12 +660,12 @@ func TestSeasonBindingOffsetAPI(t *testing.T) {
 		// 越界 delta +86400 整体拒绝 400 且槽位偏移保持 12.5
 		call(t, srv, http.MethodPatch, fmt.Sprintf("/api/season-bindings/%d/offset", created.ID),
 			`{"mode":"delta","value":86400,"updateDefault":false,"applyToSlots":true}`, http.StatusBadRequest)
-		var slotOffset float64
-		if err := pool.QueryRow(t.Context(), `SELECT "offset" FROM bindings WHERE season_binding_id = $1 ORDER BY id LIMIT 1`, created.ID).Scan(&slotOffset); err != nil {
+		var slotOffsetMs int32
+		if err := pool.QueryRow(t.Context(), `SELECT offset_ms FROM bindings WHERE season_binding_id = $1 ORDER BY id LIMIT 1`, created.ID).Scan(&slotOffsetMs); err != nil {
 			t.Fatal(err)
 		}
-		if slotOffset != 12.5 {
-			t.Errorf("越界拒绝后槽位偏移应保持 12.5，got %v", slotOffset)
+		if slotOffsetMs != 12500 {
+			t.Errorf("越界拒绝后槽位偏移应保持 12500ms，got %v", slotOffsetMs)
 		}
 	})
 }

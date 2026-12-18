@@ -95,7 +95,7 @@ type remoteInsertParams struct {
 	EpisodeID       int64
 	Adapter         string
 	Ref             []byte
-	Offset          float64
+	OffsetMs        int32
 	SeasonBindingID *int64
 	CreatedAt       time.Time
 }
@@ -110,7 +110,7 @@ func insertRemoteBinding(ctx context.Context, q *dao.Queries, p remoteInsertPara
 	id, err := q.InsertBinding(ctx, dao.InsertBindingParams{
 		EpisodeID:       p.EpisodeID,
 		Title:           fetched.Title,
-		BindingOffset:   p.Offset,
+		OffsetMs:        p.OffsetMs,
 		SeasonBindingID: p.SeasonBindingID,
 		CreatedAt:       p.CreatedAt,
 	})

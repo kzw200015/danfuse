@@ -28,8 +28,8 @@ func (q *Queries) DeleteStaleSeasonBindingItems(ctx context.Context, arg DeleteS
 }
 
 const insertSeasonBinding = `-- name: InsertSeasonBinding :one
-INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns, default_offset)
-VALUES ($1, 'collection', $2, $3::int, $4::int, $5::text[], $6::double precision)
+INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns, default_offset_ms)
+VALUES ($1, 'collection', $2, $3::int, $4::int, $5::text[], $6::int)
 RETURNING id
 `
 
@@ -39,7 +39,7 @@ type InsertSeasonBindingParams struct {
 	MappingFrom     int32
 	MappingTo       int32
 	EpisodePatterns []string
-	DefaultOffset   float64
+	DefaultOffsetMs int32
 }
 
 // 合集的季绑定主表行。同一季可以多次绑定同一个合集。
@@ -50,7 +50,7 @@ func (q *Queries) InsertSeasonBinding(ctx context.Context, arg InsertSeasonBindi
 		arg.MappingFrom,
 		arg.MappingTo,
 		arg.EpisodePatterns,
-		arg.DefaultOffset,
+		arg.DefaultOffsetMs,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -91,7 +91,7 @@ WITH updated_sb AS (
     UPDATE season_bindings
     SET title = $1
     WHERE id = $2
-    RETURNING id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind, default_offset
+    RETURNING id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind, default_offset_ms
 ),
 updated_col AS (
     UPDATE season_binding_collections
@@ -103,7 +103,7 @@ updated_col AS (
     WHERE season_binding_id = (SELECT id FROM updated_sb)
     RETURNING season_binding_id
 )
-SELECT updated_sb.id, updated_sb.season_id, updated_sb.title, updated_sb.mapping_from, updated_sb.mapping_to, updated_sb.created_at, updated_sb.episode_patterns, updated_sb.kind, updated_sb.default_offset
+SELECT updated_sb.id, updated_sb.season_id, updated_sb.title, updated_sb.mapping_from, updated_sb.mapping_to, updated_sb.created_at, updated_sb.episode_patterns, updated_sb.kind, updated_sb.default_offset_ms
 FROM updated_sb
 JOIN updated_col ON updated_col.season_binding_id = updated_sb.id
 `
@@ -124,7 +124,7 @@ type RecordCollectionListedRow struct {
 	CreatedAt       time.Time
 	EpisodePatterns []string
 	Kind            string
-	DefaultOffset   float64
+	DefaultOffsetMs int32
 }
 
 // 一次列出成功：按"先主表 season_bindings、后子表 season_binding_collections"锁序（与删除路径一致，避免并发死锁），
@@ -146,7 +146,7 @@ func (q *Queries) RecordCollectionListed(ctx context.Context, arg RecordCollecti
 		&i.CreatedAt,
 		&i.EpisodePatterns,
 		&i.Kind,
-		&i.DefaultOffset,
+		&i.DefaultOffsetMs,
 	)
 	return i, err
 }

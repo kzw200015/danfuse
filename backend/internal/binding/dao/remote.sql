@@ -14,8 +14,8 @@ SELECT EXISTS (
 
 -- name: InsertBinding :one
 -- 插入远端绑定主表行（贴链接建的或季绑定建出的）；建出时间由应用写入，供定时拉取按窗口扫描。
-INSERT INTO bindings (episode_id, kind, title, "offset", season_binding_id, created_at)
-VALUES (@episode_id, 'remote', @title, @binding_offset::double precision, sqlc.narg(season_binding_id)::bigint, @created_at)
+INSERT INTO bindings (episode_id, kind, title, offset_ms, season_binding_id, created_at)
+VALUES (@episode_id, 'remote', @title, @offset_ms::int, sqlc.narg(season_binding_id)::bigint, @created_at)
 RETURNING id;
 
 -- name: InsertBindingRemote :execrows

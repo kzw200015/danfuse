@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -9,11 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
-	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 )
 
-// SeriesSummary 剧列表里的一部剧：海报的图片 ID、季数、集数与绑定统计。
+// SeriesSummary 剧列表里的一部剧：海报版本哈希、季数、集数与绑定统计。
 type SeriesSummary struct {
 	ID                      int64       `json:"id"`
 	Type                    string      `json:"type"`
@@ -22,7 +22,7 @@ type SeriesSummary struct {
 	Year                    *int32      `json:"year"`
 	PremiereDate            pgtype.Date `json:"premiereDate"` // 2019-04-06 这样只到日，没有时为 null
 	TmdbID                  *int64      `json:"tmdbId"`
-	PosterImageID           *int64      `json:"posterImageId"`
+	PosterHash              *string     `json:"posterHash"` // 海报版本哈希（SHA-256 前 16 位 hex），没有海报时为 null
 	SeasonCount             int32       `json:"seasonCount"`
 	EpisodeCount            int32       `json:"episodeCount"`
 	BoundEpisodeCount       int32       `json:"boundEpisodeCount"`
@@ -32,7 +32,21 @@ type SeriesSummary struct {
 	Following               bool        `json:"following"`
 }
 
-// ListSeries 全部剧连同海报的图片 ID、季数、集数与绑定统计，不分页：自用规模在几百到一两千部。筛选和排序（按首播日期倒序）由前端做。
+// Poster 一部剧的内联海报原始字节、content-type 与版本哈希。
+type Poster struct {
+	ContentType string
+	Data        []byte
+	Hash        string
+}
+
+func posterHash(sha256 []byte) *string {
+	if len(sha256) < 8 {
+		return nil
+	}
+	return new(hex.EncodeToString(sha256[:8]))
+}
+
+// ListSeries 全部剧连同海报版本哈希、季数、集数与绑定统计，不分页：自用规模在几百到一两千部。筛选和排序（按首播日期倒序）由前端做。
 func (s *Service) ListSeries(ctx context.Context) ([]SeriesSummary, error) {
 	rows, err := s.q.ListSeries(ctx)
 	if err != nil {
@@ -40,7 +54,23 @@ func (s *Service) ListSeries(ctx context.Context) ([]SeriesSummary, error) {
 	}
 	series := make([]SeriesSummary, len(rows))
 	for i, r := range rows {
-		series[i] = SeriesSummary(r)
+		series[i] = SeriesSummary{
+			ID:                      r.ID,
+			Type:                    r.Type,
+			Title:                   r.Title,
+			OriginalTitle:           r.OriginalTitle,
+			Year:                    r.Year,
+			PremiereDate:            r.PremiereDate,
+			TmdbID:                  r.TmdbID,
+			PosterHash:              posterHash(r.PosterSha256),
+			SeasonCount:             r.SeasonCount,
+			EpisodeCount:            r.EpisodeCount,
+			BoundEpisodeCount:       r.BoundEpisodeCount,
+			BindingCount:            r.BindingCount,
+			DeadBindingCount:        r.DeadBindingCount,
+			SeasonBindingErrorCount: r.SeasonBindingErrorCount,
+			Following:               r.Following,
+		}
 	}
 	return series, nil
 }
@@ -52,10 +82,10 @@ type SeriesDetail struct {
 	Title         string         `json:"title"`
 	OriginalTitle *string        `json:"originalTitle"`
 	Year          *int32         `json:"year"`
-	PremiereDate  pgtype.Date    `json:"premiereDate"`  // 2019-04-06 这样只到日，没有时为 null
-	TMDBID        *int64         `json:"tmdbId"`        // 没有 TMDB ID 时为 null
-	PosterImageID *int64         `json:"posterImageId"` // 没有海报时为 null
-	SourceLink    *SourceLink    `json:"sourceLink"`    // 没有目录源 ID 或未配置目录源时为 null
+	PremiereDate  pgtype.Date    `json:"premiereDate"` // 2019-04-06 这样只到日，没有时为 null
+	TMDBID        *int64         `json:"tmdbId"`       // 没有 TMDB ID 时为 null
+	PosterHash    *string        `json:"posterHash"`   // 没有海报时为 null
+	SourceLink    *SourceLink    `json:"sourceLink"`   // 没有目录源 ID 或未配置目录源时为 null
 	Seasons       []SeasonDetail `json:"seasons"`
 }
 
@@ -117,7 +147,7 @@ func (s *Service) GetSeries(ctx context.Context, id int64) (SeriesDetail, error)
 		Year:          series.Year,
 		PremiereDate:  series.PremiereDate,
 		TMDBID:        series.TmdbID,
-		PosterImageID: series.PosterImageID,
+		PosterHash:    posterHash(series.PosterSha256),
 		Seasons:       make([]SeasonDetail, len(seasons)),
 	}
 	if s.catalogSource != nil && series.CatalogSourceID != nil {
@@ -158,20 +188,28 @@ func nonNil[S ~[]E, E any](s S) S {
 	return s
 }
 
-// GetImage 一张图片的原始字节与 content-type；不存在时返回 404。
-func (s *Service) GetImage(ctx context.Context, id int64) (catalog.Image, error) {
-	img, err := s.q.GetImage(ctx, id)
+// GetSeriesPoster 一部剧的海报原始字节、content-type 与版本哈希；剧不存在或没有海报时返回 404。
+func (s *Service) GetSeriesPoster(ctx context.Context, seriesID int64) (Poster, error) {
+	row, err := s.q.GetSeriesPoster(ctx, seriesID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return catalog.Image{}, errImageNotFound
+			return Poster{}, errPosterNotFound
 		}
-		return catalog.Image{}, fmt.Errorf("get image %d: %w", id, err)
+		return Poster{}, fmt.Errorf("get poster of series %d: %w", seriesID, err)
 	}
-	return catalog.Image(img), nil
+	hash := posterHash(row.Sha256)
+	if row.ContentType == nil || hash == nil {
+		return Poster{}, fmt.Errorf("series %d: inconsistent poster columns", seriesID)
+	}
+	return Poster{
+		ContentType: *row.ContentType,
+		Data:        row.Data,
+		Hash:        *hash,
+	}, nil
 }
 
-// DeleteSeries 删除一部剧，连同它的海报与关联文件集：事务内自顶向下 FOR UPDATE 锁剧、季、集，
-// 收集全部独立文件绑定与文件夹条目的 file_set_id，删剧（季、集、季绑定、绑定随外键级联删除）并删图，
+// DeleteSeries 删除一部剧，连同内联海报与关联文件集：事务内自顶向下 FOR UPDATE 锁剧、季、集，
+// 收集全部独立文件绑定与文件夹条目的 file_set_id，删剧（季、集、季绑定、绑定与内联海报一起删除），
 // 再通过 binding.Service.DeleteFileSetsInTx 显式回收 file_sets。剧不存在时返回 404。
 func (s *Service) DeleteSeries(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -192,14 +230,8 @@ func (s *Service) DeleteSeries(ctx context.Context, id int64) error {
 		if err != nil {
 			return fmt.Errorf("list file sets of series %d: %w", id, err)
 		}
-		posterID, err := q.DeleteSeries(ctx, id)
-		if err != nil {
+		if err := q.DeleteSeries(ctx, id); err != nil {
 			return fmt.Errorf("delete series %d: %w", id, err)
-		}
-		if posterID != nil {
-			if err := q.DeleteImage(ctx, *posterID); err != nil {
-				return fmt.Errorf("delete poster %d of series %d: %w", *posterID, id, err)
-			}
 		}
 		return s.bindings.DeleteFileSetsInTx(ctx, tx, fileSetIDs)
 	})

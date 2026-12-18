@@ -17,7 +17,7 @@ type SeasonBinding struct {
 	CreatedAt       time.Time
 	EpisodePatterns []string
 	Kind            string
-	DefaultOffset   float64
+	DefaultOffsetMs int32
 }
 
 type SeasonBindingCollectionItem struct {

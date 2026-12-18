@@ -34,8 +34,9 @@ var (
 	errBindingDeleted       = apierr.ErrNotFound.WithMessage("绑定已被删除")
 	errNotRemoteBinding     = apierr.ErrBadRequest.WithMessage("用弹幕文件建的绑定不能重新拉取")
 	errSeasonRefetchRunning = apierr.ErrConflict.WithMessage("这一季正在批量重新拉取")
-	errShuttingDown         = apierr.ErrServiceUnavailable.WithMessage("服务正在关闭")
-	errOffsetOutOfRange     = apierr.ErrBadRequest.WithMessage("批量叠加后部分绑定的偏移超出正负一天范围，未做修改")
+	errShuttingDown          = apierr.ErrServiceUnavailable.WithMessage("服务正在关闭")
+	errInvalidOffset         = apierr.ErrBadRequest.WithMessage("偏移须在正负一天以内")
+	errBatchOffsetOutOfRange = apierr.ErrBadRequest.WithMessage("批量叠加后部分绑定的偏移超出正负一天范围，未做修改")
 )
 
 // errBuiltBinding 季绑定建出的绑定不能单独删除、追加文件，title 是建出它的季绑定的名称。

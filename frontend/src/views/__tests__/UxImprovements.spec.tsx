@@ -59,7 +59,7 @@ function makeSeries(): SeriesDetail {
     year: 2019,
     premiereDate: '2019-04-06',
     tmdbId: null,
-    posterImageId: null,
+    posterHash: null,
     sourceLink: null,
     seasons: [
       {

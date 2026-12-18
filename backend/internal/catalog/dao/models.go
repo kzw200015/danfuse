@@ -6,8 +6,6 @@ package dao
 
 import (
 	"time"
-
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Episode struct {
@@ -18,21 +16,6 @@ type Episode struct {
 	Duration  *int32
 	CreatedAt time.Time
 	UpdatedAt time.Time
-}
-
-type Series struct {
-	ID              int64
-	Type            string
-	Title           string
-	OriginalTitle   *string
-	Year            *int32
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	PosterImageID   *int64
-	TmdbID          *int64
-	CatalogSourceID *string
-	PremiereDate    pgtype.Date
-	PosterTag       string
 }
 
 type SyncRun struct {

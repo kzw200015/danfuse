@@ -22,7 +22,7 @@ func (q *Queries) DeleteBindingByID(ctx context.Context, id int64) error {
 }
 
 const getBinding = `-- name: GetBinding :one
-SELECT b.id, b.episode_id, b."offset", b.content_version, b.danmaku_count, b.title, b.created_at, b.season_binding_id, b.kind, b.max_time_ms,
+SELECT b.id, b.episode_id, b.content_version, b.danmaku_count, b.title, b.created_at, b.season_binding_id, b.kind, b.max_time_ms, b.offset_ms,
        br.adapter,
        br.ref,
        br.duration,
@@ -31,11 +31,10 @@ SELECT b.id, b.episode_id, b."offset", b.content_version, b.danmaku_count, b.tit
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,
-       fs.file_count
+       (SELECT count(*) FROM file_set_files fsf WHERE fsf.file_set_id = bfs.file_set_id)::int AS file_count
 FROM bindings b
 LEFT JOIN binding_remotes br ON br.binding_id = b.id
 LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
-LEFT JOIN file_sets fs ON fs.id = bfs.file_set_id
 WHERE b.id = $1
 `
 
@@ -49,7 +48,7 @@ type GetBindingRow struct {
 	LastFetchedAt    *time.Time
 	FetchAttemptedAt *time.Time
 	FileSetID        *int64
-	FileCount        *int32
+	FileCount        int32
 }
 
 // 取出绑定连同其远端或文件集信息（LEFT JOIN 子表，一次读出，不查 season_binding_folder_entries）。
@@ -59,7 +58,6 @@ func (q *Queries) GetBinding(ctx context.Context, id int64) (GetBindingRow, erro
 	err := row.Scan(
 		&i.Binding.ID,
 		&i.Binding.EpisodeID,
-		&i.Binding.Offset,
 		&i.Binding.ContentVersion,
 		&i.Binding.DanmakuCount,
 		&i.Binding.Title,
@@ -67,6 +65,7 @@ func (q *Queries) GetBinding(ctx context.Context, id int64) (GetBindingRow, erro
 		&i.Binding.SeasonBindingID,
 		&i.Binding.Kind,
 		&i.Binding.MaxTimeMs,
+		&i.Binding.OffsetMs,
 		&i.Adapter,
 		&i.Ref,
 		&i.Duration,
@@ -95,7 +94,7 @@ func (q *Queries) GetSeasonBindingTitle(ctx context.Context, id int64) (string, 
 }
 
 const listBindingsBySeries = `-- name: ListBindingsBySeries :many
-SELECT b.id, b.episode_id, b."offset", b.content_version, b.danmaku_count, b.title, b.created_at, b.season_binding_id, b.kind, b.max_time_ms,
+SELECT b.id, b.episode_id, b.content_version, b.danmaku_count, b.title, b.created_at, b.season_binding_id, b.kind, b.max_time_ms, b.offset_ms,
        br.adapter,
        br.ref,
        br.duration,
@@ -104,13 +103,12 @@ SELECT b.id, b.episode_id, b."offset", b.content_version, b.danmaku_count, b.tit
        br.last_fetched_at,
        br.fetch_attempted_at,
        bfs.file_set_id,
-       fs.file_count
+       (SELECT count(*) FROM file_set_files fsf WHERE fsf.file_set_id = bfs.file_set_id)::int AS file_count
 FROM bindings b
 JOIN episodes e ON e.id = b.episode_id
 JOIN seasons se ON se.id = e.season_id
 LEFT JOIN binding_remotes br ON br.binding_id = b.id
 LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
-LEFT JOIN file_sets fs ON fs.id = bfs.file_set_id
 WHERE se.series_id = $1
 ORDER BY b.id
 `
@@ -125,7 +123,7 @@ type ListBindingsBySeriesRow struct {
 	LastFetchedAt    *time.Time
 	FetchAttemptedAt *time.Time
 	FileSetID        *int64
-	FileCount        *int32
+	FileCount        int32
 }
 
 // 剧详情用：一部剧所有集的绑定，按创建顺序排列；连同远端信息或文件集份数。
@@ -141,7 +139,6 @@ func (q *Queries) ListBindingsBySeries(ctx context.Context, seriesID int64) ([]L
 		if err := rows.Scan(
 			&i.Binding.ID,
 			&i.Binding.EpisodeID,
-			&i.Binding.Offset,
 			&i.Binding.ContentVersion,
 			&i.Binding.DanmakuCount,
 			&i.Binding.Title,
@@ -149,6 +146,7 @@ func (q *Queries) ListBindingsBySeries(ctx context.Context, seriesID int64) ([]L
 			&i.Binding.SeasonBindingID,
 			&i.Binding.Kind,
 			&i.Binding.MaxTimeMs,
+			&i.Binding.OffsetMs,
 			&i.Adapter,
 			&i.Ref,
 			&i.Duration,
@@ -234,21 +232,21 @@ func (q *Queries) LockEpisode(ctx context.Context, id int64) (int64, error) {
 
 const updateBinding = `-- name: UpdateBinding :one
 UPDATE bindings
-SET "offset" = COALESCE($1::double precision, "offset"),
-    title    = COALESCE($2::text, title)
+SET offset_ms = COALESCE($1::int, offset_ms),
+    title     = COALESCE($2::text, title)
 WHERE id = $3
 RETURNING id
 `
 
 type UpdateBindingParams struct {
-	BindingOffset *float64
-	Title         *string
-	ID            int64
+	OffsetMs *int32
+	Title    *string
+	ID       int64
 }
 
 // 部分更新绑定的偏移和/或标题，未传列保持不变；content_version 不变。
 func (q *Queries) UpdateBinding(ctx context.Context, arg UpdateBindingParams) (int64, error) {
-	row := q.db.QueryRow(ctx, updateBinding, arg.BindingOffset, arg.Title, arg.ID)
+	row := q.db.QueryRow(ctx, updateBinding, arg.OffsetMs, arg.Title, arg.ID)
 	var id int64
 	err := row.Scan(&id)
 	return id, err

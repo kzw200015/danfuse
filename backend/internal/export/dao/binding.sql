@@ -1,6 +1,6 @@
 -- name: GetBinding :one
 -- 导出一个绑定：文件名用的标题与校正用的偏移。绑定不存在时没有行。
-SELECT title, "offset"
+SELECT title, offset_ms
 FROM bindings
 WHERE id = $1;
 

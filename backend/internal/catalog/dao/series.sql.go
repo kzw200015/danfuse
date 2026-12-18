@@ -33,43 +33,73 @@ func (q *Queries) DeleteSeason(ctx context.Context, id int64) error {
 	return err
 }
 
-const deleteSeries = `-- name: DeleteSeries :one
+const deleteSeries = `-- name: DeleteSeries :exec
 DELETE FROM series
 WHERE id = $1
-RETURNING poster_image_id
 `
 
-// 删除一部剧，季、集、季绑定、绑定和弹幕随外键级联删除。带回它的海报 ID，由调用方在同一个事务里删掉这张图。
-func (q *Queries) DeleteSeries(ctx context.Context, id int64) (*int64, error) {
-	row := q.db.QueryRow(ctx, deleteSeries, id)
-	var poster_image_id *int64
-	err := row.Scan(&poster_image_id)
-	return poster_image_id, err
+// 删除一部剧，季、集、季绑定、绑定、弹幕和内联海报一起删除。
+func (q *Queries) DeleteSeries(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteSeries, id)
+	return err
 }
 
 const getSeries = `-- name: GetSeries :one
-SELECT id, type, title, original_title, year, created_at, updated_at, poster_image_id, tmdb_id, catalog_source_id, premiere_date, poster_tag
+SELECT id, type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, poster_sha256
 FROM series
 WHERE id = $1
 `
 
-func (q *Queries) GetSeries(ctx context.Context, id int64) (Series, error) {
+type GetSeriesRow struct {
+	ID              int64
+	Type            string
+	Title           string
+	OriginalTitle   *string
+	Year            *int32
+	PremiereDate    pgtype.Date
+	TmdbID          *int64
+	CatalogSourceID *string
+	PosterSha256    []byte
+}
+
+// 不取 poster_data，仅带回 poster_sha256 供生成海报版本哈希。
+func (q *Queries) GetSeries(ctx context.Context, id int64) (GetSeriesRow, error) {
 	row := q.db.QueryRow(ctx, getSeries, id)
-	var i Series
+	var i GetSeriesRow
 	err := row.Scan(
 		&i.ID,
 		&i.Type,
 		&i.Title,
 		&i.OriginalTitle,
 		&i.Year,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.PosterImageID,
+		&i.PremiereDate,
 		&i.TmdbID,
 		&i.CatalogSourceID,
-		&i.PremiereDate,
-		&i.PosterTag,
+		&i.PosterSha256,
 	)
+	return i, err
+}
+
+const getSeriesPoster = `-- name: GetSeriesPoster :one
+SELECT poster_content_type AS content_type,
+       poster_data         AS data,
+       poster_sha256       AS sha256
+FROM series
+WHERE id = $1
+  AND poster_data IS NOT NULL
+`
+
+type GetSeriesPosterRow struct {
+	ContentType *string
+	Data        []byte
+	Sha256      []byte
+}
+
+// 海报接口用：原始字节、content-type 与 sha256（无海报时无行）。
+func (q *Queries) GetSeriesPoster(ctx context.Context, id int64) (GetSeriesPosterRow, error) {
+	row := q.db.QueryRow(ctx, getSeriesPoster, id)
+	var i GetSeriesPosterRow
+	err := row.Scan(&i.ContentType, &i.Data, &i.Sha256)
 	return i, err
 }
 
@@ -237,7 +267,7 @@ sbci_stats AS (
     WHERE sbci.last_error IS NOT NULL
     GROUP BY ese.series_id
 )
-SELECT s.id, s.type, s.title, s.original_title, s.year, s.premiere_date, s.tmdb_id, s.poster_image_id,
+SELECT s.id, s.type, s.title, s.original_title, s.year, s.premiere_date, s.tmdb_id, s.poster_sha256,
        count(DISTINCT se.id)::int                                         AS season_count,
        count(DISTINCT e.id)::int                                          AS episode_count,
        count(DISTINCT b.episode_id)::int                                  AS bound_episode_count,
@@ -264,7 +294,7 @@ type ListSeriesRow struct {
 	Year                    *int32
 	PremiereDate            pgtype.Date
 	TmdbID                  *int64
-	PosterImageID           *int64
+	PosterSha256            []byte
 	SeasonCount             int32
 	EpisodeCount            int32
 	BoundEpisodeCount       int32
@@ -295,7 +325,7 @@ func (q *Queries) ListSeries(ctx context.Context) ([]ListSeriesRow, error) {
 			&i.Year,
 			&i.PremiereDate,
 			&i.TmdbID,
-			&i.PosterImageID,
+			&i.PosterSha256,
 			&i.SeasonCount,
 			&i.EpisodeCount,
 			&i.BoundEpisodeCount,

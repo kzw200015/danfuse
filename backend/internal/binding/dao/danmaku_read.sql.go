@@ -82,7 +82,7 @@ func (q *Queries) ListBindingDanmakuPage(ctx context.Context, arg ListBindingDan
 }
 
 const listBindingsByEpisode = `-- name: ListBindingsByEpisode :many
-SELECT id, "offset", danmaku_count
+SELECT id, offset_ms, danmaku_count
 FROM bindings
 WHERE episode_id = $1
 ORDER BY id
@@ -90,7 +90,7 @@ ORDER BY id
 
 type ListBindingsByEpisodeRow struct {
 	ID           int64
-	Offset       float64
+	OffsetMs     int32
 	DanmakuCount int32
 }
 
@@ -104,7 +104,7 @@ func (q *Queries) ListBindingsByEpisode(ctx context.Context, episodeID int64) ([
 	var items []ListBindingsByEpisodeRow
 	for rows.Next() {
 		var i ListBindingsByEpisodeRow
-		if err := rows.Scan(&i.ID, &i.Offset, &i.DanmakuCount); err != nil {
+		if err := rows.Scan(&i.ID, &i.OffsetMs, &i.DanmakuCount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

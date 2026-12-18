@@ -120,6 +120,14 @@ func (s Series) Validate() error {
 	if s.TMDBID != nil && *s.TMDBID <= 0 {
 		return fmt.Errorf("TMDB ID %d 无效", *s.TMDBID)
 	}
+	if s.Poster != nil {
+		if strings.TrimSpace(s.Poster.ContentType) == "" {
+			return errors.New("海报 content-type 为空")
+		}
+		if s.Poster.Data == nil {
+			return errors.New("海报内容为空")
+		}
+	}
 	if len(s.Seasons) == 0 {
 		return errors.New("没有任何季")
 	}

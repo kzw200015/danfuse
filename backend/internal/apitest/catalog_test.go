@@ -2,6 +2,9 @@ package apitest
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -33,22 +36,29 @@ func catalogServer(t *testing.T, pool *pgxpool.Pool) *server.Server {
 	}, nil)
 }
 
-// posterPNG 种子目录里星海旅人的海报（图片 1）。
-var posterPNG = []byte("\x89PNG\r\n\x1a\n星海旅人的海报")
+// posterPNG 种子目录里星海旅人的内联海报及其版本哈希（SHA-256 前 16 位 hex）。
+var (
+	posterPNG     = []byte("\x89PNG\r\n\x1a\n星海旅人的海报")
+	posterPNGHash = func() string {
+		sum := sha256.Sum256(posterPNG)
+		return hex.EncodeToString(sum[:8])
+	}()
+)
 
 // seedCatalog 写入一个小目录和几个绑定。每个测试的库都从模板新建，ID 从 1 开始，按插入顺序分配（注释里标出）。
 // 季和集故意不按编号顺序插入，用来检查接口按编号排序，而不是按 ID。
 func seedCatalog(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	_, err := pool.Exec(t.Context(), `INSERT INTO images (content_type, data, sha256) VALUES ('image/png', $1, sha256($1))`, posterPNG)
+	_, err := pool.Exec(t.Context(), `
+		INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, poster_content_type, poster_data, poster_sha256) VALUES
+			('tv', '星海旅人', 'Star Voyager', 2019, '2019-04-06', 60735, 'jf-1', 'image/png', $1, sha256($1)), -- 剧 1：有首播日期、TMDB ID、海报、目录源 ID
+			('movie', '长夜灯塔', NULL, 2020, NULL, NULL, NULL, NULL, NULL, NULL),                             -- 剧 2：没有首播日期、TMDB ID、海报、目录源 ID
+			('tv', '空无一季', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)                                 -- 剧 3：没有季
+	`, posterPNG)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = pool.Exec(t.Context(), `
-		INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, poster_image_id, catalog_source_id) VALUES
-			('tv', '星海旅人', 'Star Voyager', 2019, '2019-04-06', 60735, 1, 'jf-1'), -- 剧 1：有首播日期、TMDB ID，海报是图片 1，有目录源 ID
-			('movie', '长夜灯塔', NULL, 2020, NULL, NULL, NULL, NULL),              -- 剧 2：没有首播日期、TMDB ID、海报、目录源 ID
-			('tv', '空无一季', NULL, NULL, NULL, NULL, NULL, NULL);                 -- 剧 3：没有季
 		INSERT INTO seasons (series_id, number, title) VALUES
 			(1, 1, '第 1 季'), -- 季 1
 			(1, 0, NULL),      -- 季 2：特别篇
@@ -60,11 +70,11 @@ func seedCatalog(t *testing.T, pool *pgxpool.Pool) {
 			(2, 1, NULL, NULL),   -- 集 3
 			(4, 1, NULL, 5400);   -- 集 4
 		-- 集 1 有两个绑定（一个失效），集 3 的绑定失效，集 2 没有绑定
-		INSERT INTO bindings (episode_id, kind, title, "offset", danmaku_count, max_time_ms) VALUES
-			(1, 'remote', '弹幕源 a', 1.5, 2, 1500), -- 绑定 1
-			(1, 'remote', '弹幕源 b', 0, 0, 0),      -- 绑定 2
-			(3, 'remote', '弹幕源 c', 0, 0, 0),      -- 绑定 3
-			(4, 'remote', '弹幕源 d', -2, 0, 0);     -- 绑定 4
+		INSERT INTO bindings (episode_id, kind, title, offset_ms, danmaku_count, max_time_ms) VALUES
+			(1, 'remote', '弹幕源 a', 1500, 2, 1500),  -- 绑定 1
+			(1, 'remote', '弹幕源 b', 0, 0, 0),        -- 绑定 2
+			(3, 'remote', '弹幕源 c', 0, 0, 0),        -- 绑定 3
+			(4, 'remote', '弹幕源 d', -2000, 0, 0);    -- 绑定 4
 		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, status, last_fetched_at, fetch_attempted_at)
 		SELECT b.id, b.episode_id, 'remote', 'fake', v.ref, v.duration, v.status, '2026-01-01T00:00:00Z'::timestamptz, '2026-01-01T00:00:00Z'::timestamptz
 		FROM bindings b
@@ -94,17 +104,17 @@ func TestListSeries(t *testing.T) {
 
 	seedCatalog(t, pool)
 	_, _, data := call(t, srv, http.MethodGet, "/api/series", "", http.StatusOK)
-	testutil.AssertJSON(t, data, `[
+	testutil.AssertJSON(t, data, fmt.Sprintf(`[
 		{"id": 1, "type": "tv", "title": "星海旅人", "originalTitle": "Star Voyager", "year": 2019, "premiereDate": "2019-04-06", "tmdbId": 60735,
-		 "posterImageId": 1, "seasonCount": 3, "episodeCount": 3,
+		 "posterHash": %q, "seasonCount": 3, "episodeCount": 3,
 		 "boundEpisodeCount": 2, "bindingCount": 3, "deadBindingCount": 2, "seasonBindingErrorCount": 0, "following": false},
 		{"id": 2, "type": "movie", "title": "长夜灯塔", "originalTitle": null, "year": 2020, "premiereDate": null, "tmdbId": null,
-		 "posterImageId": null, "seasonCount": 1, "episodeCount": 1,
+		 "posterHash": null, "seasonCount": 1, "episodeCount": 1,
 		 "boundEpisodeCount": 1, "bindingCount": 1, "deadBindingCount": 0, "seasonBindingErrorCount": 0, "following": false},
 		{"id": 3, "type": "tv", "title": "空无一季", "originalTitle": null, "year": null, "premiereDate": null, "tmdbId": null,
-		 "posterImageId": null, "seasonCount": 0, "episodeCount": 0,
+		 "posterHash": null, "seasonCount": 0, "episodeCount": 0,
 		 "boundEpisodeCount": 0, "bindingCount": 0, "deadBindingCount": 0, "seasonBindingErrorCount": 0, "following": false}
-	]`)
+	]`, posterPNGHash))
 }
 
 func TestGetSeries(t *testing.T) {
@@ -119,8 +129,8 @@ func TestGetSeries(t *testing.T) {
 	}{
 		// 季按季号、集按集号、绑定按创建顺序排序；没有集的季、没有季的剧、没有绑定的集输出空数组。
 		// 绑定的弹幕源链接和标签由适配器生成，不输出 ref 和 contentVersion；剧的链接由目录源按目录源 ID 生成，没有目录源 ID 时为 null
-		{"/api/series/1", `{
-			"id": 1, "type": "tv", "title": "星海旅人", "originalTitle": "Star Voyager", "year": 2019, "premiereDate": "2019-04-06", "tmdbId": 60735, "posterImageId": 1,
+		{"/api/series/1", fmt.Sprintf(`{
+			"id": 1, "type": "tv", "title": "星海旅人", "originalTitle": "Star Voyager", "year": 2019, "premiereDate": "2019-04-06", "tmdbId": 60735, "posterHash": %q,
 			"sourceLink": {"url": "https://catalog.test/jf-1", "label": "假目录源"},
 			"seasons": [
 				{"id": 2, "number": 0, "title": null, "seasonBindings": [], "episodes": [
@@ -143,9 +153,9 @@ func TestGetSeries(t *testing.T) {
 				]},
 				{"id": 3, "number": 2, "title": "第 2 季", "seasonBindings": [], "episodes": []}
 			]
-		}`},
+		}`, posterPNGHash)},
 		{"/api/series/2", `{
-			"id": 2, "type": "movie", "title": "长夜灯塔", "originalTitle": null, "year": 2020, "premiereDate": null, "tmdbId": null, "posterImageId": null,
+			"id": 2, "type": "movie", "title": "长夜灯塔", "originalTitle": null, "year": 2020, "premiereDate": null, "tmdbId": null, "posterHash": null,
 			"sourceLink": null,
 			"seasons": [
 				{"id": 4, "number": 1, "title": null, "seasonBindings": [], "episodes": [
@@ -158,7 +168,7 @@ func TestGetSeries(t *testing.T) {
 			]
 		}`},
 		{"/api/series/3", `{
-			"id": 3, "type": "tv", "title": "空无一季", "originalTitle": null, "year": null, "premiereDate": null, "tmdbId": null, "posterImageId": null,
+			"id": 3, "type": "tv", "title": "空无一季", "originalTitle": null, "year": null, "premiereDate": null, "tmdbId": null, "posterHash": null,
 			"sourceLink": null, "seasons": []
 		}`},
 	}
@@ -174,14 +184,15 @@ func TestGetSeries(t *testing.T) {
 	})
 }
 
-// TestGetImage 图片接口是统一响应约定的例外：成功时直接返回原始字节；出错时照常是统一结构。
-func TestGetImage(t *testing.T) {
+// TestGetSeriesPoster 海报接口是统一响应约定的例外：成功时直接返回原始字节；出错时照常是统一结构。
+func TestGetSeriesPoster(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	seedCatalog(t, pool)
 	srv := catalogServer(t, pool)
 
-	rec := serve(t, srv, http.MethodGet, "/api/images/1", "")
+	// 携带匹配版本哈希：永久不可变缓存
+	rec := serve(t, srv, http.MethodGet, "/api/series/1/poster?v="+posterPNGHash, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200, body %s", rec.Code, rec.Body)
 	}
@@ -195,10 +206,22 @@ func TestGetImage(t *testing.T) {
 		t.Errorf("body = %q, want 原始字节 %q", rec.Body.Bytes(), posterPNG)
 	}
 
+	// 未携带 v 或 v 不匹配：返回当前海报但不强缓存
+	for _, target := range []string{"/api/series/1/poster", "/api/series/1/poster?v=0000000000000000"} {
+		rec := serve(t, srv, http.MethodGet, target, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", target, rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("GET %s Cache-Control = %q, want no-cache", target, got)
+		}
+	}
+
 	failures := []apiError{
-		{http.MethodGet, "/api/images/2", "", http.StatusNotFound, "图片不存在"},
-		{http.MethodGet, "/api/images/0", "", http.StatusBadRequest, "图片 ID 不合法"},
-		{http.MethodGet, "/api/images/abc", "", http.StatusBadRequest, "图片 ID 不合法"},
+		{http.MethodGet, "/api/series/2/poster", "", http.StatusNotFound, "海报不存在"},
+		{http.MethodGet, "/api/series/99/poster", "", http.StatusNotFound, "海报不存在"},
+		{http.MethodGet, "/api/series/0/poster", "", http.StatusBadRequest, "剧 ID 不合法"},
+		{http.MethodGet, "/api/series/abc/poster", "", http.StatusBadRequest, "剧 ID 不合法"},
 	}
 	assertAPIErrors(t, srv, failures)
 	for _, tt := range failures {

@@ -13,22 +13,21 @@ WHERE season_binding_id = @season_binding_id::bigint
   AND episode_id = ANY(@episode_ids::bigint[]);
 
 -- name: LockSeasonBindingSlotBindings :many
--- 批量修改季绑定下所有槽位偏移前，锁住相关绑定并取出当前偏移供范围校验。
-SELECT id, "offset"
+-- 批量修改季绑定下所有槽位偏移前，锁住相关绑定并取出当前偏移（毫秒）供范围校验。
+SELECT id, offset_ms
 FROM bindings
-WHERE season_binding_id = $1
+WHERE season_binding_id = @season_binding_id::bigint
 ORDER BY id
 FOR UPDATE;
 
 -- name: SetSeasonBindingSlotOffsets :exec
--- 将季绑定下所有槽位绑定的偏移统一设为指定值。
+-- 将季绑定下所有槽位绑定的偏移统一设为指定值（毫秒）。
 UPDATE bindings
-SET "offset" = @binding_offset::double precision
+SET offset_ms = @offset_ms::int
 WHERE season_binding_id = @season_binding_id::bigint;
 
--- name: UpdateSlotOffsetsBatch :exec
--- 按 ID 批量更新绑定偏移（用于 delta 模式下四舍五入与校验后的精准写回）。
-UPDATE bindings b
-SET "offset" = u."offset"
-FROM (SELECT unnest(@ids::bigint[]) AS id, unnest(@offsets::double precision[]) AS "offset") u
-WHERE b.id = u.id;
+-- name: AddSeasonBindingSlotOffsets :exec
+-- 将季绑定下所有槽位绑定的偏移统一叠加指定增量（毫秒，调用方已锁行并校验不越界）。
+UPDATE bindings
+SET offset_ms = offset_ms + @delta_ms::int
+WHERE season_binding_id = @season_binding_id::bigint;

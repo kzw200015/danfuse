@@ -44,7 +44,7 @@
 
 ## 前端
 
-- 导出的地址在 `src/api/export.ts`（`bindingExportUrl`、`episodeExportUrl`、`seasonExportUrl`），交给 `views/catalog/ExportButton.tsx` 的 `<a href download>` 由浏览器直接下载，不经过 `request()`、不把文件读进内存。export 是一个后端模块，按约定对应 `src/api/export.ts`，写法同图片的 `src/api/images.ts`。
+- 导出的地址在 `src/api/export.ts`（`bindingExportUrl`、`episodeExportUrl`、`seasonExportUrl`），交给 `views/catalog/ExportButton.tsx` 的 `<a href download>` 由浏览器直接下载，不经过 `request()`、不把文件读进内存。export 是一个后端模块，按约定对应 `src/api/export.ts`，写法同剧海报的 `src/api/poster.ts`。
 - "导出 XML"按钮在绑定卡片（`BindingCard`）、集面板右上角（`EpisodePanel`，与绑定链接、上传弹幕文件同一处）和季面板右上角（`SeasonPanel`）。禁用条件按剧详情里已有的 `danmakuCount` 判断（`catalog.ts` 的 `hasDanmaku`），不另发请求：绑定卡片不禁用（失效、没有弹幕的照常可点）；集面板在这一集没有 `danmakuCount > 0` 的绑定时禁用，季面板在整季都没有时禁用。链接没有禁用状态，所以禁用时换成一个禁用的 `Button`。电影没有季面板，只有绑定卡片和集面板的按钮。
 
 ## 测试

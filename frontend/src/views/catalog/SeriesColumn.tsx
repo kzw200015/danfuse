@@ -81,7 +81,7 @@ export function SeriesHeader({
   const TitleTag = asHeading ? 'h2' : 'div'
   return (
     <div className={cn('flex gap-3', className)}>
-      <Poster imageId={series.posterImageId} className="w-16" />
+      <Poster seriesId={series.id} posterHash={series.posterHash} className="w-16" />
       <div className="min-w-0 flex-1">
         <TitleTag className="font-semibold">{series.title}</TitleTag>
         {series.originalTitle && (

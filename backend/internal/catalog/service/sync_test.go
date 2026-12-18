@@ -246,18 +246,18 @@ func TestSyncPoster(t *testing.T) {
 		poster       *catalog.Image // 第二次同步时目录源给的海报，与 posterErr 都为 nil 表示没有图
 		posterErr    error
 		wantText     string // 第二次同步后剧的海报："content-type|内容"，没有海报时为空
-		wantSameID   bool   // 图片 ID 与第一次同步后相同
+		wantSameHash bool   // 海报版本哈希与第一次同步后相同
 		wantWarnings []string
 	}{
 		{
-			name:       "没变：不写新图",
-			before:     image("image/png", "海报"),
-			poster:     image("image/png", "海报"),
-			wantText:   "image/png|海报",
-			wantSameID: true,
+			name:         "没变：不写新图", // 内容相同但 content-type 不同，跳过覆写故保留原 image/png
+			before:       image("image/png", "海报"),
+			poster:       image("image/jpeg", "海报"),
+			wantText:     "image/png|海报",
+			wantSameHash: true,
 		},
 		{
-			name:     "变了：换图并删除旧图", // content-type 不变，只有内容变了：按 sha256 比较
+			name:     "变了：覆盖新图", // content-type 不变，只有内容变了：按 sha256 比较
 			before:   image("image/png", "旧海报"),
 			poster:   image("image/png", "新海报"),
 			wantText: "image/png|新海报",
@@ -268,7 +268,7 @@ func TestSyncPoster(t *testing.T) {
 			wantText: "image/png|海报",
 		},
 		{
-			name:   "没有图：清空海报并删除旧图",
+			name:   "没有图：清空海报",
 			before: image("image/png", "海报"),
 		},
 		{
@@ -276,7 +276,7 @@ func TestSyncPoster(t *testing.T) {
 			before:       image("image/png", "海报"),
 			posterErr:    errDownload,
 			wantText:     "image/png|海报",
-			wantSameID:   true,
+			wantSameHash: true,
 			wantWarnings: []string{"甲：下载海报失败：Jellyfin 返回 HTTP 500"}, // 只有适配写的提示，底层原因进日志
 		},
 	}
@@ -306,8 +306,8 @@ func TestSyncPoster(t *testing.T) {
 				if after.text != tt.wantText {
 					t.Errorf("海报 = %q, want %q", after.text, tt.wantText)
 				}
-				if sameID := after.id == before.id; sameID != tt.wantSameID {
-					t.Errorf("图片 ID %d → %d，want 相同 = %v", before.id, after.id, tt.wantSameID)
+				if sameHash := after.hash == before.hash; sameHash != tt.wantSameHash {
+					t.Errorf("海报哈希 %q → %q，want 相同 = %v", before.hash, after.hash, tt.wantSameHash)
 				}
 				if !slices.Equal(run.Warnings, tt.wantWarnings) {
 					t.Errorf("警告 = %q, want %q", run.Warnings, tt.wantWarnings)
@@ -347,8 +347,8 @@ func TestSyncSkipsUnchangedPosterByTag(t *testing.T) {
 		if fc.PosterDownloads != 2 {
 			t.Errorf("tag 变更后应重新下载海报，PosterDownloads = %d, want 2", fc.PosterDownloads)
 		}
-		if got := testenv.QueryInt(t, pool, `SELECT count(*) FROM images`); got != 1 {
-			t.Errorf("换图后 images 行数 = %d, want 1（无孤儿图）", got)
+		if got := readPoster(t, pool, "星海旅人").text; got != "image/jpeg|poster-bytes-v2" {
+			t.Errorf("换图后海报 = %q, want image/jpeg|poster-bytes-v2", got)
 		}
 	})
 }
@@ -890,8 +890,14 @@ func TestSyncStaleWriteRejectedAfterTakeover(t *testing.T) {
 // insertRun 直接插入一条手动触发的同步记录，返回它的 ID。
 func insertRun(t *testing.T, pool *pgxpool.Pool, status string, startedAt time.Time) int64 {
 	t.Helper()
+	var finishedAt *time.Time
+	if status == "succeeded" || status == "failed" {
+		finishedAt = &startedAt
+	}
 	var id int64
-	err := pool.QueryRow(t.Context(), "INSERT INTO sync_runs (trigger, status, started_at) VALUES ('manual', $1, $2) RETURNING id", status, startedAt).Scan(&id)
+	err := pool.QueryRow(t.Context(),
+		"INSERT INTO sync_runs (trigger, status, started_at, finished_at) VALUES ('manual', $1, $2, $3) RETURNING id",
+		status, startedAt, finishedAt).Scan(&id)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -89,9 +89,9 @@ SET follow      = @follow,
 WHERE season_binding_id = @id;
 
 -- name: SetSeasonBindingDefaultOffset :exec
--- 更新季绑定的默认偏移（调用方已锁住季与季绑定）。
+-- 更新季绑定的默认偏移（毫秒，调用方已锁住季与季绑定）。
 UPDATE season_bindings
-SET default_offset = @default_offset::double precision
+SET default_offset_ms = @default_offset_ms::int
 WHERE id = @id;
 
 -- name: ListFolderEntryFileSetIDs :many

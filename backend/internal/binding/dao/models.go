@@ -11,7 +11,6 @@ import (
 type Binding struct {
 	ID              int64
 	EpisodeID       int64
-	Offset          float64
 	ContentVersion  int32
 	DanmakuCount    int32
 	Title           string
@@ -19,4 +18,5 @@ type Binding struct {
 	SeasonBindingID *int64
 	Kind            string
 	MaxTimeMs       int32
+	OffsetMs        int32
 }

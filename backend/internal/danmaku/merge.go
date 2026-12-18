@@ -16,13 +16,13 @@ const textDedupWindowMs = 5000
 // Track 一个绑定的弹幕连同它的校正参数，是 Merge 的输入。
 type Track struct {
 	BindingID int64     // 越小越早创建；去重时保留 id 小的
-	Offset    float64   // 秒，正数表示弹幕延后
+	OffsetMs  int32     // 毫秒，正数表示弹幕延后
 	Items     []Danmaku // 每条自带 Platform 与 SourceID；时间相对弹幕源视频，未校正
 }
 
 // Merge 读取一集弹幕时的全部处理，与弹幕是否落库无关：
 //  0. 屏蔽：去掉正文命中 blocklist 的。被屏蔽的弹幕就像不存在，不参与之后的去重。
-//  1. 校正（Correct）：t + Offset，四舍五入到毫秒。为负的丢弃，超出本集时长的保留。
+//  1. 校正（Correct）：t + OffsetMs。为负的丢弃，超出本集时长的保留。
 //  2. 按 ID 去重：不同绑定之间平台与原始 ID 都相同的，保留 BindingID 小的那条。
 //     兜底同一集的两个绑定实际指向同一个弹幕源，例如番剧的 ep 与同一稿件的 av。
 //  3. 按文本去重：按校正后时间排序，归一化后正文相同、相差不超过 5 秒、来自不同绑定的，保留时间早的，
@@ -47,7 +47,7 @@ func Merge(tracks []Track, blocklist Blocklist) []Danmaku {
 			if blocklist.blocks(d.Text, text) {
 				continue
 			}
-			d, ok := Correct(d, tr.Offset)
+			d, ok := Correct(d, tr.OffsetMs)
 			if !ok {
 				continue
 			}
@@ -80,11 +80,11 @@ func Merge(tracks []Track, blocklist Blocklist) []Danmaku {
 	return result
 }
 
-// Correct 把一条弹幕的时间按绑定的偏移校正到本地视频的时间轴：t + offset（秒，正数表示弹幕延后），四舍五入到毫秒。
-// 校正后为负的丢弃（ok 为 false），超出本集时长的保留。Merge 与导出共用这一条规则。
-func Correct(d Danmaku, offset float64) (Danmaku, bool) {
-	t := math.Round(float64(d.TimeMs) + offset*1000)
-	if t < 0 || t > math.MaxInt32 { // 超出 int32 的只会来自异常的 offset
+// Correct 把一条弹幕的时间按绑定的偏移校正到本地视频的时间轴：t + offsetMs（毫秒，正数表示弹幕延后）。
+// 校正后为负或溢出 int32 的丢弃（ok 为 false），超出本集时长的保留。Merge 与导出共用这一条规则。
+func Correct(d Danmaku, offsetMs int32) (Danmaku, bool) {
+	t := int64(d.TimeMs) + int64(offsetMs)
+	if t < 0 || t > math.MaxInt32 {
 		return Danmaku{}, false
 	}
 	d.TimeMs = int32(t)

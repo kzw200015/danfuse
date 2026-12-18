@@ -282,7 +282,7 @@ func TestRefetch(t *testing.T) {
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
 	svc, pool := newBindingService(t, adapter, testenv.SlogTo(&logs))
 	id := createS1(t, svc)
-	if _, err := svc.Update(t.Context(), id, new(1.5), nil); err != nil {
+	if _, err := svc.Update(t.Context(), id, new(int32(1500)), nil); err != nil {
 		t.Fatalf("Update offset: %v", err)
 	}
 	closed := source.Fetched{Title: "关闭了弹幕的视频", Duration: new(1418)}
@@ -611,7 +611,7 @@ func TestRefetchKeepsOffset(t *testing.T) {
 		errc <- err
 	}()
 	waitFetching(t, adapter, errc)
-	if _, err := svc.Update(t.Context(), id, new(3.5), nil); err != nil {
+	if _, err := svc.Update(t.Context(), id, new(int32(3500)), nil); err != nil {
 		t.Fatalf("Update offset: %v", err)
 	}
 	close(adapter.release)
@@ -622,8 +622,8 @@ func TestRefetchKeepsOffset(t *testing.T) {
 	if got.Offset != 3.5 {
 		t.Errorf("Refetch() 的偏移 = %v, want 3.5", got.Offset)
 	}
-	if b := getBinding(t, pool, id); b.Binding.Offset != 3.5 {
-		t.Errorf("库里的偏移 = %v, want 3.5", b.Binding.Offset)
+	if b := getBinding(t, pool, id); b.Binding.OffsetMs != 3500 {
+		t.Errorf("库里的偏移 = %dms, want 3500ms", b.Binding.OffsetMs)
 	}
 }
 

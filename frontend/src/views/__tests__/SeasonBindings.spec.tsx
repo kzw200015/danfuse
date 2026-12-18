@@ -62,7 +62,7 @@ function starVoyager(): SeriesDetail {
     year: 2019,
     premiereDate: null,
     tmdbId: null,
-    posterImageId: null,
+    posterHash: null,
     sourceLink: null,
     seasons: [
       {

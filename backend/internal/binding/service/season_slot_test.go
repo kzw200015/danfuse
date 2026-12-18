@@ -91,7 +91,7 @@ func TestRemoteSlot(t *testing.T) {
 
 	testutil.AssertAppError(t, svc.Delete(t.Context(), b.Binding.ID), http.StatusConflict,
 		"这个绑定由季绑定「合集 s」建出，不能单独删除或追加文件；要改，去季面板编辑季绑定")
-	if _, err := svc.Update(t.Context(), b.Binding.ID, new(2.0), nil); err != nil {
+	if _, err := svc.Update(t.Context(), b.Binding.ID, new(int32(2000)), nil); err != nil {
 		t.Errorf("Update offset: %v", err)
 	}
 

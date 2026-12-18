@@ -10,21 +10,21 @@ import (
 )
 
 const getBinding = `-- name: GetBinding :one
-SELECT title, "offset"
+SELECT title, offset_ms
 FROM bindings
 WHERE id = $1
 `
 
 type GetBindingRow struct {
-	Title  string
-	Offset float64
+	Title    string
+	OffsetMs int32
 }
 
 // 导出一个绑定：文件名用的标题与校正用的偏移。绑定不存在时没有行。
 func (q *Queries) GetBinding(ctx context.Context, id int64) (GetBindingRow, error) {
 	row := q.db.QueryRow(ctx, getBinding, id)
 	var i GetBindingRow
-	err := row.Scan(&i.Title, &i.Offset)
+	err := row.Scan(&i.Title, &i.OffsetMs)
 	return i, err
 }
 

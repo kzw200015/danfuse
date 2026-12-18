@@ -289,13 +289,16 @@ const (
 // OffsetUpdate 季绑定批量修改偏移的参数。
 type OffsetUpdate struct {
 	Mode          OffsetUpdateMode // OffsetModeSet | OffsetModeDelta
-	Value         float64          // 目标偏移或增量（秒）
+	ValueMs       int32            // 目标偏移或增量（毫秒）
 	UpdateDefault bool             // 是否同步更新季绑定的 defaultOffset
 	ApplyToSlots  bool             // 是否应用到全部已建槽位绑定
 }
 
 // UpdateOffset 批量调整季绑定的默认偏移与全部已建槽位绑定偏移（单事务，任一槽位叠加越界则整体拒绝返回 400）。
 func (s *Service) UpdateOffset(ctx context.Context, id int64, p OffsetUpdate) (Detail, error) {
+	if !danmaku.ValidOffsetMs(p.ValueMs) {
+		return Detail{}, apierr.ErrBadRequest.WithMessage("偏移须在正负一天以内")
+	}
 	row, err := s.getSeasonBinding(ctx, id, errSeasonBindingNotFound)
 	if err != nil {
 		return Detail{}, err
@@ -306,33 +309,33 @@ func (s *Service) UpdateOffset(ctx context.Context, id int64, p OffsetUpdate) (D
 		if err != nil {
 			return err
 		}
-		nextDefault := sb.DefaultOffset
+		nextDefaultMs := sb.DefaultOffsetMs
 		if p.UpdateDefault {
-			raw := p.Value
 			if p.Mode == OffsetModeDelta {
-				raw = sb.DefaultOffset + p.Value
+				next, ok := danmaku.AddOffsetMs(sb.DefaultOffsetMs, p.ValueMs)
+				if !ok {
+					return apierr.ErrBadRequest.WithMessage("默认偏移超出正负一天范围")
+				}
+				nextDefaultMs = next
+			} else {
+				nextDefaultMs = p.ValueMs
 			}
-			normalized, ok := danmaku.NormalizeOffset(raw)
-			if !ok {
-				return apierr.ErrBadRequest.WithMessage("默认偏移超出正负一天范围")
-			}
-			nextDefault = normalized
 		}
 		if p.ApplyToSlots {
 			if p.Mode == OffsetModeDelta {
-				if err := s.bindings.DeltaSeasonBindingSlotOffsetsInTx(ctx, tx, id, p.Value); err != nil {
+				if err := s.bindings.DeltaSeasonBindingSlotOffsetsInTx(ctx, tx, id, p.ValueMs); err != nil {
 					return err
 				}
 			} else {
-				if err := s.bindings.SetSeasonBindingSlotOffsetsInTx(ctx, tx, id, p.Value); err != nil {
+				if err := s.bindings.SetSeasonBindingSlotOffsetsInTx(ctx, tx, id, p.ValueMs); err != nil {
 					return err
 				}
 			}
 		}
 		if p.UpdateDefault {
 			if err := q.SetSeasonBindingDefaultOffset(ctx, dao.SetSeasonBindingDefaultOffsetParams{
-				ID:            id,
-				DefaultOffset: nextDefault,
+				ID:              id,
+				DefaultOffsetMs: nextDefaultMs,
 			}); err != nil {
 				return fmt.Errorf("set default offset of season binding %d: %w", id, err)
 			}

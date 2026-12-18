@@ -90,7 +90,7 @@ func (s *Service) CreateFromFiles(ctx context.Context, episodeID int64, files []
 type fileInsertParams struct {
 	EpisodeID       int64
 	Title           string
-	Offset          float64
+	OffsetMs        int32
 	SeasonBindingID *int64
 	FileSetID       int64
 }
@@ -100,7 +100,7 @@ func insertFileBinding(ctx context.Context, q *dao.Queries, p fileInsertParams, 
 	id, err := q.InsertFileBinding(ctx, dao.InsertFileBindingParams{
 		EpisodeID:       p.EpisodeID,
 		Title:           p.Title,
-		BindingOffset:   p.Offset,
+		OffsetMs:        p.OffsetMs,
 		SeasonBindingID: p.SeasonBindingID,
 	})
 	if err != nil {
@@ -171,7 +171,7 @@ func createFileSet(ctx context.Context, q *dao.Queries, files []danmakufile.Pars
 	if len(files) == 0 {
 		return 0, nil, errEmptyFileSet
 	}
-	fileSetID, err := q.InsertFileSet(ctx, time.Now())
+	fileSetID, err := q.InsertFileSet(ctx)
 	if err != nil {
 		return 0, nil, fmt.Errorf("insert file set: %w", err)
 	}
@@ -182,7 +182,7 @@ func createFileSet(ctx context.Context, q *dao.Queries, files []danmakufile.Pars
 	return fileSetID, inserted, nil
 }
 
-// addFilesToSet 往已有文件集里加入解析好的文件（同文件集按 sha256 去重），累加 file_sets.file_count，返回本次实际新插入的文件。
+// addFilesToSet 往已有文件集里加入解析好的文件（同文件集按 sha256 去重），返回本次实际新插入的文件。
 func addFilesToSet(ctx context.Context, q *dao.Queries, fileSetID int64, files []danmakufile.ParsedFile, uploadedAt *time.Time) ([]danmakufile.ParsedFile, error) {
 	inserted := make([]danmakufile.ParsedFile, 0, len(files))
 	for _, f := range files {
@@ -199,11 +199,6 @@ func addFilesToSet(ctx context.Context, q *dao.Queries, fileSetID int64, files [
 		}
 		if n > 0 {
 			inserted = append(inserted, f)
-		}
-	}
-	if len(inserted) > 0 {
-		if err := q.AddFileSetFileCount(ctx, dao.AddFileSetFileCountParams{ID: fileSetID, Files: int32(len(inserted))}); err != nil {
-			return nil, fmt.Errorf("count files of file set %d: %w", fileSetID, err)
 		}
 	}
 	return inserted, nil
@@ -260,7 +255,7 @@ func (s *Service) Reparse(ctx context.Context, id int64) (View, error) {
 }
 
 // DeleteFile 从独立文件绑定的文件集中删除单份弹幕文件，并在同一事务内按剩余文件重新解析替换现有弹幕。
-// 季绑定建出的文件绑定禁止删除（409）；仅剩最后 1 份文件时拒绝删除（409），严格守住 file_count >= 1 不变量。
+// 季绑定建出的文件绑定禁止删除（409）；仅剩最后 1 份文件时拒绝删除（409），确保文件集至少保留 1 份文件。
 func (s *Service) DeleteFile(ctx context.Context, bindingID, fileID int64) (View, error) {
 	b, fileSetID, err := s.getFileBinding(ctx, bindingID)
 	if err != nil {
@@ -291,9 +286,6 @@ func (s *Service) DeleteFile(ctx context.Context, bindingID, fileID int64) (View
 		}
 		if err := q.DeleteFileSetFile(ctx, dao.DeleteFileSetFileParams{FileSetID: fileSetID, ID: fileID}); err != nil {
 			return fmt.Errorf("delete file %d from file set %d: %w", fileID, fileSetID, err)
-		}
-		if err := q.AddFileSetFileCount(ctx, dao.AddFileSetFileCountParams{ID: fileSetID, Files: -1}); err != nil {
-			return fmt.Errorf("decrement file count of file set %d: %w", fileSetID, err)
 		}
 		files, added, err = reparseFileSetInTx(ctx, q, bindingID, slices.Delete(list, idx, idx+1))
 		return err

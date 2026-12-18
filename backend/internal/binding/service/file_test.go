@@ -124,7 +124,7 @@ func TestAppendFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Update(t.Context(), created.ID, new(2.5), nil); err != nil {
+	if _, err := svc.Update(t.Context(), created.ID, new(int32(2500)), nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -199,7 +199,7 @@ func TestFileBindingKind(t *testing.T) {
 	testutil.AssertAppError(t, err, http.StatusNotFound, "绑定不存在")
 
 	// 偏移、删除两种绑定都能用
-	if _, err := svc.Update(t.Context(), file.ID, new(-1.0), nil); err != nil {
+	if _, err := svc.Update(t.Context(), file.ID, new(int32(-1000)), nil); err != nil {
 		t.Errorf("Update offset: %v", err)
 	}
 	if err := svc.Delete(t.Context(), file.ID); err != nil {
@@ -219,7 +219,7 @@ func TestReparse(t *testing.T) {
 	_, err = pool.Exec(t.Context(), `
 		DELETE FROM danmaku WHERE binding_id = 1 AND source_id = '3';
 		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES (1, '', '4', 0, 1, 0, '旧规则解析出的');
-		UPDATE bindings SET "offset" = 3 WHERE id = 1;`)
+		UPDATE bindings SET offset_ms = 3000 WHERE id = 1;`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestReparseUnparsable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE file_set_files SET content = '<html></html>'`); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE file_set_files SET content = '<html></html>'::bytea, size = octet_length('<html></html>'::bytea)`); err != nil {
 		t.Fatal(err)
 	}
 

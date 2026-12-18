@@ -222,7 +222,7 @@ export function lighthouse(): SeriesDetail {
     year: 2020,
     premiereDate: null,
     tmdbId: null,
-    posterImageId: null,
+    posterHash: null,
     sourceLink: null,
     seasons: [
       {

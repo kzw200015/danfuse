@@ -15,8 +15,8 @@ export interface SeriesSummary {
   premiereDate: string | null
   /** TMDB 上的编号，没有时为 null，列表上标出警告 */
   tmdbId: number | null
-  /** 海报的图片 ID，没有海报时为 null；图片地址见 ./images.ts 的 imageUrl */
-  posterImageId: number | null
+  /** 海报版本哈希（SHA-256 前 16 位 hex），没有海报时为 null；图片地址见 ./poster.ts 的 seriesPosterUrl */
+  posterHash: string | null
   seasonCount: number
   episodeCount: number
   /** 至少有一个绑定的集数 */
@@ -61,8 +61,8 @@ export interface SeriesDetail {
   premiereDate: string | null
   /** TMDB 上的编号，没有时为 null；有它的剧同步时以它为身份 */
   tmdbId: number | null
-  /** 海报的图片 ID，没有海报时为 null */
-  posterImageId: number | null
+  /** 海报版本哈希，没有海报时为 null */
+  posterHash: string | null
   /** 目录源里这部剧的页面；还没有目录源 ID（下次同步补上）、或未配置目录源时为 null */
   sourceLink: CatalogSourceLink | null
   /** 按季号排序 */

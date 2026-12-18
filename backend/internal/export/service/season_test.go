@@ -98,21 +98,21 @@ func TestExportSeasonFromSeasonBinding(t *testing.T) {
 	assertStrings(t, "02.xml", got.Danmaku["星海旅人 S01/S01E02/02.xml"], []string{"61250 1 ffffff 2 好看", "120000 5 ff0000 3 顶部"})
 }
 
-// TestExportSeasonEmptyTitle 剧名为空（或只有空白）时 zip 名与根目录只写季号：S01.zip、S01/。
-func TestExportSeasonEmptyTitle(t *testing.T) {
+// TestExportSeasonSanitizedTitle 剧名包含非法路径字符时替换为 _，zip 名与根目录保持一致。
+func TestExportSeasonSanitizedTitle(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
-	if _, err := pool.Exec(t.Context(), `UPDATE series SET title = ' ' WHERE id = 1`); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE series SET title = 'A/B: 前传' WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
 	insertBinding(t, pool, 1, "OP", 0, danmaku.Danmaku{SourceID: "1", TimeMs: 100, Mode: danmaku.ModeScroll, Text: "有"})
 
 	got := exportSeason(t, svc, 1)
 
-	if got.Name != "S01.zip" {
-		t.Errorf("zip 文件名 = %q, want S01.zip", got.Name)
+	if got.Name != "A_B_ 前传 S01.zip" {
+		t.Errorf("zip 文件名 = %q, want A_B_ 前传 S01.zip", got.Name)
 	}
-	assertStrings(t, "zip 里的文件", got.Paths, []string{"S01/S01E01/OP.xml"})
+	assertStrings(t, "zip 里的文件", got.Paths, []string{"A_B_ 前传 S01/S01E01/OP.xml"})
 }
 
 // insertLargeBinding 给集 episodeID 写入一个有 n 条弹幕的远端绑定，返回绑定 ID。弹幕的时间为 1..n 毫秒、ID 为 1..n，

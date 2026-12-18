@@ -66,7 +66,7 @@ SET danmaku_count   = CASE WHEN $1::boolean THEN 0 ELSE danmaku_count END + $2::
     content_version = content_version + ($1::boolean OR $2::int > 0)::int,
     max_time_ms     = GREATEST(CASE WHEN $1::boolean THEN 0 ELSE max_time_ms END, $3::int)
 WHERE id = $4
-RETURNING id, episode_id, "offset", content_version, danmaku_count, title, created_at, season_binding_id, kind, max_time_ms
+RETURNING id, episode_id, content_version, danmaku_count, title, created_at, season_binding_id, kind, max_time_ms, offset_ms
 `
 
 type RecordDanmakuParams struct {
@@ -92,7 +92,6 @@ func (q *Queries) RecordDanmaku(ctx context.Context, arg RecordDanmakuParams) (B
 	err := row.Scan(
 		&i.ID,
 		&i.EpisodeID,
-		&i.Offset,
 		&i.ContentVersion,
 		&i.DanmakuCount,
 		&i.Title,
@@ -100,6 +99,7 @@ func (q *Queries) RecordDanmaku(ctx context.Context, arg RecordDanmakuParams) (B
 		&i.SeasonBindingID,
 		&i.Kind,
 		&i.MaxTimeMs,
+		&i.OffsetMs,
 	)
 	return i, err
 }

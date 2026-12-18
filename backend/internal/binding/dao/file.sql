@@ -1,7 +1,6 @@
 -- name: InsertFileSet :one
--- 创建一个空文件集，file_count 随后在同一个事务里随文件插入按实际新增份数累加。
-INSERT INTO file_sets (file_count, created_at)
-VALUES (0, @created_at)
+-- 创建一个文件集，随后在同一个事务里写入文件。
+INSERT INTO file_sets DEFAULT VALUES
 RETURNING id;
 
 -- name: InsertFileSetFile :execrows
@@ -10,12 +9,6 @@ INSERT INTO file_set_files (file_set_id, name, sha256, size, content, uploaded_a
 VALUES (@file_set_id, @name, @sha256, @size, @content, sqlc.narg(uploaded_at)::timestamptz)
 ON CONFLICT (file_set_id, sha256) DO NOTHING;
 
--- name: AddFileSetFileCount :exec
--- 把新加入的份数计入 file_sets.file_count，与文件在同一个事务里。
-UPDATE file_sets
-SET file_count = file_count + @files::int
-WHERE id = @id;
-
 -- name: DeleteFileSets :exec
 -- 批量删除文件集（file_set_files 随外键级联删除）。
 DELETE FROM file_sets
@@ -23,8 +16,8 @@ WHERE id = ANY(@ids::bigint[]);
 
 -- name: InsertFileBinding :one
 -- 插入用弹幕文件建出的绑定（单集上传或季绑定文件夹槽位），随后写入 binding_file_sources 与弹幕。
-INSERT INTO bindings (episode_id, kind, title, "offset", season_binding_id)
-VALUES (@episode_id, 'file', @title, @binding_offset::double precision, sqlc.narg(season_binding_id)::bigint)
+INSERT INTO bindings (episode_id, kind, title, offset_ms, season_binding_id)
+VALUES (@episode_id, 'file', @title, @offset_ms::int, sqlc.narg(season_binding_id)::bigint)
 RETURNING id;
 
 -- name: DeleteFileSetFile :exec
