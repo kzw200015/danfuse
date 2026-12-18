@@ -25,12 +25,12 @@ var (
 
 // CollectionForm 合集的表单：贴的链接、选的候选、集号对应、集号规则。
 type CollectionForm struct {
-	Link           string // 原样保存，编辑时预填
-	CollectionKind string // 选哪个候选；链接只有一个候选时可以为空；预览列出全部候选，不看它
-	Mapping        seasonbinding.Mapping
-	Rule           seasonbinding.EpisodeRule // 集号规则；合集不按规则编号时也照样保存，不起作用
-	Follow         *bool                     // 新建时可选指定是否开启追更；nil 时默认开启（true）
-	Refresh        bool                      // 编辑预览时强制请求远端平台列出最新合集；默认 false 优先复用本地已保存条目
+	Link            string // 原样保存，编辑时预填
+	CollectionKind  string // 选哪个候选；链接只有一个候选时可以为空；预览列出全部候选，不看它
+	Mapping         seasonbinding.Mapping
+	Rule            seasonbinding.EpisodeRule // 集号规则；合集不按规则编号时也照样保存，不起作用
+	Follow          *bool                     // 新建时可选指定是否开启追更；nil 时默认开启（true）
+	Refresh         bool                      // 编辑预览时强制请求远端平台列出最新合集；默认 false 优先复用本地已保存条目
 	DefaultOffsetMs int32                     // 新建时可选默认偏移（毫秒）
 }
 

@@ -169,11 +169,11 @@ func (s *Service) dueParams(id *int64) dao.ListDueSeasonBindingsParams {
 
 // backfillRound 一轮补建的进度与结果。
 type backfillRound struct {
-	id            int64
-	start         time.Time // 这一轮的开始时间，结束时写为上次检查时间
-	seasonID      int64     // 读到季绑定之后才有
-	defaultOffsetMs int32 // 季绑定默认偏移（毫秒），新建或替换槽位时继承
-	finished      bool      // 本轮列出的合集是否已完结
+	id              int64
+	start           time.Time // 这一轮的开始时间，结束时写为上次检查时间
+	seasonID        int64     // 读到季绑定之后才有
+	defaultOffsetMs int32     // 季绑定默认偏移（毫秒），新建或替换槽位时继承
+	finished        bool      // 本轮列出的合集是否已完结
 
 	items        int   // 列出的合集条目数
 	created      int   // 新建的绑定
