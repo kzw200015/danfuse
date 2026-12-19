@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 
 /** 与 Tailwind v4 默认断点对齐的语义化视口断点（单位 rem） */
 export const BREAKPOINTS = {
+  sm: 40,
   md: 48,
   lg: 64,
   xl: 80,
@@ -11,6 +12,7 @@ export type Breakpoint = keyof typeof BREAKPOINTS
 
 /** 视口宽度小于指定断点的媒体查询表达式（与 Tailwind 断点严格互补） */
 export const BELOW_BREAKPOINT_QUERY: Record<Breakpoint, string> = {
+  sm: `(width < ${BREAKPOINTS.sm}rem)`,
   md: `(width < ${BREAKPOINTS.md}rem)`,
   lg: `(width < ${BREAKPOINTS.lg}rem)`,
   xl: `(width < ${BREAKPOINTS.xl}rem)`,
