@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { ArrowLeftIcon, CopyIcon, Loader2Icon, TriangleAlertIcon } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
@@ -46,7 +46,9 @@ export default function SyncView() {
           <div
             className={cn(
               'sticky z-20 border-b bg-background/95 px-2 backdrop-blur supports-[backdrop-filter]:bg-background/80',
-              isMobile ? 'top-0 pt-[env(safe-area-inset-top)]' : 'top-12',
+              isMobile
+                ? 'top-0 pt-[env(safe-area-inset-top)]'
+                : 'top-[calc(3rem+1px+env(safe-area-inset-top))]',
             )}
           >
             <div className="flex h-12 items-center gap-2">
@@ -192,22 +194,42 @@ function CompactSyncList({
             )}
           </>
         ) : (
-          <div className="grid gap-2">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h1 className="text-lg font-semibold">同步</h1>
-              {scheduleSummary}
-              {syncButton}
-            </div>
-            {trigger.error && (
-              <ErrorNote onClose={trigger.reset}>{trigger.error.message}</ErrorNote>
-            )}
-          </div>
+          <SyncHeaderBar
+            scheduleSummary={scheduleSummary}
+            syncButton={syncButton}
+            error={trigger.error}
+            onResetError={trigger.reset}
+          />
         )}
         {runsError && <ErrorNote>{runsError.message}</ErrorNote>}
         <section aria-label="同步记录">
           {runs && <SyncRunList runs={runs} selectedId={undefined} onSelect={onSelect} />}
         </section>
       </div>
+    </div>
+  )
+}
+
+/** 非手机端同步标题行（平板列表页与桌面端顶栏共用） */
+function SyncHeaderBar({
+  scheduleSummary,
+  syncButton,
+  error,
+  onResetError,
+}: {
+  scheduleSummary: ReactNode
+  syncButton: ReactNode
+  error: Error | null
+  onResetError: () => void
+}) {
+  return (
+    <div className="grid gap-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h1 className="text-lg font-semibold">同步</h1>
+        {scheduleSummary}
+        {syncButton}
+      </div>
+      {error && <ErrorNote onClose={onResetError}>{error.message}</ErrorNote>}
     </div>
   )
 }
@@ -223,14 +245,12 @@ function SyncHeader({
   const { scheduleSummary, syncButton, trigger } = useSyncHeaderState(latest, onTriggered)
 
   return (
-    <div className="grid gap-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h1 className="text-lg font-semibold">同步</h1>
-        {scheduleSummary}
-        {syncButton}
-      </div>
-      {trigger.error && <ErrorNote onClose={trigger.reset}>{trigger.error.message}</ErrorNote>}
-    </div>
+    <SyncHeaderBar
+      scheduleSummary={scheduleSummary}
+      syncButton={syncButton}
+      error={trigger.error}
+      onResetError={trigger.reset}
+    />
   )
 }
 

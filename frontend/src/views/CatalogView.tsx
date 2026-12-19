@@ -69,7 +69,7 @@ export default function CatalogView() {
 
   return (
     <>
-      <div className="flex min-w-0 flex-col md:h-[calc(100dvh-3rem-env(safe-area-inset-top))] md:flex-row md:overflow-hidden">
+      <div className="flex min-w-0 flex-col md:h-[calc(100dvh-3rem-1px-env(safe-area-inset-top))] md:flex-row md:overflow-hidden">
         {seriesListInline && (
           <SeriesList
             selectedId={id}

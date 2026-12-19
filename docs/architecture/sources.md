@@ -61,12 +61,12 @@
 ## 管理界面
 
 - 创建绑定、重新拉取由后端当场拉取（最长约 25 秒），`bindings.ts` 里用 `slowRequestTimeout` 放宽超时，界面上用 `useElapsed` 显示已用秒数。
-- 集面板（`EpisodePanel`）与设置弹出层（`SettingsPopover`）由 `GET /api/settings` 驱动：设置弹出层动态渲染 `sources` 能力与三态凭据状态（`auth === null` 时不展示凭据行）；集面板按 `settings.sources.some(s => s.capabilities.link)` 控制"绑定链接"入口（加载期间默认保留以免闪烁）；单集上传与追加文件的 `accept` 取自 `settings.danmakuFile.extensions`。
-- 绑定卡片（`BindingCard`）按 `kind`（`remote` | `file`）分出两组操作（`BindingSourceActions.tsx`：`RemoteBindingActions` / `FileBindingActions`），各自持有 mutation；`sourceUrl` 为 `null` 时渲染纯文本，`duration` 为 `null` 时省略时长对比；一个绑定上改动弹幕的变更都带 `bindingKeys.write(id)` 前缀（`use-bindings.ts`），卡片用 `useIsMutating` 在任何一个进行中时禁用其他操作。
+- 集面板（`EpisodePanel`）与独立设置页（`SettingsView`，`/settings`）由 `GET /api/settings` 驱动：设置页动态渲染 `sources` 能力与三态凭据状态（`auth === null` 时不展示凭据行）；集面板按 `settings.sources.some(s => s.capabilities.link)` 控制"绑定链接"入口（加载期间默认保留以免闪烁）；单集上传与追加文件的 `accept` 取自 `settings.danmakuFile.extensions`。
+- 绑定卡片（`BindingCard`）经 `useBindingSourceActions`（`BindingSourceActions.tsx`）持有远端与文件两种弹幕源的写操作状态与命令，由 `BindingCard` 统一负责宽容器平铺按钮与窄容器「更多操作」菜单的渲染；`sourceUrl` 为 `null` 时渲染纯文本，`duration` 为 `null` 时省略时长对比；一个绑定上改动弹幕的变更都带 `bindingKeys.write(id)` 前缀（`use-bindings.ts`），卡片用 `useIsMutating` 在任何一个进行中时禁用其他操作。
 - 季绑定建出的绑定（`seasonBindingId` 不为空）和手动的排在同一个列表里，归季绑定管（后端的限制见 [`season-binding.md`](season-binding.md#建出的绑定)）：
   - 卡片右上角是带锁的标签，只写季绑定的名称，点它跳到季面板。集面板把剧详情里这一季的 `seasonBindings` 交给 `BindingCard`，由 `seasonBindingTag`（`season-binding.ts`）按 ID 查出季绑定，给出文字、悬停提示（全名和来源）和季面板的路径；名称取法与季绑定卡片一致（`seasonBindingName`：文件夹的季绑定为文件夹名，合集的季绑定为合集标题、为空时用合集的标签），过长时截断；查不到时只写"季绑定"。
   - 删除按钮的位置换成"在季绑定里改 →"，同样跳到季面板，悬停时说明为什么不能单独删除。
-  - 偏移照常能改；远端槽位绑定照常重新拉取、清空后重新拉取；文件槽位绑定只能重新解析，没有追加文件（`FileBindingActions`），弹出层里的文件列表是文件集里的文件、只读，没有加入时间（`BindingFilesPopover`）。
+  - 偏移照常能改；远端槽位绑定照常重新拉取、清空后重新拉取；文件槽位绑定只能重新解析，没有追加文件，弹出层里的文件列表是文件集里的文件、只读，没有加入时间（`BindingFilesPopover`）。
 - 弹幕文件列表的键 `['binding-files', id]`，弹出层打开时才取。
 - 查看绑定的弹幕（`BindingDanmakuDialog`，点卡片上的弹幕条数打开）：`GET /api/bindings/:id/danmaku?fromMs=&after=` 按 `(time_ms, platform, source_id)` 升序分页，每页 200 条，时间未校正，不输出原始 ID（可能超出 JS 的安全整数）；游标为 `{t, p, s}` JSON 三元组经 `base64.RawURLEncoding` 编码的结果，解码时严格校验字段、拒绝未知字段和空 `s`（非法游标返回 400）；`fromMs` 用于跳转，翻页时照传。绑定 JSON 带着 `contentVersion`（插入了新弹幕或替换全部弹幕时加 1）和 `maxTimeMs`（最晚一条弹幕的时间，拖动条的长度），两者与 `danmaku_count` 一样在写入弹幕的事务里维护。前端的无限查询键是 `['binding-danmaku', id, contentVersion, fromMs]`：不论弹幕怎么变的，剧详情重新加载后版本一变就换一份数据，同一个键不会过时，不重新请求。
 

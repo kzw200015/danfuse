@@ -1,6 +1,11 @@
 import { ChevronDownIcon, DownloadIcon } from 'lucide-react'
 
 import { Button, buttonVariants } from '@/components/ui/button'
+import {
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+} from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
 export interface ExportOption {
@@ -69,5 +74,46 @@ export default function ExportButton({
       <DownloadIcon />
       {label}
     </a>
+  )
+}
+
+/** 窄容器「更多操作」下拉菜单中的导出分组项（集面板、季面板共用） */
+export function ExportMenuItems({
+  label,
+  options,
+  disabled = false,
+}: {
+  label: string
+  options: ExportOption[]
+  disabled?: boolean
+}) {
+  return (
+    <DropdownMenuGroup>
+      <DropdownMenuLabel>{label}</DropdownMenuLabel>
+      {options.map((opt) => {
+        const content = (
+          <>
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+              <DownloadIcon className="size-3.5" />
+              {opt.label}
+            </span>
+            <span className="text-[11px] text-muted-foreground">{opt.description}</span>
+          </>
+        )
+        return disabled ? (
+          <DropdownMenuItem key={opt.href} disabled className="flex-col items-start gap-0.5 py-1.5">
+            {content}
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem
+            key={opt.href}
+            render={<a href={opt.href} download />}
+            className="flex-col items-start gap-0.5 py-1.5"
+          >
+            {content}
+          </DropdownMenuItem>
+        )
+      })}
+    </DropdownMenuGroup>
   )
 }

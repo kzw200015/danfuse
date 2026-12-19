@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import {
-  DownloadIcon,
   FolderUpIcon,
   Loader2Icon,
   MoreHorizontalIcon,
@@ -32,7 +31,7 @@ import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
 import { bindingStats, hasDanmaku, seasonName } from './catalog'
 import { AddCollectionForm } from './CollectionForm'
 import DeleteButton from './DeleteButton'
-import ExportButton from './ExportButton'
+import ExportButton, { ExportMenuItems } from './ExportButton'
 import { AddFolderForm } from './FolderForm'
 import SeasonBindingCard from './SeasonBindingCard'
 import { useCatalogPath } from './shared'
@@ -249,40 +248,7 @@ export default function SeasonPanel({
                       <DropdownMenuSeparator />
                     </>
                   )}
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>导出 ZIP</DropdownMenuLabel>
-                    {exportOptions.map((opt) =>
-                      canExport ? (
-                        <DropdownMenuItem
-                          key={opt.href}
-                          render={<a href={opt.href} download />}
-                          className="flex-col items-start gap-0.5 py-1.5"
-                        >
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-                            <DownloadIcon className="size-3.5" />
-                            {opt.label}
-                          </span>
-                          <span className="text-[11px] text-muted-foreground">
-                            {opt.description}
-                          </span>
-                        </DropdownMenuItem>
-                      ) : (
-                        <DropdownMenuItem
-                          key={opt.href}
-                          disabled
-                          className="flex-col items-start gap-0.5 py-1.5"
-                        >
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-                            <DownloadIcon className="size-3.5" />
-                            {opt.label}
-                          </span>
-                          <span className="text-[11px] text-muted-foreground">
-                            {opt.description}
-                          </span>
-                        </DropdownMenuItem>
-                      ),
-                    )}
-                  </DropdownMenuGroup>
+                  <ExportMenuItems label="导出 ZIP" options={exportOptions} disabled={!canExport} />
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
