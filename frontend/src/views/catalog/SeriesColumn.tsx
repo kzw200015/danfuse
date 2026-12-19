@@ -135,12 +135,12 @@ export function SeriesHeader({
 }
 
 /** 手机端季页分段 Tab：集列表 / 整季绑定 */
-export type MobileSeasonTab = 'episodes' | 'bindings'
+type MobileSeasonTab = 'episodes' | 'bindings'
 
 /** 中栏（>= md）或手机端季页（< md）：剧头、季选择器，以及集列表（手机端配「集列表 / 整季绑定」分段 Tab） */
 export default function SeriesColumn({
   series,
-  selection: { season, episode, missing, legacySeason },
+  selection: { season, episode, missing },
   compact,
   className,
 }: {
@@ -154,8 +154,7 @@ export default function SeriesColumn({
   const location = useLocation()
   const navigate = useNavigate()
   const stateTab = (location.state as { seasonTab?: MobileSeasonTab } | null)?.seasonTab
-  const mobileSeasonTab: MobileSeasonTab =
-    legacySeason || stateTab === 'bindings' ? 'bindings' : 'episodes'
+  const mobileSeasonTab: MobileSeasonTab = stateTab === 'bindings' ? 'bindings' : 'episodes'
   const seasonPanelOpen = !episode && !missing
 
   return (

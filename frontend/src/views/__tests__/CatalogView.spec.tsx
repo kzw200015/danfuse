@@ -1684,41 +1684,6 @@ describe('手机端季页分段 Tab、多季滚动与路由语义统一', () => 
     await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/1'))
   })
 
-  it('历史 /season 尾段地址兼容：平滑定位到对应季，手机端自动激活「整季绑定」Tab', async () => {
-    // 1. 手机端访问旧 /season 书签（带查询参数）
-    mockViewport('mobile')
-    const { router: mobileRouter } = renderRoutes('/catalog/1/11/season?type=tv')
-
-    expect(await screen.findByRole('heading', { name: /^第 1 季/ })).toBeInTheDocument()
-    expect(screen.queryByText(/找不到/)).not.toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: '整季绑定' })).toHaveAttribute('aria-selected', 'true')
-    await waitFor(() => expect(mobileRouter.state.location.pathname).toBe('/catalog/1/11'))
-    expect(mobileRouter.state.location.search).toBe('?type=tv')
-    // 规范化后依然保持「整季绑定」Tab 激活
-    expect(screen.getByRole('tab', { name: '整季绑定' })).toHaveAttribute('aria-selected', 'true')
-
-    // 2. 桌面端访问旧 /season 书签
-    cleanup()
-    mockViewport('desktop')
-    const { router: desktopRouter } = renderRoutes('/catalog/1/11/season?type=tv')
-
-    expect(await screen.findByRole('heading', { name: /^第 1 季/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /启程/ })).toBeInTheDocument()
-    await waitFor(() => expect(desktopRouter.state.location.pathname).toBe('/catalog/1/11'))
-    expect(desktopRouter.state.location.search).toBe('?type=tv')
-
-    // 3. 电影误入 /season 书签：平滑定位到电影正片
-    cleanup()
-    const { router: movieRouter } = renderRoutes('/catalog/2/20/season')
-    expect(await screen.findByRole('heading', { name: '正片' })).toBeInTheDocument()
-    await waitFor(() => expect(movieRouter.state.location.pathname).toBe('/catalog/2'))
-
-    // 4. 季不存在时仍提示找不到这一季
-    cleanup()
-    renderRoutes('/catalog/1/999/season')
-    expect(await screen.findByText(/找不到这一季/)).toBeInTheDocument()
-  })
-
   it('手机端单集全屏页头提供返回该季、集号、上一集/下一集切换及剧列表抽屉，桌面端保留 Alt+↑/↓ 快捷键', async () => {
     mockViewport('mobile')
     const { router } = renderRoutes('/catalog/1/11')
