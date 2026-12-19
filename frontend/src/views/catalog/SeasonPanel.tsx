@@ -9,6 +9,12 @@ import type { SeasonBindingKind } from '@/api/season-bindings'
 import { deleteSeason, type Season, type SeriesDetail } from '@/api/series'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useReloadSeries, useSeries } from '@/hooks/use-series'
 import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
@@ -16,23 +22,23 @@ import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
 import { bindingStats, hasDanmaku, seasonName } from './catalog'
 import { AddCollectionForm } from './CollectionForm'
 import DeleteButton from './DeleteButton'
-import ExportButton from './ExportButton'
+import ExportButton, { ExportMenuItems } from './ExportButton'
 import { AddFolderForm } from './FolderForm'
 import SeasonBindingCard from './SeasonBindingCard'
-import { PlatformSearchLinks } from './SeriesColumn'
-import { DrillHeader, useCatalogPath } from './shared'
+import { OverflowMenu, useCatalogPath } from './shared'
 
 /**
- * 右栏：选中整季、没选集时的季面板：这一季的信息、批量重新拉取、季绑定，以及"删除这一季"。
+ * 季面板：这一季的信息、批量重新拉取、季绑定，以及"删除这一季"。
+ * 桌面与平板挂在右栏，手机端嵌在季页的「整季绑定」Tab 内（embedded=true 时省略外层已展示的剧名行）。
  */
 export default function SeasonPanel({
   series,
   season,
-  compact = false,
+  embedded = false,
 }: {
   series: SeriesDetail
   season: Season
-  compact?: boolean
+  embedded?: boolean
 }) {
   const path = useCatalogPath()
   const stats = bindingStats(season.episodes)
@@ -63,39 +69,72 @@ export default function SeasonPanel({
     },
   })
 
-  return (
-    <div>
-      <DrillHeader
-        backTo={path(series.id, season.id)}
-        backLabel={series.title}
-        title={seasonName(season)}
-        className="lg:hidden"
-      />
-      <div className="mx-auto grid max-w-3xl gap-4 p-5">
-        <div>
-          <div className="text-xs text-muted-foreground">{series.title}</div>
-          <h2 className="text-lg font-semibold">
-            {seasonName(season)}
-            {season.title && <span className="ml-2 font-normal">{season.title}</span>}
-          </h2>
-          <div className="text-xs text-muted-foreground">
-            {season.episodes.length} 集 · 已绑定 {stats.bound} 集
-            {stats.dead > 0 && <span className="text-destructive"> · {stats.dead} 个失效绑定</span>}{' '}
-            · 季 ID {season.id}
-          </div>
-          {compact && (
-            <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-              <span>搜索弹幕源：</span>
-              <PlatformSearchLinks title={series.title} originalTitle={series.originalTitle} />
-            </div>
-          )}
-        </div>
+  const canExport = season.episodes.some(hasDanmaku)
+  const refetchOptions: {
+    scope: SeasonRefetchScope
+    label: string
+    description: string
+    destructive?: boolean
+  }[] =
+    remoteCount > 0
+      ? [
+          {
+            scope: 'all',
+            label: `全部远端绑定（${remoteCount}）`,
+            description: '逐个增量拉取新弹幕，不删除已有弹幕',
+          },
+          ...(stats.dead > 0
+            ? [
+                {
+                  scope: 'dead' as const,
+                  label: `仅重试失效绑定（${stats.dead}）`,
+                  description: '重新检测失效源，恢复后自动变回正常',
+                  destructive: true,
+                },
+              ]
+            : []),
+        ]
+      : []
+  const exportOptions = [
+    {
+      href: seasonExportUrl(season.id),
+      label: '原始导出（ZIP）',
+      description: '每集一个子目录，每个绑定一份 XML，保留原文',
+    },
+    {
+      href: seasonExportUrl(season.id, { merged: true }),
+      label: '合并导出（ZIP）',
+      description: '每集单份 XML（已校正偏移、屏蔽、去重并按设置转简繁）',
+    },
+  ]
 
-        <section aria-label="季绑定" className="grid gap-3 border-t pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-medium">季绑定（{season.seasonBindings.length}）</h3>
-            <div className="flex flex-wrap items-center gap-1">
-              {remoteCount > 0 && (
+  return (
+    <div
+      className={
+        embedded
+          ? '@container mx-auto grid max-w-3xl gap-4 p-3'
+          : '@container mx-auto grid max-w-3xl gap-4 p-5'
+      }
+    >
+      <div>
+        {!embedded && <div className="text-xs text-muted-foreground">{series.title}</div>}
+        <h2 className="text-lg font-semibold">
+          {seasonName(season)}
+          {season.title && <span className="ml-2 font-normal">{season.title}</span>}
+        </h2>
+        <div className="text-xs text-muted-foreground">
+          {season.episodes.length} 集 · 已绑定 {stats.bound} 集
+          {stats.dead > 0 && <span className="text-destructive"> · {stats.dead} 个失效绑定</span>} ·
+          季 ID {season.id}
+        </div>
+      </div>
+
+      <section aria-label="季绑定" className="grid gap-3 border-t pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-medium">季绑定（{season.seasonBindings.length}）</h3>
+          <div className="flex flex-wrap items-center gap-1">
+            <div className="hidden items-center gap-1 @md:flex">
+              {refetchOptions.length > 0 && (
                 <Popover open={refetchMenuOpen} onOpenChange={setRefetchMenuOpen}>
                   <PopoverTrigger
                     render={
@@ -115,102 +154,116 @@ export default function SeasonPanel({
                     批量重新拉取
                   </PopoverTrigger>
                   <PopoverContent align="end" className="grid w-56 gap-1 p-1.5">
-                    <button
-                      type="button"
-                      className="grid gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted"
-                      onClick={() => batchRefetch.mutate('all')}
-                    >
-                      <span className="text-xs font-medium">全部远端绑定（{remoteCount}）</span>
-                      <span className="text-[11px] text-muted-foreground">
-                        逐个增量拉取新弹幕，不删除已有弹幕
-                      </span>
-                    </button>
-                    {stats.dead > 0 && (
+                    {refetchOptions.map((opt) => (
                       <button
+                        key={opt.scope}
                         type="button"
                         className="grid gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted"
-                        onClick={() => batchRefetch.mutate('dead')}
+                        onClick={() => batchRefetch.mutate(opt.scope)}
                       >
-                        <span className="text-xs font-medium text-destructive">
-                          仅重试失效绑定（{stats.dead}）
+                        <span
+                          className={
+                            opt.destructive
+                              ? 'text-xs font-medium text-destructive'
+                              : 'text-xs font-medium'
+                          }
+                        >
+                          {opt.label}
                         </span>
-                        <span className="text-[11px] text-muted-foreground">
-                          重新检测失效源，恢复后自动变回正常
-                        </span>
+                        <span className="text-[11px] text-muted-foreground">{opt.description}</span>
                       </button>
-                    )}
+                    ))}
                   </PopoverContent>
                 </Popover>
               )}
               <ExportButton
                 label="导出 ZIP"
                 title="导出这一季各集的弹幕（可选原始按绑定拆分或合并每集单 XML）"
-                disabled={!season.episodes.some(hasDanmaku)}
-                options={[
-                  {
-                    href: seasonExportUrl(season.id),
-                    label: '原始导出（ZIP）',
-                    description: '每集一个子目录，每个绑定一份 XML，保留原文',
-                  },
-                  {
-                    href: seasonExportUrl(season.id, { merged: true }),
-                    label: '合并导出（ZIP）',
-                    description: '每集单份 XML（已校正偏移、屏蔽、去重并按设置转简繁）',
-                  },
-                ]}
+                disabled={!canExport}
+                options={exportOptions}
               />
-              {canCollection && (
-                <Button
-                  variant={open === 'collection' ? 'secondary' : 'outline'}
-                  size="sm"
-                  aria-pressed={open === 'collection'}
-                  onClick={() => setAdding(open === 'collection' ? null : 'collection')}
-                >
-                  <PlusIcon />
-                  绑定合集
-                </Button>
-              )}
-              <Button
-                variant={open === 'folder' ? 'secondary' : 'outline'}
-                size="sm"
-                aria-pressed={open === 'folder'}
-                onClick={() => setAdding(open === 'folder' ? null : 'folder')}
-              >
-                <FolderUpIcon />
-                上传弹幕文件夹
-              </Button>
             </div>
+            {canCollection && (
+              <Button
+                variant={open === 'collection' ? 'secondary' : 'outline'}
+                size="sm"
+                aria-pressed={open === 'collection'}
+                onClick={() => setAdding(open === 'collection' ? null : 'collection')}
+              >
+                <PlusIcon />
+                绑定合集
+              </Button>
+            )}
+            <Button
+              variant={open === 'folder' ? 'secondary' : 'outline'}
+              size="sm"
+              aria-pressed={open === 'folder'}
+              onClick={() => setAdding(open === 'folder' ? null : 'folder')}
+            >
+              <FolderUpIcon />
+              上传弹幕文件夹
+            </Button>
+            <OverflowMenu
+              label="本季更多操作"
+              loading={batchRefetch.isPending}
+              contentClassName="w-auto min-w-56"
+            >
+              {refetchOptions.length > 0 && (
+                <>
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>批量重新拉取</DropdownMenuLabel>
+                    {refetchOptions.map((opt) => (
+                      <DropdownMenuItem
+                        key={opt.scope}
+                        variant={opt.destructive ? 'destructive' : 'default'}
+                        disabled={batchRefetch.isPending}
+                        className="flex-col items-start gap-0.5 py-1.5"
+                        onClick={() => batchRefetch.mutate(opt.scope)}
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                          <RefreshCwIcon className="size-3.5" />
+                          {opt.label}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">{opt.description}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <ExportMenuItems label="导出 ZIP" options={exportOptions} disabled={!canExport} />
+            </OverflowMenu>
           </div>
-          {batchRefetch.error && (
-            <ErrorNote onClose={batchRefetch.reset}>{batchRefetch.error.message}</ErrorNote>
-          )}
-          <p className="text-xs text-muted-foreground">
-            {canCollection
-              ? '把合集绑到这一季上，按集号对应在后台为各集建出绑定，开着追更时自动补建新出的集；手上有整季的弹幕存档时上传弹幕文件夹。季绑定建出的绑定只能在这里改。'
-              : '手上有整季的弹幕存档时上传弹幕文件夹，按集号对应当场为各集建出绑定。季绑定建出的绑定只能在这里改。'}
-          </p>
-          {open === 'collection' && <AddCollectionForm seasonId={season.id} onClose={close} />}
-          {open === 'folder' && <AddFolderForm seasonId={season.id} onClose={close} />}
-          {season.seasonBindings.map((sb) => (
-            <SeasonBindingCard
-              key={sb.id}
-              binding={sb}
-              summaryUpdatedAt={dataUpdatedAt}
-              seriesId={series.id}
-              season={season}
-            />
-          ))}
-        </section>
-
-        <div className="border-t pt-4">
-          <DeleteButton
-            label="删除这一季"
-            name={seasonName(season)}
-            target={season}
-            remove={() => deleteSeason(season.id)}
-            backTo={path(series.id)}
-          />
         </div>
+        {batchRefetch.error && (
+          <ErrorNote onClose={batchRefetch.reset}>{batchRefetch.error.message}</ErrorNote>
+        )}
+        <p className="text-xs text-muted-foreground">
+          {canCollection
+            ? '把合集绑到这一季上，按集号对应在后台为各集建出绑定，开着追更时自动补建新出的集；手上有整季的弹幕存档时上传弹幕文件夹。季绑定建出的绑定只能在这里改。'
+            : '手上有整季的弹幕存档时上传弹幕文件夹，按集号对应当场为各集建出绑定。季绑定建出的绑定只能在这里改。'}
+        </p>
+        {open === 'collection' && <AddCollectionForm seasonId={season.id} onClose={close} />}
+        {open === 'folder' && <AddFolderForm seasonId={season.id} onClose={close} />}
+        {season.seasonBindings.map((sb) => (
+          <SeasonBindingCard
+            key={sb.id}
+            binding={sb}
+            summaryUpdatedAt={dataUpdatedAt}
+            seriesId={series.id}
+            season={season}
+          />
+        ))}
+      </section>
+
+      <div className="border-t pt-4">
+        <DeleteButton
+          label="删除这一季"
+          name={seasonName(season)}
+          target={season}
+          remove={() => deleteSeason(season.id)}
+          backTo={path(series.id)}
+        />
       </div>
     </div>
   )

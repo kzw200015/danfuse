@@ -56,6 +56,12 @@ export const useThemeStore = create<ThemeState>((set) => ({
 
 let mediaListenerBound = false
 
+/** 仅重置主题状态与 DOM 类名（供测试清理，不触碰 matchMedia 监听） */
+export function resetTheme() {
+  applyResolvedTheme('light')
+  useThemeStore.setState({ theme: 'system', resolvedTheme: 'light' })
+}
+
 /** 在应用启动时同步一次持久化主题与系统配色监听，避免重复绑定 */
 export function initTheme() {
   const mode = readStoredTheme()

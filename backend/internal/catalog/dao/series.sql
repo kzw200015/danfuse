@@ -69,27 +69,6 @@ JOIN seasons se ON se.id = e.season_id
 WHERE se.series_id = $1
 ORDER BY e.number;
 
--- name: LockSeriesForUpdate :one
-SELECT id
-FROM series
-WHERE id = $1
-FOR UPDATE;
-
--- name: LockSeasonsBySeriesForUpdate :many
-SELECT id
-FROM seasons
-WHERE series_id = $1
-ORDER BY id
-FOR UPDATE;
-
--- name: LockEpisodesBySeriesForUpdate :many
-SELECT e.id
-FROM episodes e
-JOIN seasons se ON se.id = e.season_id
-WHERE se.series_id = $1
-ORDER BY e.id
-FOR UPDATE OF e;
-
 -- name: ListFileSetIDsBySeries :many
 -- 删剧前收集本剧全部独立文件绑定与文件夹条目的 file_set_id，删剧后由 binding.Service.DeleteFileSetsInTx 回收。
 SELECT bfs.file_set_id
@@ -107,23 +86,10 @@ JOIN seasons se ON se.id = sb.season_id
 WHERE se.series_id = $1
 ORDER BY file_set_id;
 
--- name: DeleteSeries :exec
+-- name: DeleteSeries :execrows
 -- 删除一部剧，季、集、季绑定、绑定、弹幕和内联海报一起删除。
 DELETE FROM series
 WHERE id = $1;
-
--- name: LockSeasonForUpdate :one
-SELECT id
-FROM seasons
-WHERE id = $1
-FOR UPDATE;
-
--- name: LockEpisodesBySeasonForUpdate :many
-SELECT id
-FROM episodes
-WHERE season_id = $1
-ORDER BY id
-FOR UPDATE;
 
 -- name: ListFileSetIDsBySeason :many
 -- 删季前收集本季全部独立文件绑定与文件夹条目的 file_set_id，删季后由 binding.Service.DeleteFileSetsInTx 回收。
@@ -140,16 +106,10 @@ JOIN season_bindings sb ON sb.id = fe.season_binding_id
 WHERE sb.season_id = $1
 ORDER BY file_set_id;
 
--- name: DeleteSeason :exec
+-- name: DeleteSeason :execrows
 -- 删除一季，集、季绑定、绑定和弹幕随外键级联删除。
 DELETE FROM seasons
 WHERE id = $1;
-
--- name: LockEpisodeForUpdate :one
-SELECT id
-FROM episodes
-WHERE id = $1
-FOR UPDATE;
 
 -- name: ListStandaloneFileSetIDsByEpisode :many
 -- 删集前只收集这一集的独立文件绑定（season_binding_id IS NULL）的 file_set_id；
@@ -161,7 +121,7 @@ WHERE b.episode_id = $1
   AND b.season_binding_id IS NULL
 ORDER BY bfs.file_set_id;
 
--- name: DeleteEpisode :exec
+-- name: DeleteEpisode :execrows
 -- 删除一集，绑定和弹幕随外键级联删除。
 DELETE FROM episodes
 WHERE id = $1;

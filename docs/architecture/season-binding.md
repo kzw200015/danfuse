@@ -66,29 +66,28 @@
 
 - 合集保存时，事务里只做删除，新建和替换交给紧接着的后台补建。
 - 替换是删掉旧的绑定、新建一个，同一个事务里先 `DeleteSlotsInTx` 再 `CreateRemoteSlotInTx` / `CreateFileSlotInTx`，不挪动原来的绑定，新绑定的偏移归零。
-- 加锁：写入事务的第一句锁季（`FOR KEY SHARE`），再锁季绑定，写一集的绑定之前先锁那一集（`FOR KEY SHARE`），即季 → 季绑定 → 集 → 绑定。不死锁靠先锁季：
-  - 删季（删剧）的第一步是锁住季（`FOR UPDATE`），与 `FOR KEY SHARE` 冲突，两边在季上排队，所以之后的顺序不必与删季的级联一致；
-  - 只删一集时只锁这一集和它的绑定，写入同样先锁集、再写这一集的绑定；
-  - 同一个季绑定的写入由 `FOR UPDATE` 锁季绑定（保存表单、删除、文件夹的写入，`lockSeasonBinding`）或补建租约（合集的补建）串行；不同季绑定的写入对集只加 `FOR KEY SHARE`，互不阻塞。所以锁多集时不必按固定顺序（文件夹建出槽位时逐集锁）。
-- `binding.Service` 给季绑定与目录领域的事务内方法在 `binding/service/season_slot.go`。调用方开事务，先锁好上层行；这些方法先锁集，再写绑定或操作 `file_sets`：
+- 加锁：业务短写事务统一使用 `internal/infra/database` 的语义化事务级咨询锁，遵循全项目唯一偏序 `Structure (Shared / Exclusive) → SeasonBinding(id) → Binding(id)`：
+  - 创建季绑定、批量改偏移、合集补建保存列表或新建槽位持 `LockStructureShared`（日常写入彼此完全并发），再按需持 `LockSeasonBinding(id)`；
+  - 保存合集/文件夹表单、文件夹立即补建、删除季绑定、合集补建替换已有槽位（涉及删槽位或级联删绑定及回收 `file_sets`）持 `LockStructureExclusive` → `LockSeasonBinding(id)`，排空在途子写入并与目录删除统一排队，杜绝死锁。
+- `binding.Service` 给季绑定与目录领域的事务内方法在 `binding/service/season_slot.go`。调用方开事务并已持对应事务级咨询锁，这些方法只做存在性检查与纯读写：
   - `CreateFileSetInTx(ctx, tx, files, uploadedAt)`：在调用方事务内创建文件集并写入文件（`files` 为空返回错误）。
   - `DeleteFileSetsInTx(ctx, tx, fileSetIDs)`：批量删除不再被引用的文件集（空切片直接返回 `nil`；仍被引用时由外键 `ON DELETE RESTRICT` 拦截）。
   - `CreateRemoteSlotInTx(ctx, tx, RemoteSlot)`：两步插入 `bindings` + `binding_remotes`；集已被删除时返回 `ErrEpisodeGone`，集上已有同一个弹幕源时删除主表行并返回 `ErrSourceBound`。提交之后调用方调用 `LogFetched`。
   - `CreateFileSlotInTx(ctx, tx, FileSlot)`：插入文件绑定并在 `binding_file_sources` 关联条目的 `FileSetID`，写入由条目文件解析合并后的弹幕（按主键去重）。集上已有别的绑定时照常建（文件没有"同源"）。
-  - `DeleteSlotsInTx(ctx, tx, 季绑定 ID, 集 ID)`：先按 ID 顺序锁住这些集（`LockEpisodes`），再删绑定，弹幕与子表行随之级联删除。
+  - `DeleteSlotsInTx(ctx, tx, 季绑定 ID, 集 ID)`：在调用方已持结构排他锁与季绑定锁的事务内直接删绑定，弹幕与子表行随之级联删除。
 
 ### 合集
 
 - **预览与复用**：新建预览与编辑刷新结果写入短时内存预览缓存，调整集号规则或集号对应时直接本地派生，不重复请求远端；编辑态未要求刷新（`refresh=false`）且链接未变时直接基于库内已保存条目本地派生；创建/保存后将本次列出的快照短时暂存供紧接的首次补建消费一次。
 - **创建**（`CreateCollection`）：
   1. 在事务之外由 `resolve` 识别链接、按 `collectionKind` 选候选（`chooseCandidate`）、列出合集，识别与列出共用 `source.FetchTimeout`。
-  2. 事务里锁季，插入季绑定（支持显式指定 `follow` 与 `defaultOffset`），保存这次列出的结果与 `finished` 状态。
+  2. 事务里拿结构共享锁并确认季仍存在，插入季绑定（支持显式指定 `follow` 与 `defaultOffset`），保存这次列出的结果与 `finished` 状态。
   3. 触发后台补建，返回 201 和详情。补建完成且合集已完结（`finished=true`）、无错误、无限流、非失效且无本地缺集（`noEpisode=0`）时自动关闭追更（`follow=false`）。
 - **保存表单**（`SaveCollection`）：
   1. 拿这个季绑定的补建租约（`tryBackfillLease`），拿不到返回 409"正在补建或保存，稍后再试"。持有到写入提交，期间用租约的 ctx。
   2. 由 `resolve` 重新识别链接、选候选、列出合集。删除以这次列出的结果为准，不和预览核对。
   3. 事务（`saveCollectionTx`）：
-     - 锁季，`FOR UPDATE` 锁季绑定（`lockSeasonBinding`）；
+     - 拿结构排他锁与季绑定锁（`lockSeasonBindingExclusive`）；
      - `SaveCollectionForm` 一步更新表单（标题、集号对应、集号规则、适配器、ref、链接、是否按规则编号，恢复正常状态；换成另一个合集时清掉上次检查时间），`saveItems` 写条目表；
      - 派生，用 `DeleteSlotsInTx` 删掉 `Empty`。
   4. 释放租约，记一条 `season binding saved`（带删掉的槽位数），触发后台补建，返回详情。
@@ -110,10 +109,10 @@
 - "补建中"以按季绑定的租约为准（`leases` 表里有没有没过期的 `season_backfill:<ID>`，`database.LeaseSeasonBackfill`），季绑定上不存运行状态。保存表单也持有这个租约，所以保存与补建互斥。
 - 一轮补建（`backfill` → `runBackfill`）：
   1. 在事务之外列出合集。失败时不动绑定和条目表：合集不存在标为失效，限流和其他上游错误记下原因，都结束这一轮。
-  2. 一个事务里 `saveListed` 保存列出的结果，同时读出表单（锁住季绑定的那一句读，保存表单的事务要么已经提交，要么等这个事务提交），然后派生。
+  2. 一个事务里先拿结构共享锁与季绑定锁，`RecordCollectionListed` 更新并读出最新表单，保存列出的条目，然后派生。
   3. 逐个处理"新建"和"替换"的条目（`backfillItem`）：
      - 在事务之外拉取；
-     - `saveSlot` 的事务：锁季，`LockSeasonBindingShared`（`FOR KEY SHARE`）锁季绑定（季绑定没了就结束这一轮）；替换时先 `DeleteSlotsInTx`，再 `CreateRemoteSlotInTx`；清掉条目的失败原因。
+     - `saveSlot` 的事务：按是否替换获取结构排他锁（替换）或结构共享锁（新建），再拿季绑定锁并确认季绑定仍存在（没了就结束这一轮）；替换时先 `DeleteSlotsInTx`，再 `CreateRemoteSlotInTx`；清掉条目的失败原因。
 
      失败的处理：
      - 集被删了（`ErrEpisodeGone`）：跳过这个条目；
@@ -130,7 +129,7 @@
 
 ### 文件夹
 
-- 四种写入当场完成，不拿租约，靠 `FOR UPDATE` 锁季绑定（`lockSeasonBinding`）与另一次写入排队：
+- 四种写入当场完成，不拿租约，靠事务级咨询锁（创建拿结构共享锁，保存与补建拿结构排他锁与季绑定锁）与另一次写入排队：
   - 创建 `CreateFolder`；
   - 保存表单 `SaveFolder`，不带文件时只改集号规则、集号对应，带文件时换文件夹；
   - 立即补建 `backfillFolder`，由 `Service.Backfill` 按种类分派，返回 200 和详情。
@@ -140,7 +139,7 @@
   - 子目录合成一个条目，顶层的文件各自一个条目；
   - 条目名称不能重复。
 - 事务：
-  1. 锁季、锁季绑定；创建时插入季绑定（标题为文件夹名），保存时 `UpdateFolderSeasonBinding` 写规则和对应，换文件夹时标题改为新的文件夹名。
+  1. 按偏序拿事务级咨询锁并确认目标存在；创建时插入季绑定（标题为文件夹名），保存时 `UpdateFolderSeasonBinding` 写规则和对应，换文件夹时标题改为新的文件夹名。
   2. `applyFolder` 落实表单：
      1. 定出条目：换文件夹（和创建）时为这次上传的，由 `matchEntries` 按"名称 + 文件哈希的集合"对上保存的条目，对上的沿用条目 ID 与 `fileSetID`，没对上的用临时身份 `new:<名称>`，它不会与任何槽位相同；文件夹名不参与，改名后照样对得上。不换文件夹时为保存的条目。
      2. 派生。
@@ -157,7 +156,7 @@
 
 ### 删除
 
-`Delete` 两种一样，不拿租约：一个事务里先锁季、再 `FOR UPDATE` 锁住季绑定（`lockSeasonBinding`），若为文件夹季绑定先收集各条目的 `file_set_id`（`ListFolderEntryFileSetIDs`），再删掉季绑定（建出的绑定连同弹幕、合集子表、合集条目表、文件夹条目随外键级联删除），最后由 `binding.Service.DeleteFileSetsInTx` 显式回收 `file_sets`。进行中的补建等这个事务提交后再也锁不到季绑定，随即结束这一轮。
+`Delete` 两种一样，不拿租约：一个事务里先拿结构排他锁与季绑定锁（`lockSeasonBindingExclusive`；进行中的补建写入事务先提交，之后补建再也查不到季绑定，随即结束这一轮），若为文件夹季绑定先收集各条目的 `file_set_id`（`ListFolderEntryFileSetIDs`），再删掉季绑定（建出的绑定连同弹幕、合集子表、合集条目表、文件夹条目随外键级联删除），最后由 `binding.Service.DeleteFileSetsInTx` 显式回收 `file_sets`。
 
 ## 管理 API
 

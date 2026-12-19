@@ -23,6 +23,28 @@
             "problemMatcher": []
         },
         {
+            "label": "Backend: Migrate",
+            "detail": "使用 configs/config.yaml 执行数据库迁移并退出",
+            "type": "shell",
+            "command": "go",
+            "args": [
+                "run",
+                "./cmd/server",
+                "-config",
+                "configs/config.yaml",
+                "-migrate-only"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}/backend"
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
             "label": "Frontend: Dev",
             "detail": "启动 Vite 前端开发服务（代理 /api 与 /dandanplay 到 :8080）",
             "type": "shell",

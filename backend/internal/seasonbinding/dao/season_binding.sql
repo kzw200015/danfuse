@@ -1,20 +1,12 @@
 -- name: SeasonExists :one
--- 预览、创建季绑定前确认这一季存在，请求平台、解析文件之前就能返回 404。
+-- 预览、创建季绑定前或持结构锁后确认这一季存在。
 SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1);
 
--- name: LockSeason :one
--- 写入事务的第一句：锁住这一季到提交，期间删不掉它。这一季已被删除时没有行。
-SELECT id
-FROM seasons
-WHERE id = $1
-FOR KEY SHARE;
-
--- name: LockSeasonBindingForUpdate :one
--- 保存表单、删除季绑定、文件夹的写入事务里锁季之后锁住季绑定（FOR UPDATE）：与进行中的补建写入、另一次写入排队。季绑定已被删除时没有行。
+-- name: GetSeasonBindingRow :one
+-- 在已持季绑定咨询锁的事务内读取季绑定最新行。季绑定已被删除时没有行。
 SELECT *
 FROM season_bindings
-WHERE id = $1
-FOR UPDATE;
+WHERE id = $1;
 
 -- name: GetSeasonBinding :one
 -- 季绑定连同合集子表信息（LEFT JOIN）。不存在时没有行。
@@ -46,12 +38,21 @@ SELECT sqlc.embed(sb),
        sbc.last_error,
        sbc.last_checked_at,
        (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                                   AS binding_count,
-       (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int AS failed_item_count,
-       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int            AS entry_count,
-       EXISTS (SELECT 1
-               FROM leases l
-               WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
-                 AND l.expires_at > now())::boolean                                                AS running
+       CASE WHEN sb.kind = 'collection'
+            THEN (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int
+            ELSE 0
+       END                                                                                                        AS failed_item_count,
+       CASE WHEN sb.kind = 'folder'
+            THEN (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int
+            ELSE 0
+       END                                                                                                        AS entry_count,
+       CASE WHEN sb.kind = 'collection'
+            THEN EXISTS (SELECT 1
+                         FROM leases l
+                         WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
+                           AND l.expires_at > now())
+            ELSE false
+       END::boolean                                                                                               AS running
 FROM season_bindings sb
 LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
 WHERE sb.id = sqlc.arg(id);
@@ -69,12 +70,21 @@ SELECT sqlc.embed(sb),
        sbc.last_error,
        sbc.last_checked_at,
        (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                                   AS binding_count,
-       (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int AS failed_item_count,
-       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int            AS entry_count,
-       EXISTS (SELECT 1
-               FROM leases l
-               WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
-                 AND l.expires_at > now())::boolean                                                AS running
+       CASE WHEN sb.kind = 'collection'
+            THEN (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int
+            ELSE 0
+       END                                                                                                        AS failed_item_count,
+       CASE WHEN sb.kind = 'folder'
+            THEN (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int
+            ELSE 0
+       END                                                                                                        AS entry_count,
+       CASE WHEN sb.kind = 'collection'
+            THEN EXISTS (SELECT 1
+                         FROM leases l
+                         WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
+                           AND l.expires_at > now())
+            ELSE false
+       END::boolean                                                                                               AS running
 FROM season_bindings sb
 JOIN seasons se ON se.id = sb.season_id
 LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
@@ -89,7 +99,7 @@ SET follow      = @follow,
 WHERE season_binding_id = @id;
 
 -- name: SetSeasonBindingDefaultOffset :exec
--- 更新季绑定的默认偏移（毫秒，调用方已锁住季与季绑定）。
+-- 更新季绑定的默认偏移（毫秒，调用方已持季绑定咨询锁）。
 UPDATE season_bindings
 SET default_offset_ms = @default_offset_ms::int
 WHERE id = @id;

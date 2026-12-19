@@ -3,6 +3,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 
+import { matchWidthQuery, VIEWPORT_WIDTHS, type ViewportTier } from '@/__tests__/media-query'
 import type { FileBinding, RemoteBinding } from '@/api/bindings'
 import { ApiError } from '@/api/request'
 import type { CollectionSeasonBinding, FolderSeasonBinding } from '@/api/season-bindings'
@@ -298,22 +299,134 @@ export function picked(path: string) {
   return file
 }
 
-/** 临时覆写 window.matchMedia 以覆盖响应式断点分支，用例结束时自动还原 */
-export function mockMatchMedia(match: (query: string) => boolean) {
+export { VIEWPORT_WIDTHS, type ViewportTier }
+
+/** 临时覆写 window.matchMedia 以覆盖响应式断点分支，支持动态更新并派发 change 事件；用例结束时自动还原 */
+export function mockMatchMedia(initialMatch: (query: string) => boolean) {
   const original = window.matchMedia
-  window.matchMedia = (query: string) => ({
-    matches: match(query),
-    media: query,
-    onchange: null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    dispatchEvent: () => false,
-  })
+  let matcher = initialMatch
+  const entries = new Map<
+    string,
+    {
+      mql: MediaQueryList
+      setMatches: (next: boolean) => void
+      listeners: Set<EventListenerOrEventListenerObject>
+    }
+  >()
+
+  function getEntry(query: string) {
+    const existing = entries.get(query)
+    if (existing) return existing
+
+    let matches = matcher(query)
+    const listeners = new Set<EventListenerOrEventListenerObject>()
+    const mql: MediaQueryList = {
+      get matches() {
+        return matches
+      },
+      media: query,
+      onchange: null,
+      addEventListener: (type: string, listener: EventListenerOrEventListenerObject | null) => {
+        if (type === 'change' && listener) listeners.add(listener)
+      },
+      removeEventListener: (type: string, listener: EventListenerOrEventListenerObject | null) => {
+        if (type === 'change' && listener) listeners.delete(listener)
+      },
+      addListener: (listener) => {
+        if (listener) listeners.add(listener as EventListener)
+      },
+      removeListener: (listener) => {
+        if (listener) listeners.delete(listener as EventListener)
+      },
+      dispatchEvent: () => false,
+    }
+    const entry = {
+      mql,
+      setMatches: (next: boolean) => {
+        matches = next
+      },
+      listeners,
+    }
+    entries.set(query, entry)
+    return entry
+  }
+
+  window.matchMedia = (query: string) => getEntry(query).mql
   onTestFinished(() => {
     window.matchMedia = original
   })
+
+  return {
+    update(nextMatch: (query: string) => boolean) {
+      matcher = nextMatch
+      act(() => {
+        for (const [query, entry] of entries) {
+          const next = matcher(query)
+          if (next === entry.mql.matches) continue
+          entry.setMatches(next)
+          const event = Object.assign(new Event('change'), {
+            matches: next,
+            media: query,
+          }) as MediaQueryListEvent
+          entry.mql.onchange?.(event)
+          for (const listener of entry.listeners) {
+            if (typeof listener === 'function') listener(event)
+            else listener.handleEvent(event)
+          }
+        }
+      })
+    },
+  }
+}
+
+function resolveViewportWidth(target: ViewportTier | number) {
+  return typeof target === 'number' ? target : VIEWPORT_WIDTHS[target]
+}
+
+/** 按语义化视口档位或像素宽度模拟 window.matchMedia，支持在单个用例内动态切换并派发断点变更事件 */
+export function mockViewport(initial: ViewportTier | number = 'desktop') {
+  let width = resolveViewportWidth(initial)
+  const controller = mockMatchMedia((query) => matchWidthQuery(query, width))
+  return {
+    set(next: ViewportTier | number) {
+      width = resolveViewportWidth(next)
+      controller.update((query) => matchWidthQuery(query, width))
+    },
+  }
+}
+
+/** 临时覆写剪贴板（navigator.clipboard / document.execCommand），用例结束时自动还原 */
+export function mockClipboard({
+  writeText,
+  execCommand,
+}: {
+  writeText?: (text: string) => Promise<void>
+  execCommand?: (commandId: string) => boolean
+}) {
+  if (writeText !== undefined) {
+    const hadOwn = Object.prototype.hasOwnProperty.call(navigator, 'clipboard')
+    const prevDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    onTestFinished(() => {
+      if (hadOwn && prevDescriptor) {
+        Object.defineProperty(navigator, 'clipboard', prevDescriptor)
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard')
+      }
+    })
+  }
+  if (execCommand !== undefined) {
+    const hadOwn = Object.prototype.hasOwnProperty.call(document, 'execCommand')
+    const prevDescriptor = Object.getOwnPropertyDescriptor(document, 'execCommand')
+    Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true })
+    onTestFinished(() => {
+      if (hadOwn && prevDescriptor) {
+        Object.defineProperty(document, 'execCommand', prevDescriptor)
+      } else {
+        Reflect.deleteProperty(document, 'execCommand')
+      }
+    })
+  }
 }
 
 /** 一个可手动控制完成时机的 Promise */

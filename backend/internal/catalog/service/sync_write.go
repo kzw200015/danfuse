@@ -110,16 +110,24 @@ type createdCounts struct{ series, seasons, episodes int32 }
 func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) (createdCounts, error) {
 	ctx := lease.Context()
 	now := time.Now()
-	// 在进入短事务前完成纯 CPU 文本规范化（含首次 OpenCC 字典加载）
+	// 在进入短事务前完成纯 CPU 计算（文本规范化含首次 OpenCC 字典加载、海报 SHA-256）
 	searchTitle := catalog.SearchTextWords(series.Title)
 	searchOriginalTitle := catalog.SearchTextWords(series.OriginalTitle)
 	seasonSearchTitles := make([]string, len(series.Seasons))
 	for i, season := range series.Seasons {
 		seasonSearchTitles[i] = catalog.SearchTextWords(season.Title)
 	}
+	var posterSum []byte
+	if series.PosterErr == nil && !series.PosterUnchanged && series.Poster != nil {
+		sum := sha256.Sum256(series.Poster.Data)
+		posterSum = sum[:]
+	}
 
 	var created createdCounts
 	err := lease.InTx(ctx, func(tx pgx.Tx) error {
+		if err := database.LockStructureShared(ctx, tx); err != nil {
+			return err
+		}
 		q := s.q.WithTx(tx)
 		seriesRow, seriesCreated, err := upsertSeries(ctx, q, series, searchTitle, searchOriginalTitle, now)
 		if err != nil {
@@ -152,7 +160,7 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 		}
 
 		if series.PosterErr == nil { // 下载失败时保留旧海报，警告由 syncItem 记
-			if err := writePoster(ctx, q, seriesRow, series); err != nil {
+			if err := writePoster(ctx, q, seriesRow, series, posterSum); err != nil {
 				return err
 			}
 		}
@@ -166,6 +174,9 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 
 // upsertEpisodes 一条语句写入一季的集（见 UpsertEpisodes），返回新增的集数。集号相同的以后出现的为准。
 func upsertEpisodes(ctx context.Context, q *dao.Queries, seasonID int64, episodes []catalog.Episode, now time.Time) (int32, error) {
+	if len(episodes) == 0 {
+		return 0, nil
+	}
 	p := dao.UpsertEpisodesParams{SeasonID: seasonID, Now: now}
 	index := make(map[int]int, len(episodes)) // 集号 → 在参数数组里的下标
 	for _, ep := range episodes {
@@ -264,7 +275,7 @@ func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, se
 //   - 不同（或原来没有海报）：单条语句直接覆盖海报字节、content-type、sha256 与标记。
 //
 // 数据库约束 series_poster_check 已保证无图时 poster_tag 恒为空串。
-func writePoster(ctx context.Context, q *dao.Queries, seriesRow seriesPosterState, series catalog.Series) error {
+func writePoster(ctx context.Context, q *dao.Queries, seriesRow seriesPosterState, series catalog.Series, posterSum []byte) error {
 	seriesID, oldSum, oldTag := seriesRow.ID, seriesRow.PosterSha256, seriesRow.PosterTag
 	if series.PosterUnchanged {
 		if oldTag != "" && oldTag != series.PosterTag {
@@ -285,8 +296,7 @@ func writePoster(ctx context.Context, q *dao.Queries, seriesRow seriesPosterStat
 		}
 		return nil
 	}
-	sum := sha256.Sum256(series.Poster.Data)
-	if len(oldSum) > 0 && bytes.Equal(oldSum, sum[:]) {
+	if len(oldSum) > 0 && bytes.Equal(oldSum, posterSum) {
 		if oldTag != series.PosterTag {
 			if err := q.SetSeriesPosterTag(ctx, dao.SetSeriesPosterTagParams{
 				ID: seriesID, PosterTag: series.PosterTag,
@@ -300,7 +310,7 @@ func writePoster(ctx context.Context, q *dao.Queries, seriesRow seriesPosterStat
 		ID:          seriesID,
 		ContentType: &series.Poster.ContentType,
 		Data:        series.Poster.Data,
-		Sha256:      sum[:],
+		Sha256:      posterSum,
 		PosterTag:   series.PosterTag,
 	}); err != nil {
 		return fmt.Errorf("set poster: %w", err)

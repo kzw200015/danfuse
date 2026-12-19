@@ -4,7 +4,7 @@
 
 ## 规则
 
-- 时间规则是配置项 `config.ScheduledFetch`（`scheduled_fetch.interval` 默认 12 小时、`scheduled_fetch.window` 默认 1440 小时即 60 天，窗口为 0 时关闭），经 `binding.NewScheduledFetchService` 传入；设置接口也返回它，前端在设置弹出层里写出规则。
+- 时间规则是配置项 `config.ScheduledFetch`（`scheduled_fetch.interval` 默认 12 小时、`scheduled_fetch.window` 默认 1440 小时即 60 天，窗口为 0 时关闭），经 `binding.NewScheduledFetchService` 传入；设置接口也返回它，前端在独立设置页（`SettingsView`，`/settings`）里写出规则。
 - 窗口内按绑定年龄（`now - bindings.created_at`）实行 4 段前密后疏阶梯间隔：`0–3 天` `1×`、`3–7 天` `2×`、`7–14 天` `4×`、`14 天` 至窗口结束 `8×`。
 - **自动收敛**：`binding_remotes.consecutive_empty_fetches` 记录连续无新增次数。定时拉取成功且 `added == 0`（以及定时拉取返回 `NotFound` 标为失效）时递增 1；拉取成功且 `added > 0`（含手动重新拉取有新增）时归零；达到 `3` 次时退出 `ListDueScheduledFetches` 扫描范围，避免老番或失效源在 60 天窗口内空转。
 - **限流短退避与失败记录**：`binding_remotes` 持久化 `last_error`（成功时清空）与 `retry_after`。定时拉取遇 `source.RateLimited` 时写入约 20 分钟后的 `retry_after`（不递增 `consecutive_empty_fetches`、不污染 `fetch_attempted_at` 的常规历史），短退避到期后由 `ListDueScheduledFetches` 优先拾取重试；其他上游错误记录 `last_error` 与 `fetch_attempted_at`，按当前阶梯间隔重试。

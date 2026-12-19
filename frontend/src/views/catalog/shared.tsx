@@ -1,14 +1,28 @@
-import { useCallback, useState, type ReactNode } from 'react'
-import { ArrowLeftIcon, ExternalLinkIcon, ImageOffIcon, InfoIcon } from 'lucide-react'
+import { useCallback, useState, type ReactNode, type Ref } from 'react'
+import {
+  ArrowLeftIcon,
+  ExternalLinkIcon,
+  ImageOffIcon,
+  InfoIcon,
+  Loader2Icon,
+  MoreHorizontalIcon,
+  PanelLeftIcon,
+} from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 
 import { seriesPosterUrl } from '@/api/poster'
 import { Badge, badgeVariants } from '@/components/ui/badge'
-import { buttonVariants } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Progress } from '@/components/ui/progress'
 import { formatAgo, formatDateTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
+import { useLayoutStore } from '@/stores/layout'
 
 import { catalogPath } from './catalog'
 
@@ -52,22 +66,79 @@ export function Poster({
 /** 目录页里的地址：带上地址栏现在的查询参数（剧列表的分类），在目录里点来点去分类不变 */
 export function useCatalogPath() {
   const { search } = useLocation()
-  return useCallback(
-    (...segments: (number | 'season')[]) => catalogPath(...segments) + search,
-    [search],
+  return useCallback((...segments: number[]) => catalogPath(...segments) + search, [search])
+}
+
+/** 移动端页头与平板折叠边条共用的左侧剧列表抽屉开关按钮 */
+export function CatalogDrawerButton() {
+  const drawerOpen = useLayoutStore((s) => s.drawerOpen)
+  const setDrawerOpen = useLayoutStore((s) => s.setDrawerOpen)
+  const label = drawerOpen ? '关闭剧列表' : '打开剧列表'
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      aria-label={label}
+      title={label}
+      aria-expanded={drawerOpen}
+      onClick={() => setDrawerOpen(!drawerOpen)}
+    >
+      <PanelLeftIcon />
+    </Button>
   )
 }
 
-/** 窄屏单栏 / 双栏下钻时吸顶的返回栏 */
+/** 窄容器（< @md）操作栏收敛用的「更多操作」下拉菜单 */
+export function OverflowMenu({
+  label = '更多操作',
+  triggerRef,
+  loading = false,
+  contentClassName = 'w-auto min-w-44',
+  children,
+}: {
+  label?: string
+  triggerRef?: Ref<HTMLButtonElement>
+  loading?: boolean
+  contentClassName?: string
+  children: ReactNode
+}) {
+  return (
+    <div className="@md:hidden">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              ref={triggerRef}
+              variant="outline"
+              size="icon-sm"
+              aria-label={label}
+              title="更多操作"
+            />
+          }
+        >
+          {loading ? <Loader2Icon className="animate-spin" /> : <MoreHorizontalIcon />}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className={contentClassName}>
+          {children}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+}
+
+/** 移动端单层粘性页头：支持返回上一级或左侧抽屉入口、标题与右侧快捷操作 */
 export function DrillHeader({
+  leading,
   backTo,
   backLabel,
   title,
   actions,
   className,
 }: {
-  backTo: string
-  backLabel: string
+  leading?: ReactNode
+  backTo?: string
+  backLabel?: string
   title?: string
   actions?: ReactNode
   className?: string
@@ -75,32 +146,44 @@ export function DrillHeader({
   return (
     <div
       className={cn(
-        'sticky top-0 z-10 flex min-h-11 shrink-0 items-center gap-2 border-b bg-background/95 px-2 backdrop-blur',
+        'sticky top-0 z-20 shrink-0 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80',
         className,
       )}
     >
-      <Link
-        to={backTo}
-        className={buttonVariants({
-          variant: 'ghost',
-          size: 'sm',
-          className: 'max-w-[55%] shrink-0 px-2',
-        })}
-      >
-        <ArrowLeftIcon className="shrink-0" />
-        <span className="truncate">{backLabel}</span>
-      </Link>
-      {title && (
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{title}</span>
-      )}
-      {actions && <div className="ml-auto flex shrink-0 items-center gap-0.5">{actions}</div>}
+      <div className="flex h-12 items-center gap-1.5 px-2">
+        {leading}
+        {backTo && backLabel && (
+          <Link
+            to={backTo}
+            className={buttonVariants({
+              variant: 'ghost',
+              size: 'sm',
+              className: 'max-w-[55%] shrink-0 px-2',
+            })}
+          >
+            <ArrowLeftIcon className="shrink-0" />
+            <span className="truncate">{backLabel}</span>
+          </Link>
+        )}
+        {title && (
+          <span
+            className={cn(
+              'min-w-0 flex-1 truncate',
+              backTo ? 'text-xs text-muted-foreground' : 'text-sm font-semibold text-foreground',
+            )}
+          >
+            {title}
+          </span>
+        )}
+        {actions && <div className="ml-auto flex shrink-0 items-center gap-0.5">{actions}</div>}
+      </div>
     </div>
   )
 }
 
-/** 选中行的 ref：挂载时滚进可见区域，刷新页面后也能看到选中的剧或集 */
+/** 选中行或季标签的 ref：挂载时滚进可见区域，刷新页面后也能看到选中项 */
 export function scrollIntoView(el: HTMLElement | null) {
-  el?.scrollIntoView({ block: 'nearest' })
+  el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 /** 栏里的提示文字：未选中、加载中、出错 */

@@ -1,15 +1,6 @@
 import { Fragment, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import {
-  CopyIcon,
-  Loader2Icon,
-  MonitorIcon,
-  MoonIcon,
-  RefreshCwIcon,
-  SettingsIcon,
-  SunIcon,
-} from 'lucide-react'
-import { useParams } from 'react-router'
+import { CopyIcon, Loader2Icon, MonitorIcon, MoonIcon, RefreshCwIcon, SunIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { updateChConvert, type ChConvertMode } from '@/api/ch-convert'
@@ -19,83 +10,101 @@ import {
   type SourceAuth,
   type SourceSettings,
 } from '@/api/settings'
-import BlockedWordsDialog from '@/components/BlockedWordsDialog'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from '@/components/ui/popover'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
-import { useBlockedWords } from '@/hooks/use-blocked-words'
 import { chConvertKeys, useChConvert } from '@/hooks/use-ch-convert'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { settingsKeys, useSettings } from '@/hooks/use-settings'
 import { copyText } from '@/lib/clipboard'
 import { dandanUrl } from '@/lib/dandan-url'
 import { scheduledFetchRuleText } from '@/lib/follow'
-import { parseId } from '@/lib/route'
 import { formatAgo, formatDateTime, formatSeconds } from '@/lib/time'
 import { useThemeStore } from '@/stores/theme'
 
 /** 目录源种类的显示名 */
 const catalogSourceKinds: Record<string, string> = { jellyfin: 'Jellyfin' }
 
-/**
- * 设置：内容少、很少看，放在顶栏右上角的弹出层里。屏蔽词以外都来自配置、只读；
- * 屏蔽词在弹出层里只显示条数，点"管理"关掉弹出层、打开管理的对话框。
- */
-export default function SettingsPopover() {
-  const queryClient = useQueryClient()
-  const [open, setOpen] = useState(false)
-  const [managingBlockedWords, setManagingBlockedWords] = useState(false)
-  const { episodeId } = useParams()
-  const currentEpisodeId = episodeId ? parseId(episodeId) : undefined
+const SETTINGS_DESCRIPTION = '外观与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效'
 
-  const handleOpenChange = (nextOpen: boolean) => {
-    setOpen(nextOpen)
-    if (nextOpen) {
-      // 打开设置弹层时刷新一次设置，以获取运行期自动标记的源凭据健康状态
-      void queryClient.invalidateQueries({ queryKey: settingsKeys.detail })
-    }
-  }
+export default function SettingsView() {
+  // 进入设置页时刷新一次设置，以获取运行期自动标记的源凭据健康状态
+  const { data, error } = useSettings({ refetchOnMount: 'always' })
 
   return (
     <>
-      <Popover open={open} onOpenChange={handleOpenChange}>
-        <PopoverTrigger
-          render={<Button variant="ghost" size="icon-sm" aria-label="设置" title="设置" />}
-        >
-          <SettingsIcon />
-        </PopoverTrigger>
-        <PopoverContent
-          align="end"
-          className="max-h-[82dvh] w-[min(28rem,calc(100vw-1rem))] gap-3 overflow-y-auto"
-        >
-          <PopoverHeader>
-            <PopoverTitle>设置</PopoverTitle>
-            <PopoverDescription>
-              外观、屏蔽词与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效
-            </PopoverDescription>
-          </PopoverHeader>
-          <SettingsContent
-            onManageBlockedWords={() => {
-              setOpen(false)
-              setManagingBlockedWords(true)
-            }}
-          />
-        </PopoverContent>
-      </Popover>
-      <BlockedWordsDialog
-        open={managingBlockedWords}
-        onOpenChange={setManagingBlockedWords}
-        defaultEpisodeId={currentEpisodeId}
-      />
+      <div className="sticky top-0 z-20 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80 md:static md:mx-auto md:max-w-3xl md:border-0 md:bg-transparent md:px-5 md:pt-5 md:backdrop-blur-none">
+        <div className="flex h-12 items-center md:h-auto">
+          <h1 className="text-base font-semibold md:text-lg">设置</h1>
+        </div>
+      </div>
+
+      <div className="mx-auto grid max-w-3xl gap-4 px-4 py-4 md:gap-5 md:px-5 md:pt-1 md:pb-5">
+        <p className="text-sm text-muted-foreground">{SETTINGS_DESCRIPTION}</p>
+
+        <Card size="sm">
+          <CardHeader>
+            <CardTitle>外观</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ThemeControl />
+          </CardContent>
+        </Card>
+
+        {error ? (
+          <ErrorNote>{error.message}</ErrorNote>
+        ) : !data ? (
+          <p className="text-sm text-muted-foreground">加载中…</p>
+        ) : (
+          <>
+            <Card size="sm">
+              <CardHeader>
+                <CardTitle>弹弹 API</CardTitle>
+              </CardHeader>
+              <CardContent className="grid gap-4">
+                <section className="grid gap-1.5">
+                  <h2 className="text-sm font-medium">弹弹 API 地址</h2>
+                  <DandanUrl token={data.dandanplayToken} />
+                </section>
+                <Separator />
+                <section className="grid gap-1.5">
+                  <h2 className="text-sm font-medium">简繁转换</h2>
+                  <ChConvertControl />
+                </section>
+              </CardContent>
+            </Card>
+
+            <Card size="sm">
+              <CardHeader>
+                <CardTitle>目录源</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <CatalogSourceInfo settings={data} />
+              </CardContent>
+            </Card>
+
+            <Card size="sm">
+              <CardHeader>
+                <CardTitle>弹幕源</CardTitle>
+              </CardHeader>
+              <CardContent className="grid gap-4">
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+                  <dt className="text-muted-foreground">定时拉取</dt>
+                  <dd>{scheduledFetchRuleText(data.scheduledFetch)}</dd>
+                </dl>
+                {data.sources.map((source) => (
+                  <Fragment key={source.id}>
+                    <Separator />
+                    <RemoteSourceSection source={source} />
+                  </Fragment>
+                ))}
+              </CardContent>
+            </Card>
+          </>
+        )}
+      </div>
     </>
   )
 }
@@ -110,14 +119,14 @@ function ThemeControl() {
   const theme = useThemeStore((s) => s.theme)
   const setTheme = useThemeStore((s) => s.setTheme)
   return (
-    <div role="group" aria-label="外观主题" className="flex flex-wrap gap-1.5">
+    <div role="group" aria-label="外观主题" className="flex flex-wrap gap-2">
       {themeOptions.map((opt) => {
         const Icon = opt.icon
         const selected = theme === opt.value
         return (
           <Button
             key={opt.value}
-            size="xs"
+            size="sm"
             variant={selected ? 'secondary' : 'outline'}
             aria-pressed={selected}
             onClick={() => setTheme(opt.value)}
@@ -127,54 +136,6 @@ function ThemeControl() {
           </Button>
         )
       })}
-    </div>
-  )
-}
-
-function SettingsContent({ onManageBlockedWords }: { onManageBlockedWords: () => void }) {
-  const { data, error } = useSettings()
-  if (error) return <ErrorNote>{error.message}</ErrorNote>
-  if (!data) return <p className="text-xs text-muted-foreground">加载中…</p>
-  return (
-    <div className="grid gap-3">
-      <section className="grid gap-1.5">
-        <h3 className="text-sm font-medium">外观</h3>
-        <ThemeControl />
-      </section>
-      <Separator />
-      <section className="grid gap-1.5">
-        <h3 className="text-sm font-medium">弹弹 API 地址</h3>
-        <DandanUrl token={data.dandanplayToken} />
-      </section>
-      <Separator />
-      <section className="grid gap-1.5">
-        <h3 className="text-sm font-medium">目录源</h3>
-        <CatalogSourceInfo settings={data} />
-      </section>
-      <Separator />
-      <section className="grid gap-1.5">
-        <h3 className="text-sm font-medium">弹幕源</h3>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-          <dt className="text-muted-foreground">定时拉取</dt>
-          <dd>{scheduledFetchRuleText(data.scheduledFetch)}</dd>
-        </dl>
-      </section>
-      <Separator />
-      <section className="grid gap-1.5">
-        <h3 className="text-sm font-medium">屏蔽词</h3>
-        <BlockedWordsSummary onManage={onManageBlockedWords} />
-      </section>
-      <Separator />
-      <section className="grid gap-1.5">
-        <h3 className="text-sm font-medium">简繁转换</h3>
-        <ChConvertControl />
-      </section>
-      {data.sources.map((s) => (
-        <Fragment key={s.id}>
-          <Separator />
-          <RemoteSourceSection source={s} />
-        </Fragment>
-      ))}
     </div>
   )
 }
@@ -228,27 +189,27 @@ function RemoteSourceSection({ source }: { source: SourceSettings }) {
   const checkElapsed = useElapsed(check.isPending)
 
   return (
-    <section aria-label={source.name} className="grid gap-1.5">
+    <section aria-label={source.name} className="grid gap-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium">{source.name}</h3>
         {source.auth?.configured && source.auth.checkable && (
           <Button
-            size="xs"
+            size="sm"
             variant="outline"
             disabled={check.isPending}
             onClick={() => check.mutate()}
           >
             {check.isPending ? (
-              <Loader2Icon className="size-3 animate-spin" />
+              <Loader2Icon className="size-3.5 animate-spin" />
             ) : (
-              <RefreshCwIcon className="size-3" />
+              <RefreshCwIcon className="size-3.5" />
             )}
             {check.isPending && checkElapsed ? `检测中 ${checkElapsed}` : '检测凭据'}
           </Button>
         )}
       </div>
       {(caps.length > 0 || source.auth !== null) && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
           {caps.length > 0 && (
             <>
               <dt className="text-muted-foreground">支持</dt>
@@ -265,7 +226,7 @@ function RemoteSourceSection({ source }: { source: SourceSettings }) {
                 </span>
                 {source.auth.checkedAt && (
                   <span
-                    className="text-[11px] text-muted-foreground"
+                    className="text-xs text-muted-foreground"
                     title={formatDateTime(source.auth.checkedAt)}
                   >
                     上次检测 {formatAgo(source.auth.checkedAt)}
@@ -278,24 +239,6 @@ function RemoteSourceSection({ source }: { source: SourceSettings }) {
       )}
       {check.error && <ErrorNote onClose={check.reset}>{check.error.message}</ErrorNote>}
     </section>
-  )
-}
-
-/** 屏蔽词的条数和"管理"按钮 */
-function BlockedWordsSummary({ onManage }: { onManage: () => void }) {
-  const { data, error } = useBlockedWords()
-  return (
-    <div className="grid gap-1.5">
-      <div className="flex items-center gap-2 text-xs">
-        <span className="flex-1">
-          {data ? `${data.length} 条，` : ''}弹弹 API 输出弹幕时去掉正文命中的
-        </span>
-        <Button size="xs" variant="outline" onClick={onManage}>
-          管理
-        </Button>
-      </div>
-      {error && <ErrorNote>{error.message}</ErrorNote>}
-    </div>
   )
 }
 
@@ -320,14 +263,14 @@ function ChConvertControl() {
   })
 
   return (
-    <div className="grid gap-1.5">
-      <div role="group" aria-label="简繁转换" className="flex flex-wrap gap-1.5">
+    <div className="grid gap-2">
+      <div role="group" aria-label="简繁转换" className="flex flex-wrap gap-2">
         {chConvertOptions.map((opt) => {
           const selected = data?.mode === opt.value
           return (
             <Button
               key={opt.value}
-              size="xs"
+              size="sm"
               variant={selected ? 'secondary' : 'outline'}
               aria-pressed={selected}
               disabled={!data || update.isPending}
@@ -365,9 +308,9 @@ function DandanUrl({ token }: { token: string | null }) {
   }
 
   return (
-    <div className="grid gap-1.5">
+    <div className="grid gap-2">
       <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-        <code className="min-w-0 flex-1 rounded bg-muted px-2 py-1 font-mono text-xs break-all whitespace-normal select-all sm:truncate">
+        <code className="min-w-0 flex-1 rounded bg-muted px-2.5 py-1.5 font-mono text-xs break-all whitespace-normal select-all sm:truncate">
           {url}
         </code>
         <Button size="sm" variant="outline" onClick={copy}>
@@ -390,9 +333,9 @@ function DandanUrl({ token }: { token: string | null }) {
 
 function CatalogSourceInfo({ settings }: { settings: Settings }) {
   const source = settings.catalogSource
-  if (!source) return <p className="text-xs text-muted-foreground">未配置目录源</p>
+  if (!source) return <p className="text-sm text-muted-foreground">未配置目录源</p>
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
       <dt className="text-muted-foreground">种类</dt>
       <dd>{catalogSourceKinds[source.kind] ?? source.kind}</dd>
       <dt className="text-muted-foreground">接口地址</dt>

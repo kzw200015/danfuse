@@ -14,9 +14,9 @@ import AddLinkBindingForm from './AddLinkBindingForm'
 import BindingCard from './BindingCard'
 import { hasDanmaku, isEditableTarget, seasonLabel, seasonName } from './catalog'
 import DeleteButton from './DeleteButton'
-import ExportButton from './ExportButton'
+import ExportButton, { ExportMenuItems } from './ExportButton'
 import { PlatformSearchLinks, SeriesHeader } from './SeriesColumn'
-import { DrillHeader, useCatalogPath } from './shared'
+import { CatalogDrawerButton, DrillHeader, OverflowMenu, useCatalogPath } from './shared'
 
 /**
  * 右栏：选中一集时的集面板。电影的唯一一集标题为"正片"，路径里不写季；电影只能整部删除，没有"删除这一集"。
@@ -31,7 +31,7 @@ export default function EpisodePanel({
   series: SeriesDetail
   season: Season
   episode: Episode
-  /** < lg 时中栏不挂载，电影的剧头信息整合到集面板顶部（桌面端留在中栏，不重复渲染） */
+  /** < md 时启用移动端单层粘性页头与紧凑外链 */
   compact: boolean
 }) {
   const path = useCatalogPath()
@@ -50,54 +50,70 @@ export default function EpisodePanel({
     !movie && currentIdx >= 0 && currentIdx < season.episodes.length - 1
       ? season.episodes[currentIdx + 1]
       : undefined
+  const prevEpisodeId = prevEpisode?.id
+  const nextEpisodeId = nextEpisode?.id
 
   useEffect(() => {
     if (movie) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
       if (isEditableTarget(e.target)) return
-      if (e.key === 'ArrowUp' && prevEpisode) {
+      if (e.key === 'ArrowUp' && prevEpisodeId !== undefined) {
         e.preventDefault()
-        void navigate(path(series.id, season.id, prevEpisode.id))
-      } else if (e.key === 'ArrowDown' && nextEpisode) {
+        void navigate(path(series.id, season.id, prevEpisodeId))
+      } else if (e.key === 'ArrowDown' && nextEpisodeId !== undefined) {
         e.preventDefault()
-        void navigate(path(series.id, season.id, nextEpisode.id))
+        void navigate(path(series.id, season.id, nextEpisodeId))
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [movie, navigate, nextEpisode, path, prevEpisode, season.id, series.id])
+  }, [movie, navigate, nextEpisodeId, path, prevEpisodeId, season.id, series.id])
 
   const toEpisode = (episodeId: number) => path(series.id, season.id, episodeId)
   const hasEpisodeNav = !movie && Boolean(prevEpisode || nextEpisode)
+  const canExport = hasDanmaku(episode)
+  const exportOptions = [
+    {
+      href: episodeExportUrl(episode.id),
+      label: '原始导出（ZIP）',
+      description: '每个绑定一份 XML，仅按偏移校正，保留原文',
+    },
+    {
+      href: episodeExportUrl(episode.id, { merged: true }),
+      label: '合并导出（XML）',
+      description: '偏移校正、屏蔽词过滤、跨源去重并按设置转简繁，适合直接外挂',
+    },
+  ]
 
   return (
     <div>
-      {movie ? (
-        <DrillHeader backTo={path()} backLabel="目录" title={series.title} className="md:hidden" />
-      ) : (
-        <DrillHeader
-          backTo={path(series.id, season.id)}
-          backLabel={`${series.title} · ${seasonLabel(season)}`}
-          title={`第 ${episode.number} 集`}
-          actions={
-            hasEpisodeNav && (
-              <EpisodeNavButtons
-                prev={prevEpisode}
-                next={nextEpisode}
-                toEpisode={toEpisode}
-                iconOnly
-                className="flex items-center gap-0.5"
-              />
-            )
-          }
-          className="lg:hidden"
-        />
-      )}
-      <div className="mx-auto grid max-w-3xl gap-4 p-5">
-        {movie && compact && (
-          <SeriesHeader series={series} asHeading={false} className="border-b pb-4" />
-        )}
+      {compact &&
+        (movie ? (
+          <DrillHeader leading={<CatalogDrawerButton />} title={series.title} />
+        ) : (
+          <DrillHeader
+            backTo={path(series.id, season.id)}
+            backLabel={`${series.title} · ${seasonLabel(season)}`}
+            title={`第 ${episode.number} 集`}
+            actions={
+              <>
+                {hasEpisodeNav && (
+                  <EpisodeNavButtons
+                    prev={prevEpisode}
+                    next={nextEpisode}
+                    toEpisode={toEpisode}
+                    iconOnly
+                    className="flex items-center gap-0.5"
+                  />
+                )}
+                <CatalogDrawerButton />
+              </>
+            }
+          />
+        ))}
+      <div className="@container mx-auto grid max-w-3xl gap-4 p-5">
+        {movie && <SeriesHeader series={series} asHeading={false} className="border-b pb-4" />}
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="text-xs text-muted-foreground">
@@ -118,12 +134,12 @@ export default function EpisodePanel({
               </div>
             )}
           </div>
-          {hasEpisodeNav && (
+          {!compact && hasEpisodeNav && (
             <EpisodeNavButtons
               prev={prevEpisode}
               next={nextEpisode}
               toEpisode={toEpisode}
-              className="hidden items-center gap-1 lg:flex"
+              className="flex items-center gap-1"
             />
           )}
         </div>
@@ -132,23 +148,14 @@ export default function EpisodePanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-medium">绑定（{episode.bindings.length}）</h3>
             <div className="flex flex-wrap items-center gap-1">
-              <ExportButton
-                label="导出弹幕"
-                title="导出这一集的弹幕（可选原始 ZIP 或合并单 XML）"
-                disabled={!hasDanmaku(episode)}
-                options={[
-                  {
-                    href: episodeExportUrl(episode.id),
-                    label: '原始导出（ZIP）',
-                    description: '每个绑定一份 XML，仅按偏移校正，保留原文',
-                  },
-                  {
-                    href: episodeExportUrl(episode.id, { merged: true }),
-                    label: '合并导出（XML）',
-                    description: '偏移校正、屏蔽词过滤、跨源去重并按设置转简繁，适合直接外挂',
-                  },
-                ]}
-              />
+              <div className="hidden @md:block">
+                <ExportButton
+                  label="导出弹幕"
+                  title="导出这一集的弹幕（可选原始 ZIP 或合并单 XML）"
+                  disabled={!canExport}
+                  options={exportOptions}
+                />
+              </div>
               {canLink && (
                 <Button
                   variant={open === 'remote' ? 'secondary' : 'outline'}
@@ -169,6 +176,9 @@ export default function EpisodePanel({
                 <UploadIcon />
                 上传弹幕文件
               </Button>
+              <OverflowMenu label="本集更多操作" contentClassName="w-auto min-w-56">
+                <ExportMenuItems label="导出弹幕" options={exportOptions} disabled={!canExport} />
+              </OverflowMenu>
             </div>
           </div>
           {open === 'remote' && <AddLinkBindingForm episodeId={episode.id} onClose={close} />}
@@ -177,6 +187,7 @@ export default function EpisodePanel({
             <BindingCard
               key={b.id}
               binding={b}
+              episodeId={episode.id}
               episodeDuration={episode.duration}
               season={season}
               seriesId={series.id}

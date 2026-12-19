@@ -1,18 +1,18 @@
-import { useEffect, useMemo, useRef } from 'react'
-import { ListFilterIcon, RadioTowerIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
+import {
+  ListFilterIcon,
+  PanelLeftCloseIcon,
+  RadioTowerIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 
+import { ResponsivePopover } from '@/components/ResponsivePopover'
 import { SearchInput } from '@/components/SearchInput'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import {
-  Popover,
-  PopoverContent,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from '@/components/ui/popover'
 import { useSeriesList } from '@/hooks/use-series'
 import { cn } from '@/lib/utils'
 
@@ -20,7 +20,6 @@ import {
   categorySearch,
   defaultSeriesFilters,
   filterSeries,
-  isEditableTarget,
   parseCatalogQuery,
   seriesCategories,
   seriesFilterOptions,
@@ -38,25 +37,55 @@ import { Hint, Poster, scrollIntoView, useCatalogPath } from './shared'
  */
 export default function SeriesList({
   selectedId,
+  inDrawer = false,
+  searchInputRef,
+  scrollTopRef,
+  onSelectSeries,
+  onCollapse,
   className,
 }: {
   selectedId?: number
+  inDrawer?: boolean
+  searchInputRef: RefObject<HTMLInputElement | null>
+  /** 由目录页持有的滚动位置 ref，在固定列与抽屉切换时原地恢复且避免每帧触发重渲染 */
+  scrollTopRef: RefObject<number>
+  onSelectSeries?: () => void
+  /** 宽屏桌面固定左栏时提供收起按钮，放在左栏自身顶部以符合页面层级 */
+  onCollapse?: () => void
   className?: string
 }) {
   const { pathname } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const searchKey = searchParams.toString()
   const { keyword, category, filters, sort } = useMemo(
-    () => parseCatalogQuery(new URLSearchParams(searchKey)),
-    [searchKey],
+    () => parseCatalogQuery(searchParams),
+    [searchParams],
   )
   const path = useCatalogPath()
   const { data, error } = useSeriesList()
-  const searchInputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
+  const restoredScrollRef = useRef(false)
+  const hasData = Boolean(data)
 
   const list = useMemo(
     () => (data ? filterSeries(data, { keyword, category, ...filters, sort }) : []),
     [data, keyword, category, filters, sort],
+  )
+
+  useLayoutEffect(() => {
+    if (!hasData || restoredScrollRef.current) return
+    const el = listRef.current
+    if (!el) return
+    restoredScrollRef.current = true
+    if (scrollTopRef.current > 0) {
+      el.scrollTop = scrollTopRef.current
+    }
+  }, [hasData, scrollTopRef])
+
+  const scrollSelectedIntoView = useCallback(
+    (el: HTMLElement | null) => {
+      if (el && scrollTopRef.current === 0) scrollIntoView(el)
+    },
+    [scrollTopRef],
   )
 
   const updateQuery = (
@@ -65,18 +94,6 @@ export default function SeriesList({
   ) => {
     setSearchParams(updateCatalogSearch(searchParams, patch), { replace })
   }
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
-      if (isEditableTarget(e.target)) return
-      if (!searchInputRef.current || searchInputRef.current.offsetParent === null) return
-      e.preventDefault()
-      searchInputRef.current.focus()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
 
   const activeFilterChips = seriesFilterOptions.filter((o) => filters[o.key])
   const hasActiveConstraints =
@@ -95,42 +112,62 @@ export default function SeriesList({
   }
 
   return (
-    <aside className={cn('flex min-h-0 flex-col md:border-r', className)}>
-      <div className="flex items-center gap-1 p-2">
-        <SearchInput
-          ref={searchInputRef}
-          containerClassName="min-w-0 flex-1"
-          placeholder="筛选剧名 / 原名"
-          aria-label="筛选剧名或原名"
-          shortcut="/"
-          value={keyword}
-          onValueChange={(value) => updateQuery({ keyword: value }, { replace: true })}
-        />
-        <FiltersPopover
-          filters={filters}
-          sort={sort}
-          onChangeFilters={(next) => updateQuery({ filters: next })}
-          onChangeSort={(next) => updateQuery({ sort: next })}
-        />
-      </div>
-      <nav aria-label="分类" className="flex gap-1 px-2 pb-2">
-        {seriesCategories.map((c) => {
-          const selected = c.value === category
-          return (
-            <Link
-              key={c.value}
-              to={{ pathname, search: categorySearch(searchParams, c.value) }}
-              aria-current={selected ? 'true' : undefined}
-              className={buttonVariants({
-                size: 'xs',
-                variant: selected ? 'secondary' : 'ghost',
-              })}
+    <aside className={cn('flex min-h-0 flex-col', className)}>
+      <div
+        className={cn(
+          !inDrawer &&
+            'max-md:sticky max-md:top-0 max-md:z-20 max-md:border-b max-md:bg-background/95 max-md:pt-[env(safe-area-inset-top)] max-md:backdrop-blur',
+        )}
+      >
+        <div className="flex items-center gap-1 p-2">
+          <SearchInput
+            ref={searchInputRef}
+            containerClassName="min-w-0 flex-1"
+            placeholder="筛选剧名 / 原名"
+            aria-label="筛选剧名或原名"
+            shortcut="/"
+            value={keyword}
+            onValueChange={(value) => updateQuery({ keyword: value }, { replace: true })}
+          />
+          <FiltersPopover
+            filters={filters}
+            sort={sort}
+            onChangeFilters={(next) => updateQuery({ filters: next })}
+            onChangeSort={(next) => updateQuery({ sort: next })}
+          />
+          {onCollapse && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="收起剧列表"
+              title="收起剧列表"
+              aria-expanded={true}
+              onClick={onCollapse}
             >
-              {c.label}
-            </Link>
-          )
-        })}
-      </nav>
+              <PanelLeftCloseIcon />
+            </Button>
+          )}
+        </div>
+        <nav aria-label="分类" className="flex gap-1 px-2 pb-2">
+          {seriesCategories.map((c) => {
+            const selected = c.value === category
+            return (
+              <Link
+                key={c.value}
+                to={{ pathname, search: categorySearch(searchParams, c.value) }}
+                aria-current={selected ? 'true' : undefined}
+                className={buttonVariants({
+                  size: 'xs',
+                  variant: selected ? 'secondary' : 'ghost',
+                })}
+              >
+                {c.label}
+              </Link>
+            )
+          })}
+        </nav>
+      </div>
       {(activeFilterChips.length > 0 || sort !== 'premiere') && (
         <div className="flex flex-wrap items-center gap-1 px-2 pb-2" aria-label="生效条件">
           {activeFilterChips.map((chip) => (
@@ -201,15 +238,22 @@ export default function SeriesList({
               )}
             </div>
           )}
-          <ul className="min-h-0 flex-1 overflow-y-auto">
+          <ul
+            ref={listRef}
+            onScroll={(e) => {
+              scrollTopRef.current = e.currentTarget.scrollTop
+            }}
+            className={cn('min-h-0 flex-1', inDrawer ? 'overflow-y-auto' : 'md:overflow-y-auto')}
+          >
             {list.map((s) => {
               const selected = s.id === selectedId
               return (
                 <li key={s.id}>
                   <Link
                     to={path(s.id)}
-                    ref={selected ? scrollIntoView : undefined}
+                    ref={selected ? scrollSelectedIntoView : undefined}
                     aria-current={selected ? 'true' : undefined}
+                    onClick={onSelectSeries}
                     className={cn(
                       'flex items-center gap-2.5 px-3 py-2.5 hover:bg-muted/60 md:py-1.5',
                       selected && 'bg-muted',
@@ -285,74 +329,73 @@ function FiltersPopover({
     seriesFilterOptions.filter((o) => filters[o.key]).length + (sort !== 'premiere' ? 1 : 0)
   const active = activeCount > 0
   return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <Button
-            variant={active ? 'secondary' : 'ghost'}
-            size="icon"
-            className="relative"
-            aria-label="筛选条件"
-            title="筛选与排序"
-          />
-        }
-      >
-        <ListFilterIcon />
-        {active && (
-          <span
-            aria-hidden="true"
-            className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-medium text-primary-foreground tabular-nums"
-          >
-            {activeCount}
-          </span>
-        )}
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-60 gap-2.5">
-        <PopoverHeader>
-          <PopoverTitle>筛选条件</PopoverTitle>
-        </PopoverHeader>
-        <div className="grid gap-1.5">
-          {seriesFilterOptions.map((o) => (
-            <label
-              key={o.key}
-              className="flex cursor-pointer items-center gap-2 text-sm coarse:min-h-10"
+    <ResponsivePopover
+      align="end"
+      title="筛选条件"
+      popoverClassName="w-60 gap-2.5"
+      sheetBodyClassName="grid gap-3"
+      trigger={
+        <Button
+          variant={active ? 'secondary' : 'ghost'}
+          size="icon"
+          className="relative"
+          aria-label="筛选条件"
+          title="筛选与排序"
+        >
+          <ListFilterIcon />
+          {active && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-medium text-primary-foreground tabular-nums"
             >
-              <Checkbox
-                checked={filters[o.key]}
-                onCheckedChange={(checked) => onChangeFilters({ ...filters, [o.key]: checked })}
-              />
-              {o.optionLabel}
-            </label>
+              {activeCount}
+            </span>
+          )}
+        </Button>
+      }
+    >
+      <div className="grid gap-1.5">
+        {seriesFilterOptions.map((o) => (
+          <label
+            key={o.key}
+            className="flex cursor-pointer items-center gap-2 text-sm max-md:min-h-10 coarse:min-h-10"
+          >
+            <Checkbox
+              checked={filters[o.key]}
+              onCheckedChange={(checked) => onChangeFilters({ ...filters, [o.key]: checked })}
+            />
+            {o.optionLabel}
+          </label>
+        ))}
+      </div>
+      <div className="grid gap-1.5 border-t pt-2.5">
+        <div className="text-xs font-medium">排序方式</div>
+        <div role="group" aria-label="排序方式" className="flex flex-wrap gap-1.5">
+          {seriesSorts.map((s) => (
+            <Button
+              key={s.value}
+              type="button"
+              size="xs"
+              className="max-md:h-8 max-md:px-3"
+              variant={sort === s.value ? 'secondary' : 'outline'}
+              aria-pressed={sort === s.value}
+              onClick={() => onChangeSort(s.value)}
+            >
+              {s.label}
+            </Button>
           ))}
         </div>
-        <div className="grid gap-1.5 border-t pt-2">
-          <div className="text-xs font-medium">排序方式</div>
-          <div role="group" aria-label="排序方式" className="flex flex-wrap gap-1">
-            {seriesSorts.map((s) => (
-              <Button
-                key={s.value}
-                type="button"
-                size="xs"
-                variant={sort === s.value ? 'secondary' : 'outline'}
-                aria-pressed={sort === s.value}
-                onClick={() => onChangeSort(s.value)}
-              >
-                {s.label}
-              </Button>
-            ))}
-          </div>
+      </div>
+      <div className="grid gap-1 border-t pt-2.5 text-xs text-muted-foreground">
+        <div className="flex items-center gap-1.5">
+          <RadioTowerIcon className="size-3 shrink-0 text-emerald-700 dark:text-emerald-400" />
+          <span>追更中（已开启合集追更）</span>
         </div>
-        <div className="grid gap-1 border-t pt-2 text-xs text-muted-foreground">
-          <div className="flex items-center gap-1.5">
-            <RadioTowerIcon className="size-3 shrink-0 text-emerald-700 dark:text-emerald-400" />
-            <span>追更中（已开启合集追更）</span>
-          </div>
-          <div className="flex items-start gap-1.5">
-            <TriangleAlertIcon className="mt-0.5 size-3 shrink-0 text-amber-700 dark:text-amber-400" />
-            <span>无 TMDB ID（改标题或年份会新建剧）</span>
-          </div>
+        <div className="flex items-start gap-1.5">
+          <TriangleAlertIcon className="mt-0.5 size-3 shrink-0 text-amber-700 dark:text-amber-400" />
+          <span>无 TMDB ID（改标题或年份会新建剧）</span>
         </div>
-      </PopoverContent>
-    </Popover>
+      </div>
+    </ResponsivePopover>
   )
 }

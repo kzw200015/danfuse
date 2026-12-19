@@ -120,6 +120,17 @@ func TestListDanmakuErrors(t *testing.T) {
 	_, err := svc.ListDanmaku(t.Context(), 99, nil, "", "")
 	testutil.AssertAppError(t, err, http.StatusNotFound, "绑定不存在")
 
+	// 过滤命中 0 条时：存在的绑定返回空页，不存在的绑定返回 404
+	emptyPage, err := svc.ListDanmaku(t.Context(), id, nil, "", "根本不存在的关键字")
+	if err != nil {
+		t.Fatalf("空结果过滤报错：%v", err)
+	}
+	if len(emptyPage.Items) != 0 || emptyPage.Next != nil {
+		t.Errorf("emptyPage = %+v, want 空页", emptyPage)
+	}
+	_, err = svc.ListDanmaku(t.Context(), 99, nil, "", "根本不存在的关键字")
+	testutil.AssertAppError(t, err, http.StatusNotFound, "绑定不存在")
+
 	b64 := base64.RawURLEncoding.EncodeToString
 	invalidCursors := []string{
 		"not-valid-base64!!!",

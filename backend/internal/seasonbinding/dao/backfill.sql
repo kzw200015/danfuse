@@ -1,18 +1,19 @@
--- name: LockSeasonBindingShared :one
--- 补建写入一个槽位的事务的第二句（第一句锁季）：锁住季绑定到提交，期间删不掉它；之后的删除要等这个事务提交，
--- 再连同刚建出的绑定一起删掉。FOR KEY SHARE 与开关追更、记录检查结果的 UPDATE 兼容。季绑定已被删除时没有行。
-SELECT id
-FROM season_bindings
-WHERE id = $1
-FOR KEY SHARE;
+-- name: SeasonBindingExists :one
+-- 补建写入一个槽位时在已持咨询锁的事务内确认季绑定仍然存在。
+SELECT EXISTS (SELECT 1 FROM season_bindings WHERE id = $1);
 
 -- name: SetSeasonBindingItemError :exec
--- 条目补建失败：记下原因和时间，下次补建再试。error 为 null 时清掉（补建成功、按已有同源绑定跳过）。
+-- 条目补建失败：记下原因和时间，下次补建再试。error 为 null 时清掉（补建成功、按已有同源绑定跳过），
+-- 原本就没有错误时跳过无效改写。
 UPDATE season_binding_collection_items
 SET last_error    = sqlc.narg(error),
     last_error_at = sqlc.narg(error_at)
 WHERE season_binding_id = sqlc.arg(season_binding_id)
-  AND ref = sqlc.arg(ref);
+  AND ref = sqlc.arg(ref)
+  AND (sqlc.narg(error)::text IS NOT NULL
+       OR sqlc.narg(error_at)::timestamptz IS NOT NULL
+       OR last_error IS NOT NULL
+       OR last_error_at IS NOT NULL);
 
 -- name: FinishSeasonBindingCheck :exec
 -- 一次检查结束（正常结束，或因错误、限流结束）：上次检查时间写为这一轮的开始时间，记下结束时的错误（没有时为 null）

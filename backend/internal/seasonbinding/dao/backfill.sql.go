@@ -106,20 +106,16 @@ func (q *Queries) ListDueSeasonBindings(ctx context.Context, arg ListDueSeasonBi
 	return items, nil
 }
 
-const lockSeasonBindingShared = `-- name: LockSeasonBindingShared :one
-SELECT id
-FROM season_bindings
-WHERE id = $1
-FOR KEY SHARE
+const seasonBindingExists = `-- name: SeasonBindingExists :one
+SELECT EXISTS (SELECT 1 FROM season_bindings WHERE id = $1)
 `
 
-// 补建写入一个槽位的事务的第二句（第一句锁季）：锁住季绑定到提交，期间删不掉它；之后的删除要等这个事务提交，
-// 再连同刚建出的绑定一起删掉。FOR KEY SHARE 与开关追更、记录检查结果的 UPDATE 兼容。季绑定已被删除时没有行。
-func (q *Queries) LockSeasonBindingShared(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockSeasonBindingShared, id)
-	var id_2 int64
-	err := row.Scan(&id_2)
-	return id_2, err
+// 补建写入一个槽位时在已持咨询锁的事务内确认季绑定仍然存在。
+func (q *Queries) SeasonBindingExists(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, seasonBindingExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const setSeasonBindingItemError = `-- name: SetSeasonBindingItemError :exec
@@ -128,6 +124,10 @@ SET last_error    = $1,
     last_error_at = $2
 WHERE season_binding_id = $3
   AND ref = $4
+  AND ($1::text IS NOT NULL
+       OR $2::timestamptz IS NOT NULL
+       OR last_error IS NOT NULL
+       OR last_error_at IS NOT NULL)
 `
 
 type SetSeasonBindingItemErrorParams struct {
@@ -137,7 +137,8 @@ type SetSeasonBindingItemErrorParams struct {
 	Ref             []byte
 }
 
-// 条目补建失败：记下原因和时间，下次补建再试。error 为 null 时清掉（补建成功、按已有同源绑定跳过）。
+// 条目补建失败：记下原因和时间，下次补建再试。error 为 null 时清掉（补建成功、按已有同源绑定跳过），
+// 原本就没有错误时跳过无效改写。
 func (q *Queries) SetSeasonBindingItemError(ctx context.Context, arg SetSeasonBindingItemErrorParams) error {
 	_, err := q.db.Exec(ctx, setSeasonBindingItemError,
 		arg.Error,

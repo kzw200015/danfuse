@@ -4,6 +4,10 @@ import { cleanup, configure } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, vi } from 'vitest'
 
+import { matchWidthQuery, VIEWPORT_WIDTHS } from '@/__tests__/media-query'
+import { initLayout } from '@/stores/layout'
+import { resetTheme } from '@/stores/theme'
+
 // 每个文件的第一个用例要现加载懒加载的页面，并行跑满时 findBy 默认的 1 秒偶尔不够
 configure({ asyncUtilTimeout: 3000 })
 
@@ -13,13 +17,16 @@ configure({ asyncUtilTimeout: 3000 })
 afterEach(() => {
   cleanup()
   toast.dismiss()
+  localStorage.clear()
+  initLayout()
+  resetTheme()
   vi.useRealTimers()
   vi.resetAllMocks()
 })
 
-// jsdom 没有实现 matchMedia，Toaster（sonner）跟随系统主题时会用到；一律按不匹配处理
+// jsdom 没有实现 matchMedia，按宽屏桌面（1440px）默认求值宽度媒体查询，避免未显式模拟视口的桌面端用例退化为窄屏
 window.matchMedia = (query: string) => ({
-  matches: false,
+  matches: matchWidthQuery(query, VIEWPORT_WIDTHS.desktop),
   media: query,
   onchange: null,
   addEventListener: () => {},

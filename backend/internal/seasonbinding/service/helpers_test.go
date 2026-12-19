@@ -1,7 +1,6 @@
 package service_test
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
+	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
@@ -60,6 +60,7 @@ type seasonEnv struct {
 	svc  *service.Service
 	// bindingSvc 与 svc 共用的 binding.Service，查看建出的绑定、写入文件夹的槽位用
 	bindingSvc *bindingsvc.Service
+	catalogSvc *catalogsvc.Service  // 真实目录服务入口，并发删季测试用
 	stop       func()               // 取消 Run 并等它返回
 	logs       testenv.LockedBuffer // 服务的日志，同时写进测试输出
 }
@@ -90,6 +91,7 @@ func (e *seasonEnv) start() {
 	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
 	e.bindingSvc = bindingsvc.NewService(e.pool, sources, logger)
 	e.svc = service.NewService(e.pool, sources, e.bindingSvc, testFollow, logger)
+	e.catalogSvc = catalogsvc.NewService(e.pool, nil, e.bindingSvc, e.svc)
 	e.stop = testenv.RunInBackground(e.t, e.svc)
 }
 
@@ -268,16 +270,9 @@ func emptySlots(d service.Detail) []string {
 }
 
 // holdRowLock 在另一个事务里执行 sql 锁住行，返回的函数回滚这个事务、放开锁。
-func (e *seasonEnv) holdRowLock(sql string) (release func()) {
+func (e *seasonEnv) holdRowLock(sql string, args ...any) (release func()) {
 	e.t.Helper()
-	tx, err := e.pool.Begin(e.t.Context())
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	if _, err := tx.Exec(e.t.Context(), sql); err != nil {
-		e.t.Fatalf("%s: %v", sql, err)
-	}
-	return func() { _ = tx.Rollback(context.Background()) }
+	return dbtest.HoldRowLock(e.t, e.pool, sql, args...)
 }
 
 // goDo 在后台执行 f，结果从返回的 channel 送回。
@@ -287,15 +282,10 @@ func goDo(f func() error) <-chan error {
 	return done
 }
 
-// waitLockWaiters 等到这个库里有 n 个连接在等锁。阻塞在数据库 I/O 上时气泡里的假时间不前进，所以不 sleep，反复查询。
-func (e *seasonEnv) waitLockWaiters(n int64) {
+// waitLockWaiters 等到这个库里有 n 个连接在等锁。
+func (e *seasonEnv) waitLockWaiters(n int) {
 	e.t.Helper()
-	for range 100000 {
-		if testenv.QueryInt(e.t, e.pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= n {
-			return
-		}
-	}
-	e.t.Fatalf("等不到 %d 个连接在等锁", n)
+	dbtest.WaitLockWaiters(e.t, e.pool, n)
 }
 
 func assertStrings(t *testing.T, what string, got, want []string) {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -593,6 +595,55 @@ func TestRefetchConcurrently(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDifferentBindingsDoNotBlockEachOther 不同绑定的日常写入（共享结构锁 + 各自绑定对象锁）互不阻塞：
+// 当 b1 的真实 Refetch 事务停在更新自身 bindings 行上（已持结构共享锁与 b1 对象锁）时，b2 的 Refetch 仍能直接完成。
+func TestDifferentBindingsDoNotBlockEachOther(t *testing.T) {
+	t.Parallel()
+	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video, "s2": video}}
+	svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+	b1, err := svc.Create(t.Context(), 1, "fake/s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := svc.Create(t.Context(), 1, "fake/s2")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 锁住 b1 的物理行，使真实 Refetch(b1) 进入事务并持锁后停在 RecordDanmaku 更新行处
+	release := dbtest.HoldRowLock(t, pool, `SELECT id FROM bindings WHERE id = $1 FOR UPDATE`, b1.ID)
+
+	adapter.sources["s1"] = videoV2
+	adapter.sources["s2"] = videoV2
+	done1 := make(chan error, 1)
+	go func() {
+		_, _, err := svc.Refetch(t.Context(), b1.ID, false)
+		done1 <- err
+	}()
+	dbtest.WaitLockWaiters(t, pool, 1)
+
+	if _, added, err := svc.Refetch(t.Context(), b2.ID, false); err != nil {
+		t.Fatalf("Refetch(b2) blocked or failed: %v", err)
+	} else if added != 2 {
+		t.Errorf("added = %d, want 2", added)
+	}
+
+	release()
+	if err := <-done1; err != nil {
+		t.Fatalf("Refetch(b1): %v", err)
+	}
+}
+
+// TestBindingOutOfRangeIDReturns404 极端大 ID（如 math.MaxInt64）在删除与改标题时仍保持 404 契约，而不是返回 500。
+func TestBindingOutOfRangeIDReturns404(t *testing.T) {
+	t.Parallel()
+	svc, _ := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+
+	testutil.AssertAppError(t, svc.Delete(t.Context(), math.MaxInt64), http.StatusNotFound, "绑定不存在")
+	_, err := svc.Update(t.Context(), math.MaxInt64, nil, new("新标题"))
+	testutil.AssertAppError(t, err, http.StatusNotFound, "绑定不存在")
 }
 
 // TestRefetchKeepsOffset 拉取期间改了偏移：写回只更新拉取相关的列，不覆盖新的偏移。

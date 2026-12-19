@@ -17,7 +17,7 @@
    - `binding` 领域从此只读写 `file_sets` / `file_set_files`，不再感知 `season_binding_folder_entries`；季绑定的派生也直接以 `file_set_id` 作为文件夹条目的弹幕源身份。
 3. **落库弹幕保持绑定 1:1 独占，`file_sets` 采用纯 Go 事务显式回收**：
    - 每个绑定独立持有自己的 `danmaku` 行，不跨绑定共享弹幕或拉取状态，避免引用计数与并发修改串台。
-   - `file_sets` 不使用数据库触发器清理，沿用 `images` 表的做法，由 `binding` 领域统一负责写入与删除；在所有删除与替换事务（删绑定、删季绑定、换文件夹、删集/季/剧）里显式回收不再被引用的 `file_set`（`catalog` 与 `seasonbinding` 均调用 `binding` 提供的事务内方法），外键默认 `RESTRICT` 防止误删在用文件集，并由 `testenv.AssertInvariants` 守住无孤儿行。`catalog` 删集、删季、删剧须在事务内自顶向下以 `FOR UPDATE` 锁住受影响的剧/季/集，避免与并发上传文件竞态留下孤儿 `file_set`。
+   - `file_sets` 不使用数据库触发器清理，沿用 `images` 表的做法，由 `binding` 领域统一负责写入与删除；在所有删除与替换事务（删绑定、删季绑定、换文件夹、删集/季/剧）里显式回收不再被引用的 `file_set`（`catalog` 与 `seasonbinding` 均调用 `binding` 提供的事务内方法），外键默认 `RESTRICT` 防止误删在用文件集，并由 `testenv.AssertInvariants` 守住无孤儿行。`catalog` 删集、删季、删剧及 `seasonbinding` 删季绑定/换文件夹须在事务内先获取全局结构排他咨询锁（`database.LockStructureExclusive`），排空持共享锁的并发上传与写入，避免留下孤儿 `file_set`。
 
 ## Considered Options
 

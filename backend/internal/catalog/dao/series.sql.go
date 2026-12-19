@@ -11,37 +11,46 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteEpisode = `-- name: DeleteEpisode :exec
+const deleteEpisode = `-- name: DeleteEpisode :execrows
 DELETE FROM episodes
 WHERE id = $1
 `
 
 // 删除一集，绑定和弹幕随外键级联删除。
-func (q *Queries) DeleteEpisode(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, deleteEpisode, id)
-	return err
+func (q *Queries) DeleteEpisode(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteEpisode, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const deleteSeason = `-- name: DeleteSeason :exec
+const deleteSeason = `-- name: DeleteSeason :execrows
 DELETE FROM seasons
 WHERE id = $1
 `
 
 // 删除一季，集、季绑定、绑定和弹幕随外键级联删除。
-func (q *Queries) DeleteSeason(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, deleteSeason, id)
-	return err
+func (q *Queries) DeleteSeason(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSeason, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const deleteSeries = `-- name: DeleteSeries :exec
+const deleteSeries = `-- name: DeleteSeries :execrows
 DELETE FROM series
 WHERE id = $1
 `
 
 // 删除一部剧，季、集、季绑定、绑定、弹幕和内联海报一起删除。
-func (q *Queries) DeleteSeries(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, deleteSeries, id)
-	return err
+func (q *Queries) DeleteSeries(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSeries, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getSeries = `-- name: GetSeries :one
@@ -373,131 +382,4 @@ func (q *Queries) ListStandaloneFileSetIDsByEpisode(ctx context.Context, episode
 		return nil, err
 	}
 	return items, nil
-}
-
-const lockEpisodeForUpdate = `-- name: LockEpisodeForUpdate :one
-SELECT id
-FROM episodes
-WHERE id = $1
-FOR UPDATE
-`
-
-func (q *Queries) LockEpisodeForUpdate(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockEpisodeForUpdate, id)
-	var id_2 int64
-	err := row.Scan(&id_2)
-	return id_2, err
-}
-
-const lockEpisodesBySeasonForUpdate = `-- name: LockEpisodesBySeasonForUpdate :many
-SELECT id
-FROM episodes
-WHERE season_id = $1
-ORDER BY id
-FOR UPDATE
-`
-
-func (q *Queries) LockEpisodesBySeasonForUpdate(ctx context.Context, seasonID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, lockEpisodesBySeasonForUpdate, seasonID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const lockEpisodesBySeriesForUpdate = `-- name: LockEpisodesBySeriesForUpdate :many
-SELECT e.id
-FROM episodes e
-JOIN seasons se ON se.id = e.season_id
-WHERE se.series_id = $1
-ORDER BY e.id
-FOR UPDATE OF e
-`
-
-func (q *Queries) LockEpisodesBySeriesForUpdate(ctx context.Context, seriesID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, lockEpisodesBySeriesForUpdate, seriesID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const lockSeasonForUpdate = `-- name: LockSeasonForUpdate :one
-SELECT id
-FROM seasons
-WHERE id = $1
-FOR UPDATE
-`
-
-func (q *Queries) LockSeasonForUpdate(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockSeasonForUpdate, id)
-	var id_2 int64
-	err := row.Scan(&id_2)
-	return id_2, err
-}
-
-const lockSeasonsBySeriesForUpdate = `-- name: LockSeasonsBySeriesForUpdate :many
-SELECT id
-FROM seasons
-WHERE series_id = $1
-ORDER BY id
-FOR UPDATE
-`
-
-func (q *Queries) LockSeasonsBySeriesForUpdate(ctx context.Context, seriesID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, lockSeasonsBySeriesForUpdate, seriesID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const lockSeriesForUpdate = `-- name: LockSeriesForUpdate :one
-SELECT id
-FROM series
-WHERE id = $1
-FOR UPDATE
-`
-
-func (q *Queries) LockSeriesForUpdate(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockSeriesForUpdate, id)
-	var id_2 int64
-	err := row.Scan(&id_2)
-	return id_2, err
 }

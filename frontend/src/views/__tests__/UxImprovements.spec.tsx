@@ -40,7 +40,6 @@ import {
 import type { SeriesDetail } from '@/api/series'
 import { checkSourceAuth, getSettings } from '@/api/settings'
 import { triggerSync } from '@/api/sync'
-import { useThemeStore } from '@/stores/theme'
 
 vi.mock('@/api/bindings')
 vi.mock('@/api/blocked-words')
@@ -99,8 +98,6 @@ let all: SeriesDetail[]
 
 beforeEach(() => {
   all = [makeSeries(), lighthouse()]
-  localStorage.clear()
-  useThemeStore.getState().setTheme('system')
   mockRootLayout()
   mockCatalog(() => all)
   vi.mocked(getDefaultEpisodePatterns).mockResolvedValue({ episodePatterns: defaultPatterns })
@@ -349,7 +346,7 @@ describe('体验优化端到端交互', () => {
     await waitFor(() => expect(createBlockedWord).toHaveBeenCalledWith('keyword', '前排'))
   })
 
-  it('设置弹出层：切换深色模式持久化与按需检测源凭据', async () => {
+  it('设置页：切换深色模式持久化与按需检测源凭据', async () => {
     vi.mocked(getSettings).mockResolvedValue(
       settings({
         sources: [
@@ -371,19 +368,20 @@ describe('体验优化端到端交互', () => {
     })
 
     renderRoutes('/catalog')
-    fireEvent.click(await screen.findByRole('button', { name: '设置' }))
-    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(await screen.findByRole('link', { name: '设置' }))
+    await screen.findByRole('heading', { level: 1, name: '设置' })
+    const page = within(screen.getByRole('main'))
 
-    fireEvent.click(await dialog.findByRole('button', { name: '深色' }))
+    fireEvent.click(await page.findByRole('button', { name: '深色' }))
     expect(document.documentElement.classList.contains('dark')).toBe(true)
     expect(localStorage.getItem('theme')).toBe('dark')
 
-    fireEvent.click(dialog.getByRole('button', { name: '检测凭据' }))
+    fireEvent.click(page.getByRole('button', { name: '检测凭据' }))
     await waitFor(() => expect(checkSourceAuth).toHaveBeenCalledWith('bilibili'))
-    expect(await dialog.findByText('有效')).toBeInTheDocument()
+    expect(await page.findByText('有效')).toBeInTheDocument()
   })
 
-  it('屏蔽词弹窗：批量导入、按集试测与删除撤销', async () => {
+  it('屏蔽词页：批量导入、按集试测与删除撤销', async () => {
     vi.mocked(listBlockedWords).mockResolvedValue([
       { id: 1, kind: 'keyword', pattern: '剧透', createdAt: '2026-10-05T08:00:00Z' },
     ])
@@ -401,27 +399,24 @@ describe('体验优化端到端交互', () => {
       createdAt: '2026-10-05T08:00:00Z',
     })
 
-    renderRoutes('/catalog/1/11/110')
-    fireEvent.click(await screen.findByRole('button', { name: '设置' }))
-    fireEvent.click(await screen.findByRole('button', { name: '管理' }))
-    const dialog = within(await screen.findByRole('dialog'))
+    renderRoutes('/blocked-words?episode=110')
+    await screen.findByRole('heading', { level: 1, name: '屏蔽词' })
+    const page = within(screen.getByRole('main'))
 
-    // 试测（自动预填当前集 ID 110）
-    fireEvent.change(dialog.getByRole('textbox', { name: '屏蔽词' }), {
+    // 按集试测（预填集 ID 110）
+    fireEvent.change(page.getByRole('textbox', { name: '屏蔽词' }), {
       target: { value: '剧透' },
     })
-    fireEvent.click(dialog.getByRole('button', { name: '试测' }))
-    expect(dialog.getByRole('textbox', { name: '试测集 ID' })).toHaveValue('110')
-    fireEvent.click(dialog.getByRole('button', { name: '开始试测' }))
+    expect(page.getByRole('textbox', { name: '试测集 ID' })).toHaveValue('110')
+    fireEvent.click(page.getByRole('button', { name: '开始试测' }))
     await waitFor(() => expect(testBlockedWord).toHaveBeenCalledWith('keyword', '剧透', 110))
-    expect(await dialog.findByText('剧透警告')).toBeInTheDocument()
+    expect(await page.findByText('剧透警告')).toBeInTheDocument()
 
     // 批量导入
-    fireEvent.click(dialog.getByRole('button', { name: '批量添加' }))
-    fireEvent.change(dialog.getByRole('textbox', { name: '批量屏蔽词' }), {
+    fireEvent.change(page.getByRole('textbox', { name: '批量屏蔽词' }), {
       target: { value: '词一\n词二\n词一' },
     })
-    fireEvent.click(dialog.getByRole('button', { name: /导入 3 条/ }))
+    fireEvent.click(page.getByRole('button', { name: /导入 3 条/ }))
     await waitFor(() =>
       expect(batchCreateBlockedWords).toHaveBeenCalledWith([
         { kind: 'keyword', pattern: '词一' },
@@ -431,7 +426,7 @@ describe('体验优化端到端交互', () => {
     )
 
     // 删除 + 撤销
-    fireEvent.click(dialog.getByRole('button', { name: '删除屏蔽词 剧透' }))
+    fireEvent.click(page.getByRole('button', { name: '删除屏蔽词 剧透' }))
     const undoBtn = await screen.findByRole('button', { name: '撤销' })
     fireEvent.click(undoBtn)
     await waitFor(() => expect(createBlockedWord).toHaveBeenCalledWith('keyword', '剧透'))

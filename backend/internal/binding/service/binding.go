@@ -128,12 +128,9 @@ func (s *Service) Update(ctx context.Context, id int64, offsetMs *int32, title *
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		locked, err := q.LockBindingWithSource(ctx, id)
+		locked, err := lockBindingWithSource(ctx, tx, q, id)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errBindingNotFound
-			}
-			return fmt.Errorf("lock binding %d: %w", id, err)
+			return err
 		}
 		if locked.Kind != KindFile {
 			return apierr.ErrBadRequest.WithMessage("只有用弹幕文件建的绑定才能修改标题")
@@ -156,17 +153,14 @@ func (s *Service) Update(ctx context.Context, id int64, offsetMs *int32, title *
 	return s.view(ctx, id)
 }
 
-// Delete 删除绑定（弹幕随外键级联删除）：在事务内先 FOR UPDATE 锁住该绑定，校验非季绑定建出（409），
+// Delete 删除绑定（弹幕随外键级联删除）：在事务内先拿结构共享锁与绑定排他咨询锁，校验非季绑定建出（409），
 // 删除绑定行后，若是独立文件绑定则显式删除其 file_set。
 func (s *Service) Delete(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		b, err := q.LockBindingWithSource(ctx, id)
+		b, err := lockBindingWithSource(ctx, tx, q, id)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errBindingNotFound
-			}
-			return fmt.Errorf("lock binding %d: %w", id, err)
+			return err
 		}
 		if err := checkNotBuilt(ctx, q, b.ID, b.SeasonBindingID); err != nil {
 			return err

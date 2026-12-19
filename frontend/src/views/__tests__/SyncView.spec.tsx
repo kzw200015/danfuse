@@ -3,8 +3,9 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import {
   advance,
-  mockMatchMedia,
+  mockClipboard,
   mockSyncRuns,
+  mockViewport,
   renderRoutes,
   seedSeries,
   settings,
@@ -38,14 +39,26 @@ beforeEach(() => {
 
 const syncNav = () => screen.findByRole('link', { name: /^同步/ })
 
-/** 等同步列表取到（表格出现）后再点"立即同步"，免得列表的第一次请求晚于触发、直接取到这次同步 */
+/** 同步记录列表区域内的指定记录按钮 */
+async function findRunItem(id: number) {
+  const list = await screen.findByRole('list', { name: '同步记录列表' })
+  return within(list).findByRole('button', { name: new RegExp(`#${id}\\b`) })
+}
+
+/** 等同步记录列表区取到后再点"立即同步"，免得列表的第一次请求晚于触发、直接取到这次同步 */
 async function clickSyncNow() {
-  await screen.findByRole('table')
+  const region = await screen.findByRole('region', { name: '同步记录' })
+  await waitFor(() => {
+    expect(
+      within(region).queryByRole('list', { name: '同步记录列表' }) ??
+        within(region).queryByText('还没有同步过'),
+    ).not.toBeNull()
+  })
   fireEvent.click(screen.getByRole('button', { name: '立即同步' }))
 }
 
 describe('标题行与立即同步', () => {
-  it('触发后提示，顶栏和表格显示新的同步，结束后让剧列表失效', async () => {
+  it('触发后提示，顶栏和列表显示新的同步，结束后让剧列表失效', async () => {
     server.runs = [syncRun(1)]
     vi.mocked(triggerSync).mockImplementation(async () => {
       server.runs.unshift(syncRun(2, { status: 'running', finishedAt: null, total: null, done: 0 }))
@@ -59,7 +72,7 @@ describe('标题行与立即同步', () => {
     expect(await screen.findByText('已开始同步 #2')).toBeInTheDocument()
     // 还在列出媒体库
     expect(await within(await syncNav()).findByText('…')).toBeInTheDocument()
-    expect(await screen.findByRole('cell', { name: '#2' })).toBeInTheDocument()
+    expect(await findRunItem(2)).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: '同步中…' })).toBeDisabled()
 
     server.updateLatest({ total: 2, done: 1 })
@@ -89,7 +102,7 @@ describe('标题行与立即同步', () => {
     server.runs.unshift(syncRun(2, { status: 'running', finishedAt: null, total: 3, done: 1 }))
     await advance(2000)
     expect(await screen.findByRole('button', { name: '同步中…' })).toBeDisabled()
-    expect(await screen.findByRole('cell', { name: '#2' })).toBeInTheDocument()
+    expect(await findRunItem(2)).toBeInTheDocument()
     expect(await within(await syncNav()).findByText('1/3')).toBeInTheDocument()
   })
 
@@ -141,8 +154,8 @@ describe('标题行与立即同步', () => {
   })
 })
 
-describe('同步详情', () => {
-  it('默认显示最近一次，点表格里的一行用 ?run 选中', async () => {
+describe('桌面端主从双栏（>= lg）', () => {
+  it('默认选中并高亮最近一次，点左侧列表即时切换右侧详情与 ?run', async () => {
     server.runs = [
       syncRun(2, { createdSeries: 1, createdSeasons: 2, createdEpisodes: 12 }),
       syncRun(1, {
@@ -155,16 +168,35 @@ describe('同步详情', () => {
     ]
     const { router } = renderRoutes('/sync')
 
-    expect(await screen.findByText('同步 #2')).toBeInTheDocument()
-    expect(screen.getByText('新增 剧 1 · 季 2 · 集 12')).toBeInTheDocument()
+    const run2 = await findRunItem(2)
+    const run1 = await findRunItem(1)
+    expect(run2).toHaveAttribute('aria-pressed', 'true')
+    expect(run1).toHaveAttribute('aria-pressed', 'false')
 
-    fireEvent.click(screen.getByRole('cell', { name: '#1' }))
+    const detail = screen.getByRole('region', { name: '同步详情' })
+    expect(await within(detail).findByText('同步 #2')).toBeInTheDocument()
+    expect(within(detail).getByText('新增 剧 1 · 季 2 · 集 12')).toBeInTheDocument()
 
-    expect(await screen.findByText('同步 #1')).toBeInTheDocument()
+    fireEvent.click(run1)
+
+    expect(await within(detail).findByText('同步 #1')).toBeInTheDocument()
     expect(router.state.location.search).toBe('?run=1')
-    expect(screen.getByRole('alert')).toHaveTextContent(
+    expect(run1).toHaveAttribute('aria-pressed', 'true')
+    expect(run2).toHaveAttribute('aria-pressed', 'false')
+    expect(within(detail).getByRole('alert')).toHaveTextContent(
       '失败原因：列出媒体库失败：GET /Library/VirtualFolders: 401 Unauthorized',
     )
+  })
+
+  it('直接访问带 ?run= 的地址时高亮对应记录并加载其详情', async () => {
+    server.runs = [syncRun(2), syncRun(1, { createdEpisodes: 8 })]
+    renderRoutes('/sync?run=1')
+
+    expect(await findRunItem(1)).toHaveAttribute('aria-pressed', 'true')
+    expect(await findRunItem(2)).toHaveAttribute('aria-pressed', 'false')
+    const detail = screen.getByRole('region', { name: '同步详情' })
+    expect(await within(detail).findByText('同步 #1')).toBeInTheDocument()
+    expect(within(detail).getByText(/集 8/)).toBeInTheDocument()
   })
 
   it('中断的同步说明已提交的部分保留', async () => {
@@ -184,32 +216,183 @@ describe('同步详情', () => {
     expect(within(list).getAllByRole('listitem')).toHaveLength(200)
   })
 
-  it('选中的同步不存在时显示原因', async () => {
+  it('选中的同步不存在时显示原因并可返回同步列表', async () => {
     server.runs = [syncRun(1)]
-    renderRoutes('/sync?run=9')
+    const { router } = renderRoutes('/sync?run=9')
 
     expect(await screen.findByRole('alert')).toHaveTextContent('同步记录不存在')
+    fireEvent.click(screen.getByRole('link', { name: '返回同步列表' }))
+    await waitFor(() => expect(router.state.location.search).toBe(''))
+    expect(await screen.findByText('同步 #1')).toBeInTheDocument()
   })
 
-  it('?run= 不是合法的 ID 时不发请求，直接显示不存在', async () => {
+  it('?run= 不是合法的 ID 时不发请求，直接显示不存在并可返回列表', async () => {
     server.runs = [syncRun(1)]
-    renderRoutes('/sync?run=abc')
+    const { router } = renderRoutes('/sync?run=abc')
 
     expect(await screen.findByRole('alert')).toHaveTextContent('同步记录不存在')
-    expect(await screen.findByRole('cell', { name: '#1' })).toBeInTheDocument()
+    expect(await findRunItem(1)).toBeInTheDocument()
     expect(getSyncRun).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('link', { name: '返回同步列表' }))
+    await waitFor(() => expect(router.state.location.search).toBe(''))
+  })
+})
+
+describe('中窄屏主从切换（< lg）', () => {
+  it.each(['mobile', 'tablet'] as const)(
+    '%s：默认展示页头与记录卡片列表（不展详情），点击进入详情子视图且不硬滚动，点返回回到列表',
+    async (tier) => {
+      mockViewport(tier)
+      vi.setSystemTime(new Date('2026-10-05T11:00:00Z'))
+      const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView')
+      server.runs = [syncRun(2), syncRun(1, { createdSeries: 3 })]
+      const { router } = renderRoutes('/sync')
+
+      expect(
+        await screen.findByText('每 24 小时自动同步一次，最近一次开始于 3 小时前'),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '立即同步' })).toBeEnabled()
+      const run1 = await findRunItem(1)
+      expect(screen.queryByRole('region', { name: '同步详情' })).not.toBeInTheDocument()
+      expect(getSyncRun).not.toHaveBeenCalled()
+
+      fireEvent.click(run1)
+
+      expect(router.state.location.search).toBe('?run=1')
+      expect(await screen.findByText('同步 #1')).toBeInTheDocument()
+      expect(screen.getByText(/新增 剧 3/)).toBeInTheDocument()
+      expect(screen.queryByRole('list', { name: '同步记录列表' })).not.toBeInTheDocument()
+      expect(scrollIntoView).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('link', { name: '返回同步列表' }))
+
+      await waitFor(() => expect(router.state.location.search).toBe(''))
+      expect(await findRunItem(2)).toBeInTheDocument()
+      expect(screen.queryByText('同步 #1')).not.toBeInTheDocument()
+    },
+  )
+
+  it('直接访问带 ?run= 的地址时直接展示详情子视图，点击返回回到列表', async () => {
+    mockViewport('mobile')
+    server.runs = [syncRun(2), syncRun(1, { createdSeasons: 4 })]
+    const { router } = renderRoutes('/sync?run=1')
+
+    expect(await screen.findByText('同步 #1')).toBeInTheDocument()
+    expect(screen.getByText(/季 4/)).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: '同步记录列表' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('link', { name: '返回同步列表' }))
+    await waitFor(() => expect(router.state.location.search).toBe(''))
+    expect(await findRunItem(2)).toBeInTheDocument()
   })
 
-  it('窄屏（< md）：点击同步记录卡片后滚动定位到下方详情面板', async () => {
-    mockMatchMedia((query) => query === '(width < 48rem)')
-    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView')
+  it.each([
+    { query: '?run=9', expectRequest: true },
+    { query: '?run=abc', expectRequest: false },
+  ])('直接访问无效地址 $query 时展示明确错误提示并可返回列表', async ({ query, expectRequest }) => {
+    mockViewport('mobile')
+    server.runs = [syncRun(1)]
+    const { router } = renderRoutes(`/sync${query}`)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('同步记录不存在')
+    expect(vi.mocked(getSyncRun).mock.calls.length > 0).toBe(expectRequest)
+
+    fireEvent.click(screen.getByRole('link', { name: '返回同步列表' }))
+    await waitFor(() => expect(router.state.location.search).toBe(''))
+    expect(await findRunItem(1)).toBeInTheDocument()
+  })
+
+  it('触发立即同步后自动切入新建同步详情并轮询，结束后使目录缓存失效', async () => {
+    mockViewport('mobile')
+    server.runs = [syncRun(1)]
+    vi.mocked(triggerSync).mockImplementation(async () => {
+      server.runs.unshift(syncRun(2, { status: 'running', finishedAt: null, total: 2, done: 0 }))
+      return { id: 2 }
+    })
+    const { queryClient, router } = renderRoutes('/sync')
+    const invalidated = seedSeries(queryClient)
+
+    await clickSyncNow()
+
+    expect(await screen.findByText('已开始同步 #2')).toBeInTheDocument()
+    expect(router.state.location.search).toBe('?run=2')
+    expect(await screen.findByText('同步 #2')).toBeInTheDocument()
+
+    server.updateLatest({
+      status: 'succeeded',
+      done: 2,
+      warningCount: 1,
+      warnings: ['新剧：缺少集号'],
+      finishedAt: '2026-10-05T08:02:00Z',
+    })
+    await advance(2000)
+
+    expect(await screen.findByText('新剧：缺少集号')).toBeInTheDocument()
+    await waitFor(() => expect(invalidated()).toEqual([true, true]))
+
+    fireEvent.click(screen.getByRole('link', { name: '返回同步列表' }))
+    expect(await findRunItem(2)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '立即同步' })).toBeEnabled()
+  })
+
+  it('视口跨越 lg 断点缩放时保持 ?run 定位不丢失', async () => {
+    const viewport = mockViewport('desktop')
     server.runs = [syncRun(2), syncRun(1)]
     renderRoutes('/sync')
 
-    const list = await screen.findByRole('list', { name: '同步记录列表' })
-    fireEvent.click(within(list).getByRole('button', { name: /#1/ }))
-
+    fireEvent.click(await findRunItem(1))
     expect(await screen.findByText('同步 #1')).toBeInTheDocument()
-    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+
+    viewport.set('mobile')
+    expect(screen.queryByRole('list', { name: '同步记录列表' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '返回同步列表' })).toBeInTheDocument()
+    expect(screen.getByText('同步 #1')).toBeInTheDocument()
+
+    viewport.set('desktop')
+    expect(await findRunItem(1)).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('同步 #1')).toBeInTheDocument()
+  })
+})
+
+describe('警告筛选与复制', () => {
+  it('按关键词筛选警告，并一键复制当前命中的警告', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
+    mockClipboard({ writeText })
+    server.runs = [
+      syncRun(1, {
+        warningCount: 2,
+        warnings: ['剧 A：缺少集号', '电影 B：无 TMDB'],
+      }),
+    ]
+    renderRoutes('/sync?run=1')
+
+    expect(await screen.findByText('共 2 条')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('textbox', { name: '筛选警告' }), {
+      target: { value: '电影 B' },
+    })
+    expect(screen.getByText('共 2 条（命中 1 条）')).toBeInTheDocument()
+    expect(screen.queryByText('剧 A：缺少集号')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '复制全部警告' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('电影 B：无 TMDB'))
+    expect(await screen.findByText('已复制 1 条警告')).toBeInTheDocument()
+  })
+
+  it('剪贴板不可用时展示降级提示且可关闭', async () => {
+    mockClipboard({
+      writeText: vi.fn<(text: string) => Promise<void>>().mockRejectedValue(new Error('denied')),
+      execCommand: vi.fn<() => boolean>().mockReturnValue(false),
+    })
+    server.runs = [syncRun(1, { warningCount: 1, warnings: ['剧 A：缺少集号'] })]
+    renderRoutes('/sync?run=1')
+
+    fireEvent.click(await screen.findByRole('button', { name: '复制全部警告' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('浏览器不允许写剪贴板，请手动选中复制')
+
+    fireEvent.click(within(alert).getByRole('button', { name: '关闭' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 })

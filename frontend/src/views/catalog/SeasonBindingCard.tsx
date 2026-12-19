@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import {
   ChevronDownIcon,
@@ -6,6 +6,8 @@ import {
   Loader2Icon,
   PencilIcon,
   RefreshCwIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -18,11 +20,12 @@ import {
   type SeasonBindingDetail,
 } from '@/api/season-bindings'
 import type { Season } from '@/api/series'
-import { ConfirmButton } from '@/components/ConfirmButton'
+import { ConfirmDialog } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
 import { InfoTip } from '@/components/InfoTip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { isRunning, useSeasonBinding, useWatchSeasonBinding } from '@/hooks/use-season-bindings'
@@ -37,7 +40,7 @@ import { EditCollectionForm } from './CollectionForm'
 import { EditFolderForm } from './FolderForm'
 import { EpisodeStatusLink, ItemTable, itemStatusClass } from './PreviewTable'
 import { episodeText, itemStatusText, mappingHint, seasonBindingName } from './season-binding'
-import { RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
+import { OverflowMenu, RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
 
 const deadCollectionTip =
   '上次检查时合集已不存在或已下架；已经建出的绑定不受影响，追更开着时照常检查，恢复后自动变回正常'
@@ -62,6 +65,9 @@ export default function SeasonBindingCard({
 }) {
   const [expanded, setExpanded] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [batchOffsetAnchor, setBatchOffsetAnchor] = useState<'button' | 'menu' | null>(null)
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const moreButtonRef = useRef<HTMLButtonElement>(null)
   const [error, setError] = useState<string | null>(null)
   const clearError = () => setError(null)
   const showError = (e: Error) => setError(e.message)
@@ -130,7 +136,7 @@ export default function SeasonBindingCard({
     <article
       aria-label={name}
       className={cn(
-        'grid gap-2 rounded-lg border p-3',
+        '@container grid min-w-0 gap-2 rounded-lg border p-3',
         (dead || failedCount > 0) && 'border-destructive/40',
       )}
     >
@@ -217,10 +223,18 @@ export default function SeasonBindingCard({
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-1">
-        <BatchOffsetPopover binding={view} disabled={busy} />
+        <BatchOffsetPopover
+          binding={view}
+          disabled={busy}
+          open={batchOffsetAnchor !== null}
+          onOpenChange={(next) => setBatchOffsetAnchor(next ? 'button' : null)}
+          anchor={batchOffsetAnchor === 'menu' ? moreButtonRef : undefined}
+          triggerClassName="hidden @md:inline-flex"
+        />
         <Button
           variant="outline"
           size="sm"
+          className="hidden @md:inline-flex"
           disabled={editing || busy}
           title={
             collection
@@ -249,26 +263,65 @@ export default function SeasonBindingCard({
           {backfill.isPending ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
           立即补建
         </Button>
-        <div className="ml-1 border-l pl-1">
-          <ConfirmButton
-            trigger={
-              <Button variant="ghost" size="sm" className="text-destructive" disabled={busy}>
-                {busy && <Loader2Icon className="animate-spin" />}
-                删除
-              </Button>
-            }
-            title="删除这个季绑定？"
-            confirmLabel="删除"
-            onConfirm={() => remove.mutate()}
+        <div className="ml-1 hidden border-l pl-1 @md:block">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-destructive"
+            disabled={busy}
+            onClick={() => setDeleteConfirmOpen(true)}
           >
-            <p>
-              它建出的 {n} 个绑定会连同弹幕一起删除
-              {collection ? '' : '，上传的文件也一起删除'}，无法恢复。
-            </p>
-            {running && <p>正在进行的补建会随即停下。</p>}
-          </ConfirmButton>
+            {busy && <Loader2Icon className="animate-spin" />}
+            删除
+          </Button>
         </div>
+        <OverflowMenu triggerRef={moreButtonRef}>
+          <DropdownMenuItem disabled={busy} onClick={() => setBatchOffsetAnchor('menu')}>
+            <SlidersHorizontalIcon />
+            批量调整偏移
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={editing || busy}
+            onClick={() => {
+              clearError()
+              setEditing(true)
+            }}
+          >
+            <PencilIcon />
+            编辑
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={busy}
+            onClick={() => setDeleteConfirmOpen(true)}
+          >
+            <Trash2Icon />
+            删除
+          </DropdownMenuItem>
+        </OverflowMenu>
       </div>
+
+      <ConfirmDialog
+        open={deleteConfirmOpen}
+        onOpenChange={setDeleteConfirmOpen}
+        title="删除这个季绑定？"
+        confirmLabel="删除"
+        onConfirm={() => remove.mutate()}
+      >
+        <p>
+          它建出的 {n} 个绑定会连同弹幕一起删除
+          {collection ? '' : '，上传的文件也一起删除'}，无法恢复。
+        </p>
+        {running && <p>正在进行的补建会随即停下。</p>}
+      </ConfirmDialog>
+
+      {remove.isPending && (
+        <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <Loader2Icon className="size-3 animate-spin" />
+          正在删除季绑定…
+        </p>
+      )}
 
       {editing &&
         (view.kind === 'collection' ? (

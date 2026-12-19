@@ -20,7 +20,7 @@ type AddSeasonBindingSlotOffsetsParams struct {
 	SeasonBindingID int64
 }
 
-// 将季绑定下所有槽位绑定的偏移统一叠加指定增量（毫秒，调用方已锁行并校验不越界）。
+// 将季绑定下所有槽位绑定的偏移统一叠加指定增量（毫秒），越界由 bindings_offset_ms_check 原子拒绝。
 func (q *Queries) AddSeasonBindingSlotOffsets(ctx context.Context, arg AddSeasonBindingSlotOffsetsParams) error {
 	_, err := q.db.Exec(ctx, addSeasonBindingSlotOffsets, arg.DeltaMs, arg.SeasonBindingID)
 	return err
@@ -41,69 +41,6 @@ type DeleteSlotsParams struct {
 func (q *Queries) DeleteSlots(ctx context.Context, arg DeleteSlotsParams) error {
 	_, err := q.db.Exec(ctx, deleteSlots, arg.SeasonBindingID, arg.EpisodeIds)
 	return err
-}
-
-const lockEpisodes = `-- name: LockEpisodes :many
-SELECT id
-FROM episodes
-WHERE id = ANY($1::bigint[])
-ORDER BY id
-FOR KEY SHARE
-`
-
-// 季绑定删除槽位时，在锁住季、季绑定之后按 ID 顺序锁住这些集到提交（随后可能在同一集上写入新的槽位），已被删除的集没有行。
-func (q *Queries) LockEpisodes(ctx context.Context, ids []int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, lockEpisodes, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const lockSeasonBindingSlotBindings = `-- name: LockSeasonBindingSlotBindings :many
-SELECT id, offset_ms
-FROM bindings
-WHERE season_binding_id = $1::bigint
-ORDER BY id
-FOR UPDATE
-`
-
-type LockSeasonBindingSlotBindingsRow struct {
-	ID       int64
-	OffsetMs int32
-}
-
-// 批量修改季绑定下所有槽位偏移前，锁住相关绑定并取出当前偏移（毫秒）供范围校验。
-func (q *Queries) LockSeasonBindingSlotBindings(ctx context.Context, seasonBindingID int64) ([]LockSeasonBindingSlotBindingsRow, error) {
-	rows, err := q.db.Query(ctx, lockSeasonBindingSlotBindings, seasonBindingID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []LockSeasonBindingSlotBindingsRow
-	for rows.Next() {
-		var i LockSeasonBindingSlotBindingsRow
-		if err := rows.Scan(&i.ID, &i.OffsetMs); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const setSeasonBindingSlotOffsets = `-- name: SetSeasonBindingSlotOffsets :exec

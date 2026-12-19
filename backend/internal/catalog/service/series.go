@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
+	"github.com/kzw200015/danfuse/backend/internal/catalog/dao"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 )
 
@@ -126,19 +128,6 @@ func (s *Service) GetSeries(ctx context.Context, id int64) (SeriesDetail, error)
 	if err != nil {
 		return SeriesDetail{}, fmt.Errorf("list seasons of series %d: %w", id, err)
 	}
-	episodes, err := s.q.ListEpisodesBySeries(ctx, id)
-	if err != nil {
-		return SeriesDetail{}, fmt.Errorf("list episodes of series %d: %w", id, err)
-	}
-	bindings, err := s.bindings.ListBySeries(ctx, id)
-	if err != nil {
-		return SeriesDetail{}, err
-	}
-	seasonBindings, err := s.seasonBindings.ListBySeries(ctx, id)
-	if err != nil {
-		return SeriesDetail{}, err
-	}
-
 	detail := SeriesDetail{
 		ID:            series.ID,
 		Type:          series.Type,
@@ -153,6 +142,21 @@ func (s *Service) GetSeries(ctx context.Context, id int64) (SeriesDetail, error)
 	if s.catalogSource != nil && series.CatalogSourceID != nil {
 		link := s.catalogSource.Link(*series.CatalogSourceID)
 		detail.SourceLink = &SourceLink{URL: link.URL, Label: link.Label}
+	}
+	if len(seasons) == 0 {
+		return detail, nil
+	}
+	episodes, err := s.q.ListEpisodesBySeries(ctx, id)
+	if err != nil {
+		return SeriesDetail{}, fmt.Errorf("list episodes of series %d: %w", id, err)
+	}
+	bindings, err := s.bindings.ListBySeries(ctx, id)
+	if err != nil {
+		return SeriesDetail{}, err
+	}
+	seasonBindings, err := s.seasonBindings.ListBySeries(ctx, id)
+	if err != nil {
+		return SeriesDetail{}, err
 	}
 	seasonIndex := make(map[int64]int, len(seasons)) // 季 ID → 在 detail.Seasons 里的下标
 	for i, se := range seasons {
@@ -208,78 +212,56 @@ func (s *Service) GetSeriesPoster(ctx context.Context, seriesID int64) (Poster, 
 	}, nil
 }
 
-// DeleteSeries 删除一部剧，连同内联海报与关联文件集：事务内自顶向下 FOR UPDATE 锁剧、季、集，
-// 收集全部独立文件绑定与文件夹条目的 file_set_id，删剧（季、集、季绑定、绑定与内联海报一起删除），
-// 再通过 binding.Service.DeleteFileSetsInTx 显式回收 file_sets。剧不存在时返回 404。
+// deleteWithFileSets 目录级联删除共用骨架：事务内先拿结构排他锁排空在途子写入，
+// 收集待回收的 file_set_id，删除目标行（0 行说明不存在，返回 404），再显式回收 file_sets。
+func (s *Service) deleteWithFileSets(
+	ctx context.Context,
+	entity string,
+	id int64,
+	notFound error,
+	listFileSets func(*dao.Queries) ([]int64, error),
+	deleteRow func(*dao.Queries) (int64, error),
+) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := database.LockStructureExclusive(ctx, tx); err != nil {
+			return err
+		}
+		q := s.q.WithTx(tx)
+		fileSetIDs, err := listFileSets(q)
+		if err != nil {
+			return fmt.Errorf("list file sets of %s %d: %w", entity, id, err)
+		}
+		n, err := deleteRow(q)
+		if err != nil {
+			return fmt.Errorf("delete %s %d: %w", entity, id, err)
+		}
+		if n == 0 {
+			return notFound
+		}
+		return s.bindings.DeleteFileSetsInTx(ctx, tx, fileSetIDs)
+	})
+}
+
+// DeleteSeries 删除一部剧，连同内联海报与关联文件集。剧不存在时返回 404。
 func (s *Service) DeleteSeries(ctx context.Context, id int64) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		if _, err := q.LockSeriesForUpdate(ctx, id); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errSeriesNotFound
-			}
-			return fmt.Errorf("lock series %d: %w", id, err)
-		}
-		if _, err := q.LockSeasonsBySeriesForUpdate(ctx, id); err != nil {
-			return fmt.Errorf("lock seasons of series %d: %w", id, err)
-		}
-		if _, err := q.LockEpisodesBySeriesForUpdate(ctx, id); err != nil {
-			return fmt.Errorf("lock episodes of series %d: %w", id, err)
-		}
-		fileSetIDs, err := q.ListFileSetIDsBySeries(ctx, id)
-		if err != nil {
-			return fmt.Errorf("list file sets of series %d: %w", id, err)
-		}
-		if err := q.DeleteSeries(ctx, id); err != nil {
-			return fmt.Errorf("delete series %d: %w", id, err)
-		}
-		return s.bindings.DeleteFileSetsInTx(ctx, tx, fileSetIDs)
-	})
+	return s.deleteWithFileSets(ctx, "series", id, errSeriesNotFound,
+		func(q *dao.Queries) ([]int64, error) { return q.ListFileSetIDsBySeries(ctx, id) },
+		func(q *dao.Queries) (int64, error) { return q.DeleteSeries(ctx, id) },
+	)
 }
 
-// DeleteSeason 删除一季：事务内自顶向下 FOR UPDATE 锁季及本季全部集，收集本季全部独立文件绑定与文件夹条目的 file_set_id，
-// 删季（集、季绑定、绑定随外键级联删除），再通过 binding.Service.DeleteFileSetsInTx 显式回收 file_sets。季不存在时返回 404。
+// DeleteSeason 删除一季（集、季绑定、绑定随外键级联删除）并回收本季全部关联文件集。季不存在时返回 404。
 func (s *Service) DeleteSeason(ctx context.Context, id int64) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		if _, err := q.LockSeasonForUpdate(ctx, id); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errSeasonNotFound
-			}
-			return fmt.Errorf("lock season %d: %w", id, err)
-		}
-		if _, err := q.LockEpisodesBySeasonForUpdate(ctx, id); err != nil {
-			return fmt.Errorf("lock episodes of season %d: %w", id, err)
-		}
-		fileSetIDs, err := q.ListFileSetIDsBySeason(ctx, id)
-		if err != nil {
-			return fmt.Errorf("list file sets of season %d: %w", id, err)
-		}
-		if err := q.DeleteSeason(ctx, id); err != nil {
-			return fmt.Errorf("delete season %d: %w", id, err)
-		}
-		return s.bindings.DeleteFileSetsInTx(ctx, tx, fileSetIDs)
-	})
+	return s.deleteWithFileSets(ctx, "season", id, errSeasonNotFound,
+		func(q *dao.Queries) ([]int64, error) { return q.ListFileSetIDsBySeason(ctx, id) },
+		func(q *dao.Queries) (int64, error) { return q.DeleteSeason(ctx, id) },
+	)
 }
 
-// DeleteEpisode 删除一集：事务内 FOR UPDATE 锁集，仅收集独立文件绑定（season_binding_id IS NULL）的 file_set_id
-// （绝不回收季绑定槽位引用的文件夹条目 file_set），删集后通过 binding.Service.DeleteFileSetsInTx 显式回收。集不存在时返回 404。
+// DeleteEpisode 删除一集，仅回收独立文件绑定（season_binding_id IS NULL）的文件集，绝不回收季绑定文件夹条目文件集。集不存在时返回 404。
 func (s *Service) DeleteEpisode(ctx context.Context, id int64) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		if _, err := q.LockEpisodeForUpdate(ctx, id); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errEpisodeNotFound
-			}
-			return fmt.Errorf("lock episode %d: %w", id, err)
-		}
-		fileSetIDs, err := q.ListStandaloneFileSetIDsByEpisode(ctx, id)
-		if err != nil {
-			return fmt.Errorf("list standalone file sets of episode %d: %w", id, err)
-		}
-		if err := q.DeleteEpisode(ctx, id); err != nil {
-			return fmt.Errorf("delete episode %d: %w", id, err)
-		}
-		return s.bindings.DeleteFileSetsInTx(ctx, tx, fileSetIDs)
-	})
+	return s.deleteWithFileSets(ctx, "episode", id, errEpisodeNotFound,
+		func(q *dao.Queries) ([]int64, error) { return q.ListStandaloneFileSetIDsByEpisode(ctx, id) },
+		func(q *dao.Queries) (int64, error) { return q.DeleteEpisode(ctx, id) },
+	)
 }

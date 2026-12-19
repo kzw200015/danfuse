@@ -352,8 +352,8 @@ func TestBackfillCollectionGone(t *testing.T) {
 	})
 }
 
-// TestBackfillWriteDuringDeleteSeason 删季锁住了第 1 集、还没删到季绑定时，补建开始写入第 1 集：
-// 两边加锁的顺序不能相反（否则死锁），补建等删季做完，随后发现季绑定已被删除。
+// TestBackfillWriteDuringDeleteSeason 删季已持结构排他锁并停在集行锁上时，补建开始写入第 1 集：
+// 补建写入在结构共享锁上排队，不死锁，等删季做完后发现季绑定已被删除。
 func TestBackfillWriteDuringDeleteSeason(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -363,12 +363,12 @@ func TestBackfillWriteDuringDeleteSeason(t *testing.T) {
 		env.createAsync("list/s")
 		<-src.Started // a：还没开始写入
 
-		// 第 2 集被另一个事务锁住，删季锁住季和第 1 集之后停在第 2 集上
+		// 第 2 集被另一个事务锁住，真实删季事务持结构排他锁后停在级联删除第 2 集上
 		release := env.holdRowLock(`SELECT id FROM episodes WHERE number = 2 FOR UPDATE`)
-		deleted := goDo(func() error { _, err := pool.Exec(t.Context(), `DELETE FROM seasons WHERE id = 1`); return err })
+		deleted := goDo(func() error { return env.catalogSvc.DeleteSeason(t.Context(), 1) })
 		env.waitLockWaiters(1)
 		src.Release <- struct{}{}
-		env.waitLockWaiters(2) // 补建的写入事务也在等
+		env.waitLockWaiters(2) // 补建的写入事务也在等结构锁
 		release()
 
 		if err := <-deleted; err != nil {

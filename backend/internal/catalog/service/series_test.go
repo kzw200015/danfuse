@@ -12,6 +12,8 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
@@ -33,6 +35,9 @@ func TestSourceLinkWithoutCatalogSource(t *testing.T) {
 	}
 	if detail.SourceLink != nil {
 		t.Errorf("SourceLink = %+v, want nil", *detail.SourceLink)
+	}
+	if detail.Seasons == nil || len(detail.Seasons) != 0 {
+		t.Errorf("Seasons = %#v, want 非 nil 空切片", detail.Seasons)
 	}
 }
 
@@ -405,36 +410,23 @@ func TestDeleteFileSetReclamation(t *testing.T) {
 	})
 }
 
-// runConcurrentWithLock 在另一个事务里持锁，并发启动两个操作并等它们都在数据库锁上排队后放锁。
-func runConcurrentWithLock(t *testing.T, pool *pgxpool.Pool, lockSQL string, lockArgs []any, op1, op2 func() error) (error, error) {
+// runConcurrentWithStructureLock 在另一个事务里持结构排他咨询锁，并发启动两个操作并等它们都在锁上排队后放锁。
+func runConcurrentWithStructureLock(t *testing.T, pool *pgxpool.Pool, op1, op2 func() error) (error, error) {
 	t.Helper()
-	tx, err := pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(t.Context(), lockSQL, lockArgs...); err != nil {
-		t.Fatalf("%s: %v", lockSQL, err)
+	tx := dbtest.BeginTx(t, pool)
+	if err := database.LockStructureExclusive(t.Context(), tx); err != nil {
+		t.Fatalf("LockStructureExclusive: %v", err)
 	}
 	ch1, ch2 := make(chan error, 1), make(chan error, 1)
 	go func() { ch1 <- op1() }()
 	go func() { ch2 <- op2() }()
-	waited := false
-	for range 100000 {
-		if testenv.QueryInt(t, pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= 2 {
-			waited = true
-			break
-		}
-	}
-	if !waited {
-		_ = tx.Rollback(context.Background())
-		t.Fatalf("等不到 2 个连接在等锁（%s）", lockSQL)
-	}
+	dbtest.WaitLockWaiters(t, pool, 2)
 	_ = tx.Rollback(context.Background())
 	return <-ch1, <-ch2
 }
 
 // TestConcurrentUploadVsDelete 验证并发上传（单集文件创建/追加、文件夹创建/换文件夹）与删集/删季/删剧交错时，
-// 依靠自顶向下 FOR UPDATE 行锁与事务内回收，不发生死锁且不产生任何孤儿 file_sets（AssertInvariants 全绿）。
+// 依靠结构读写咨询锁与事务内回收，不发生死锁且不产生任何孤儿 file_sets（AssertInvariants 全绿）。
 func TestConcurrentUploadVsDelete(t *testing.T) {
 	t.Parallel()
 
@@ -444,7 +436,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 			testenv.SeedEpisodes(t, pool)
 			env := testenv.NewWithPool(t, pool)
 
-			errUpload, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM episodes WHERE id = 1 FOR UPDATE`, nil,
+			errUpload, errDel := runConcurrentWithStructureLock(t, pool,
 				func() error {
 					_, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{testenv.Snapshot1("a.xml")})
 					return err
@@ -476,7 +468,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			errAppend, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM bindings WHERE id = $1 FOR UPDATE`, []any{b.ID},
+			errAppend, errDel := runConcurrentWithStructureLock(t, pool,
 				func() error {
 					_, err := env.Bindings.AppendFiles(t.Context(), b.ID, []danmakufile.File{testenv.Snapshot2("b.xml")})
 					return err
@@ -503,7 +495,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 			testenv.SeedEpisodes(t, pool)
 			env := testenv.NewWithPool(t, pool)
 
-			errFolder, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM seasons WHERE id = 1 FOR UPDATE`, nil,
+			errFolder, errDel := runConcurrentWithStructureLock(t, pool,
 				func() error {
 					_, err := env.SeasonBindings.CreateFolder(t.Context(), 1, []danmakufile.File{
 						testenv.Snapshot1("星海旅人/01.xml"),
@@ -539,7 +531,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			errSave, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM seasons WHERE id = 1 FOR UPDATE`, nil,
+			errSave, errDel := runConcurrentWithStructureLock(t, pool,
 				func() error {
 					_, err := env.SeasonBindings.SaveFolder(t.Context(), d.ID, []danmakufile.File{
 						testenv.Snapshot2("星海旅人 新/01.xml"),
@@ -559,6 +551,38 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 			}
 			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
 				t.Errorf("file_sets = %d, want 0", n)
+			}
+		})
+	})
+
+	t.Run("SyncWrite_vs_DeleteSeason", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			src := &testenv.FakeCatalog{Items: catalogItems()}
+			syncSvc := testenv.StartSync(t, pool, src)
+			testenv.SyncOnce(t, syncSvc)
+			catSvc := newCatalogService(t, pool)
+
+			// 锁住第 1 季行，让同步写入事务（持结构共享锁）停在 UpsertSeason 处，再并发触发删季（结构排他锁排队）
+			release := dbtest.HoldRowLock(t, pool, `SELECT id FROM seasons WHERE id = 1 FOR UPDATE`)
+
+			runID, err := syncSvc.Trigger(t.Context())
+			if err != nil {
+				t.Fatalf("Trigger: %v", err)
+			}
+			dbtest.WaitLockWaiters(t, pool, 1)
+
+			delErr := make(chan error, 1)
+			go func() { delErr <- catSvc.DeleteSeason(t.Context(), 1) }()
+			dbtest.WaitLockWaiters(t, pool, 2)
+			release()
+
+			if err := <-delErr; err != nil {
+				t.Fatalf("DeleteSeason: %v", err)
+			}
+			synctest.Wait()
+			if got := testenv.GetRun(t, syncSvc, runID).Status; got != "succeeded" {
+				t.Errorf("sync status = %q, want succeeded（删季不得在事务中途打断同步导致外键错误）", got)
 			}
 		})
 	})

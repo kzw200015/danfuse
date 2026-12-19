@@ -300,8 +300,14 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *
 
 	var plan Result
 	err = lease.InTx(ctx, func(tx pgx.Tx) error {
+		if err := database.LockStructureShared(ctx, tx); err != nil {
+			return err
+		}
+		if err := database.LockSeasonBinding(ctx, tx, r.id); err != nil {
+			return err
+		}
 		q := s.q.WithTx(tx)
-		// 表单在锁住季绑定的那一句里读：保存表单的事务要么已经提交、这里读到新的表单，要么等这个事务提交
+		// 表单在持季绑定咨询锁后读取并更新：保存表单或删除季绑定的事务要么已经提交，要么等这个事务提交
 		listed, err := q.RecordCollectionListed(ctx, dao.RecordCollectionListedParams{
 			ID: r.id, Title: col.Title, NumberedByRule: col.NumberedByRule, Finished: col.Finished,
 		})
@@ -379,8 +385,9 @@ func (s *Service) backfillItem(lease *database.Lease, r *backfillRound, adapter 
 	return s.saveSlot(lease, r, adapter.ID(), it, ref, fetched)
 }
 
-// saveSlot 补建一个槽位的写入事务：经租约 token 校验后锁住季、季绑定（没有了就结束这一轮，返回 errSeasonBindingGone），
-// 替换时先删掉槽位里原来的绑定，再由 binding.Service.CreateRemoteSlotInTx 锁住集、建出绑定、写入弹幕，最后清掉条目的失败原因。
+// saveSlot 补建一个槽位的写入事务：经租约 token 校验后按偏序获取结构锁（替换时排他、仅新建时共享）与季绑定锁，
+// 确认季绑定仍存在（没有了就结束这一轮，返回 errSeasonBindingGone）；替换时先删掉槽位里原来的绑定，
+// 再由 binding.Service.CreateRemoteSlotInTx 建出绑定、写入弹幕，最后清掉条目的失败原因。
 // 拉取期间集被删除（ErrEpisodeGone）时跳过这个条目；有人在那一集绑定了同一个弹幕源（ErrSourceBound）时整个事务回滚，
 // 原来的绑定保留，计入 alreadyBound，再另外清掉条目的失败原因。
 func (s *Service) saveSlot(lease *database.Lease, r *backfillRound, adapterID string, it Item, ref source.Ref, fetched source.Fetched) error {
@@ -388,23 +395,31 @@ func (s *Service) saveSlot(lease *database.Lease, r *backfillRound, adapterID st
 	now := time.Now()
 	var saved bindingsvc.Saved
 	err := lease.InTx(ctx, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		// 先锁季：删季的级联先锁集、后锁季绑定，与这里相反；两边都先锁季，在第一步就排队，不会死锁
-		if err := lockSeason(ctx, q, r.seasonID, errSeasonBindingGone); err != nil { // 季删除时季绑定随之删除
+		if it.Status == StatusReplace {
+			if err := database.LockStructureExclusive(ctx, tx); err != nil {
+				return err
+			}
+		} else {
+			if err := database.LockStructureShared(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if err := database.LockSeasonBinding(ctx, tx, r.id); err != nil {
 			return err
 		}
-		if _, err := q.LockSeasonBindingShared(ctx, r.id); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errSeasonBindingGone
-			}
-			return fmt.Errorf("lock season binding %d: %w", r.id, err)
+		q := s.q.WithTx(tx)
+		exists, err := q.SeasonBindingExists(ctx, r.id)
+		if err != nil {
+			return fmt.Errorf("check season binding %d: %w", r.id, err)
+		}
+		if !exists {
+			return errSeasonBindingGone
 		}
 		if it.Status == StatusReplace {
 			if err := s.bindings.DeleteSlotsInTx(ctx, tx, r.id, []int64{it.EpisodeID}); err != nil {
 				return err
 			}
 		}
-		var err error
 		saved, err = s.bindings.CreateRemoteSlotInTx(ctx, tx, bindingsvc.RemoteSlot{
 			SeasonBindingID: r.id, EpisodeID: it.EpisodeID, Adapter: adapterID, Ref: ref, OffsetMs: r.defaultOffsetMs, Fetched: fetched, CreatedAt: now,
 		})

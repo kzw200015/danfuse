@@ -122,6 +122,14 @@ export function updateCatalogSearch(
   return next
 }
 
+function comparePremiere(a: SeriesSummary, b: SeriesSummary) {
+  return (
+    sortYear(b) - sortYear(a) ||
+    (b.premiereDate ?? '').localeCompare(a.premiereDate ?? '') ||
+    naturalOrder.compare(a.title, b.title)
+  )
+}
+
 /**
  * 按分类、剧名或原名、追更/无 TMDB/异常/未绑完/未绑定筛选，再按指定排序方式排序。
  * 异常涵盖单集失效绑定和季绑定合集失效/条目补建失败。
@@ -149,10 +157,6 @@ export function filterSeries(
   } = {},
 ): SeriesSummary[] {
   const k = keyword.trim().toLowerCase()
-  const comparePremiere = (a: SeriesSummary, b: SeriesSummary) =>
-    sortYear(b) - sortYear(a) ||
-    (b.premiereDate ?? '').localeCompare(a.premiereDate ?? '') ||
-    naturalOrder.compare(a.title, b.title)
 
   return list
     .filter(
@@ -192,7 +196,7 @@ export type Selection =
   | { missing: 'episode'; season: Season; episode?: undefined }
   | { missing?: undefined; season?: Season; episode?: Episode }
 
-/** 解析地址栏里的季 ID、集 ID。没给季时选默认的季；电影没给集（或误入 /season）时选中唯一那一集（电影没有季面板） */
+/** 解析地址栏里的季 ID、集 ID。没给季时选默认的季；电影没给集时选中唯一那一集 */
 export function resolveSelection(
   series: SeriesDetail,
   seasonId: string | undefined,
@@ -205,7 +209,7 @@ export function resolveSelection(
   if (!season) {
     return seasonId === undefined ? {} : { missing: 'season' }
   }
-  if (episodeId === undefined || episodeId === 'season') {
+  if (episodeId === undefined) {
     return { season, episode: series.type === 'movie' ? season.episodes[0] : undefined }
   }
   const episode = season.episodes.find((e) => String(e.id) === episodeId)
@@ -375,8 +379,8 @@ export function computeOffsetForTarget(sourceTimeMs: number, targetLocalTimeMs: 
   return offset === 0 ? 0 : offset
 }
 
-/** 目录页的地址：/catalog[/剧[/季[/集 | /season]]] */
-export function catalogPath(...segments: (number | 'season')[]) {
+/** 目录页的地址：/catalog[/剧[/季[/集]]] */
+export function catalogPath(...segments: number[]) {
   return ['/catalog', ...segments].join('/')
 }
 

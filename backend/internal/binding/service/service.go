@@ -54,8 +54,8 @@ const (
 
 // Service 绑定：贴链接创建，拉取弹幕源的全部弹幕落库；重新拉取、改偏移与删除。
 // 用弹幕文件建的绑定（创建、追加文件、重新解析）见 file.go，季绑定的槽位与文件集见 season_slot.go。
-// 拉取（网络请求）都在事务之外，拉完才开写入事务，写入事务的第一句锁住要写的行（创建时锁集，重新拉取/删除时锁绑定）；
-// 不加应用层的锁，并发靠行锁、外键级联和唯一约束。
+// 拉取（网络请求）都在事务之外，拉完才开写入事务，写入事务开头按全局偏序获取事务级咨询锁（结构共享锁 → 绑定对象锁），
+// 并发靠事务级咨询锁、外键级联和唯一约束。
 type Service struct {
 	pool        *pgxpool.Pool
 	q           *dao.Queries
@@ -81,13 +81,14 @@ func (s *Service) inTx(ctx context.Context, lease *database.Lease, fn func(pgx.T
 	return pgx.BeginFunc(ctx, s.pool, fn)
 }
 
-// lockEpisode 写入事务里锁住一集到提交（FOR KEY SHARE），期间删不掉它；这一集已被删除时返回 gone。
-func lockEpisode(ctx context.Context, q *dao.Queries, id int64, gone error) error {
-	if _, err := q.LockEpisode(ctx, id); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return gone
-		}
-		return fmt.Errorf("lock episode %d: %w", id, err)
+// ensureEpisodeExists 在已持结构锁的事务内确认这一集仍然存在；已被删除时返回 gone。
+func ensureEpisodeExists(ctx context.Context, q *dao.Queries, id int64, gone error) error {
+	exists, err := q.EpisodeExists(ctx, id)
+	if err != nil {
+		return fmt.Errorf("check episode %d: %w", id, err)
+	}
+	if !exists {
+		return gone
 	}
 	return nil
 }
@@ -104,16 +105,44 @@ func (s *Service) getBinding(ctx context.Context, id int64) (dao.GetBindingRow, 
 	return b, nil
 }
 
-// lockBinding 重新拉取、追加文件、重新解析的写入事务的第一句：锁住这个绑定到提交，同一个绑定的写入排队执行。
-// 绑定已被删除时返回 404"绑定已被删除"。
-func lockBinding(ctx context.Context, q *dao.Queries, id int64) error {
-	if _, err := q.LockBinding(ctx, id); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errBindingDeleted
-		}
-		return fmt.Errorf("lock binding %d: %w", id, err)
+// lockBindingTx 按全局偏序依次获取结构共享锁与绑定排他咨询锁。
+func lockBindingTx(ctx context.Context, tx pgx.Tx, id int64) error {
+	if err := database.LockStructureShared(ctx, tx); err != nil {
+		return err
+	}
+	return database.LockBinding(ctx, tx, id)
+}
+
+// lockBinding 重新拉取、追加文件写入事务开头：
+// 依次获取结构共享锁与绑定排他咨询锁，再确认绑定仍然存在；绑定已被删除时返回 404"绑定已被删除"。
+func lockBinding(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) error {
+	if err := lockBindingTx(ctx, tx, id); err != nil {
+		return err
+	}
+	exists, err := q.BindingExists(ctx, id)
+	if err != nil {
+		return fmt.Errorf("check binding %d: %w", id, err)
+	}
+	if !exists {
+		return errBindingDeleted
 	}
 	return nil
+}
+
+// lockBindingWithSource 修改标题、重新解析、删单份文件或删除绑定的写入事务开头：
+// 依次获取结构共享锁与绑定排他咨询锁，再读取校验与 file_set 回收所需的列；不存在时返回 404"绑定不存在"。
+func lockBindingWithSource(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.GetBindingWithSourceRow, error) {
+	if err := lockBindingTx(ctx, tx, id); err != nil {
+		return dao.GetBindingWithSourceRow{}, err
+	}
+	row, err := q.GetBindingWithSource(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return dao.GetBindingWithSourceRow{}, errBindingNotFound
+	}
+	if err != nil {
+		return dao.GetBindingWithSourceRow{}, fmt.Errorf("get binding %d: %w", id, err)
+	}
+	return row, nil
 }
 
 // checkNotBuilt 季绑定建出的绑定（随季绑定的表单增删）不能单独删除、追加文件：返回 409，提示写明建出它的季绑定。

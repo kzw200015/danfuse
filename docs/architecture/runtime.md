@@ -11,7 +11,8 @@
 ## 迁移锁与租约
 
 - 迁移文件通过 `db/embed.go` embed 进二进制，用 goose 自带的表锁（`goose_lock` 表里的租约）保证多实例只有一个执行迁移。
-- 应用自己的锁是 `leases` 表里的租约（ADR 0003，`database.TryLease`，键集中登记在 `internal/infra/database/lease.go`）：持锁期间不占用连接，后台每 10 秒续约、30 秒过期，丢失租约时取消 `Lease.Context()`（持锁做的事都用它），用完调用 `Release`。
+- 应用自己的长时任务锁是 `leases` 表里的租约（ADR 0003，`database.TryLease`，键集中登记在 `internal/infra/database/lease.go`）：持锁期间不占用连接，后台每 10 秒续约、30 秒过期，丢失租约时取消 `Lease.Context()`（持锁做的事都用它），用完调用 `Release`。
+- 业务短写入事务内的并发控制使用语义化事务级咨询锁（`internal/infra/database/lock.go`，`pg_advisory_xact_lock` / `pg_advisory_xact_lock_shared`），随事务提交或回滚自动释放，不跨事务占用连接。
 
 ## 前端托管
 
