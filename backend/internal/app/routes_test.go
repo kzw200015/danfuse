@@ -55,7 +55,7 @@ func TestRoutesRegistration(t *testing.T) {
 		Health: healthhandler.NewHandler(nil),
 	}
 	partial := server.New(config.Server{}, slog.New(slog.DiscardHandler), partialHandlers.Mounts(0), nil, partialHandlers.ServerOptions())
-	for _, path := range []string{"/api/series", "/api/settings", "/api/blocked-words", "/dandanplay/api/v2/related/1"} {
+	for _, path := range []string{"/api/series", "/api/settings", "/api/logs", "/api/blocked-words", "/dandanplay/api/v2/related/1"} {
 		rec = httptest.NewRecorder()
 		partial.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 		if rec.Code != http.StatusNotFound {

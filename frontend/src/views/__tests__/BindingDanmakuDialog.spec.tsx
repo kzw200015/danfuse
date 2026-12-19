@@ -12,10 +12,12 @@ import {
 } from '@/__tests__/utils'
 import { listBindingDanmaku, updateBinding } from '@/api/bindings'
 import { createBlockedWord, listBlockedWords } from '@/api/blocked-words'
+import { getChConvert } from '@/api/ch-convert'
 import type { SeriesDetail } from '@/api/series'
 
 vi.mock('@/api/bindings')
 vi.mock('@/api/blocked-words')
+vi.mock('@/api/ch-convert')
 vi.mock('@/api/series')
 vi.mock('@/api/settings')
 vi.mock('@/api/sync')
@@ -58,6 +60,7 @@ beforeEach(() => {
   mockRootLayout()
   mockCatalog(() => all)
   vi.mocked(listBlockedWords).mockResolvedValue([])
+  vi.mocked(getChConvert).mockResolvedValue({ mode: 'follow' })
   vi.mocked(createBlockedWord).mockResolvedValue({
     id: 99,
     kind: 'keyword',
@@ -241,7 +244,7 @@ describe('弹幕查看器移动端全屏与双行列表', () => {
   })
 
   it.each(['desktop', 'mobile'] as const)(
-    '在 %s 视口提供携带当前集 ID 前往屏蔽词页试测的直达入口',
+    '在 %s 视口提供携带当前集 ID 前往设置页试测屏蔽词的直达入口',
     async (tier) => {
       mockViewport(tier)
       vi.mocked(listBindingDanmaku).mockResolvedValue({
@@ -254,14 +257,14 @@ describe('弹幕查看器移动端全屏与双行列表', () => {
 
       const viewer = within(await screen.findByRole('dialog'))
       const testLink = viewer.getByRole('link', { name: '屏蔽词试测' })
-      expect(testLink).toHaveAttribute('href', '/blocked-words?episode=110')
+      expect(testLink).toHaveAttribute('href', '/settings?episode=110#blocked-words')
 
       fireEvent.click(testLink)
       await waitFor(() => {
-        expect(router.state.location.pathname).toBe('/blocked-words')
+        expect(router.state.location.pathname).toBe('/settings')
         expect(router.state.location.search).toBe('?episode=110')
       })
-      expect(await screen.findByRole('heading', { level: 1, name: '屏蔽词' })).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { level: 1, name: '设置' })).toBeInTheDocument()
       expect(screen.getByRole('textbox', { name: '试测集 ID' })).toHaveValue('110')
     },
   )

@@ -7,15 +7,16 @@ import { toast } from 'sonner'
 import { triggerSync, type SyncRun, type SyncRunDetail } from '@/api/sync'
 import { ErrorNote } from '@/components/ErrorNote'
 import { SearchInput } from '@/components/SearchInput'
+import { StickyHeader } from '@/components/StickyHeader'
 import { RunStatusIcon } from '@/components/SyncStatus'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
+import { useCopyFeedback } from '@/hooks/use-copy'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { useBelowBreakpoint } from '@/hooks/use-media-query'
 import { useSettings } from '@/hooks/use-settings'
 import { useReloadSyncRuns, useSyncRun, useSyncRuns } from '@/hooks/use-sync-runs'
-import { copyText } from '@/lib/clipboard'
 import { parseId } from '@/lib/route'
 import {
   progressValue,
@@ -42,17 +43,15 @@ export default function SyncView() {
     if (runParam !== null) {
       return (
         <div>
-          <div className="sticky top-0 z-20 border-b bg-background/95 px-2 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80 md:top-(--app-topbar-h) md:pt-0">
-            <div className="flex h-12 items-center gap-2">
-              <Link
-                to="/sync"
-                className={buttonVariants({ variant: 'ghost', size: 'sm', className: 'px-2' })}
-              >
-                <ArrowLeftIcon className="shrink-0" />
-                返回同步列表
-              </Link>
-            </div>
-          </div>
+          <StickyHeader className="px-2 md:top-(--app-topbar-h) md:pt-0">
+            <Link
+              to="/sync"
+              className={buttonVariants({ variant: 'ghost', size: 'sm', className: 'px-2' })}
+            >
+              <ArrowLeftIcon className="shrink-0" />
+              返回同步列表
+            </Link>
+          </StickyHeader>
           <section aria-label="同步详情" className="p-4 md:p-5">
             {parsedRunId !== undefined ? (
               <SyncRunPanel id={parsedRunId} />
@@ -164,12 +163,10 @@ function SyncHeader({
   if (compact && isMobile) {
     return (
       <>
-        <div className="sticky top-0 z-20 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
-          <div className="flex h-12 items-center gap-2">
-            <h1 className="text-base font-semibold">同步</h1>
-            {syncButton}
-          </div>
-        </div>
+        <StickyHeader className="px-4">
+          <h1 className="text-base font-semibold">同步</h1>
+          {syncButton}
+        </StickyHeader>
         {(scheduleSummary || trigger.error) && (
           <div className="grid gap-3 px-4 pt-4">
             {scheduleSummary}
@@ -356,18 +353,11 @@ function SyncRunSummary({ run }: { run: SyncRunDetail }) {
 /** 警告：后端最多保存 200 条，另记总数；支持关键词过滤与一键复制 */
 function WarningList({ run }: { run: SyncRunDetail }) {
   const [filter, setFilter] = useState('')
-  const [copyError, setCopyError] = useState<string | null>(null)
+  const { copy, error: copyError, clearError: clearCopyError } = useCopyFeedback()
   if (run.warningCount === 0) return <p className="text-xs text-muted-foreground">没有警告</p>
 
   const q = filter.trim().toLowerCase()
   const visible = q ? run.warnings.filter((w) => w.toLowerCase().includes(q)) : run.warnings
-
-  async function copyWarnings() {
-    setCopyError(null)
-    const ok = await copyText(visible.join('\n'))
-    if (ok) toast.success(`已复制 ${visible.length} 条警告`)
-    else setCopyError('浏览器不允许写剪贴板，请手动选中复制')
-  }
 
   return (
     <div className="grid gap-2">
@@ -382,13 +372,13 @@ function WarningList({ run }: { run: SyncRunDetail }) {
           size="xs"
           variant="outline"
           disabled={visible.length === 0}
-          onClick={() => void copyWarnings()}
+          onClick={() => void copy(visible.join('\n'), `已复制 ${visible.length} 条警告`)}
         >
           <CopyIcon className="size-3" />
           复制全部警告
         </Button>
       </div>
-      {copyError && <ErrorNote onClose={() => setCopyError(null)}>{copyError}</ErrorNote>}
+      {copyError && <ErrorNote onClose={clearCopyError}>{copyError}</ErrorNote>}
       <SearchInput
         size="sm"
         aria-label="筛选警告"

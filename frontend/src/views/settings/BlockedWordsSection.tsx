@@ -1,4 +1,4 @@
-import { memo, useId, useRef, useState } from 'react'
+import { memo, useEffect, useId, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { FlaskConicalIcon, ListPlusIcon, Loader2Icon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { useSearchParams } from 'react-router'
@@ -19,8 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { useBlockedWords, useReloadBlockedWords } from '@/hooks/use-blocked-words'
-import { useMinBreakpoint } from '@/hooks/use-media-query'
-import { parseId } from '@/lib/route'
+import { BLOCKED_WORDS_SECTION_ID, EPISODE_QUERY_PARAM, parseId } from '@/lib/route'
 import { formatDurationMs } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
@@ -37,25 +36,33 @@ const placeholders: Record<BlockedWordKind, string> = {
 const BLOCKED_WORDS_DESCRIPTION =
   '正文命中的弹幕不由弹弹 API 输出，播放器下次取弹幕时生效。保存的弹幕不受影响，删掉屏蔽词后照常输出。'
 
-/** 独立「屏蔽词」一级页面：宽屏左右双区展示列表与试测/批量导入工具区，中窄屏单栏流式布局 */
-export default function BlockedWordsView() {
-  const isWide = useMinBreakpoint('lg')
+/** 设置页中的「屏蔽词」管理卡片：支持录入、搜索、删除撤销、按需展开试测与批量导入 */
+export function BlockedWordsSection() {
   const [searchParams] = useSearchParams()
-  const episodeParam = searchParams.get('episode')
+  const episodeParam = searchParams.get(EPISODE_QUERY_PARAM)
   const defaultEpisodeId = episodeParam !== null ? parseId(episodeParam) : undefined
 
   const [kind, setKind] = useState<BlockedWordKind>('keyword')
   const [pattern, setPattern] = useState('')
-  const [narrowTool, setNarrowTool] = useState<'none' | 'test' | 'batch'>(
+  const [tool, setTool] = useState<'none' | 'test' | 'batch'>(
     defaultEpisodeId !== undefined ? 'test' : 'none',
   )
   const [prevDefaultEpisodeId, setPrevDefaultEpisodeId] = useState(defaultEpisodeId)
   if (defaultEpisodeId !== prevDefaultEpisodeId) {
     setPrevDefaultEpisodeId(defaultEpisodeId)
-    if (defaultEpisodeId !== undefined) setNarrowTool('test')
+    if (defaultEpisodeId !== undefined) setTool('test')
   }
+
+  const cardRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const reload = useReloadBlockedWords()
+
+  // 从弹幕查看器携 ?episode= 跳转进来时自动滚动到屏蔽词卡片
+  useEffect(() => {
+    if (defaultEpisodeId !== undefined) {
+      cardRef.current?.scrollIntoView?.({ block: 'start' })
+    }
+  }, [defaultEpisodeId])
 
   const create = useMutation({
     mutationFn: ({ k, p }: { k: BlockedWordKind; p: string }) => createBlockedWord(k, p),
@@ -68,158 +75,111 @@ export default function BlockedWordsView() {
   })
 
   return (
-    <>
-      <div className="sticky top-0 z-20 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80 md:static md:mx-auto md:max-w-3xl md:border-0 md:bg-transparent md:px-5 md:pt-5 md:backdrop-blur-none lg:max-w-6xl">
-        <div className="flex h-12 items-center md:h-auto">
-          <h1 className="text-base font-semibold md:text-lg">屏蔽词</h1>
-        </div>
-      </div>
-
-      <div className="mx-auto grid max-w-3xl gap-4 px-4 py-4 md:gap-5 md:px-5 md:pt-1 md:pb-5 lg:max-w-6xl">
-        <p className="text-sm text-muted-foreground">{BLOCKED_WORDS_DESCRIPTION}</p>
-
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:gap-5">
-          <Card size="sm">
-            <CardContent className="grid gap-4">
-              <div className="grid gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div
-                    role="group"
-                    aria-label="类型"
-                    className="flex shrink-0 gap-0.5 rounded-md border p-0.5"
-                  >
-                    {(['keyword', 'regex'] as const).map((k) => (
-                      <Button
-                        key={k}
-                        type="button"
-                        size="xs"
-                        variant={kind === k ? 'secondary' : 'ghost'}
-                        aria-pressed={kind === k}
-                        onClick={() => setKind(k)}
-                      >
-                        {blockedWordKindLabels[k]}
-                      </Button>
-                    ))}
-                  </div>
-                  {!isWide && (
-                    <div className="flex items-center gap-1">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant={narrowTool === 'test' ? 'secondary' : 'ghost'}
-                        aria-expanded={narrowTool === 'test'}
-                        onClick={() => setNarrowTool((cur) => (cur === 'test' ? 'none' : 'test'))}
-                      >
-                        <FlaskConicalIcon className="size-3.5" />
-                        试测
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant={narrowTool === 'batch' ? 'secondary' : 'ghost'}
-                        aria-expanded={narrowTool === 'batch'}
-                        onClick={() => setNarrowTool((cur) => (cur === 'batch' ? 'none' : 'batch'))}
-                      >
-                        <ListPlusIcon className="size-3.5" />
-                        批量添加
-                      </Button>
-                    </div>
-                  )}
-                </div>
-
-                {isWide || narrowTool !== 'batch' ? (
-                  <form
-                    className="grid gap-1.5"
-                    onSubmit={(e) => {
-                      e.preventDefault()
-                      if (create.isPending || !pattern.trim()) return
-                      create.mutate({ k: kind, p: pattern })
-                    }}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Input
-                        ref={inputRef}
-                        aria-label="屏蔽词"
-                        className={cn('min-w-0 flex-1', kind === 'regex' && 'font-mono')}
-                        placeholder={placeholders[kind]}
-                        maxLength={100}
-                        value={pattern}
-                        onChange={(e) => setPattern(e.target.value)}
-                      />
-                      <Button type="submit" disabled={create.isPending || !pattern.trim()}>
-                        {create.isPending ? <Loader2Icon className="animate-spin" /> : <PlusIcon />}
-                        添加
-                      </Button>
-                    </div>
-                    {create.error && (
-                      <ErrorNote onClose={create.reset}>{create.error.message}</ErrorNote>
-                    )}
-                  </form>
-                ) : (
-                  <BatchImportPanel
-                    bordered
-                    kind={kind}
-                    onImported={() => {
-                      setNarrowTool('none')
-                      return reload()
-                    }}
-                    onCancel={() => setNarrowTool('none')}
-                  />
-                )}
-
-                {!isWide && narrowTool === 'test' && (
-                  <DryRunTestPanel
-                    key={defaultEpisodeId ?? ''}
-                    bordered
-                    kind={kind}
-                    pattern={pattern}
-                    defaultEpisodeId={defaultEpisodeId}
-                  />
-                )}
-              </div>
-
-              <BlockedWordList />
-            </CardContent>
-          </Card>
-
-          {isWide && (
-            <aside
-              aria-label="工具区"
-              className="grid gap-4 lg:sticky lg:top-[calc(var(--app-topbar-h)+1rem)]"
+    <Card
+      ref={cardRef}
+      id={BLOCKED_WORDS_SECTION_ID}
+      size="sm"
+      className="scroll-mt-[calc(var(--app-topbar-h)+1rem)]"
+    >
+      <CardHeader>
+        <CardTitle>屏蔽词</CardTitle>
+        <CardDescription>{BLOCKED_WORDS_DESCRIPTION}</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4">
+        <div className="grid gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="group"
+              aria-label="类型"
+              className="flex shrink-0 gap-0.5 rounded-md border p-0.5"
             >
-              <Card size="sm">
-                <CardHeader>
-                  <CardTitle>按集试测</CardTitle>
-                  <CardDescription>
-                    使用左侧当前类型和输入的屏蔽词，试测在指定集中的命中效果（不入库）
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <DryRunTestPanel
-                    key={defaultEpisodeId ?? ''}
-                    kind={kind}
-                    pattern={pattern}
-                    defaultEpisodeId={defaultEpisodeId}
-                  />
-                </CardContent>
-              </Card>
+              {(['keyword', 'regex'] as const).map((k) => (
+                <Button
+                  key={k}
+                  type="button"
+                  size="xs"
+                  variant={kind === k ? 'secondary' : 'ghost'}
+                  aria-pressed={kind === k}
+                  onClick={() => setKind(k)}
+                >
+                  {blockedWordKindLabels[k]}
+                </Button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                size="xs"
+                variant={tool === 'test' ? 'secondary' : 'ghost'}
+                aria-expanded={tool === 'test'}
+                onClick={() => setTool((cur) => (cur === 'test' ? 'none' : 'test'))}
+              >
+                <FlaskConicalIcon className="size-3.5" />
+                试测
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={tool === 'batch' ? 'secondary' : 'ghost'}
+                aria-expanded={tool === 'batch'}
+                onClick={() => setTool((cur) => (cur === 'batch' ? 'none' : 'batch'))}
+              >
+                <ListPlusIcon className="size-3.5" />
+                批量添加
+              </Button>
+            </div>
+          </div>
 
-              <Card size="sm">
-                <CardHeader>
-                  <CardTitle>批量添加</CardTitle>
-                  <CardDescription>
-                    按左侧当前类型（{blockedWordKindLabels[kind]}）批量粘贴导入
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <BatchImportPanel kind={kind} onImported={reload} />
-                </CardContent>
-              </Card>
-            </aside>
+          {tool !== 'batch' ? (
+            <form
+              className="grid gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (create.isPending || !pattern.trim()) return
+                create.mutate({ k: kind, p: pattern })
+              }}
+            >
+              <div className="flex items-center gap-2">
+                <Input
+                  ref={inputRef}
+                  aria-label="屏蔽词"
+                  className={cn('min-w-0 flex-1', kind === 'regex' && 'font-mono')}
+                  placeholder={placeholders[kind]}
+                  maxLength={100}
+                  value={pattern}
+                  onChange={(e) => setPattern(e.target.value)}
+                />
+                <Button type="submit" disabled={create.isPending || !pattern.trim()}>
+                  {create.isPending ? <Loader2Icon className="animate-spin" /> : <PlusIcon />}
+                  添加
+                </Button>
+              </div>
+              {create.error && <ErrorNote onClose={create.reset}>{create.error.message}</ErrorNote>}
+            </form>
+          ) : (
+            <BatchImportPanel
+              kind={kind}
+              onImported={() => {
+                setTool('none')
+                return reload()
+              }}
+              onCancel={() => setTool('none')}
+            />
+          )}
+
+          {tool === 'test' && (
+            <DryRunTestPanel
+              key={defaultEpisodeId ?? ''}
+              kind={kind}
+              pattern={pattern}
+              defaultEpisodeId={defaultEpisodeId}
+            />
           )}
         </div>
-      </div>
-    </>
+
+        <BlockedWordList />
+      </CardContent>
+    </Card>
   )
 }
 
@@ -313,16 +273,14 @@ const BlockedWordList = memo(function BlockedWordList() {
 })
 
 /** 批量粘贴导入屏蔽词面板（自持输入与导入请求状态） */
-const BatchImportPanel = memo(function BatchImportPanel({
+function BatchImportPanel({
   kind,
   onImported,
   onCancel,
-  bordered = false,
 }: {
   kind: BlockedWordKind
-  onImported: () => Promise<unknown> | void
-  onCancel?: () => void
-  bordered?: boolean
+  onImported: () => Promise<unknown>
+  onCancel: () => void
 }) {
   const [batchText, setBatchText] = useState('')
   const batchLines = batchText
@@ -345,7 +303,7 @@ const BatchImportPanel = memo(function BatchImportPanel({
   })
 
   return (
-    <div className={cn('grid gap-2', bordered && 'rounded-md border bg-muted/20 p-2.5')}>
+    <div className="grid gap-2 rounded-md border bg-muted/20 p-2.5">
       <textarea
         aria-label="批量屏蔽词"
         rows={4}
@@ -360,17 +318,15 @@ const BatchImportPanel = memo(function BatchImportPanel({
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>共 {batchLines.length} 条</span>
         <div className="flex items-center gap-1.5">
-          {onCancel && (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={batch.isPending}
-              onClick={onCancel}
-            >
-              取消
-            </Button>
-          )}
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={batch.isPending}
+            onClick={onCancel}
+          >
+            取消
+          </Button>
           <Button
             type="button"
             size="xs"
@@ -385,19 +341,17 @@ const BatchImportPanel = memo(function BatchImportPanel({
       {batch.error && <ErrorNote onClose={batch.reset}>{batch.error.message}</ErrorNote>}
     </div>
   )
-})
+}
 
 /** 按指定集试测一条屏蔽词（不入库，自持集 ID 与试测请求；类型或内容改变后自动失效旧结果） */
 function DryRunTestPanel({
   kind,
   pattern,
   defaultEpisodeId,
-  bordered = false,
 }: {
   kind: BlockedWordKind
   pattern: string
   defaultEpisodeId?: number
-  bordered?: boolean
 }) {
   const inputId = useId()
   const [episodeIdText, setEpisodeIdText] = useState(
@@ -405,7 +359,6 @@ function DryRunTestPanel({
   )
 
   const parsedEpId = parseId(episodeIdText.trim())
-  const currentKey = `${kind}\0${pattern}\0${parsedEpId ?? ''}`
 
   const dryRun = useMutation({
     mutationFn: ({ k, p, epId }: { k: BlockedWordKind; p: string; epId: number }) =>
@@ -413,10 +366,12 @@ function DryRunTestPanel({
   })
   const matchesCurrent =
     dryRun.variables !== undefined &&
-    `${dryRun.variables.k}\0${dryRun.variables.p}\0${dryRun.variables.epId}` === currentKey
+    dryRun.variables.k === kind &&
+    dryRun.variables.p === pattern &&
+    dryRun.variables.epId === parsedEpId
 
   return (
-    <div className={cn('grid gap-2 text-xs', bordered && 'rounded-md border bg-muted/20 p-2.5')}>
+    <div className="grid gap-2 rounded-md border bg-muted/20 p-2.5 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={inputId} className="text-muted-foreground">
           试测集 ID

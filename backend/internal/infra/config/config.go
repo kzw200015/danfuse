@@ -48,8 +48,9 @@ type Server struct {
 }
 
 type Log struct {
-	Level  string `mapstructure:"level"`  // debug | info | warn | error
-	Format string `mapstructure:"format"` // text | json
+	Level      string `mapstructure:"level"`       // debug | info | warn | error
+	Format     string `mapstructure:"format"`      // text | json
+	BufferSize int    `mapstructure:"buffer_size"` // 内存中保留的最近日志条数上限，至少 1
 }
 
 type Database struct {
@@ -215,6 +216,7 @@ func setDefaults(v *viper.Viper) {
 
 	v.SetDefault("log.level", "info")
 	v.SetDefault("log.format", "json") // 便于日志系统采集
+	v.SetDefault("log.buffer_size", 1000)
 
 	v.SetDefault("database.dsn", "")
 	v.SetDefault("database.max_conns", 10)
@@ -337,6 +339,9 @@ func (c *Config) validateServerAndLog() error {
 	case "text", "json":
 	default:
 		return fmt.Errorf("config: invalid log.format %q (must be text or json)", c.Log.Format)
+	}
+	if c.Log.BufferSize < 1 {
+		return errors.New("config: log.buffer_size must be at least 1")
 	}
 	return nil
 }

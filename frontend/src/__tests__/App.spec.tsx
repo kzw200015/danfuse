@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { listBlockedWords } from '@/api/blocked-words'
 import { getChConvert, updateChConvert, type ChConvertMode } from '@/api/ch-convert'
+import { listLogs } from '@/api/logs'
 import { listSeries } from '@/api/series'
 import { checkSourceAuth, getSettings } from '@/api/settings'
 import { getLatestSyncRun, getSyncRun, listSyncRuns, type SyncRunDetail } from '@/api/sync'
@@ -17,6 +18,7 @@ import {
 
 vi.mock('@/api/blocked-words')
 vi.mock('@/api/ch-convert')
+vi.mock('@/api/logs')
 vi.mock('@/api/series')
 vi.mock('@/api/settings')
 vi.mock('@/api/sync')
@@ -25,6 +27,7 @@ beforeEach(() => {
   vi.mocked(listBlockedWords).mockResolvedValue([])
   vi.mocked(getChConvert).mockResolvedValue({ mode: 'follow' })
   vi.mocked(updateChConvert).mockImplementation(async (mode) => ({ mode }))
+  vi.mocked(listLogs).mockResolvedValue({ capacity: 1000, level: 'info', dropped: 0, entries: [] })
   vi.mocked(listSeries).mockResolvedValue([])
   mockRootLayout()
   vi.mocked(listSyncRuns).mockResolvedValue([])
@@ -58,22 +61,23 @@ describe('App', () => {
     const viewport = mockViewport('desktop')
     const { router } = renderRoutes('/catalog')
 
-    // 桌面端：存在顶栏，提供目录/同步/屏蔽词/设置四个一级导航链接，不再保留顶栏设置弹出按钮
+    // 桌面端：存在顶栏，提供目录/同步/日志/设置四个一级导航链接，以及最右侧深浅色切换按钮
     const banner = await screen.findByRole('banner')
     expect(within(banner).getByRole('link', { name: '目录' })).toHaveAttribute(
       'aria-current',
       'page',
     )
     expect(within(banner).getByRole('link', { name: '同步' })).toBeInTheDocument()
-    expect(within(banner).getByRole('link', { name: '屏蔽词' })).toBeInTheDocument()
+    expect(within(banner).getByRole('link', { name: '日志' })).toBeInTheDocument()
     expect(within(banner).getByRole('link', { name: '设置' })).toBeInTheDocument()
+    expect(within(banner).queryByRole('link', { name: '屏蔽词' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '设置' })).not.toBeInTheDocument()
 
-    // 切到屏蔽词页
-    fireEvent.click(within(banner).getByRole('link', { name: '屏蔽词' }))
+    // 切到日志页
+    fireEvent.click(within(banner).getByRole('link', { name: '日志' }))
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/blocked-words')
-      expect(screen.getByRole('link', { name: '屏蔽词' })).toHaveAttribute('aria-current', 'page')
+      expect(router.state.location.pathname).toBe('/logs')
+      expect(screen.getByRole('link', { name: '日志' })).toHaveAttribute('aria-current', 'page')
     })
 
     // 切到设置页
@@ -89,17 +93,18 @@ describe('App', () => {
     const bottomNav = screen.getByRole('navigation', { name: '底部导航' })
     expect(within(bottomNav).getByRole('link', { name: '目录' })).toBeInTheDocument()
     expect(within(bottomNav).getByRole('link', { name: '同步' })).toBeInTheDocument()
-    expect(within(bottomNav).getByRole('link', { name: '屏蔽词' })).toBeInTheDocument()
+    expect(within(bottomNav).getByRole('link', { name: '日志' })).toBeInTheDocument()
+    expect(within(bottomNav).queryByRole('link', { name: '屏蔽词' })).not.toBeInTheDocument()
     expect(within(bottomNav).getByRole('link', { name: '设置' })).toHaveAttribute(
       'aria-current',
       'page',
     )
 
-    // 移动端通过底栏切换到屏蔽词页
-    fireEvent.click(within(bottomNav).getByRole('link', { name: '屏蔽词' }))
+    // 移动端通过底栏切换到日志页
+    fireEvent.click(within(bottomNav).getByRole('link', { name: '日志' }))
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/blocked-words')
-      expect(within(bottomNav).getByRole('link', { name: '屏蔽词' })).toHaveAttribute(
+      expect(router.state.location.pathname).toBe('/logs')
+      expect(within(bottomNav).getByRole('link', { name: '日志' })).toHaveAttribute(
         'aria-current',
         'page',
       )
@@ -122,6 +127,33 @@ describe('App', () => {
     expect(within(restoredBanner).getByRole('link', { name: '同步' })).toHaveAttribute(
       'aria-current',
       'page',
+    )
+  })
+
+  it('顶栏最右侧提供深浅色切换按钮，并与设置页外观选项实时同步', async () => {
+    mockViewport('desktop')
+    renderRoutes('/settings')
+
+    const banner = await screen.findByRole('banner')
+    const themeGroup = await screen.findByRole('group', { name: '外观主题' })
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+
+    // 点击切为深色
+    fireEvent.click(within(banner).getByRole('button', { name: '切换为深色' }))
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(within(banner).getByRole('button', { name: '切换为浅色' })).toBeInTheDocument()
+    expect(within(themeGroup).getByRole('button', { name: '深色' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+
+    // 再点切回浅色
+    fireEvent.click(within(banner).getByRole('button', { name: '切换为浅色' }))
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    expect(within(banner).getByRole('button', { name: '切换为深色' })).toBeInTheDocument()
+    expect(within(themeGroup).getByRole('button', { name: '浅色' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
     )
   })
 
@@ -433,7 +465,7 @@ describe('设置页', () => {
     const page = await openSettings()
     expect(
       await within(page).findByText(
-        '外观与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效',
+        '外观、简繁转换与屏蔽词立即生效；其余设置来自配置，只读，修改后重启服务生效',
       ),
     ).toBeInTheDocument()
     expect(within(page).queryByRole('button', { name: '管理' })).not.toBeInTheDocument()

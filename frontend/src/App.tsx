@@ -1,18 +1,26 @@
-import { LibraryIcon, RefreshCwIcon, SettingsIcon, ShieldBanIcon } from 'lucide-react'
+import {
+  LibraryIcon,
+  MoonIcon,
+  RefreshCwIcon,
+  ScrollTextIcon,
+  SettingsIcon,
+  SunIcon,
+} from 'lucide-react'
 import { NavLink, Outlet } from 'react-router'
 
 import { SyncNavStatus } from '@/components/SyncStatus'
-import { buttonVariants } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { useBelowBreakpoint } from '@/hooks/use-media-query'
 import { useSettings } from '@/hooks/use-settings'
 import { useLatestSyncRun } from '@/hooks/use-sync-runs'
 import { cn } from '@/lib/utils'
+import { useThemeStore } from '@/stores/theme'
 
 const navItems = [
   { to: '/catalog', label: '目录', icon: LibraryIcon },
   { to: '/sync', label: '同步', icon: RefreshCwIcon },
-  { to: '/blocked-words', label: '屏蔽词', icon: ShieldBanIcon },
+  { to: '/logs', label: '日志', icon: ScrollTextIcon },
   { to: '/settings', label: '设置', icon: SettingsIcon },
 ] as const
 
@@ -46,6 +54,7 @@ export default function App() {
                 </NavLink>
               ))}
             </nav>
+            <ThemeToggleButton />
           </div>
         </header>
       )}
@@ -91,6 +100,26 @@ export default function App() {
 
       <Toaster richColors />
     </div>
+  )
+}
+
+function ThemeToggleButton() {
+  const isDark = useThemeStore((s) => s.resolvedTheme === 'dark')
+  const setTheme = useThemeStore((s) => s.setTheme)
+  const label = isDark ? '切换为浅色' : '切换为深色'
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      className="ml-auto"
+      aria-label={label}
+      title={label}
+      onClick={() => setTheme(isDark ? 'light' : 'dark')}
+    >
+      {isDark ? <SunIcon /> : <MoonIcon />}
+    </Button>
   )
 }
 

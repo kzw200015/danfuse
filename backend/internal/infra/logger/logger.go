@@ -13,13 +13,28 @@ import (
 
 // New 根据配置创建 logger，并设置为 slog 默认 logger。
 func New(cfg config.Log) *slog.Logger {
-	opts := &slog.HandlerOptions{Level: parseLevel(cfg.Level)}
+	return newLogger(cfg, nil)
+}
+
+// NewWithBuffer 根据配置创建 logger 与定长内存日志缓冲，同时输出到 stdout 和内存缓冲，并设置为 slog 默认 logger。
+func NewWithBuffer(cfg config.Log) (*slog.Logger, *Buffer) {
+	buf := NewBuffer(cfg.BufferSize, parseLevel(cfg.Level))
+	return newLogger(cfg, buf), buf
+}
+
+func newLogger(cfg config.Log, buf *Buffer) *slog.Logger {
+	level := parseLevel(cfg.Level)
+	opts := &slog.HandlerOptions{Level: level}
 
 	var h slog.Handler
 	if strings.EqualFold(cfg.Format, "json") {
 		h = slog.NewJSONHandler(os.Stdout, opts)
 	} else {
 		h = slog.NewTextHandler(os.Stdout, opts)
+	}
+	// NewContextHandler 包在最外层，保证 WithAttrs 注入的字段（如 request_id）同时写入 stdout 与内存缓冲。
+	if buf != nil {
+		h = slog.NewMultiHandler(h, buf.Handler())
 	}
 
 	l := slog.New(NewContextHandler(h))

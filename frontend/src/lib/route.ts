@@ -5,3 +5,11 @@
 export function parseId(param: string) {
   return /^[1-9]\d*$/.test(param) ? Number(param) : undefined
 }
+
+export const BLOCKED_WORDS_SECTION_ID = 'blocked-words'
+export const EPISODE_QUERY_PARAM = 'episode'
+
+/** 从弹幕查看器携当前集 ID 直达设置页试测屏蔽词的地址 */
+export function blockedWordsTestPath(episodeId: number) {
+  return `/settings?${EPISODE_QUERY_PARAM}=${episodeId}#${BLOCKED_WORDS_SECTION_ID}`
+}

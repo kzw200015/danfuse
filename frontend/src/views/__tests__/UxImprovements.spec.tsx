@@ -381,7 +381,7 @@ describe('体验优化端到端交互', () => {
     expect(await page.findByText('有效')).toBeInTheDocument()
   })
 
-  it('屏蔽词页：批量导入、按集试测与删除撤销', async () => {
+  it('设置页屏蔽词：批量导入、按集试测与删除撤销', async () => {
     vi.mocked(listBlockedWords).mockResolvedValue([
       { id: 1, kind: 'keyword', pattern: '剧透', createdAt: '2026-10-05T08:00:00Z' },
     ])
@@ -399,8 +399,8 @@ describe('体验优化端到端交互', () => {
       createdAt: '2026-10-05T08:00:00Z',
     })
 
-    renderRoutes('/blocked-words?episode=110')
-    await screen.findByRole('heading', { level: 1, name: '屏蔽词' })
+    renderRoutes('/settings?episode=110#blocked-words')
+    await screen.findByRole('heading', { level: 1, name: '设置' })
     const page = within(screen.getByRole('main'))
 
     // 按集试测（预填集 ID 110）
@@ -412,7 +412,8 @@ describe('体验优化端到端交互', () => {
     await waitFor(() => expect(testBlockedWord).toHaveBeenCalledWith('keyword', '剧透', 110))
     expect(await page.findByText('剧透警告')).toBeInTheDocument()
 
-    // 批量导入
+    // 展开批量导入
+    fireEvent.click(page.getByRole('button', { name: '批量添加' }))
     fireEvent.change(page.getByRole('textbox', { name: '批量屏蔽词' }), {
       target: { value: '词一\n词二\n词一' },
     })

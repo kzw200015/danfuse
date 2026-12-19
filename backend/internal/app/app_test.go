@@ -115,7 +115,7 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.Defaults()
 			cfg.Sources.Bilibili.Sessdata = tt.sessdata
-			a := New(&cfg, slog.New(slog.DiscardHandler), nil)
+			a := New(&cfg, slog.New(slog.DiscardHandler), nil, nil)
 			h, ok := a.server.(http.Handler)
 			if !ok {
 				t.Fatalf("a.server (%T) does not implement http.Handler", a.server)

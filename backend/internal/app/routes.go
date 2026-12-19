@@ -14,20 +14,24 @@ import (
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
+	logshandler "github.com/kzw200015/danfuse/backend/internal/logs/handler"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 )
 
 const (
-	apiPrefix  = "/api"
-	livezPath  = "/livez"
-	readyzPath = "/readyz"
+	apiPrefix      = "/api"
+	livezPath      = "/livez"
+	readyzPath     = "/readyz"
+	logsPath       = "/logs"
+	syncLatestPath = "/sync-runs/latest"
 )
 
 // Handlers 汇集各业务领域的 HTTP handler；任一字段可为 nil（测试按需装配子集时跳过对应路由）。
 type Handlers struct {
 	Health        *healthhandler.Handler
 	Settings      *settingshandler.Handler
+	Logs          *logshandler.Handler
 	Catalog       *cataloghandler.Handler
 	Sync          *cataloghandler.SyncHandler
 	BlockWord     *blockwordhandler.Handler
@@ -80,6 +84,11 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 				g.Post("/sources/{id}/auth-check", server.Handle(h.Settings.CheckSourceAuth))
 			}
 
+			if h.Logs != nil {
+				g.Get(logsPath, server.Handle(h.Logs.List))
+				g.Delete(logsPath, server.Handle(h.Logs.Clear))
+			}
+
 			if h.Catalog != nil {
 				g.Get("/series", server.Handle(h.Catalog.ListSeries))
 				g.Get("/series/{id}", server.Handle(h.Catalog.GetSeries))
@@ -92,7 +101,7 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 			if h.Sync != nil {
 				g.Post("/sync-runs", server.Handle(h.Sync.Trigger))
 				g.Get("/sync-runs", server.Handle(h.Sync.List))
-				g.Get("/sync-runs/latest", server.Handle(h.Sync.Latest))
+				g.Get(syncLatestPath, server.Handle(h.Sync.Latest))
 				g.Get("/sync-runs/{id}", server.Handle(h.Sync.Get))
 			}
 
@@ -146,10 +155,16 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 }
 
 // ServerOptions 返回传给 server.New 的日志过滤与路径脱敏选项：
-// 跳过健康探针的请求日志，并在弹弹 API 配置了 token 时对请求日志里的路径脱敏。
+// 跳过健康探针与高频轮询接口（日志查询、最新同步状态）的请求日志，避免冲空内存日志缓冲；
+// 在弹弹 API 配置了 token 时对请求日志里的路径脱敏。
 func (h Handlers) ServerOptions() server.Options {
 	opts := server.Options{
-		SkipLogPaths: []string{apiPrefix + livezPath, apiPrefix + readyzPath},
+		SkipLogPaths: []string{
+			apiPrefix + livezPath,
+			apiPrefix + readyzPath,
+			apiPrefix + logsPath,
+			apiPrefix + syncLatestPath,
+		},
 	}
 	if h.Dandan != nil && h.Dandan.HasToken() {
 		opts.PathRedactor = h.Dandan.RedactPath

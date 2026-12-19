@@ -17,6 +17,7 @@ server:
 log:
   level: info # debug | info | warn | error
   format: json # text | json，本地开发用 text 更好读
+  buffer_size: 1000 # 内存中保留的最近日志条数上限（供管理界面日志页查看），至少 1
 
 database:
   dsn: "" # 必填，例如 postgres://postgres:postgres@localhost:5432/danfuse?sslmode=disable

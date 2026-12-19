@@ -59,6 +59,7 @@ import { useBindingDanmaku } from '@/hooks/use-bindings'
 import { useReloadBlockedWords } from '@/hooks/use-blocked-words'
 import { useBelowBreakpoint } from '@/hooks/use-media-query'
 import { copyText } from '@/lib/clipboard'
+import { blockedWordsTestPath } from '@/lib/route'
 import { formatDurationMs } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
@@ -131,9 +132,9 @@ function BindingDanmakuDialogInner({
   const summary = `${binding.title} · 共 ${binding.danmakuCount.toLocaleString()} 条`
   const blockedWordsTestLink = (
     <Link
-      to={`/blocked-words?episode=${episodeId}`}
+      to={blockedWordsTestPath(episodeId)}
       className={buttonVariants({ variant: 'outline', size: 'xs' })}
-      title="携带当前集 ID 前往屏蔽词页试测"
+      title="携带当前集 ID 前往设置页试测屏蔽词"
       onClick={() => setOpen(false)}
     >
       <FlaskConicalIcon className="size-3.5" />

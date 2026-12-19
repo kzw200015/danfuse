@@ -11,6 +11,7 @@ import {
 import { Link, useLocation } from 'react-router'
 
 import { seriesPosterUrl } from '@/api/poster'
+import { StickyHeader } from '@/components/StickyHeader'
 import { Badge, badgeVariants } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import {
@@ -144,40 +145,33 @@ export function DrillHeader({
   className?: string
 }) {
   return (
-    <div
-      className={cn(
-        'sticky top-0 z-20 shrink-0 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80',
-        className,
+    <StickyHeader className={className} contentClassName="gap-1.5 px-2">
+      {leading}
+      {backTo && backLabel && (
+        <Link
+          to={backTo}
+          className={buttonVariants({
+            variant: 'ghost',
+            size: 'sm',
+            className: 'max-w-[55%] shrink-0 px-2',
+          })}
+        >
+          <ArrowLeftIcon className="shrink-0" />
+          <span className="truncate">{backLabel}</span>
+        </Link>
       )}
-    >
-      <div className="flex h-12 items-center gap-1.5 px-2">
-        {leading}
-        {backTo && backLabel && (
-          <Link
-            to={backTo}
-            className={buttonVariants({
-              variant: 'ghost',
-              size: 'sm',
-              className: 'max-w-[55%] shrink-0 px-2',
-            })}
-          >
-            <ArrowLeftIcon className="shrink-0" />
-            <span className="truncate">{backLabel}</span>
-          </Link>
-        )}
-        {title && (
-          <span
-            className={cn(
-              'min-w-0 flex-1 truncate',
-              backTo ? 'text-xs text-muted-foreground' : 'text-sm font-semibold text-foreground',
-            )}
-          >
-            {title}
-          </span>
-        )}
-        {actions && <div className="ml-auto flex shrink-0 items-center gap-0.5">{actions}</div>}
-      </div>
-    </div>
+      {title && (
+        <span
+          className={cn(
+            'min-w-0 flex-1 truncate',
+            backTo ? 'text-xs text-muted-foreground' : 'text-sm font-semibold text-foreground',
+          )}
+        >
+          {title}
+        </span>
+      )}
+      {actions && <div className="ml-auto flex shrink-0 items-center gap-0.5">{actions}</div>}
+    </StickyHeader>
   )
 }
 
