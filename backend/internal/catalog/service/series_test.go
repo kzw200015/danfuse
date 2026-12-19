@@ -36,6 +36,9 @@ func TestSourceLinkWithoutCatalogSource(t *testing.T) {
 	if detail.SourceLink != nil {
 		t.Errorf("SourceLink = %+v, want nil", *detail.SourceLink)
 	}
+	if detail.Seasons == nil || len(detail.Seasons) != 0 {
+		t.Errorf("Seasons = %#v, want 非 nil 空切片", detail.Seasons)
+	}
 }
 
 // catalogItems 目录源里的两部剧。在新库里同步一次后，ID 按写入顺序分配：

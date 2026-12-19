@@ -22,7 +22,9 @@ SELECT @season_binding_id::bigint,
 ON CONFLICT (season_binding_id, ref) DO UPDATE
 SET "position" = excluded."position",
     number     = excluded.number,
-    label      = excluded.label;
+    label      = excluded.label
+WHERE (season_binding_collection_items."position", season_binding_collection_items.number, season_binding_collection_items.label)
+   IS DISTINCT FROM (excluded."position", excluded.number, excluded.label);
 
 -- name: DeleteStaleSeasonBindingItems :exec
 -- 删掉合集里已经没有的条目。refs 是这次列出的全部 ref（JSON 文本），按 jsonb 比较。

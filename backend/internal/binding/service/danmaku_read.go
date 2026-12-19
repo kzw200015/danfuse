@@ -55,12 +55,18 @@ func (s *Service) ListDanmaku(ctx context.Context, id int64, fromMs *int32, afte
 		}
 		params.AfterTimeMs, params.AfterPlatform, params.AfterSourceID = &timeMs, &platform, &sourceID
 	}
-	if _, err := s.getBinding(ctx, id); err != nil {
-		return DanmakuPage{}, err
-	}
 	rows, err := s.q.ListBindingDanmakuPage(ctx, params)
 	if err != nil {
 		return DanmakuPage{}, fmt.Errorf("list danmaku of binding %d: %w", id, err)
+	}
+	if len(rows) == 0 {
+		exists, err := s.q.BindingExists(ctx, id)
+		if err != nil {
+			return DanmakuPage{}, fmt.Errorf("check binding %d: %w", id, err)
+		}
+		if !exists {
+			return DanmakuPage{}, errBindingNotFound
+		}
 	}
 
 	var page DanmakuPage

@@ -216,6 +216,8 @@ ON CONFLICT (season_binding_id, ref) DO UPDATE
 SET "position" = excluded."position",
     number     = excluded.number,
     label      = excluded.label
+WHERE (season_binding_collection_items."position", season_binding_collection_items.number, season_binding_collection_items.label)
+   IS DISTINCT FROM (excluded."position", excluded.number, excluded.label)
 `
 
 type UpsertSeasonBindingItemsParams struct {

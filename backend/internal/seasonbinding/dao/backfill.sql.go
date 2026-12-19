@@ -124,6 +124,10 @@ SET last_error    = $1,
     last_error_at = $2
 WHERE season_binding_id = $3
   AND ref = $4
+  AND ($1::text IS NOT NULL
+       OR $2::timestamptz IS NOT NULL
+       OR last_error IS NOT NULL
+       OR last_error_at IS NOT NULL)
 `
 
 type SetSeasonBindingItemErrorParams struct {
@@ -133,7 +137,8 @@ type SetSeasonBindingItemErrorParams struct {
 	Ref             []byte
 }
 
-// 条目补建失败：记下原因和时间，下次补建再试。error 为 null 时清掉（补建成功、按已有同源绑定跳过）。
+// 条目补建失败：记下原因和时间，下次补建再试。error 为 null 时清掉（补建成功、按已有同源绑定跳过），
+// 原本就没有错误时跳过无效改写。
 func (q *Queries) SetSeasonBindingItemError(ctx context.Context, arg SetSeasonBindingItemErrorParams) error {
 	_, err := q.db.Exec(ctx, setSeasonBindingItemError,
 		arg.Error,

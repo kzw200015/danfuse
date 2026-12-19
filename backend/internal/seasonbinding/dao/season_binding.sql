@@ -38,12 +38,21 @@ SELECT sqlc.embed(sb),
        sbc.last_error,
        sbc.last_checked_at,
        (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                                   AS binding_count,
-       (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int AS failed_item_count,
-       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int            AS entry_count,
-       EXISTS (SELECT 1
-               FROM leases l
-               WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
-                 AND l.expires_at > now())::boolean                                                AS running
+       CASE WHEN sb.kind = 'collection'
+            THEN (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int
+            ELSE 0
+       END                                                                                                        AS failed_item_count,
+       CASE WHEN sb.kind = 'folder'
+            THEN (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int
+            ELSE 0
+       END                                                                                                        AS entry_count,
+       CASE WHEN sb.kind = 'collection'
+            THEN EXISTS (SELECT 1
+                         FROM leases l
+                         WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
+                           AND l.expires_at > now())
+            ELSE false
+       END::boolean                                                                                               AS running
 FROM season_bindings sb
 LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
 WHERE sb.id = sqlc.arg(id);
@@ -61,12 +70,21 @@ SELECT sqlc.embed(sb),
        sbc.last_error,
        sbc.last_checked_at,
        (SELECT count(*) FROM bindings b WHERE b.season_binding_id = sb.id)::int                                   AS binding_count,
-       (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int AS failed_item_count,
-       (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int            AS entry_count,
-       EXISTS (SELECT 1
-               FROM leases l
-               WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
-                 AND l.expires_at > now())::boolean                                                AS running
+       CASE WHEN sb.kind = 'collection'
+            THEN (SELECT count(*) FROM season_binding_collection_items ci WHERE ci.season_binding_id = sb.id AND ci.last_error IS NOT NULL)::int
+            ELSE 0
+       END                                                                                                        AS failed_item_count,
+       CASE WHEN sb.kind = 'folder'
+            THEN (SELECT count(*) FROM season_binding_folder_entries fe WHERE fe.season_binding_id = sb.id)::int
+            ELSE 0
+       END                                                                                                        AS entry_count,
+       CASE WHEN sb.kind = 'collection'
+            THEN EXISTS (SELECT 1
+                         FROM leases l
+                         WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
+                           AND l.expires_at > now())
+            ELSE false
+       END::boolean                                                                                               AS running
 FROM season_bindings sb
 JOIN seasons se ON se.id = sb.season_id
 LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id

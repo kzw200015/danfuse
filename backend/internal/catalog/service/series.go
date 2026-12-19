@@ -128,19 +128,6 @@ func (s *Service) GetSeries(ctx context.Context, id int64) (SeriesDetail, error)
 	if err != nil {
 		return SeriesDetail{}, fmt.Errorf("list seasons of series %d: %w", id, err)
 	}
-	episodes, err := s.q.ListEpisodesBySeries(ctx, id)
-	if err != nil {
-		return SeriesDetail{}, fmt.Errorf("list episodes of series %d: %w", id, err)
-	}
-	bindings, err := s.bindings.ListBySeries(ctx, id)
-	if err != nil {
-		return SeriesDetail{}, err
-	}
-	seasonBindings, err := s.seasonBindings.ListBySeries(ctx, id)
-	if err != nil {
-		return SeriesDetail{}, err
-	}
-
 	detail := SeriesDetail{
 		ID:            series.ID,
 		Type:          series.Type,
@@ -155,6 +142,21 @@ func (s *Service) GetSeries(ctx context.Context, id int64) (SeriesDetail, error)
 	if s.catalogSource != nil && series.CatalogSourceID != nil {
 		link := s.catalogSource.Link(*series.CatalogSourceID)
 		detail.SourceLink = &SourceLink{URL: link.URL, Label: link.Label}
+	}
+	if len(seasons) == 0 {
+		return detail, nil
+	}
+	episodes, err := s.q.ListEpisodesBySeries(ctx, id)
+	if err != nil {
+		return SeriesDetail{}, fmt.Errorf("list episodes of series %d: %w", id, err)
+	}
+	bindings, err := s.bindings.ListBySeries(ctx, id)
+	if err != nil {
+		return SeriesDetail{}, err
+	}
+	seasonBindings, err := s.seasonBindings.ListBySeries(ctx, id)
+	if err != nil {
+		return SeriesDetail{}, err
 	}
 	seasonIndex := make(map[int64]int, len(seasons)) // 季 ID → 在 detail.Seasons 里的下标
 	for i, se := range seasons {
