@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import {
   binding,
@@ -9,8 +9,8 @@ import {
   folderSeasonBinding,
   lighthouse,
   mockCatalog,
-  mockMatchMedia,
   mockRootLayout,
+  mockViewport,
   renderRoutes,
   seasonBinding,
   settings,
@@ -39,6 +39,7 @@ import {
 } from '@/api/series'
 import { getSettings } from '@/api/settings'
 import { seriesKeys } from '@/hooks/use-series'
+import { initLayout } from '@/stores/layout'
 
 vi.mock('@/api/bindings')
 vi.mock('@/api/series')
@@ -187,8 +188,8 @@ describe('CatalogView', () => {
     expect(screen.queryByRole('button', { name: '删除这一集' })).not.toBeInTheDocument()
   })
 
-  it('窄屏（< lg）：电影直达正片展示完整剧头，剧停留在集列表时"整季"不标当前态', async () => {
-    mockMatchMedia((q) => q === '(width < 64rem)')
+  it('窄屏（< md）：电影直达正片展示完整剧头，剧停留在集列表时"整季"不标当前态', async () => {
+    mockViewport('mobile')
     all[1]!.originalTitle = 'Long Night Lighthouse'
     all[1]!.premiereDate = '2020-07-01'
     const { router } = renderRoutes('/catalog/2')
@@ -1357,5 +1358,251 @@ describe('查看弹幕', () => {
     await act(() => queryClient.invalidateQueries({ queryKey: seriesKeys.list }))
 
     expect(await screen.findByText('第 3 次')).toBeInTheDocument()
+  })
+})
+
+describe('目录页响应式三栏、抽屉与电影合并栏', () => {
+  it('宽屏桌面（>= xl）：默认三栏并排，顶栏按钮可折叠/展开左栏并持久化偏好', async () => {
+    mockViewport('desktop')
+    renderRoutes('/catalog/1')
+
+    // 默认三栏并排：左栏剧列表 + 中栏季切换 + 右栏季面板
+    expect(await screen.findByRole('heading', { name: '星海旅人' })).toBeInTheDocument()
+    expect(screen.getByRole('complementary')).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: '季' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /^第 1 季/ })).toBeInTheDocument()
+
+    // 顶栏按钮折叠左栏
+    const banner = screen.getByRole('banner')
+    const collapseBtn = within(banner).getByRole('button', { name: '收起剧列表' })
+    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(collapseBtn)
+
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+    expect(within(banner).getByRole('button', { name: '展开剧列表' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+    expect(localStorage.getItem('catalog-sidebar-open')).toBe('false')
+
+    // 模拟刷新后偏好生效：左栏仍为折叠态
+    cleanup()
+    initLayout()
+    renderRoutes('/catalog/1')
+    expect(await screen.findByRole('heading', { name: '星海旅人' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+
+    // 重新展开左栏并持久化
+    const expandBtn = within(screen.getByRole('banner')).getByRole('button', { name: '展开剧列表' })
+    fireEvent.click(expandBtn)
+    expect(screen.getByRole('complementary')).toBeInTheDocument()
+    expect(localStorage.getItem('catalog-sidebar-open')).toBe('true')
+  })
+
+  it.each(['tablet', 'laptop'] as const)(
+    '小桌面与平板（%s）：未选剧时主区直接展示剧列表，选剧后中右常驻双栏且左栏通过顶栏抽屉切换并自动关闭',
+    async (tier) => {
+      mockViewport(tier)
+      const { router } = renderRoutes('/catalog')
+
+      // 根路径直接展示剧列表，不渲染空白"选择一部剧"占位
+      const rootList = within(await screen.findByRole('complementary'))
+      expect(await rootList.findByRole('link', { name: /星海旅人/ })).toBeInTheDocument()
+      expect(screen.queryByText('选择一部剧')).not.toBeInTheDocument()
+      const banner = screen.getByRole('banner')
+      expect(within(banner).queryByRole('button', { name: /剧列表/ })).not.toBeInTheDocument()
+
+      // 选剧后：中栏与右栏常驻双栏，左侧不再占固定列
+      fireEvent.click(rootList.getByRole('link', { name: /星海旅人/ }))
+      await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/1'))
+      expect(await screen.findByRole('heading', { name: '星海旅人' })).toBeInTheDocument()
+      expect(screen.getByRole('navigation', { name: '季' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /^第 1 季/ })).toBeInTheDocument()
+      expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+
+      // 点击顶栏按钮打开左侧剧列表抽屉
+      const drawerTrigger = within(banner).getByRole('button', { name: '打开剧列表' })
+      expect(drawerTrigger).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(drawerTrigger)
+
+      const drawer = await screen.findByRole('dialog', { name: '剧列表' })
+      expect(within(drawer).getByRole('button', { name: '关闭剧列表' })).toBeInTheDocument()
+
+      // 在抽屉里切到另一部剧后抽屉自动关闭
+      fireEvent.click(within(drawer).getByRole('link', { name: /长夜灯塔/ }))
+      await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/2'))
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: '剧列表' })).not.toBeInTheDocument(),
+      )
+      expect(within(banner).getByRole('button', { name: '打开剧列表' })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      )
+      expect(await screen.findByRole('heading', { name: '正片' })).toBeInTheDocument()
+    },
+  )
+
+  it('手机端（< md）：根路径全屏展示剧列表，选剧与单集页均可通过页头按钮拉出左抽屉切换剧并自动关闭', async () => {
+    mockViewport('mobile')
+    const { router } = renderRoutes('/catalog')
+
+    // 根路径全屏展示剧列表
+    expect(screen.queryByRole('banner')).not.toBeInTheDocument()
+    const rootList = within(await screen.findByRole('complementary'))
+    expect(await rootList.findByRole('link', { name: /星海旅人/ })).toBeInTheDocument()
+    expect(screen.queryByText('选择一部剧')).not.toBeInTheDocument()
+
+    // 选剧后：进入剧视图，左列表收进抽屉，页头提供打开剧列表按钮
+    fireEvent.click(rootList.getByRole('link', { name: /星海旅人/ }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/1'))
+    expect(await screen.findByRole('heading', { name: '星海旅人' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+
+    // 进入单集页同样可拉出左抽屉切剧
+    fireEvent.click(screen.getByRole('link', { name: /启程/ }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/1/11/110'))
+    expect(await screen.findByRole('heading', { name: '第 1 集启程' })).toBeInTheDocument()
+
+    const openDrawerBtn = screen.getByRole('button', { name: '打开剧列表' })
+    expect(openDrawerBtn).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(openDrawerBtn)
+
+    const drawer = await screen.findByRole('dialog', { name: '剧列表' })
+    fireEvent.click(within(drawer).getByRole('link', { name: /长夜灯塔/ }))
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/2'))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: '剧列表' })).not.toBeInTheDocument(),
+    )
+    expect(await screen.findByRole('heading', { name: '正片' })).toBeInTheDocument()
+    // 电影页头同样支持再次唤出剧列表抽屉
+    expect(screen.getByRole('button', { name: '打开剧列表' })).toBeInTheDocument()
+  })
+
+  it('/ 快捷键：左栏展开时直接聚焦，折叠或抽屉模式自动唤出抽屉并聚焦，输入框内按下不拦截', async () => {
+    const viewport = mockViewport('desktop')
+    renderRoutes('/catalog/1/11/110')
+    expect(await screen.findByRole('heading', { name: '第 1 集启程' })).toBeInTheDocument()
+
+    // 1. 宽屏固定展开：按 / 直接聚焦左栏搜索框，不弹抽屉
+    const inlineSearch = within(screen.getByRole('complementary')).getByRole('textbox', {
+      name: '筛选剧名或原名',
+    })
+    fireEvent.keyDown(window, { key: '/' })
+    expect(inlineSearch).toHaveFocus()
+    expect(screen.queryByRole('dialog', { name: '剧列表' })).not.toBeInTheDocument()
+
+    // 2. 宽屏折叠左栏：按 / 自动打开左抽屉并聚焦搜索框（不改变固定折叠偏好）
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '收起剧列表' }))
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: '/' })
+    const collapsedDrawer = await screen.findByRole('dialog', { name: '剧列表' })
+    const collapsedSearch = within(collapsedDrawer).getByRole('textbox', {
+      name: '筛选剧名或原名',
+    })
+    await waitFor(() => expect(collapsedSearch).toHaveFocus())
+
+    // 关闭抽屉后左栏仍保持折叠态
+    fireEvent.click(within(collapsedDrawer).getByRole('button', { name: '关闭剧列表' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: '剧列表' })).not.toBeInTheDocument(),
+    )
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+
+    // 3. 中窄屏抽屉模式：在输入元素内按 / 不拦截，在外部按 / 自动打开抽屉并聚焦
+    viewport.set('laptop')
+    const remoteCard = await card('弹幕源 1')
+    const offsetInput = remoteCard.getByRole('textbox', { name: '偏移（秒）' })
+    offsetInput.focus()
+    fireEvent.keyDown(offsetInput, { key: '/' })
+    expect(screen.queryByRole('dialog', { name: '剧列表' })).not.toBeInTheDocument()
+    expect(offsetInput).toHaveFocus()
+
+    offsetInput.blur()
+    fireEvent.keyDown(window, { key: '/' })
+    const laptopDrawer = await screen.findByRole('dialog', { name: '剧列表' })
+    const laptopSearch = within(laptopDrawer).getByRole('textbox', {
+      name: '筛选剧名或原名',
+    })
+    await waitFor(() => expect(laptopSearch).toHaveFocus())
+  })
+
+  it('固定列与抽屉间切换或跨断点缩放时，地址栏筛选状态与列表滚动位置不丢失', async () => {
+    const viewport = mockViewport('desktop')
+    const { router } = renderRoutes('/catalog/1?type=tv&filter=issues&sort=unbound&q=%E6%98%9F')
+
+    const desktopSidebar = within(await screen.findByRole('complementary'))
+    expect(await desktopSidebar.findByRole('link', { name: /星海旅人/ })).toBeInTheDocument()
+    expect(desktopSidebar.getByRole('textbox', { name: '筛选剧名或原名' })).toHaveValue('星')
+    expect(desktopSidebar.getByText('有失效或异常')).toBeInTheDocument()
+
+    // 在固定左栏滚动列表
+    const desktopList = desktopSidebar.getByRole('list')
+    desktopList.scrollTop = 240
+    fireEvent.scroll(desktopList)
+
+    // 跨断点缩放到小桌面（md ~ xl）：地址栏查询参数保留，打开抽屉后筛选与滚动位置完整恢复
+    viewport.set('laptop')
+    expect(router.state.location.search).toBe('?type=tv&filter=issues&sort=unbound&q=%E6%98%9F')
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '打开剧列表' }))
+    const laptopDrawer = within(await screen.findByRole('dialog', { name: '剧列表' }))
+    expect(laptopDrawer.getByRole('textbox', { name: '筛选剧名或原名' })).toHaveValue('星')
+    expect(laptopDrawer.getByText('有失效或异常')).toBeInTheDocument()
+    const drawerList = laptopDrawer.getByRole('list')
+    expect(drawerList.scrollTop).toBe(240)
+
+    // 在抽屉里继续滚动后放大回宽屏桌面（>= xl）：抽屉自动关闭，固定左栏恢复最新滚动位置
+    drawerList.scrollTop = 410
+    fireEvent.scroll(drawerList)
+    viewport.set('desktop')
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: '剧列表' })).not.toBeInTheDocument(),
+    )
+    const restoredSidebar = within(screen.getByRole('complementary'))
+    expect(restoredSidebar.getByRole('textbox', { name: '筛选剧名或原名' })).toHaveValue('星')
+    expect(restoredSidebar.getByRole('list').scrollTop).toBe(410)
+
+    // 缩放到手机端（< md）打开抽屉同样保留筛选与滚动位置
+    viewport.set('mobile')
+    expect(router.state.location.search).toBe('?type=tv&filter=issues&sort=unbound&q=%E6%98%9F')
+    fireEvent.click(screen.getByRole('button', { name: '打开剧列表' }))
+    const mobileDrawer = within(await screen.findByRole('dialog', { name: '剧列表' }))
+    expect(mobileDrawer.getByRole('textbox', { name: '筛选剧名或原名' })).toHaveValue('星')
+    expect(mobileDrawer.getByRole('list').scrollTop).toBe(410)
+  })
+
+  it('电影合并栏：不再渲染中栏占位提示，宽屏展开左栏呈两栏、其余情况单栏直接呈现剧头与正片绑定', async () => {
+    const viewport = mockViewport('desktop')
+    all[1]!.originalTitle = 'Long Night Lighthouse'
+    all[1]!.premiereDate = '2020-07-01'
+    renderRoutes('/catalog/2')
+
+    // 宽屏展开左栏：左侧剧列表 + 右侧电影合并区，无中栏占位提示
+    expect(await screen.findByRole('heading', { name: '正片' })).toBeInTheDocument()
+    expect(screen.getByRole('complementary')).toBeInTheDocument()
+    expect(screen.queryByText(/电影只有正片一集/)).not.toBeInTheDocument()
+    expect(screen.getByText('Long Night Lighthouse')).toBeInTheDocument()
+    expect(screen.getByText('2020 · 电影 · 首播 2020-07-01')).toBeInTheDocument()
+    expect(screen.getByText(/无 TMDB ID/)).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '删除这部剧' })).toHaveLength(1)
+    expect(screen.getByRole('region', { name: '绑定' })).toBeInTheDocument()
+
+    // 宽屏折叠左栏、小桌面、平板、手机：均为单栏直接呈现剧头与正片绑定
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '收起剧列表' }))
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+    expect(screen.queryByText(/电影只有正片一集/)).not.toBeInTheDocument()
+    expect(screen.getByText('Long Night Lighthouse')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '正片' })).toBeInTheDocument()
+
+    for (const tier of ['laptop', 'tablet', 'mobile'] as const) {
+      viewport.set(tier)
+      expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+      expect(screen.queryByText(/电影只有正片一集/)).not.toBeInTheDocument()
+      expect(screen.getByText('Long Night Lighthouse')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: '正片' })).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: '删除这部剧' })).toHaveLength(1)
+    }
   })
 })
