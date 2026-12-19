@@ -384,7 +384,7 @@ describe('体验优化端到端交互', () => {
     expect(await page.findByText('有效')).toBeInTheDocument()
   })
 
-  it('屏蔽词弹窗：批量导入、按集试测与删除撤销', async () => {
+  it('屏蔽词页：批量导入、按集试测与删除撤销', async () => {
     vi.mocked(listBlockedWords).mockResolvedValue([
       { id: 1, kind: 'keyword', pattern: '剧透', createdAt: '2026-10-05T08:00:00Z' },
     ])
@@ -402,28 +402,24 @@ describe('体验优化端到端交互', () => {
       createdAt: '2026-10-05T08:00:00Z',
     })
 
-    renderRoutes('/settings')
-    fireEvent.click(await screen.findByRole('button', { name: '管理' }))
-    const dialog = within(await screen.findByRole('dialog'))
+    renderRoutes('/blocked-words?episode=110')
+    await screen.findByRole('heading', { level: 1, name: '屏蔽词' })
+    const page = within(screen.getByRole('main'))
 
-    // 按集试测
-    fireEvent.change(dialog.getByRole('textbox', { name: '屏蔽词' }), {
+    // 按集试测（预填集 ID 110）
+    fireEvent.change(page.getByRole('textbox', { name: '屏蔽词' }), {
       target: { value: '剧透' },
     })
-    fireEvent.click(dialog.getByRole('button', { name: '试测' }))
-    fireEvent.change(dialog.getByRole('textbox', { name: '试测集 ID' }), {
-      target: { value: '110' },
-    })
-    fireEvent.click(dialog.getByRole('button', { name: '开始试测' }))
+    expect(page.getByRole('textbox', { name: '试测集 ID' })).toHaveValue('110')
+    fireEvent.click(page.getByRole('button', { name: '开始试测' }))
     await waitFor(() => expect(testBlockedWord).toHaveBeenCalledWith('keyword', '剧透', 110))
-    expect(await dialog.findByText('剧透警告')).toBeInTheDocument()
+    expect(await page.findByText('剧透警告')).toBeInTheDocument()
 
     // 批量导入
-    fireEvent.click(dialog.getByRole('button', { name: '批量添加' }))
-    fireEvent.change(dialog.getByRole('textbox', { name: '批量屏蔽词' }), {
+    fireEvent.change(page.getByRole('textbox', { name: '批量屏蔽词' }), {
       target: { value: '词一\n词二\n词一' },
     })
-    fireEvent.click(dialog.getByRole('button', { name: /导入 3 条/ }))
+    fireEvent.click(page.getByRole('button', { name: /导入 3 条/ }))
     await waitFor(() =>
       expect(batchCreateBlockedWords).toHaveBeenCalledWith([
         { kind: 'keyword', pattern: '词一' },
@@ -433,7 +429,7 @@ describe('体验优化端到端交互', () => {
     )
 
     // 删除 + 撤销
-    fireEvent.click(dialog.getByRole('button', { name: '删除屏蔽词 剧透' }))
+    fireEvent.click(page.getByRole('button', { name: '删除屏蔽词 剧透' }))
     const undoBtn = await screen.findByRole('button', { name: '撤销' })
     fireEvent.click(undoBtn)
     await waitFor(() => expect(createBlockedWord).toHaveBeenCalledWith('keyword', '剧透'))
