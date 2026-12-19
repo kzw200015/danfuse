@@ -54,15 +54,23 @@ describe('App', () => {
     const viewport = mockViewport('desktop')
     const { router } = renderRoutes('/catalog')
 
-    // 桌面端：存在顶栏，提供目录/同步/设置三个一级导航链接，不再保留顶栏设置弹出按钮
+    // 桌面端：存在顶栏，提供目录/同步/屏蔽词/设置四个一级导航链接，不再保留顶栏设置弹出按钮
     const banner = await screen.findByRole('banner')
     expect(within(banner).getByRole('link', { name: '目录' })).toHaveAttribute(
       'aria-current',
       'page',
     )
     expect(within(banner).getByRole('link', { name: '同步' })).toBeInTheDocument()
+    expect(within(banner).getByRole('link', { name: '屏蔽词' })).toBeInTheDocument()
     expect(within(banner).getByRole('link', { name: '设置' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '设置' })).not.toBeInTheDocument()
+
+    // 切到屏蔽词页
+    fireEvent.click(within(banner).getByRole('link', { name: '屏蔽词' }))
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/blocked-words')
+      expect(screen.getByRole('link', { name: '屏蔽词' })).toHaveAttribute('aria-current', 'page')
+    })
 
     // 切到设置页
     fireEvent.click(within(banner).getByRole('link', { name: '设置' }))
@@ -71,16 +79,27 @@ describe('App', () => {
       expect(screen.getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
     })
 
-    // 动态切换到移动端（< md）：顶栏消失，底部 Tab Bar 呈现并保留设置页激活态
+    // 动态切换到移动端（< md）：顶栏消失，底部 Tab Bar 呈现四个导航并保留设置页激活态
     viewport.set('mobile')
     expect(screen.queryByRole('banner')).not.toBeInTheDocument()
     const bottomNav = screen.getByRole('navigation', { name: '底部导航' })
     expect(within(bottomNav).getByRole('link', { name: '目录' })).toBeInTheDocument()
     expect(within(bottomNav).getByRole('link', { name: '同步' })).toBeInTheDocument()
+    expect(within(bottomNav).getByRole('link', { name: '屏蔽词' })).toBeInTheDocument()
     expect(within(bottomNav).getByRole('link', { name: '设置' })).toHaveAttribute(
       'aria-current',
       'page',
     )
+
+    // 移动端通过底栏切换到屏蔽词页
+    fireEvent.click(within(bottomNav).getByRole('link', { name: '屏蔽词' }))
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/blocked-words')
+      expect(within(bottomNav).getByRole('link', { name: '屏蔽词' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      )
+    })
 
     // 移动端通过底栏切换到同步页
     fireEvent.click(within(bottomNav).getByRole('link', { name: '同步' }))
@@ -204,8 +223,9 @@ describe('"同步"导航项上的同步状态', () => {
     vi.mocked(getSyncRun).mockResolvedValue(latest)
     renderRoutes('/sync')
 
-    // 同步页的表格出现时列表已经取到
-    await screen.findByRole('cell', { name: '#1' })
+    // 同步页的记录列表出现时列表已经取到
+    const list = await screen.findByRole('list', { name: '同步记录列表' })
+    await within(list).findByRole('button', { name: /#1\b/ })
     await waitFor(() =>
       expect(screen.getByRole('link', { name: /^同步/ })).toHaveAccessibleName(want),
     )
@@ -416,9 +436,10 @@ describe('设置页', () => {
     const page = await openSettings()
     expect(
       await within(page).findByText(
-        '外观、屏蔽词与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效',
+        '外观与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效',
       ),
     ).toBeInTheDocument()
+    expect(within(page).queryByRole('button', { name: '管理' })).not.toBeInTheDocument()
     const group = await within(page).findByRole('group', { name: '简繁转换' })
     await waitFor(() =>
       expect(within(group).getByRole('button', { name: '遵循客户端' })).toHaveAttribute(

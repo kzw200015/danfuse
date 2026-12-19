@@ -5,6 +5,7 @@ import {
   PanelLeftOpenIcon,
   RefreshCwIcon,
   SettingsIcon,
+  ShieldBanIcon,
 } from 'lucide-react'
 import { NavLink, Outlet, useMatch } from 'react-router'
 
@@ -20,6 +21,7 @@ import { useLayoutStore } from '@/stores/layout'
 const navItems = [
   { to: '/catalog', label: '目录', icon: LibraryIcon },
   { to: '/sync', label: '同步', icon: RefreshCwIcon },
+  { to: '/blocked-words', label: '屏蔽词', icon: ShieldBanIcon },
   { to: '/settings', label: '设置', icon: SettingsIcon },
 ] as const
 
