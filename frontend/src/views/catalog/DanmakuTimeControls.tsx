@@ -21,7 +21,8 @@ export default function DanmakuTimeControls({
   fromMs: number | null
   onJump: (fromMs: number | null) => void
 }) {
-  const [text, setText] = useState('')
+  // 移动端折叠控件重新展开时，输入框需与外部当前的 fromMs 对齐
+  const [text, setText] = useState(() => (fromMs === null ? '' : formatDurationMs(fromMs)))
   // 拖动中的位置，没在拖动时为 null
   const [dragMs, setDragMs] = useState<number | null>(null)
 
@@ -55,7 +56,7 @@ export default function DanmakuTimeControls({
         <Input
           aria-label="跳到弹幕源时间"
           title="输入秒、m:ss 或 h:mm:ss，回车或点跳转；清空后回到开头"
-          className="h-7 w-20 shrink-0 tabular-nums"
+          className="h-8 w-24 shrink-0 tabular-nums md:h-7 md:w-20"
           placeholder="m:ss"
           aria-invalid={!empty && typed === null}
           value={text}

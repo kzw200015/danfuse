@@ -192,9 +192,9 @@ describe('defaultSeason', () => {
 
 /** 选中结果写成一行，便于比较 */
 function selected(sel: Selection) {
-  return sel.missing
-    ? `missing ${sel.missing}`
-    : `season ${sel.season?.id ?? '-'} episode ${sel.episode?.id ?? '-'}`
+  if (sel.missing) return `missing ${sel.missing}`
+  const legacy = sel.legacySeason ? ' legacySeason' : ''
+  return `season ${sel.season?.id ?? '-'} episode ${sel.episode?.id ?? '-'}${legacy}`
 }
 
 describe('resolveSelection', () => {
@@ -219,15 +219,16 @@ describe('resolveSelection', () => {
   it.each([
     ['剧：默认第 1 季，不选集', tv, undefined, undefined, 'season 11 episode -'],
     ['剧：选中季', tv, '10', undefined, 'season 10 episode -'],
-    ['剧：显式进入季面板 /season', tv, '11', 'season', 'season 11 episode -'],
+    ['剧：历史 /season 路径兼容', tv, '11', 'season', 'season 11 episode - legacySeason'],
     ['剧：选中集', tv, '11', '111', 'season 11 episode 111'],
     ['剧：季不在这部剧里', tv, '20', undefined, 'missing season'],
     ['剧：季 ID 不是数字', tv, 'abc', undefined, 'missing season'],
+    ['剧：历史 /season 但季不存在', tv, '20', 'season', 'missing season'],
     ['剧：集不在这一季里', tv, '10', '110', 'missing episode'],
     ['剧：没有季', { ...tv, seasons: [] }, undefined, undefined, 'season - episode -'],
     ['电影：直接选中唯一那一集', movie, undefined, undefined, 'season 20 episode 200'],
     ['电影：给了季也选中那一集', movie, '20', undefined, 'season 20 episode 200'],
-    ['电影：误入 /season 也落回正片', movie, '20', 'season', 'season 20 episode 200'],
+    ['电影：历史 /season 也落回正片', movie, '20', 'season', 'season 20 episode 200 legacySeason'],
     ['电影：季不存在', movie, '10', undefined, 'missing season'],
   ])('%s', (_, series, seasonId, episodeId, want) => {
     expect(selected(resolveSelection(series, seasonId, episodeId))).toBe(want)

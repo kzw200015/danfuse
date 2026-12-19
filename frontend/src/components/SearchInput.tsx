@@ -45,7 +45,7 @@ export function SearchInput({
         value={value}
         onChange={(e) => onValueChange(e.target.value)}
         className={cn(
-          sm ? 'h-7 pl-7 text-xs' : 'pl-8',
+          sm ? 'h-8 pl-7 text-base md:h-7 md:text-xs' : 'pl-8',
           (value || shortcut) && (sm ? 'pr-7' : 'pr-8'),
           className,
         )}

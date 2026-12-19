@@ -286,7 +286,7 @@ function CollectionFormBody({
             <Input
               id={defaultOffsetId}
               aria-label="默认偏移（秒）"
-              className="h-7 w-20 text-right tabular-nums"
+              className="h-8 w-20 text-right tabular-nums md:h-7"
               inputMode="decimal"
               aria-invalid={parsedDefaultOffset === null && !isIntermediateOffset(offsetText)}
               value={offsetText}

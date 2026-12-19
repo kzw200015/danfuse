@@ -5,14 +5,8 @@ import { toast } from 'sonner'
 import { deleteBindingFile, type FileBinding } from '@/api/bindings'
 import { ConfirmButton } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
+import { ResponsivePopover } from '@/components/ResponsivePopover'
 import { Button } from '@/components/ui/button'
-import {
-  Popover,
-  PopoverContent,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from '@/components/ui/popover'
 import { bindingKeys, useBindingFiles, useRefreshBindingFiles } from '@/hooks/use-bindings'
 import { formatDateTime } from '@/lib/time'
 
@@ -24,25 +18,22 @@ import { formatFileSize } from './catalog'
  */
 export default function BindingFilesPopover({ binding }: { binding: FileBinding }) {
   return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            className="inline-flex items-center hover:underline coarse:min-h-8"
-            title="查看弹幕文件"
-          />
-        }
-      >
-        {binding.sourceLabel}
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-[min(24rem,calc(100vw-2rem))] gap-2">
-        <PopoverHeader>
-          <PopoverTitle>弹幕文件</PopoverTitle>
-        </PopoverHeader>
-        <FileList binding={binding} />
-      </PopoverContent>
-    </Popover>
+    <ResponsivePopover
+      align="start"
+      title="弹幕文件"
+      popoverClassName="w-[min(24rem,calc(100vw-2rem))] gap-2"
+      trigger={
+        <button
+          type="button"
+          className="inline-flex items-center hover:underline coarse:min-h-8"
+          title="查看弹幕文件"
+        >
+          {binding.sourceLabel}
+        </button>
+      }
+    >
+      <FileList binding={binding} />
+    </ResponsivePopover>
   )
 }
 
@@ -68,14 +59,17 @@ function FileList({ binding }: { binding: FileBinding }) {
       {removeFile.error && (
         <ErrorNote onClose={removeFile.reset}>{removeFile.error.message}</ErrorNote>
       )}
-      <ul aria-label="弹幕文件" className="grid max-h-80 gap-1.5 overflow-y-auto text-xs">
+      <ul
+        aria-label="弹幕文件"
+        className="grid gap-2 text-xs max-md:divide-y max-md:text-sm md:max-h-80 md:gap-1.5 md:overflow-y-auto"
+      >
         {data.map((f) => {
           const deleting = removeFile.isPending && removeFile.variables === f.id
           return (
-            <li key={f.id} className="flex items-start gap-2">
+            <li key={f.id} className="flex items-start gap-2 max-md:pt-2 max-md:first:pt-0">
               <div className="grid min-w-0 flex-1 gap-0.5">
                 <span className="break-all">{f.name}</span>
-                <span className="text-muted-foreground tabular-nums">
+                <span className="text-xs text-muted-foreground tabular-nums">
                   {formatFileSize(f.size)}
                   {f.uploadedAt && ` · 加入于 ${formatDateTime(f.uploadedAt)}`}
                 </span>
@@ -88,7 +82,7 @@ function FileList({ binding }: { binding: FileBinding }) {
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        className="shrink-0 text-muted-foreground hover:text-destructive"
+                        className="shrink-0 text-muted-foreground hover:text-destructive max-md:size-9"
                         aria-label={`删除文件 ${f.name}`}
                         title="删除这份文件并按剩余文件重新解析"
                         disabled={removeFile.isPending}
@@ -107,7 +101,7 @@ function FileList({ binding }: { binding: FileBinding }) {
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    className="shrink-0 text-muted-foreground"
+                    className="shrink-0 text-muted-foreground max-md:size-9"
                     aria-label={`删除文件 ${f.name}`}
                     title="仅剩最后一份文件，如需移除请删除整个绑定"
                     disabled

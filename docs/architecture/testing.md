@@ -48,9 +48,9 @@
 
 - 测试文件放在各目录的 `__tests__/` 下，命名 `*.spec.ts(x)`；jsdom 环境，未开启 globals，需从 `vitest` 显式 import。测试文件被 `tsconfig.app.json` 排除，由 `tsconfig.vitest.json` 单独做类型检查。
 - 组件测试用 `vi.mock('@/api/<资源>')` 自动 mock 请求函数，并为每个用例新建 `QueryClient`（`src/__tests__/utils.tsx` 的 `newQueryClient()`）；`request` 的测试通过替换 `http.defaults.adapter` 模拟响应。
-- `vitest.setup.ts` 在每个用例结束后卸载组件、关掉还在显示的 toast、换回真实时间、`vi.resetAllMocks()`，测试文件不用再写这些 `afterEach`；mock 的返回值在 `beforeEach` 或用例里设置。
+- `vitest.setup.ts` 在每个用例结束后卸载组件、关掉还在显示的 toast、执行 `localStorage.clear()` 并调用 `initLayout()` 重置布局偏好状态、换回真实时间、`vi.resetAllMocks()`，测试文件不用再写这些 `afterEach`；mock 的返回值在 `beforeEach` 或用例里设置。
 - 涉及路由的测试用 `src/__tests__/utils.tsx` 的 `renderRoutes(path)`（`createMemoryRouter(routes)` 加新的 `QueryClient`）。根布局会取最近一次同步和设置，所以要 mock `@/api/sync`、`@/api/settings`，再调用同一文件的 `mockRootLayout()`。
 - 同一文件里还有共用的 fixture 与 mock（`settings`（含 `sources` 与 `danmakuFile`）、`binding`（`RemoteBinding`）、`fileBinding`、`seasonBinding`、`folderSeasonBinding`、`defaultPatterns`、`lighthouse`、`mockCatalog`、`syncRun`、`mockSyncRuns`、`seedSeries`、`card`，以及目录选择选出的文件 `picked`），新用例先找这里。
 - 涉及轮询的用例用 `vi.useFakeTimers({ shouldAdvanceTime: true })`，`vi.advanceTimersByTimeAsync` 推进轮询；点按钮前先等依赖的查询取到（按钮渲染出来时查询可能还没发出）。
-- jsdom 缺少的 `matchMedia`、`scrollIntoView` 在 `vitest.setup.ts` 里补上；那里还把 `findBy`/`waitFor` 的超时放宽到 3 秒（每个文件的第一个用例要现加载懒加载的页面）。
+- jsdom 缺少的 `matchMedia`、`scrollIntoView` 在 `vitest.setup.ts` 里补上，其中 `matchMedia` 默认按宽屏桌面（1440px）求值宽度媒体查询，避免未显式模拟视口的用例退化为窄屏；需要覆盖断点分支或动态切换视口时，使用 `src/__tests__/utils.tsx` 的 `mockViewport`（支持 `mobile`/`tablet`/`laptop`/`desktop` 语义档位或像素宽度，与 `vitest.setup.ts` 共用 `src/__tests__/media-query.ts` 的宽度查询求值，用例结束时自动还原）。`vitest.setup.ts` 还将 `findBy`/`waitFor` 的超时放宽到 3 秒（每个文件的第一个用例要现加载懒加载的页面）。
 - 纯函数（`lib/`、`views/catalog/catalog.ts` 等）的分支用表格用例在单元测试里覆盖，组件测试只验证用户能看到的流程，不再逐个分支重复。
