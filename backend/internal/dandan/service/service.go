@@ -1,6 +1,6 @@
 // Package service 弹弹 API 的业务层：识别、搜索、取季与取一集合并后的弹幕。返回的类型是内部结构，不含任何协议格式，
-// 协议的结构与转换在同级的 handler 包；查询（搜索季、取季和集）在 dao 包，读的是目录的表。
-// 文件：search.go 搜索、match.go 按文件名识别、season.go 取季（季与集的结构）、comment.go 取弹幕。
+// 协议的结构与转换在同级的 handler 包；查询（基于 pg_trgm 与规范化搜索列的检索、取季和集）在 dao 包，读的是目录的表。
+// 文件：search.go 搜索、match.go 按文件名识别、filename.go 文件名 Token 流解析、season.go 取季（季与集的结构）、comment.go 取弹幕。
 package service
 
 import (

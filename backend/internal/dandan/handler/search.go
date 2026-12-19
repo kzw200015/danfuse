@@ -44,21 +44,14 @@ func (h *Handler) SearchEpisodes(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()
 	resp := searchEpisodesResponse{responseBase: succeeded, Animes: []anime{}}
 	query := formQuery(r)
-	keyword, ok := searchKeyword(query, "anime")
 	var episode *int
 	if n, err := strconv.Atoi(strings.TrimSpace(query.Get("episode"))); err == nil && n > 0 {
 		episode = &n
 	}
-	var tmdbID *int64
-	if n, err := strconv.ParseInt(strings.TrimSpace(query.Get("tmdbId")), 10, 64); err == nil && n > 0 {
-		tmdbID = &n
-	}
-	if !ok && tmdbID == nil {
+	keyword, tmdbID, ok := parseSearchParams(query, "anime")
+	if !ok {
 		logSearch(r, start, "search/episodes", keyword, episode, 0, false)
 		return response.JSON(w, http.StatusOK, resp)
-	}
-	if !ok {
-		keyword = ""
 	}
 
 	result, err := h.svc.Search(r.Context(), service.SearchQuery{
@@ -71,6 +64,7 @@ func (h *Handler) SearchEpisodes(w http.ResponseWriter, r *http.Request) error {
 		return serverError(w, r, err, searchEpisodesResponse{responseBase: failed, Animes: []anime{}})
 	}
 	resp.HasMore = result.HasMore
+	resp.Animes = make([]anime, 0, len(result.Seasons))
 	for _, s := range result.Seasons {
 		resp.Animes = append(resp.Animes, toAnime(s))
 	}
@@ -99,28 +93,66 @@ type searchAnime struct {
 	IsFavorited     bool       `json:"isFavorited"`
 }
 
-// SearchAnime GET search/anime?keyword=
+// SearchAnime GET search/anime?keyword=&type=&tmdbId=
 // 与 search/episodes 是同一个搜索，keyword 的规则也相同（见 searchKeyword）；空格分开的词都要命中，与协议的说明一致。
+// type 支持 tvseries/tv/web（剧集）、tvspecial/ova（特别篇）、movie（电影），其余值忽略；tmdbId 为正整数时精确过滤；v2 忽略。
 // 结果是季，不带集，只给总集数，客户端再用 bangumiId 取作品详情。协议的响应没有 hasMore，最多返回 50 季，多出的截掉。
-// type、v2 忽略。
 func (h *Handler) SearchAnime(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()
 	resp := searchAnimeResponse{responseBase: succeeded, Animes: []searchAnime{}}
-	keyword, ok := searchKeyword(formQuery(r), "keyword")
+	query := formQuery(r)
+	keyword, tmdbID, ok := parseSearchParams(query, "keyword")
 	if !ok {
 		logSearch(r, start, "search/anime", keyword, nil, 0, false)
 		return response.JSON(w, http.StatusOK, resp)
 	}
+	kind := parseAnimeType(query.Get("type"))
 
-	result, err := h.svc.Search(r.Context(), service.SearchQuery{Keyword: keyword, MaxSeasons: maxSeasons})
+	result, err := h.svc.Search(r.Context(), service.SearchQuery{
+		Keyword:    keyword,
+		MaxSeasons: maxSeasons,
+		TMDBID:     tmdbID,
+		Kind:       kind,
+	})
 	if err != nil {
 		return serverError(w, r, err, searchAnimeResponse{responseBase: failed, Animes: []searchAnime{}})
 	}
+	resp.Animes = make([]searchAnime, 0, len(result.Seasons))
 	for _, s := range result.Seasons {
 		resp.Animes = append(resp.Animes, toSearchAnime(s))
 	}
 	logSearch(r, start, "search/anime", keyword, nil, len(result.Seasons), result.HasMore)
 	return response.JSON(w, http.StatusOK, resp)
+}
+
+// parseSearchParams 统一解析关键词（首尾去空白，至少 2 个字符有效）与可选正整数 tmdbId：
+// 两者都无效时 ok 为 false；仅 tmdbId 有效时清空无效短关键词。
+func parseSearchParams(query url.Values, keywordParam string) (keyword string, tmdbID *int64, ok bool) {
+	keyword = strings.TrimSpace(query.Get(keywordParam))
+	hasKeyword := utf8.RuneCountInString(keyword) >= minKeywordLen
+	if n, err := strconv.ParseInt(strings.TrimSpace(query.Get("tmdbId")), 10, 64); err == nil && n > 0 {
+		tmdbID = &n
+	}
+	if !hasKeyword && tmdbID == nil {
+		return keyword, nil, false
+	}
+	if !hasKeyword {
+		keyword = ""
+	}
+	return keyword, tmdbID, true
+}
+
+func parseAnimeType(raw string) *service.SeasonKind {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "tvseries", "tv", "web":
+		return new(service.KindSeries)
+	case "tvspecial", "ova":
+		return new(service.KindSpecial)
+	case "movie":
+		return new(service.KindMovie)
+	default:
+		return nil
+	}
 }
 
 // formQuery 按表单编码的规则解析查询串：有的客户端（例如 jellyfin-danmaku 插件）不对关键词做 URL 编码，
@@ -138,12 +170,6 @@ func logSearch(r *http.Request, start time.Time, api, keyword string, episode *i
 	logRequest(r, start, "dandanplay search",
 		slog.String("api", api), slog.String("keyword", keyword), optionalInt("episode", episode),
 		slog.Int("seasons", seasons), slog.Bool("has_more", hasMore))
-}
-
-// searchKeyword 取参数 name 作为搜索关键词，去掉首尾空白；不足 2 个字符时 ok 为 false，调用方直接返回空列表（协议规则）。
-func searchKeyword(query url.Values, name string) (keyword string, ok bool) {
-	keyword = strings.TrimSpace(query.Get(name))
-	return keyword, utf8.RuneCountInString(keyword) >= minKeywordLen
 }
 
 // toAnime 一季转成 search/episodes 里的作品。集按 service 给的顺序（集号升序）输出，不补占位：

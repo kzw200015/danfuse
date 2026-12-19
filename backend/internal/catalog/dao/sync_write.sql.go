@@ -14,27 +14,31 @@ import (
 
 const adoptSeriesByNaturalKey = `-- name: AdoptSeriesByNaturalKey :one
 UPDATE series
-SET original_title    = $1,
-    premiere_date     = $2,
-    tmdb_id           = $3,
-    catalog_source_id = $4,
-    updated_at        = $5
-WHERE type = $6
-  AND title = $7
-  AND year IS NOT DISTINCT FROM $8::int
+SET original_title        = $1,
+    search_title          = $2,
+    search_original_title = $3,
+    premiere_date         = $4,
+    tmdb_id               = $5,
+    catalog_source_id     = $6,
+    updated_at            = $7
+WHERE type = $8
+  AND title = $9
+  AND year IS NOT DISTINCT FROM $10::int
   AND tmdb_id IS NULL
 RETURNING id, poster_sha256, poster_tag
 `
 
 type AdoptSeriesByNaturalKeyParams struct {
-	OriginalTitle   *string
-	PremiereDate    pgtype.Date
-	TmdbID          *int64
-	CatalogSourceID *string
-	UpdatedAt       time.Time
-	Type            string
-	Title           string
-	Year            *int32
+	OriginalTitle       *string
+	SearchTitle         string
+	SearchOriginalTitle string
+	PremiereDate        pgtype.Date
+	TmdbID              *int64
+	CatalogSourceID     *string
+	UpdatedAt           time.Time
+	Type                string
+	Title               string
+	Year                *int32
 }
 
 type AdoptSeriesByNaturalKeyRow struct {
@@ -43,11 +47,13 @@ type AdoptSeriesByNaturalKeyRow struct {
 	PosterTag    string
 }
 
-// 按自然键 (type, title, year) 在没有 TMDB ID 的剧里找一部，覆盖原名、首播日期、目录源 ID 并补上 TMDB ID（目录源没给时仍为空）。
+// 按自然键 (type, title, year) 在没有 TMDB ID 的剧里找一部，覆盖原名、首播日期、目录源 ID、规范化搜索文本并补上 TMDB ID（目录源没给时仍为空）。
 // 年份都为空也算同一部剧。没有这部剧时没有行。
 func (q *Queries) AdoptSeriesByNaturalKey(ctx context.Context, arg AdoptSeriesByNaturalKeyParams) (AdoptSeriesByNaturalKeyRow, error) {
 	row := q.db.QueryRow(ctx, adoptSeriesByNaturalKey,
 		arg.OriginalTitle,
+		arg.SearchTitle,
+		arg.SearchOriginalTitle,
 		arg.PremiereDate,
 		arg.TmdbID,
 		arg.CatalogSourceID,
@@ -62,21 +68,23 @@ func (q *Queries) AdoptSeriesByNaturalKey(ctx context.Context, arg AdoptSeriesBy
 }
 
 const insertSeries = `-- name: InsertSeries :one
-INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, created_at, updated_at)
+INSERT INTO series (type, title, original_title, search_title, search_original_title, year, premiere_date, tmdb_id, catalog_source_id, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5,
-        $6, $7, $8::timestamptz, $8::timestamptz)
+        $6, $7, $8, $9, $10::timestamptz, $10::timestamptz)
 RETURNING id
 `
 
 type InsertSeriesParams struct {
-	Type            string
-	Title           string
-	OriginalTitle   *string
-	Year            *int32
-	PremiereDate    pgtype.Date
-	TmdbID          *int64
-	CatalogSourceID *string
-	Now             time.Time
+	Type                string
+	Title               string
+	OriginalTitle       *string
+	SearchTitle         string
+	SearchOriginalTitle string
+	Year                *int32
+	PremiereDate        pgtype.Date
+	TmdbID              *int64
+	CatalogSourceID     *string
+	Now                 time.Time
 }
 
 func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (int64, error) {
@@ -84,6 +92,8 @@ func (q *Queries) InsertSeries(ctx context.Context, arg InsertSeriesParams) (int
 		arg.Type,
 		arg.Title,
 		arg.OriginalTitle,
+		arg.SearchTitle,
+		arg.SearchOriginalTitle,
 		arg.Year,
 		arg.PremiereDate,
 		arg.TmdbID,
@@ -127,26 +137,6 @@ func (q *Queries) ListKnownPosterTags(ctx context.Context) ([]ListKnownPosterTag
 		return nil, err
 	}
 	return items, nil
-}
-
-const setSeasonSearchVectors = `-- name: SetSeasonSearchVectors :exec
-UPDATE seasons se
-SET search_vector = u.vector::tsvector
-FROM (SELECT unnest($1::bigint[]) AS id, unnest($2::text[]) AS vector) u
-WHERE se.id = u.id
-  AND se.search_vector IS DISTINCT FROM u.vector::tsvector
-`
-
-type SetSeasonSearchVectorsParams struct {
-	Ids     []int64
-	Vectors []string
-}
-
-// 一条语句写入多季的搜索列，没变的不重写（列上有 GIN 索引，重写一行要重新插入它的全部词条）。
-// 搜索列是 Go 生成的 tsvector 文本（fulltext.SearchVector），直接转换，不经过 PostgreSQL 的分词器。
-func (q *Queries) SetSeasonSearchVectors(ctx context.Context, arg SetSeasonSearchVectorsParams) error {
-	_, err := q.db.Exec(ctx, setSeasonSearchVectors, arg.Ids, arg.Vectors)
-	return err
 }
 
 const setSeriesPoster = `-- name: SetSeriesPoster :exec
@@ -197,26 +187,30 @@ func (q *Queries) SetSeriesPosterTag(ctx context.Context, arg SetSeriesPosterTag
 
 const updateSeriesByTMDBID = `-- name: UpdateSeriesByTMDBID :one
 UPDATE series
-SET title             = $1,
-    original_title    = $2,
-    year              = $3,
-    premiere_date     = $4,
-    catalog_source_id = $5,
-    updated_at        = $6
-WHERE type = $7
-  AND tmdb_id = $8::bigint
+SET title                 = $1,
+    original_title        = $2,
+    search_title          = $3,
+    search_original_title = $4,
+    year                  = $5,
+    premiere_date         = $6,
+    catalog_source_id     = $7,
+    updated_at            = $8
+WHERE type = $9
+  AND tmdb_id = $10::bigint
 RETURNING id, poster_sha256, poster_tag
 `
 
 type UpdateSeriesByTMDBIDParams struct {
-	Title           string
-	OriginalTitle   *string
-	Year            *int32
-	PremiereDate    pgtype.Date
-	CatalogSourceID *string
-	UpdatedAt       time.Time
-	Type            string
-	TmdbID          int64
+	Title               string
+	OriginalTitle       *string
+	SearchTitle         string
+	SearchOriginalTitle string
+	Year                *int32
+	PremiereDate        pgtype.Date
+	CatalogSourceID     *string
+	UpdatedAt           time.Time
+	Type                string
+	TmdbID              int64
 }
 
 type UpdateSeriesByTMDBIDRow struct {
@@ -225,12 +219,14 @@ type UpdateSeriesByTMDBIDRow struct {
 	PosterTag    string
 }
 
-// 按身份 (type, tmdb_id) 更新一部剧：标题、年份、原名、首播日期、目录源 ID 都随目录源覆盖（见 docs/adr/0007）。没有这部剧时没有行。
+// 按身份 (type, tmdb_id) 更新一部剧：标题、年份、原名、首播日期、目录源 ID 与规范化搜索文本都随目录源覆盖（见 docs/adr/0007）。没有这部剧时没有行。
 // 仅带回海报比对所需的列（poster_sha256 / poster_tag），不拉取 poster_data。
 func (q *Queries) UpdateSeriesByTMDBID(ctx context.Context, arg UpdateSeriesByTMDBIDParams) (UpdateSeriesByTMDBIDRow, error) {
 	row := q.db.QueryRow(ctx, updateSeriesByTMDBID,
 		arg.Title,
 		arg.OriginalTitle,
+		arg.SearchTitle,
+		arg.SearchOriginalTitle,
 		arg.Year,
 		arg.PremiereDate,
 		arg.CatalogSourceID,
@@ -289,19 +285,21 @@ func (q *Queries) UpsertEpisodes(ctx context.Context, arg UpsertEpisodesParams) 
 }
 
 const upsertSeason = `-- name: UpsertSeason :one
-INSERT INTO seasons (series_id, number, title, created_at, updated_at)
-VALUES ($1, $2, $3, $4::timestamptz, $4::timestamptz)
+INSERT INTO seasons (series_id, number, title, search_title, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5::timestamptz, $5::timestamptz)
 ON CONFLICT (series_id, number) DO UPDATE
-SET title      = excluded.title,
-    updated_at = excluded.updated_at
+SET title        = excluded.title,
+    search_title = excluded.search_title,
+    updated_at   = excluded.updated_at
 RETURNING id, (xmax = 0)::boolean AS created
 `
 
 type UpsertSeasonParams struct {
-	SeriesID int64
-	Number   int32
-	Title    *string
-	Now      time.Time
+	SeriesID    int64
+	Number      int32
+	Title       *string
+	SearchTitle string
+	Now         time.Time
 }
 
 type UpsertSeasonRow struct {
@@ -316,6 +314,7 @@ func (q *Queries) UpsertSeason(ctx context.Context, arg UpsertSeasonParams) (Ups
 		arg.SeriesID,
 		arg.Number,
 		arg.Title,
+		arg.SearchTitle,
 		arg.Now,
 	)
 	var i UpsertSeasonRow

@@ -36,35 +36,49 @@ func newMigrationProvider(t *testing.T, pool *pgxpool.Pool) *goose.Provider {
 	return provider
 }
 
-// TestRebuildSearchVectorMigration 验证 00017 Go 数据迁移能重算已有季的 seasons.search_vector，使繁体剧可被简体检索命中。
-func TestRebuildSearchVectorMigration(t *testing.T) {
+// TestPgTrgmSearchMigration 验证 00019 + 00020 迁移能启用 pg_trgm、删除 search_vector、新增规范化搜索列并回填存量数据，且支持回滚再升级。
+func TestPgTrgmSearchMigration(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	ctx := t.Context()
 	provider := newMigrationProvider(t, pool)
 
-	// 先回滚到 16，再写入未归一化的繁体剧并重跑 Migrate（顺序执行 00017 与 00018）
-	if _, err := provider.DownTo(ctx, 16); err != nil {
-		t.Fatalf("DownTo(16): %v", err)
+	// 先回滚到 18，按旧表结构写入繁体剧与季标题，再升级触发 00019 + 00020 回填
+	if _, err := provider.DownTo(ctx, 18); err != nil {
+		t.Fatalf("DownTo(18): %v", err)
 	}
 	var seriesID, seasonID int64
-	if err := pool.QueryRow(ctx, `INSERT INTO series (type, title) VALUES ('tv', '進擊的巨人') RETURNING id`).Scan(&seriesID); err != nil {
-		t.Fatalf("seed series: %v", err)
+	if err := pool.QueryRow(ctx, `INSERT INTO series (type, title, original_title) VALUES ('tv', '進擊的巨人', '剣と桜') RETURNING id`).Scan(&seriesID); err != nil {
+		t.Fatalf("seed v18 series: %v", err)
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO seasons (series_id, number, search_vector) VALUES ($1, 1, to_tsvector('simple', '進擊')) RETURNING id`, seriesID).Scan(&seasonID); err != nil {
-		t.Fatalf("seed stale search_vector: %v", err)
+	if err := pool.QueryRow(ctx, `INSERT INTO seasons (series_id, number, title) VALUES ($1, 1, '歸航篇') RETURNING id`, seriesID).Scan(&seasonID); err != nil {
+		t.Fatalf("seed v18 season: %v", err)
 	}
 
 	if err := database.Migrate(ctx, pool, discard); err != nil {
-		t.Fatalf("Migrate: %v", err)
+		t.Fatalf("Migrate to latest: %v", err)
 	}
 
-	var matched bool
-	if err := pool.QueryRow(ctx, `SELECT search_vector @@ to_tsquery('simple', '进击') FROM seasons WHERE id = $1`, seasonID).Scan(&matched); err != nil {
-		t.Fatalf("query rebuilt search_vector: %v", err)
+	var searchTitle, searchOrig, seasonSearchTitle string
+	if err := pool.QueryRow(ctx, `SELECT search_title, search_original_title FROM series WHERE id = $1`, seriesID).
+		Scan(&searchTitle, &searchOrig); err != nil {
+		t.Fatalf("read backfilled series search columns: %v", err)
 	}
-	if !matched {
-		t.Errorf("00017 迁移重算后应支持简体查询 '进击' 命中繁体标题「進擊的巨人」")
+	if err := pool.QueryRow(ctx, `SELECT search_title FROM seasons WHERE id = $1`, seasonID).Scan(&seasonSearchTitle); err != nil {
+		t.Fatalf("read backfilled season search_title: %v", err)
+	}
+	if searchTitle != "进击的巨人" || searchOrig != "剑と樱" || seasonSearchTitle != "归航篇" {
+		t.Errorf("backfilled = (%q, %q, %q), want (进击的巨人, 剑と樱, 归航篇)",
+			searchTitle, searchOrig, seasonSearchTitle)
+	}
+
+	// 验证 pg_trgm 扩展与表达式索引可用
+	var sim float32
+	if err := pool.QueryRow(ctx, `SELECT similarity('进击的巨人', replace(search_title, ' ', '')) FROM series WHERE id = $1`, seriesID).Scan(&sim); err != nil {
+		t.Fatalf("query pg_trgm similarity: %v", err)
+	}
+	if sim < 0.99 {
+		t.Errorf("pg_trgm similarity = %v, want 1.0", sim)
 	}
 }
 

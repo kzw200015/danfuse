@@ -13,7 +13,6 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/dao"
-	"github.com/kzw200015/danfuse/backend/internal/fulltext"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 )
 
@@ -105,16 +104,24 @@ func (s *SyncService) syncItem(lease *database.Lease, run *syncRun, item catalog
 type createdCounts struct{ series, seasons, episodes int32 }
 
 // writeSeries 同步核心，每部剧一个事务（经租约 token 校验）：按身份写入剧（见 upsertSeries），再按季号依次 upsert 季、每季一条语句 upsert 它的集，
-// 键以外的字段用目录源的数据覆盖（没变的集不重写），重算这部剧所有季的搜索列，最后按 sha256 处理海报（下载失败的保留旧海报）。
+// 键以外的字段用目录源的数据覆盖（没变的集不重写），最后按 sha256 处理海报（下载失败的保留旧海报）。
 // 同一个身份出现多次时后写的覆盖先写的。返回这个事务里新增的剧、季、集数量。
 // 网络请求都在事务之外：适配在交出这部剧之前已经取完了它的季和集、下载完了海报。
 func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) (createdCounts, error) {
 	ctx := lease.Context()
 	now := time.Now()
+	// 在进入短事务前完成纯 CPU 文本规范化（含首次 OpenCC 字典加载）
+	searchTitle := catalog.SearchTextWords(series.Title)
+	searchOriginalTitle := catalog.SearchTextWords(series.OriginalTitle)
+	seasonSearchTitles := make([]string, len(series.Seasons))
+	for i, season := range series.Seasons {
+		seasonSearchTitles[i] = catalog.SearchTextWords(season.Title)
+	}
+
 	var created createdCounts
 	err := lease.InTx(ctx, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		seriesRow, seriesCreated, err := upsertSeries(ctx, q, series, now)
+		seriesRow, seriesCreated, err := upsertSeries(ctx, q, series, searchTitle, searchOriginalTitle, now)
 		if err != nil {
 			return err
 		}
@@ -122,12 +129,13 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 			created.series++
 		}
 
-		for _, season := range series.Seasons {
+		for i, season := range series.Seasons {
 			seasonRow, err := q.UpsertSeason(ctx, dao.UpsertSeasonParams{
-				SeriesID: seriesRow.ID,
-				Number:   int32(season.Number),
-				Title:    nullIfEmpty(season.Title),
-				Now:      now,
+				SeriesID:    seriesRow.ID,
+				Number:      int32(season.Number),
+				Title:       nullIfEmpty(season.Title),
+				SearchTitle: seasonSearchTitles[i],
+				Now:         now,
 			})
 			if err != nil {
 				return fmt.Errorf("upsert season %d: %w", season.Number, err)
@@ -143,9 +151,6 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 			created.episodes += n
 		}
 
-		if err := writeSearchVectors(ctx, q, seriesRow.ID, series); err != nil {
-			return err
-		}
 		if series.PosterErr == nil { // 下载失败时保留旧海报，警告由 syncItem 记
 			if err := writePoster(ctx, q, seriesRow, series); err != nil {
 				return err
@@ -193,17 +198,19 @@ type seriesPosterState struct {
 //  3. 都没找到就新增。
 //
 // 分三步而不是一条 ON CONFLICT：同步持有租约，没有并发的写入者；同步进行中删除的剧，下一步按新行处理即可。
-func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, updatedAt time.Time) (seriesPosterState, bool, error) {
+func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, searchTitle, searchOriginalTitle string, updatedAt time.Time) (seriesPosterState, bool, error) {
 	if series.TMDBID != nil {
 		row, err := q.UpdateSeriesByTMDBID(ctx, dao.UpdateSeriesByTMDBIDParams{
-			Type:            string(series.Type),
-			TmdbID:          *series.TMDBID,
-			Title:           series.Title,
-			OriginalTitle:   nullIfEmpty(series.OriginalTitle),
-			Year:            int32Ptr(series.Year),
-			PremiereDate:    date(series.PremiereDate),
-			CatalogSourceID: nullIfEmpty(series.SourceID),
-			UpdatedAt:       updatedAt,
+			Type:                string(series.Type),
+			TmdbID:              *series.TMDBID,
+			Title:               series.Title,
+			OriginalTitle:       nullIfEmpty(series.OriginalTitle),
+			SearchTitle:         searchTitle,
+			SearchOriginalTitle: searchOriginalTitle,
+			Year:                int32Ptr(series.Year),
+			PremiereDate:        date(series.PremiereDate),
+			CatalogSourceID:     nullIfEmpty(series.SourceID),
+			UpdatedAt:           updatedAt,
 		})
 		if err == nil {
 			return seriesPosterState(row), false, nil
@@ -214,14 +221,16 @@ func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, up
 	}
 
 	row, err := q.AdoptSeriesByNaturalKey(ctx, dao.AdoptSeriesByNaturalKeyParams{
-		Type:            string(series.Type),
-		Title:           series.Title,
-		Year:            int32Ptr(series.Year),
-		OriginalTitle:   nullIfEmpty(series.OriginalTitle),
-		PremiereDate:    date(series.PremiereDate),
-		TmdbID:          series.TMDBID,
-		CatalogSourceID: nullIfEmpty(series.SourceID),
-		UpdatedAt:       updatedAt,
+		Type:                string(series.Type),
+		Title:               series.Title,
+		Year:                int32Ptr(series.Year),
+		OriginalTitle:       nullIfEmpty(series.OriginalTitle),
+		SearchTitle:         searchTitle,
+		SearchOriginalTitle: searchOriginalTitle,
+		PremiereDate:        date(series.PremiereDate),
+		TmdbID:              series.TMDBID,
+		CatalogSourceID:     nullIfEmpty(series.SourceID),
+		UpdatedAt:           updatedAt,
 	})
 	if err == nil {
 		return seriesPosterState(row), false, nil
@@ -231,37 +240,21 @@ func upsertSeries(ctx context.Context, q *dao.Queries, series catalog.Series, up
 	}
 
 	id, err := q.InsertSeries(ctx, dao.InsertSeriesParams{
-		Type:            string(series.Type),
-		Title:           series.Title,
-		OriginalTitle:   nullIfEmpty(series.OriginalTitle),
-		Year:            int32Ptr(series.Year),
-		PremiereDate:    date(series.PremiereDate),
-		TmdbID:          series.TMDBID,
-		CatalogSourceID: nullIfEmpty(series.SourceID),
-		Now:             updatedAt,
+		Type:                string(series.Type),
+		Title:               series.Title,
+		OriginalTitle:       nullIfEmpty(series.OriginalTitle),
+		SearchTitle:         searchTitle,
+		SearchOriginalTitle: searchOriginalTitle,
+		Year:                int32Ptr(series.Year),
+		PremiereDate:        date(series.PremiereDate),
+		TmdbID:              series.TMDBID,
+		CatalogSourceID:     nullIfEmpty(series.SourceID),
+		Now:                 updatedAt,
 	})
 	if err != nil {
 		return seriesPosterState{}, false, fmt.Errorf("insert series: %w", err)
 	}
 	return seriesPosterState{ID: id}, true, nil
-}
-
-// writeSearchVectors 重算一部剧所有季的搜索列，在这部剧的事务里调用。包括这次目录源没有给出的季：
-// 剧名、原名是每一季搜索列的一部分，原名变了每一季都要重算。
-func writeSearchVectors(ctx context.Context, q *dao.Queries, seriesID int64, series catalog.Series) error {
-	seasons, err := q.ListSeasonsBySeries(ctx, seriesID)
-	if err != nil {
-		return fmt.Errorf("list seasons: %w", err)
-	}
-	p := dao.SetSeasonSearchVectorsParams{Ids: make([]int64, len(seasons)), Vectors: make([]string, len(seasons))}
-	for i, se := range seasons {
-		p.Ids[i] = se.ID
-		p.Vectors[i] = fulltext.SearchVector(series.Type, series.Title, series.OriginalTitle, int(se.Number), emptyIfNull(se.Title))
-	}
-	if err := q.SetSeasonSearchVectors(ctx, p); err != nil {
-		return fmt.Errorf("set search vectors: %w", err)
-	}
-	return nil
 }
 
 // writePoster 按标记与 sha256 处理一部剧的内联海报，在这部剧的事务里调用（upsert 已锁住剧这一行）：
@@ -321,14 +314,6 @@ func nullIfEmpty(s string) *string {
 		return nil
 	}
 	return &s
-}
-
-// emptyIfNull null 读作空串。
-func emptyIfNull(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }
 
 func int32Ptr(v *int) *int32 {

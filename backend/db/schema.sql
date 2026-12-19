@@ -1,5 +1,9 @@
 -- 由 go run ./cmd/dev schema 根据 db/migrations 生成，不要手改。表结构以迁移为准，这里只用来查看。
 
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
+
+COMMENT ON EXTENSION pg_trgm IS 'text similarity measurement and index searching based on trigrams';
+
 CREATE TABLE public.binding_file_sources (
     binding_id bigint NOT NULL,
     kind text DEFAULT 'file'::text NOT NULL,
@@ -250,7 +254,7 @@ CREATE TABLE public.seasons (
     title text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    search_vector tsvector DEFAULT ''::tsvector NOT NULL,
+    search_title text DEFAULT ''::text NOT NULL,
     CONSTRAINT seasons_number_check CHECK ((number >= 0))
 );
 
@@ -278,6 +282,8 @@ CREATE TABLE public.series (
     poster_content_type text,
     poster_data bytea,
     poster_sha256 bytea,
+    search_title text DEFAULT ''::text NOT NULL,
+    search_original_title text DEFAULT ''::text NOT NULL,
     CONSTRAINT series_poster_check CHECK ((((poster_data IS NULL) AND (poster_content_type IS NULL) AND (poster_sha256 IS NULL) AND (poster_tag = ''::text)) OR ((poster_data IS NOT NULL) AND (poster_content_type IS NOT NULL) AND (poster_content_type <> ''::text) AND (poster_sha256 IS NOT NULL) AND (octet_length(poster_sha256) = 32)))),
     CONSTRAINT series_title_check CHECK ((btrim(title) <> ''::text)),
     CONSTRAINT series_tmdb_id_check CHECK ((tmdb_id > 0)),
@@ -420,9 +426,13 @@ CREATE INDEX season_binding_collections_follow_idx ON public.season_binding_coll
 
 CREATE INDEX season_bindings_season_id_idx ON public.season_bindings USING btree (season_id);
 
-CREATE INDEX seasons_search_vector_idx ON public.seasons USING gin (search_vector);
+CREATE INDEX seasons_search_title_compact_trgm_idx ON public.seasons USING gin (replace(search_title, ' '::text, ''::text) public.gin_trgm_ops) WHERE (search_title <> ''::text);
 
 CREATE UNIQUE INDEX series_natural_key_idx ON public.series USING btree (type, title, year) NULLS NOT DISTINCT WHERE (tmdb_id IS NULL);
+
+CREATE INDEX series_search_original_title_compact_trgm_idx ON public.series USING gin (replace(search_original_title, ' '::text, ''::text) public.gin_trgm_ops) WHERE (search_original_title <> ''::text);
+
+CREATE INDEX series_search_title_compact_trgm_idx ON public.series USING gin (replace(search_title, ' '::text, ''::text) public.gin_trgm_ops);
 
 CREATE UNIQUE INDEX series_tmdb_id_type_idx ON public.series USING btree (tmdb_id, type) WHERE (tmdb_id IS NOT NULL);
 
