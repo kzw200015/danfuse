@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"testing"
@@ -12,12 +13,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
@@ -333,7 +332,8 @@ func TestDeleteSeasonBindingDuringDeleteSeason(t *testing.T) {
 }
 
 // TestDeleteSeasonBindingDuringRefetchReplace 删除季绑定（级联删 bindings → danmaku）与槽位绑定的
-// 清空后重新拉取（删 danmaku → 改 bindings）交错执行：经由结构读写咨询锁隔离，不死锁且无残留数据。
+// 清空后重新拉取（删 danmaku → 改 bindings）交错执行：Refetch 已在事务内删改完 danmaku 并停在 bindings 行锁时，
+// Delete 在结构排他锁上排队，经由结构读写咨询锁隔离，不死锁且无残留数据。
 func TestDeleteSeasonBindingDuringRefetchReplace(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -345,27 +345,90 @@ func TestDeleteSeasonBindingDuringRefetchReplace(t *testing.T) {
 		sb := env.create()
 		slotBindingID := testenv.QueryInt(t, pool, `SELECT id FROM bindings WHERE season_binding_id = $1`, sb.ID)
 
-		// 在另一个事务里持结构排他锁，让 Refetch(replace=true) 与 Delete(sb) 同时排队后一齐放行
-		release := env.holdLock(func(tx pgx.Tx) error {
-			return database.LockStructureExclusive(t.Context(), tx)
-		})
+		// 锁住槽位绑定的物理行，使真实 Refetch(replace=true) 持结构共享锁完成 DeleteDanmaku/InsertDanmaku 后停在更新 bindings 上
+		release := env.holdRowLock(`SELECT id FROM bindings WHERE id = $1 FOR UPDATE`, slotBindingID)
 		refetched := goDo(func() error {
 			_, _, err := env.bindingSvc.Refetch(t.Context(), slotBindingID, true)
 			return err
 		})
+		env.waitLockWaiters(1)
 		deleted := goDo(func() error {
 			return env.svc.Delete(t.Context(), sb.ID)
 		})
 		env.waitLockWaiters(2)
 		release()
 
+		if err := <-refetched; err != nil {
+			t.Fatalf("Refetch: %v", err)
+		}
 		if err := <-deleted; err != nil {
 			t.Fatalf("Delete season binding: %v", err)
 		}
-		if err := <-refetched; err != nil {
-			testutil.AssertAppError(t, err, http.StatusNotFound, "绑定已被删除")
-		}
 		assertStrings(t, "绑定", env.bindings(), nil)
+	})
+}
+
+// TestSameSeasonBindingConcurrentWrites 同一个季绑定上的并发写入（保存文件夹表单与批量改偏移）
+// 经季绑定咨询锁有序串行，不死锁且保持全部持久化不变量。
+func TestSameSeasonBindingConcurrentWrites(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		env := newSeasonEnv(t, pool, &testenv.FakeCollector{}, 1, 2)
+		d, err := env.svc.CreateFolder(t.Context(), 1, []danmakufile.File{
+			testenv.Snapshot1("星海旅人/01.xml"),
+		}, service.FolderForm{Mapping: seasonbinding.Mapping{From: 1, To: 1}, Rule: seasonbinding.DefaultEpisodeRule()})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// 锁住季绑定行，使先进入的 UpdateOffset 持结构共享锁与季绑定锁并停在更新 season_bindings 上，再并发触发 SaveFolder
+		release := env.holdRowLock(`SELECT id FROM season_bindings WHERE id = $1 FOR UPDATE`, d.ID)
+		offsetDone := goDo(func() error {
+			_, err := env.svc.UpdateOffset(t.Context(), d.ID, service.OffsetUpdate{
+				Mode:          service.OffsetModeSet,
+				ValueMs:       2000,
+				UpdateDefault: true,
+				ApplyToSlots:  true,
+			})
+			return err
+		})
+		env.waitLockWaiters(1)
+		saveDone := goDo(func() error {
+			_, err := env.svc.SaveFolder(t.Context(), d.ID, []danmakufile.File{
+				testenv.Snapshot1("星海旅人/01.xml"),
+				testenv.Snapshot2("星海旅人/02.xml"),
+			}, service.FolderForm{Mapping: seasonbinding.Mapping{From: 1, To: 1}, Rule: seasonbinding.DefaultEpisodeRule()})
+			return err
+		})
+		env.waitLockWaiters(2)
+		release()
+
+		if err := <-offsetDone; err != nil {
+			t.Fatalf("UpdateOffset: %v", err)
+		}
+		if err := <-saveDone; err != nil {
+			t.Fatalf("SaveFolder: %v", err)
+		}
+		if got := env.get(d.ID).DefaultOffset; got != 2 {
+			t.Errorf("defaultOffset = %v, want 2", got)
+		}
+		assertStrings(t, "绑定", env.bindings(), []string{"1 01 1", "2 02 1"})
+	})
+}
+
+// TestSeasonBindingOutOfRangeIDReturns404 超出 56 位咨询锁上限的正 int64 ID 在删除与改偏移时返回 404，而非 500。
+func TestSeasonBindingOutOfRangeIDReturns404(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		env := newSeasonEnv(t, pool, &testenv.FakeCollector{}, 1)
+
+		testutil.AssertAppError(t, env.svc.Delete(t.Context(), math.MaxInt64), http.StatusNotFound, "季绑定不存在")
+		_, err := env.svc.UpdateOffset(t.Context(), math.MaxInt64, service.OffsetUpdate{
+			Mode:          service.OffsetModeSet,
+			ValueMs:       1000,
+			UpdateDefault: true,
+		})
+		testutil.AssertAppError(t, err, http.StatusNotFound, "季绑定不存在")
 	})
 }
 
@@ -412,7 +475,8 @@ func TestUpdateOffsetDeltaConcurrentCheckViolation(t *testing.T) {
 	})
 }
 
-// TestDifferentSeasonBindingsDoNotBlockEachOther 不同季绑定的日常写入（共享结构锁 + 各自季绑定对象锁）互不阻塞。
+// TestDifferentSeasonBindingsDoNotBlockEachOther 不同季绑定的日常写入（共享结构锁 + 各自季绑定对象锁）互不阻塞：
+// 当 sb1 的真实 UpdateOffset 停在更新自身行时，sb2 的 UpdateOffset 仍能立即完成。
 func TestDifferentSeasonBindingsDoNotBlockEachOther(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -427,13 +491,17 @@ func TestDifferentSeasonBindingsDoNotBlockEachOther(t *testing.T) {
 		sb1 := env.createWith(collectionForm("list/s1"))
 		sb2 := env.createWith(collectionForm("list/s2"))
 
-		release := env.holdLock(func(tx pgx.Tx) error {
-			if err := database.LockStructureShared(t.Context(), tx); err != nil {
-				return err
-			}
-			return database.LockSeasonBinding(t.Context(), tx, sb1.ID)
+		release := env.holdRowLock(`SELECT id FROM season_bindings WHERE id = $1 FOR UPDATE`, sb1.ID)
+		done1 := goDo(func() error {
+			_, err := env.svc.UpdateOffset(t.Context(), sb1.ID, service.OffsetUpdate{
+				Mode:          service.OffsetModeSet,
+				ValueMs:       3000,
+				UpdateDefault: true,
+				ApplyToSlots:  true,
+			})
+			return err
 		})
-		defer release()
+		env.waitLockWaiters(1)
 
 		got, err := env.svc.UpdateOffset(t.Context(), sb2.ID, service.OffsetUpdate{
 			Mode:          service.OffsetModeSet,
@@ -446,6 +514,11 @@ func TestDifferentSeasonBindingsDoNotBlockEachOther(t *testing.T) {
 		}
 		if got.DefaultOffset != 5 {
 			t.Errorf("defaultOffset = %v, want 5", got.DefaultOffset)
+		}
+
+		release()
+		if err := <-done1; err != nil {
+			t.Fatalf("UpdateOffset(sb1): %v", err)
 		}
 	})
 }

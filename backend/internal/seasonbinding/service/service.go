@@ -214,6 +214,9 @@ func lockSeasonBindingExclusive(ctx context.Context, tx pgx.Tx, q *dao.Queries, 
 
 func lockSeasonBindingAfterStructure(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.SeasonBinding, error) {
 	if err := database.LockSeasonBinding(ctx, tx, id); err != nil {
+		if errors.Is(err, database.ErrLockIDOutOfRange) {
+			return dao.SeasonBinding{}, errSeasonBindingNotFound
+		}
 		return dao.SeasonBinding{}, err
 	}
 	sb, err := q.GetSeasonBindingRow(ctx, id)

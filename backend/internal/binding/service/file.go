@@ -48,7 +48,7 @@ func FileAPIError(err error) error {
 }
 
 // CreateFromFiles 用一组弹幕文件给一集创建绑定：一次上传的几份文件合起来是一个弹幕源。
-// 先解析（有一份认不出就不创建），再在一个事务里锁住这一集、创建文件集、建出绑定并写入弹幕。
+// 先解析（有一份认不出就不创建），再在一个事务里持结构共享锁并确认这一集存在、创建文件集、建出绑定并写入弹幕。
 // 标题取第一份文件的文件名（去掉扩展名）。同一集可以有多个用弹幕文件建的绑定，不查重。
 func (s *Service) CreateFromFiles(ctx context.Context, episodeID int64, files []danmakufile.File) (View, error) {
 	if len(files) == 0 {

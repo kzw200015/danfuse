@@ -270,7 +270,7 @@ func emptySlots(d service.Detail) []string {
 	return got
 }
 
-// holdLock 在另一个事务里执行 fn（例如获取事务级咨询锁），返回的函数回滚这个事务、放开锁。
+// holdLock 在另一个事务里执行 fn，返回的函数回滚这个事务、放开锁。
 func (e *seasonEnv) holdLock(fn func(pgx.Tx) error) (release func()) {
 	e.t.Helper()
 	tx, err := e.pool.Begin(e.t.Context())
@@ -285,16 +285,12 @@ func (e *seasonEnv) holdLock(fn func(pgx.Tx) error) (release func()) {
 }
 
 // holdRowLock 在另一个事务里执行 sql 锁住行，返回的函数回滚这个事务、放开锁。
-func (e *seasonEnv) holdRowLock(sql string) (release func()) {
+func (e *seasonEnv) holdRowLock(sql string, args ...any) (release func()) {
 	e.t.Helper()
-	tx, err := e.pool.Begin(e.t.Context())
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	if _, err := tx.Exec(e.t.Context(), sql); err != nil {
-		e.t.Fatalf("%s: %v", sql, err)
-	}
-	return func() { _ = tx.Rollback(context.Background()) }
+	return e.holdLock(func(tx pgx.Tx) error {
+		_, err := tx.Exec(e.t.Context(), sql, args...)
+		return err
+	})
 }
 
 // goDo 在后台执行 f，结果从返回的 channel 送回。

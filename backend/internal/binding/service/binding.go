@@ -10,7 +10,6 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
@@ -128,19 +127,10 @@ func (s *Service) Update(ctx context.Context, id int64, offsetMs *int32, title *
 		return s.view(ctx, id)
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.LockStructureShared(ctx, tx); err != nil {
-			return err
-		}
-		if err := database.LockBinding(ctx, tx, id); err != nil {
-			return err
-		}
 		q := s.q.WithTx(tx)
-		locked, err := q.GetBindingWithSource(ctx, id)
+		locked, err := lockBindingWithSource(ctx, tx, q, id)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errBindingNotFound
-			}
-			return fmt.Errorf("get binding %d: %w", id, err)
+			return err
 		}
 		if locked.Kind != KindFile {
 			return apierr.ErrBadRequest.WithMessage("只有用弹幕文件建的绑定才能修改标题")
@@ -167,19 +157,10 @@ func (s *Service) Update(ctx context.Context, id int64, offsetMs *int32, title *
 // 删除绑定行后，若是独立文件绑定则显式删除其 file_set。
 func (s *Service) Delete(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.LockStructureShared(ctx, tx); err != nil {
-			return err
-		}
-		if err := database.LockBinding(ctx, tx, id); err != nil {
-			return err
-		}
 		q := s.q.WithTx(tx)
-		b, err := q.GetBindingWithSource(ctx, id)
+		b, err := lockBindingWithSource(ctx, tx, q, id)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errBindingNotFound
-			}
-			return fmt.Errorf("get binding %d: %w", id, err)
+			return err
 		}
 		if err := checkNotBuilt(ctx, q, b.ID, b.SeasonBindingID); err != nil {
 			return err

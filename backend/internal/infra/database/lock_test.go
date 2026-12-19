@@ -23,13 +23,18 @@ func beginTx(t *testing.T, pool *pgxpool.Pool) pgx.Tx {
 	return tx
 }
 
-// waitAdvisoryWaiter 等到 pool 上有至少 1 个事务正在等待 advisory 锁。
+// waitAdvisoryWaiter 等到当前测试库上有至少 1 个事务正在等待 advisory 锁（按 database 过滤避免并行库互相干扰）。
 func waitAdvisoryWaiter(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		var n int
-		err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`).Scan(&n)
+		err := pool.QueryRow(t.Context(), `
+			SELECT count(*)
+			FROM pg_locks
+			WHERE locktype = 'advisory'
+			  AND NOT granted
+			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&n)
 		if err != nil {
 			t.Fatalf("query pg_locks: %v", err)
 		}
@@ -58,139 +63,86 @@ func TestAdvisoryLockStructureMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("exclusive blocks shared until commit", func(t *testing.T) {
-		t.Parallel()
-		pool := dbtest.Pool(t)
-		tx1 := beginTx(t, pool)
-		if err := database.LockStructureExclusive(t.Context(), tx1); err != nil {
-			t.Fatalf("tx1 LockStructureExclusive: %v", err)
-		}
+	blockingCases := []struct {
+		name      string
+		first     func(context.Context, pgx.Tx) error
+		second    func(context.Context, pgx.Tx) error
+		endTx     func(pgx.Tx, context.Context) error
+		endAction string
+	}{
+		{"exclusive blocks shared until commit", database.LockStructureExclusive, database.LockStructureShared, pgx.Tx.Commit, "commit"},
+		{"shared blocks exclusive until rollback", database.LockStructureShared, database.LockStructureExclusive, pgx.Tx.Rollback, "rollback"},
+		{"exclusive blocks exclusive until commit", database.LockStructureExclusive, database.LockStructureExclusive, pgx.Tx.Commit, "commit"},
+	}
+	for _, tc := range blockingCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pool := dbtest.Pool(t)
+			tx1 := beginTx(t, pool)
+			if err := tc.first(t.Context(), tx1); err != nil {
+				t.Fatalf("tx1 lock: %v", err)
+			}
 
-		acquired := make(chan error, 1)
-		go func() {
-			acquired <- pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-				return database.LockStructureShared(t.Context(), tx)
-			})
-		}()
+			acquired := make(chan error, 1)
+			go func() {
+				acquired <- pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+					return tc.second(t.Context(), tx)
+				})
+			}()
 
-		waitAdvisoryWaiter(t, pool)
-		if err := tx1.Commit(t.Context()); err != nil {
-			t.Fatalf("tx1 commit: %v", err)
-		}
-		if err := <-acquired; err != nil {
-			t.Fatalf("tx2 LockStructureShared: %v", err)
-		}
-	})
-
-	t.Run("shared blocks exclusive until rollback", func(t *testing.T) {
-		t.Parallel()
-		pool := dbtest.Pool(t)
-		tx1 := beginTx(t, pool)
-		if err := database.LockStructureShared(t.Context(), tx1); err != nil {
-			t.Fatalf("tx1 LockStructureShared: %v", err)
-		}
-
-		acquired := make(chan error, 1)
-		go func() {
-			acquired <- pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-				return database.LockStructureExclusive(t.Context(), tx)
-			})
-		}()
-
-		waitAdvisoryWaiter(t, pool)
-		if err := tx1.Rollback(t.Context()); err != nil {
-			t.Fatalf("tx1 rollback: %v", err)
-		}
-		if err := <-acquired; err != nil {
-			t.Fatalf("tx2 LockStructureExclusive: %v", err)
-		}
-	})
-
-	t.Run("exclusive blocks exclusive", func(t *testing.T) {
-		t.Parallel()
-		pool := dbtest.Pool(t)
-		tx1 := beginTx(t, pool)
-		if err := database.LockStructureExclusive(t.Context(), tx1); err != nil {
-			t.Fatalf("tx1 LockStructureExclusive: %v", err)
-		}
-
-		acquired := make(chan error, 1)
-		go func() {
-			acquired <- pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-				return database.LockStructureExclusive(t.Context(), tx)
-			})
-		}()
-
-		waitAdvisoryWaiter(t, pool)
-		if err := tx1.Commit(t.Context()); err != nil {
-			t.Fatalf("tx1 commit: %v", err)
-		}
-		if err := <-acquired; err != nil {
-			t.Fatalf("tx2 LockStructureExclusive: %v", err)
-		}
-	})
+			waitAdvisoryWaiter(t, pool)
+			if err := tc.endTx(tx1, t.Context()); err != nil {
+				t.Fatalf("tx1 %s: %v", tc.endAction, err)
+			}
+			if err := <-acquired; err != nil {
+				t.Fatalf("tx2 lock: %v", err)
+			}
+		})
+	}
 }
 
 func TestAdvisoryLockEntityIsolation(t *testing.T) {
 	t.Parallel()
 
-	t.Run("same season binding id serializes while different ids proceed", func(t *testing.T) {
-		t.Parallel()
-		pool := dbtest.Pool(t)
-		tx1 := beginTx(t, pool)
-		txOther := beginTx(t, pool)
+	entityCases := []struct {
+		name    string
+		lock    func(context.Context, pgx.Tx, int64) error
+		id      int64
+		otherID int64
+	}{
+		{"season binding id serializes while different ids proceed", database.LockSeasonBinding, 42, 43},
+		{"binding id serializes while different ids proceed", database.LockBinding, 99, 100},
+	}
+	for _, tc := range entityCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pool := dbtest.Pool(t)
+			tx1 := beginTx(t, pool)
+			txOther := beginTx(t, pool)
 
-		if err := database.LockSeasonBinding(t.Context(), tx1, 42); err != nil {
-			t.Fatalf("tx1 LockSeasonBinding(42): %v", err)
-		}
-		if err := database.LockSeasonBinding(t.Context(), txOther, 43); err != nil {
-			t.Fatalf("txOther LockSeasonBinding(43): %v", err)
-		}
+			if err := tc.lock(t.Context(), tx1, tc.id); err != nil {
+				t.Fatalf("tx1 lock(%d): %v", tc.id, err)
+			}
+			if err := tc.lock(t.Context(), txOther, tc.otherID); err != nil {
+				t.Fatalf("txOther lock(%d): %v", tc.otherID, err)
+			}
 
-		acquired := make(chan error, 1)
-		go func() {
-			acquired <- pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-				return database.LockSeasonBinding(t.Context(), tx, 42)
-			})
-		}()
+			acquired := make(chan error, 1)
+			go func() {
+				acquired <- pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+					return tc.lock(t.Context(), tx, tc.id)
+				})
+			}()
 
-		waitAdvisoryWaiter(t, pool)
-		if err := tx1.Commit(t.Context()); err != nil {
-			t.Fatalf("tx1 commit: %v", err)
-		}
-		if err := <-acquired; err != nil {
-			t.Fatalf("tx2 LockSeasonBinding(42): %v", err)
-		}
-	})
-
-	t.Run("same binding id serializes while different ids proceed", func(t *testing.T) {
-		t.Parallel()
-		pool := dbtest.Pool(t)
-		tx1 := beginTx(t, pool)
-		txOther := beginTx(t, pool)
-
-		if err := database.LockBinding(t.Context(), tx1, 99); err != nil {
-			t.Fatalf("tx1 LockBinding(99): %v", err)
-		}
-		if err := database.LockBinding(t.Context(), txOther, 100); err != nil {
-			t.Fatalf("txOther LockBinding(100): %v", err)
-		}
-
-		acquired := make(chan error, 1)
-		go func() {
-			acquired <- pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
-				return database.LockBinding(t.Context(), tx, 99)
-			})
-		}()
-
-		waitAdvisoryWaiter(t, pool)
-		if err := tx1.Commit(t.Context()); err != nil {
-			t.Fatalf("tx1 commit: %v", err)
-		}
-		if err := <-acquired; err != nil {
-			t.Fatalf("tx2 LockBinding(99): %v", err)
-		}
-	})
+			waitAdvisoryWaiter(t, pool)
+			if err := tx1.Commit(t.Context()); err != nil {
+				t.Fatalf("tx1 commit: %v", err)
+			}
+			if err := <-acquired; err != nil {
+				t.Fatalf("tx2 lock(%d): %v", tc.id, err)
+			}
+		})
+	}
 
 	t.Run("namespaces isolate identical numeric ids", func(t *testing.T) {
 		t.Parallel()
@@ -214,11 +166,11 @@ func TestAdvisoryLockRejectsInvalidID(t *testing.T) {
 
 	const overflowID = int64(1) << 56
 	for _, id := range []int64{-1, overflowID} {
-		if err := database.LockSeasonBinding(t.Context(), tx, id); err == nil {
-			t.Errorf("LockSeasonBinding(%d) = nil, want error", id)
+		if err := database.LockSeasonBinding(t.Context(), tx, id); !errors.Is(err, database.ErrLockIDOutOfRange) {
+			t.Errorf("LockSeasonBinding(%d) = %v, want ErrLockIDOutOfRange", id, err)
 		}
-		if err := database.LockBinding(t.Context(), tx, id); err == nil {
-			t.Errorf("LockBinding(%d) = nil, want error", id)
+		if err := database.LockBinding(t.Context(), tx, id); !errors.Is(err, database.ErrLockIDOutOfRange) {
+			t.Errorf("LockBinding(%d) = %v, want ErrLockIDOutOfRange", id, err)
 		}
 	}
 }

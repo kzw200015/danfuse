@@ -262,3 +262,67 @@ func TestReparseUnparsable(t *testing.T) {
 		t.Errorf("弹幕 = %+v, want 原来的 2 条", items)
 	}
 }
+
+// TestFileBindingConcurrentWrites 同一独立文件绑定上的并发写操作（追加、重新解析、删除单份文件、删除绑定）
+// 经绑定对象咨询锁串行执行，不死锁且满足全部持久化不变量（由 newBindingService 自动断言 AssertInvariants）。
+func TestFileBindingConcurrentWrites(t *testing.T) {
+	t.Parallel()
+
+	t.Run("AppendFiles_vs_Reparse", func(t *testing.T) {
+		t.Parallel()
+		svc, pool := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+		created, err := svc.CreateFromFiles(t.Context(), 1, []danmakufile.File{snapshot1})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		errAppend, errReparse := make(chan error, 1), make(chan error, 1)
+		go func() {
+			_, err := svc.AppendFiles(t.Context(), created.ID, []danmakufile.File{snapshot2})
+			errAppend <- err
+		}()
+		go func() {
+			_, err := svc.Reparse(t.Context(), created.ID)
+			errReparse <- err
+		}()
+		if err := <-errAppend; err != nil {
+			t.Fatalf("AppendFiles: %v", err)
+		}
+		if err := <-errReparse; err != nil {
+			t.Fatalf("Reparse: %v", err)
+		}
+		if items := readDanmaku(t, pool, created.ID); !slices.Equal(items, snapshotDanmaku) {
+			t.Errorf("弹幕 = %+v, want %+v", items, snapshotDanmaku)
+		}
+	})
+
+	t.Run("AppendFiles_vs_Delete", func(t *testing.T) {
+		t.Parallel()
+		svc, pool := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+		created, err := svc.CreateFromFiles(t.Context(), 1, []danmakufile.File{snapshot1})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		errAppend, errDelete := make(chan error, 1), make(chan error, 1)
+		go func() {
+			_, err := svc.AppendFiles(t.Context(), created.ID, []danmakufile.File{snapshot2})
+			errAppend <- err
+		}()
+		go func() {
+			errDelete <- svc.Delete(t.Context(), created.ID)
+		}()
+		if err := <-errDelete; err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		if err := <-errAppend; err != nil {
+			// Delete 可能在 AppendFiles 查库前或拿锁前提交，两种 404 均合法
+			if !strings.Contains(err.Error(), "绑定不存在") && !strings.Contains(err.Error(), "绑定已被删除") {
+				t.Fatalf("AppendFiles unexpected err: %v", err)
+			}
+		}
+		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
+			t.Errorf("file_sets = %d, want 0", n)
+		}
+	})
+}

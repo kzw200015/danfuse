@@ -112,6 +112,9 @@ func lockBinding(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) error
 		return err
 	}
 	if err := database.LockBinding(ctx, tx, id); err != nil {
+		if errors.Is(err, database.ErrLockIDOutOfRange) {
+			return errBindingDeleted
+		}
 		return err
 	}
 	exists, err := q.BindingExists(ctx, id)
@@ -122,6 +125,28 @@ func lockBinding(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) error
 		return errBindingDeleted
 	}
 	return nil
+}
+
+// lockBindingWithSource 修改标题或删除绑定的写入事务开头：
+// 依次获取结构共享锁与绑定排他咨询锁，再读取校验与 file_set 回收所需的列；不存在时返回 404"绑定不存在"。
+func lockBindingWithSource(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.GetBindingWithSourceRow, error) {
+	if err := database.LockStructureShared(ctx, tx); err != nil {
+		return dao.GetBindingWithSourceRow{}, err
+	}
+	if err := database.LockBinding(ctx, tx, id); err != nil {
+		if errors.Is(err, database.ErrLockIDOutOfRange) {
+			return dao.GetBindingWithSourceRow{}, errBindingNotFound
+		}
+		return dao.GetBindingWithSourceRow{}, err
+	}
+	row, err := q.GetBindingWithSource(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return dao.GetBindingWithSourceRow{}, errBindingNotFound
+	}
+	if err != nil {
+		return dao.GetBindingWithSourceRow{}, fmt.Errorf("get binding %d: %w", id, err)
+	}
+	return row, nil
 }
 
 // checkNotBuilt 季绑定建出的绑定（随季绑定的表单增删）不能单独删除、追加文件：返回 409，提示写明建出它的季绑定。

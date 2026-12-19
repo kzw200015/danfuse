@@ -2,10 +2,14 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
 )
+
+// ErrLockIDOutOfRange 对象咨询锁收到超出 [0, 2^56-1] 有效范围的 ID 时返回。
+var ErrLockIDOutOfRange = errors.New("advisory lock id out of range")
 
 // 业务短写事务使用的事务级咨询锁（pg_advisory_xact_lock / pg_advisory_xact_lock_shared）：
 // 锁随当前事务提交或回滚自动释放，不跨事务占用连接，兼容 PgBouncer transaction pooling。
@@ -27,7 +31,7 @@ const (
 
 func advisoryLockKey(ns, id int64) (int64, error) {
 	if id < 0 || id > maxAdvisoryLockID {
-		return 0, fmt.Errorf("advisory lock id %d out of range [0, %d]", id, maxAdvisoryLockID)
+		return 0, fmt.Errorf("%w: %d not in [0, %d]", ErrLockIDOutOfRange, id, maxAdvisoryLockID)
 	}
 	return (ns << 56) | id, nil
 }

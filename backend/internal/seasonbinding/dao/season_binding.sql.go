@@ -320,7 +320,7 @@ type SetSeasonBindingDefaultOffsetParams struct {
 	ID              int64
 }
 
-// 更新季绑定的默认偏移（毫秒，调用方已锁住季与季绑定）。
+// 更新季绑定的默认偏移（毫秒，调用方已持季绑定咨询锁）。
 func (q *Queries) SetSeasonBindingDefaultOffset(ctx context.Context, arg SetSeasonBindingDefaultOffsetParams) error {
 	_, err := q.db.Exec(ctx, setSeasonBindingDefaultOffset, arg.DefaultOffsetMs, arg.ID)
 	return err

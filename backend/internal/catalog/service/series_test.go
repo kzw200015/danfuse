@@ -563,4 +563,50 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("SyncWrite_vs_DeleteSeason", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			src := &testenv.FakeCatalog{Items: catalogItems()}
+			syncSvc := testenv.StartSync(t, pool, src)
+			testenv.SyncOnce(t, syncSvc)
+			catSvc := newCatalogService(t, pool)
+
+			// 锁住第 1 季行，让同步写入事务（持结构共享锁）停在 UpsertSeason 处，再并发触发删季（结构排他锁排队）
+			tx, err := pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(t.Context(), `SELECT id FROM seasons WHERE id = 1 FOR UPDATE`); err != nil {
+				t.Fatal(err)
+			}
+
+			runID, err := syncSvc.Trigger(t.Context())
+			if err != nil {
+				t.Fatalf("Trigger: %v", err)
+			}
+			for range 100000 {
+				if testenv.QueryInt(t, pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= 1 {
+					break
+				}
+			}
+
+			delErr := make(chan error, 1)
+			go func() { delErr <- catSvc.DeleteSeason(t.Context(), 1) }()
+			for range 100000 {
+				if testenv.QueryInt(t, pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= 2 {
+					break
+				}
+			}
+			_ = tx.Rollback(context.Background())
+
+			if err := <-delErr; err != nil {
+				t.Fatalf("DeleteSeason: %v", err)
+			}
+			synctest.Wait()
+			if got := testenv.GetRun(t, syncSvc, runID).Status; got != "succeeded" {
+				t.Errorf("sync status = %q, want succeeded（删季不得在事务中途打断同步导致外键错误）", got)
+			}
+		})
+	})
 }

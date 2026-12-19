@@ -235,7 +235,7 @@ func (s *Service) logFolder(ctx context.Context, msg string, id int64, r folderR
 // applyFolder 在写入事务里按已有季绑定 sb 的表单（已写好、已锁住）落实 SaveFolder / backfillFolder：
 //  1. 条目：upload 不为 nil（换文件夹）时为这次上传的，按名称和哈希对上保存的条目；否则为保存的条目。
 //  2. 派生。
-//  3. 先删槽位（DeleteSlotsInTx 先锁集）：被替换的，以及 deleteEmpty 时没有条目的。
+//  3. 先删槽位（DeleteSlotsInTx，调用方已持结构排他锁与季绑定锁）：被替换的，以及 deleteEmpty 时没有条目的。
 //  4. 换文件夹时写条目（删没对上的并回收 file_set、沿用的改位置、新的建 file_set 并插入）；不换文件夹时读出需要建槽位的库内文件。
 //  5. 替换、新建槽位（CreateFileSlotInTx）；集已被删除时跳过。
 func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBinding, upload *uploadedFolder, deleteEmpty bool) (folderResult, error) {
