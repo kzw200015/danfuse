@@ -17,17 +17,41 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-// jsdom 没有实现 matchMedia，Toaster（sonner）跟随系统主题时会用到；一律按不匹配处理
-window.matchMedia = (query: string) => ({
-  matches: false,
-  media: query,
-  onchange: null,
-  addEventListener: () => {},
-  removeEventListener: () => {},
-  addListener: () => {},
-  removeListener: () => {},
-  dispatchEvent: () => false,
-})
+// jsdom 没有实现 matchMedia，按宽屏桌面（1440px）默认求值宽度媒体查询，避免未显式模拟视口的桌面端用例退化为窄屏
+window.matchMedia = (query: string) => {
+  const q = query.trim()
+  let matches = false
+  const range = /^\(\s*width\s*(<=|>=|<|>)\s*(\d+(?:\.\d+)?)(rem|px)\s*\)$/.exec(q)
+  if (range) {
+    const [, op, raw, unit] = range
+    const threshold = Number(raw) * (unit === 'rem' ? 16 : 1)
+    matches =
+      op === '<'
+        ? 1440 < threshold
+        : op === '<='
+          ? 1440 <= threshold
+          : op === '>'
+            ? 1440 > threshold
+            : 1440 >= threshold
+  } else {
+    const bound = /^\(\s*(min|max)-width\s*:\s*(\d+(?:\.\d+)?)(rem|px)\s*\)$/.exec(q)
+    if (bound) {
+      const [, kind, raw, unit] = bound
+      const threshold = Number(raw) * (unit === 'rem' ? 16 : 1)
+      matches = kind === 'min' ? 1440 >= threshold : 1440 <= threshold
+    }
+  }
+  return {
+    matches,
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }
+}
 
 // jsdom 没有实现 scrollIntoView，目录页的列表会把选中行滚进可见区域；测试里不需要滚动
 Element.prototype.scrollIntoView = () => {}

@@ -20,6 +20,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useElapsed } from '@/hooks/use-elapsed'
+import { BELOW_BREAKPOINT_QUERY } from '@/hooks/use-media-query'
 import { useSettings } from '@/hooks/use-settings'
 import { useReloadSyncRuns, useSyncRun, useSyncRuns } from '@/hooks/use-sync-runs'
 import { copyText } from '@/lib/clipboard'
@@ -46,26 +47,24 @@ export default function SyncView() {
 
   const handleSelect = (id: number) => {
     setSearchParams({ run: String(id) })
-    if (typeof window !== 'undefined' && window.matchMedia?.('(width < 48rem)').matches) {
+    if (typeof window !== 'undefined' && window.matchMedia?.(BELOW_BREAKPOINT_QUERY.md).matches) {
       panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
   }
 
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="grid gap-5 p-5">
-        <SyncHeader latest={latest} onTriggered={(id) => setSearchParams({ run: String(id) })} />
-        {runs.error && <ErrorNote>{runs.error.message}</ErrorNote>}
-        {runs.data && (
-          <SyncRunTable runs={runs.data} selectedId={selectedId} onSelect={handleSelect} />
+    <div className="grid gap-5 p-5">
+      <SyncHeader latest={latest} onTriggered={(id) => setSearchParams({ run: String(id) })} />
+      {runs.error && <ErrorNote>{runs.error.message}</ErrorNote>}
+      {runs.data && (
+        <SyncRunTable runs={runs.data} selectedId={selectedId} onSelect={handleSelect} />
+      )}
+      <div ref={panelRef} className="scroll-mt-3">
+        {selectedId !== undefined ? (
+          <SyncRunPanel id={selectedId} />
+        ) : (
+          runParam !== null && <ErrorNote>同步记录不存在</ErrorNote>
         )}
-        <div ref={panelRef} className="scroll-mt-3">
-          {selectedId !== undefined ? (
-            <SyncRunPanel id={selectedId} />
-          ) : (
-            runParam !== null && <ErrorNote>同步记录不存在</ErrorNote>
-          )}
-        </div>
       </div>
     </div>
   )

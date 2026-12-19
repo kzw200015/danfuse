@@ -298,22 +298,127 @@ export function picked(path: string) {
   return file
 }
 
-/** 临时覆写 window.matchMedia 以覆盖响应式断点分支，用例结束时自动还原 */
-export function mockMatchMedia(match: (query: string) => boolean) {
+/** 语义化视口档位对应的测试宽度（px，1rem = 16px） */
+export const VIEWPORT_WIDTHS = {
+  mobile: 375,
+  tablet: 768,
+  laptop: 1024,
+  desktop: 1440,
+} as const
+
+export type ViewportTier = keyof typeof VIEWPORT_WIDTHS
+
+/** 按视口像素宽度求值宽度媒体查询（1rem = 16px），非宽度查询返回 false */
+function matchWidthQuery(query: string, widthPx: number): boolean {
+  const q = query.trim()
+  const range = /^\(\s*width\s*(<=|>=|<|>)\s*(\d+(?:\.\d+)?)(rem|px)\s*\)$/.exec(q)
+  if (range) {
+    const [, op, raw, unit] = range
+    const threshold = Number(raw) * (unit === 'rem' ? 16 : 1)
+    if (op === '<') return widthPx < threshold
+    if (op === '<=') return widthPx <= threshold
+    if (op === '>') return widthPx > threshold
+    return widthPx >= threshold
+  }
+  const bound = /^\(\s*(min|max)-width\s*:\s*(\d+(?:\.\d+)?)(rem|px)\s*\)$/.exec(q)
+  if (bound) {
+    const [, kind, raw, unit] = bound
+    const threshold = Number(raw) * (unit === 'rem' ? 16 : 1)
+    return kind === 'min' ? widthPx >= threshold : widthPx <= threshold
+  }
+  return false
+}
+
+/** 临时覆写 window.matchMedia 以覆盖响应式断点分支，支持动态更新并派发 change 事件；用例结束时自动还原 */
+export function mockMatchMedia(initialMatch: (query: string) => boolean) {
   const original = window.matchMedia
-  window.matchMedia = (query: string) => ({
-    matches: match(query),
-    media: query,
-    onchange: null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    dispatchEvent: () => false,
-  })
+  let matcher = initialMatch
+  const entries = new Map<
+    string,
+    {
+      mql: MediaQueryList
+      setMatches: (next: boolean) => void
+      listeners: Set<EventListenerOrEventListenerObject>
+    }
+  >()
+
+  function getEntry(query: string) {
+    const existing = entries.get(query)
+    if (existing) return existing
+
+    let matches = matcher(query)
+    const listeners = new Set<EventListenerOrEventListenerObject>()
+    const mql: MediaQueryList = {
+      get matches() {
+        return matches
+      },
+      media: query,
+      onchange: null,
+      addEventListener: (type: string, listener: EventListenerOrEventListenerObject | null) => {
+        if (type === 'change' && listener) listeners.add(listener)
+      },
+      removeEventListener: (type: string, listener: EventListenerOrEventListenerObject | null) => {
+        if (type === 'change' && listener) listeners.delete(listener)
+      },
+      addListener: (listener) => {
+        if (listener) listeners.add(listener as EventListener)
+      },
+      removeListener: (listener) => {
+        if (listener) listeners.delete(listener as EventListener)
+      },
+      dispatchEvent: () => false,
+    }
+    const entry = {
+      mql,
+      setMatches: (next: boolean) => {
+        matches = next
+      },
+      listeners,
+    }
+    entries.set(query, entry)
+    return entry
+  }
+
+  window.matchMedia = (query: string) => getEntry(query).mql
   onTestFinished(() => {
     window.matchMedia = original
   })
+
+  return {
+    update(nextMatch: (query: string) => boolean) {
+      matcher = nextMatch
+      act(() => {
+        for (const [query, entry] of entries) {
+          const next = matcher(query)
+          if (next === entry.mql.matches) continue
+          entry.setMatches(next)
+          const event = Object.assign(new Event('change'), {
+            matches: next,
+            media: query,
+          }) as MediaQueryListEvent
+          entry.mql.onchange?.(event)
+          for (const listener of entry.listeners) {
+            if (typeof listener === 'function') listener(event)
+            else listener.handleEvent(event)
+          }
+        }
+      })
+    },
+  }
+}
+
+/** 按语义化视口档位或像素宽度模拟 window.matchMedia，支持在单个用例内动态切换并派发断点变更事件 */
+export function mockViewport(initial: ViewportTier | number = 'desktop') {
+  const resolveWidth = (target: ViewportTier | number) =>
+    typeof target === 'number' ? target : VIEWPORT_WIDTHS[target]
+  let width = resolveWidth(initial)
+  const controller = mockMatchMedia((query) => matchWidthQuery(query, width))
+  return {
+    set(next: ViewportTier | number) {
+      width = resolveWidth(next)
+      controller.update((query) => matchWidthQuery(query, width))
+    },
+  }
 }
 
 /** 一个可手动控制完成时机的 Promise */
