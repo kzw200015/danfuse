@@ -1,52 +1,110 @@
+import { LibraryIcon, RefreshCwIcon, SettingsIcon } from 'lucide-react'
 import { NavLink, Outlet } from 'react-router'
 
-import SettingsPopover from '@/components/SettingsPopover'
 import { SyncNavStatus } from '@/components/SyncStatus'
 import { buttonVariants } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
+import { useBelowBreakpoint } from '@/hooks/use-media-query'
 import { useSettings } from '@/hooks/use-settings'
 import { useLatestSyncRun } from '@/hooks/use-sync-runs'
 import { cn } from '@/lib/utils'
 
 const navItems = [
-  { to: '/catalog', label: '目录' },
-  { to: '/sync', label: '同步' },
-]
+  { to: '/catalog', label: '目录', icon: LibraryIcon },
+  { to: '/sync', label: '同步', icon: RefreshCwIcon },
+  { to: '/settings', label: '设置', icon: SettingsIcon },
+] as const
 
 export default function App() {
   // 同步状态挂在"同步"导航项上，在这里轮询，不切换页面也能看到；设置在此预热，进入目录面板时已有能力与扩展名清单
   const latestRun = useLatestSyncRun()
-  useSettings()
+  const { data: settings } = useSettings()
+  const hasInvalidSourceAuth = Boolean(
+    settings?.sources.some((source) => source.auth?.health === 'invalid'),
+  )
+  const isMobile = useBelowBreakpoint('md')
 
   return (
-    <div className="flex h-dvh flex-col bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-foreground">
-      <header className="flex h-12 shrink-0 items-center gap-4 border-b px-4">
-        <span className="font-semibold">Danfuse</span>
-        <nav className="flex items-center gap-1">
-          {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                cn(buttonVariants({ variant: 'ghost', size: 'sm' }), isActive && 'bg-muted')
-              }
-            >
-              {item.label}
-              {item.to === '/sync' && <SyncNavStatus run={latestRun} />}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="ml-auto">
-          <SettingsPopover />
-        </div>
-      </header>
+    <div className="flex min-h-dvh flex-col bg-background pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-foreground">
+      {!isMobile && (
+        <header className="sticky top-0 z-30 shrink-0 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
+          <div className="flex h-12 items-center gap-4 px-4">
+            <span className="font-semibold">Danfuse</span>
+            <nav aria-label="主导航" className="flex items-center gap-1">
+              {navItems.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) =>
+                    cn(buttonVariants({ variant: 'ghost', size: 'sm' }), isActive && 'bg-muted')
+                  }
+                >
+                  {item.label}
+                  {item.to === '/sync' && <SyncNavStatus run={latestRun} />}
+                  {item.to === '/settings' && hasInvalidSourceAuth && <SourceAuthAlertDot />}
+                </NavLink>
+              ))}
+            </nav>
+          </div>
+        </header>
+      )}
 
-      {/* 页面占满顶栏以下的高度，需要滚动的页面自己处理 */}
-      <main className="min-h-0 flex-1">
+      {/* 根容器按浏览器自然文档流滚动；移动端为固定底部 Tab Bar 与底部安全区预留留白 */}
+      <main
+        className={cn(
+          'min-w-0 flex-1',
+          isMobile && 'pb-[calc(3.5rem+env(safe-area-inset-bottom))]',
+        )}
+      >
         <Outlet />
       </main>
 
+      {isMobile && (
+        <nav
+          aria-label="底部导航"
+          className="fixed inset-x-0 bottom-0 z-40 flex items-stretch border-t bg-background/95 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur supports-[backdrop-filter]:bg-background/80"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) =>
+                  cn(
+                    'relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-xs transition-colors',
+                    isActive
+                      ? 'font-medium text-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )
+                }
+              >
+                <Icon className="size-5" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1 leading-none">
+                  {item.label}
+                  {item.to === '/sync' && <SyncNavStatus run={latestRun} />}
+                </span>
+                {item.to === '/settings' && hasInvalidSourceAuth && (
+                  <SourceAuthAlertDot className="absolute top-2 left-[calc(50%+0.55rem)]" />
+                )}
+              </NavLink>
+            )
+          })}
+        </nav>
+      )}
+
       <Toaster richColors />
     </div>
+  )
+}
+
+function SourceAuthAlertDot({ className }: { className?: string }) {
+  return (
+    <span
+      role="img"
+      aria-label="有远端弹幕源凭据疑似失效"
+      title="有远端弹幕源凭据疑似失效"
+      className={cn('size-2 shrink-0 rounded-full bg-destructive', className)}
+    />
   )
 }

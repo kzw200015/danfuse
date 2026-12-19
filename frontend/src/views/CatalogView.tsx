@@ -3,7 +3,7 @@ import { useParams } from 'react-router'
 
 import { isApiStatus } from '@/api/request'
 import type { SeriesDetail } from '@/api/series'
-import { useMediaQuery } from '@/hooks/use-media-query'
+import { useBelowBreakpoint } from '@/hooks/use-media-query'
 import { useSeries } from '@/hooks/use-series'
 import { parseId } from '@/lib/route'
 import { cn } from '@/lib/utils'
@@ -26,7 +26,7 @@ export default function CatalogView() {
   const path = useCatalogPath()
 
   return (
-    <div className="grid h-full grid-cols-1 grid-rows-1 md:grid-cols-[16rem_1fr] lg:grid-cols-[17rem_21rem_1fr]">
+    <div className="grid grid-cols-1 grid-rows-1 md:h-[calc(100dvh-3rem-env(safe-area-inset-top))] md:grid-cols-[16rem_1fr] lg:grid-cols-[17rem_21rem_1fr]">
       <SeriesList selectedId={id} className={cn(seriesId !== undefined && 'hidden md:flex')} />
       {seriesId === undefined ? (
         <MiddleColumn className="hidden md:block">
@@ -56,7 +56,7 @@ function SelectedSeries({
 }) {
   const path = useCatalogPath()
   // 与 Tailwind v4 lg 断点（64rem）对齐的单一事实源：< lg 时中栏与右栏互斥下钻
-  const compact = useMediaQuery('(width < 64rem)')
+  const compact = useBelowBreakpoint('lg')
   const { data: series, error } = useSeries(id)
 
   if (isApiStatus(error, 404)) {

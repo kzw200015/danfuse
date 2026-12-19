@@ -20,6 +20,10 @@ export const routes: RouteObject[] = [
         path: 'sync',
         lazy: async () => ({ Component: (await import('@/views/SyncView')).default }),
       },
+      {
+        path: 'settings',
+        lazy: async () => ({ Component: (await import('@/views/SettingsView')).default }),
+      },
     ],
   },
 ]

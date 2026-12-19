@@ -9,10 +9,12 @@ import {
   type BlockedWord,
 } from '@/api/blocked-words'
 import { ApiError } from '@/api/request'
+import { getChConvert } from '@/api/ch-convert'
 import { listSeries } from '@/api/series'
 import { mockRootLayout, renderRoutes } from '@/__tests__/utils'
 
 vi.mock('@/api/blocked-words')
+vi.mock('@/api/ch-convert')
 vi.mock('@/api/series')
 vi.mock('@/api/settings')
 vi.mock('@/api/sync')
@@ -26,6 +28,7 @@ let words: BlockedWord[]
 
 beforeEach(() => {
   vi.mocked(listSeries).mockResolvedValue([])
+  vi.mocked(getChConvert).mockResolvedValue({ mode: 'follow' })
   mockRootLayout()
   words = [word(2, 'regex', '^\\d+$'), word(1, 'keyword', '剧透')]
   vi.mocked(listBlockedWords).mockImplementation(async () => structuredClone(words))
@@ -40,13 +43,11 @@ beforeEach(() => {
   })
 })
 
-/** 打开设置弹出层，点屏蔽词的"管理"，返回管理屏蔽词的对话框 */
+/** 进入设置页，点屏蔽词的"管理"，返回管理屏蔽词的对话框 */
 async function openBlockedWords() {
-  renderRoutes('/catalog')
-  fireEvent.click(await screen.findByRole('button', { name: '设置' }))
-  const popover = await screen.findByRole('dialog')
-  expect(await within(popover).findByText(/^2 条/)).toBeInTheDocument()
-  fireEvent.click(within(popover).getByRole('button', { name: '管理' }))
+  renderRoutes('/settings')
+  expect(await screen.findByText(/^2 条/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '管理' }))
   return screen.findByRole('dialog', { name: '屏蔽词' })
 }
 
@@ -58,11 +59,10 @@ function listed(dialog: HTMLElement) {
 }
 
 describe('屏蔽词', () => {
-  it('设置弹出层显示条数，"管理"打开对话框，新加的在前', async () => {
+  it('设置页显示条数，"管理"打开对话框，新加的在前', async () => {
     const dialog = await openBlockedWords()
 
     await waitFor(() => expect(listed(dialog)).toEqual(['正则^\\d+$', '关键词剧透']))
-    // 打开对话框时弹出层随即关闭
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
   })
 
