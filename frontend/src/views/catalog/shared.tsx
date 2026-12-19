@@ -59,10 +59,7 @@ export function Poster({
 /** 目录页里的地址：带上地址栏现在的查询参数（剧列表的分类），在目录里点来点去分类不变 */
 export function useCatalogPath() {
   const { search } = useLocation()
-  return useCallback(
-    (...segments: (number | 'season')[]) => catalogPath(...segments) + search,
-    [search],
-  )
+  return useCallback((...segments: number[]) => catalogPath(...segments) + search, [search])
 }
 
 /** 移动端单层页头唤起左侧剧列表抽屉的按钮 */
