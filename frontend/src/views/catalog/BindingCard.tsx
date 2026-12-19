@@ -37,11 +37,13 @@ const invalidOffset = `偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间�
  */
 export default function BindingCard({
   binding,
+  episodeId,
   episodeDuration,
   season,
   seriesId,
 }: {
   binding: Binding
+  episodeId: number
   /** 本集的时长，秒 */
   episodeDuration: number | null
   /** 本集所在的季，按 binding.seasonBindingId 查出季绑定的名称 */
@@ -230,6 +232,7 @@ export default function BindingCard({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <BindingDanmakuDialog
           binding={binding}
+          episodeId={episodeId}
           savingOffset={saveOffset.isPending}
           onApplyOffset={(nextOffset) => saveOffset.mutateAsync(nextOffset)}
         />

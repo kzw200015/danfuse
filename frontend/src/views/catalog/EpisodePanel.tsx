@@ -178,6 +178,7 @@ export default function EpisodePanel({
             <BindingCard
               key={b.id}
               binding={b}
+              episodeId={episode.id}
               episodeDuration={episode.duration}
               season={season}
               seriesId={series.id}

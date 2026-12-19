@@ -44,9 +44,12 @@ export default function DanmakuAlignCalculator({
   const alignChanged = computedOffset !== null && computedOffset !== currentOffset
 
   return (
-    <div aria-label="对轴计算器" className="grid gap-1.5 rounded-md border bg-muted/40 p-2 text-xs">
+    <section
+      aria-label="对轴计算器"
+      className="grid gap-1.5 rounded-md border bg-muted/40 p-2 text-xs"
+    >
       <div className="flex items-start justify-between gap-2">
-        <span className="min-w-0 flex-1 break-all">
+        <span className="line-clamp-2 min-w-0 flex-1 break-all">
           对轴参考：
           <span className="font-medium tabular-nums">{formatTimePrecise(item.timeMs)}</span>「
           {item.text}」
@@ -54,7 +57,7 @@ export default function DanmakuAlignCalculator({
         <button
           type="button"
           aria-label="关闭对轴"
-          className="text-muted-foreground hover:text-foreground"
+          className="shrink-0 text-muted-foreground hover:text-foreground"
           onClick={onClose}
         >
           <XIcon className="size-3.5" />
@@ -96,6 +99,6 @@ export default function DanmakuAlignCalculator({
           应用偏移
         </Button>
       </div>
-    </div>
+    </section>
   )
 }
