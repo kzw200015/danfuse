@@ -33,56 +33,64 @@ export default function EpisodeRuleInput({
     onChange(next)
   }
   return (
-    <div role="group" aria-label="集号规则" className="grid gap-1 text-xs text-muted-foreground">
-      <div className="flex items-center gap-1.5">
+    <div
+      role="group"
+      aria-label="集号规则"
+      className="grid min-w-0 gap-1.5 text-xs text-muted-foreground"
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
         <span title={ruleHint}>集号规则（取最靠后的集号，位置一样时排在前面的优先）</span>
         <InfoTip label="集号规则说明" content={ruleHint} />
       </div>
       {value.map((pattern, i) => (
-        // 没有稳定的 ID，按位置作 key：输入框是受控的，移动之后内容跟着值走
-        <div key={i} className="flex items-center gap-1">
-          <span className="w-4 shrink-0 text-right tabular-nums">{i + 1}</span>
-          <Input
-            aria-label={`集号规则第 ${i + 1} 条`}
-            className="h-7 min-w-0 flex-1 font-mono"
-            placeholder="正则，如 第(\d+)集"
-            value={pattern}
-            disabled={disabled}
-            onChange={(e) => onChange(value.map((p, j) => (j === i ? e.target.value : p)))}
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={`上移第 ${i + 1} 条`}
-            disabled={disabled || i === 0}
-            onClick={() => move(i, i - 1)}
-          >
-            <ArrowUpIcon />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={`下移第 ${i + 1} 条`}
-            disabled={disabled || i === value.length - 1}
-            onClick={() => move(i, i + 1)}
-          >
-            <ArrowDownIcon />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={`删除第 ${i + 1} 条`}
-            disabled={disabled || value.length === 1}
-            onClick={() => onChange(value.filter((_, j) => j !== i))}
-          >
-            <XIcon />
-          </Button>
+        // 没有稳定的 ID，按位置作 key：输入框是受控的，移动之后内容跟着值走；窄容器下按钮组自然折行避免挤压正则输入框
+        <div key={i} className="flex min-w-0 flex-wrap items-center gap-1">
+          <div className="flex min-w-[12rem] flex-1 items-center gap-1">
+            <span className="w-4 shrink-0 text-right tabular-nums">{i + 1}</span>
+            <Input
+              aria-label={`集号规则第 ${i + 1} 条`}
+              className="h-8 min-w-0 flex-1 font-mono md:h-7"
+              placeholder="正则，如 第(\d+)集"
+              value={pattern}
+              disabled={disabled}
+              onChange={(e) => onChange(value.map((p, j) => (j === i ? e.target.value : p)))}
+            />
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`上移第 ${i + 1} 条`}
+              disabled={disabled || i === 0}
+              onClick={() => move(i, i - 1)}
+            >
+              <ArrowUpIcon />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`下移第 ${i + 1} 条`}
+              disabled={disabled || i === value.length - 1}
+              onClick={() => move(i, i + 1)}
+            >
+              <ArrowDownIcon />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`删除第 ${i + 1} 条`}
+              disabled={disabled || value.length === 1}
+              onClick={() => onChange(value.filter((_, j) => j !== i))}
+            >
+              <XIcon />
+            </Button>
+          </div>
         </div>
       ))}
-      <div className="flex items-center gap-1 pl-5">
+      <div className="flex flex-wrap items-center gap-1 pl-5">
         <Button
           type="button"
           variant="ghost"

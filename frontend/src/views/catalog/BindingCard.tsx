@@ -186,7 +186,7 @@ export default function BindingCard({
               <StatusBadge dead={dead} deadTitle={deadBindingTip} />
               <Input
                 aria-label="绑定标题"
-                className="h-7 flex-1 text-sm"
+                className="h-8 flex-1 md:h-7"
                 maxLength={200}
                 value={titleDraft}
                 disabled={saveTitle.isPending}

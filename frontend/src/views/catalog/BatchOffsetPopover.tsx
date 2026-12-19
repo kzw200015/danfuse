@@ -10,16 +10,10 @@ import {
   type UpdateSeasonBindingOffsetInput,
 } from '@/api/season-bindings'
 import { ErrorNote } from '@/components/ErrorNote'
+import { ResponsivePopover } from '@/components/ResponsivePopover'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
-import {
-  Popover,
-  PopoverContent,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from '@/components/ui/popover'
 import { useWatchSeasonBinding } from '@/hooks/use-season-bindings'
 
 import { isIntermediateOffset, MAX_OFFSET, parseOffset } from './catalog'
@@ -45,25 +39,29 @@ export default function BatchOffsetPopover({
   const setOpen = onOpenChange ?? setUncontrolledOpen
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          <Button
-            variant="outline"
-            size="sm"
-            className={triggerClassName}
-            disabled={disabled}
-            title="批量调整默认偏移或全部已建槽位绑定的偏移"
-          />
-        }
-      >
-        <SlidersHorizontalIcon />
-        批量偏移
-      </PopoverTrigger>
-      <PopoverContent align="end" anchor={anchor} className="w-72 text-xs">
-        <BatchOffsetForm binding={binding} onClose={() => setOpen(false)} />
-      </PopoverContent>
-    </Popover>
+    <ResponsivePopover
+      open={open}
+      onOpenChange={setOpen}
+      align="end"
+      anchor={anchor}
+      title="批量调整偏移"
+      popoverClassName="w-72 text-xs"
+      sheetBodyClassName="text-sm md:text-xs"
+      trigger={
+        <Button
+          variant="outline"
+          size="sm"
+          className={triggerClassName}
+          disabled={disabled}
+          title="批量调整默认偏移或全部已建槽位绑定的偏移"
+        >
+          <SlidersHorizontalIcon />
+          批量偏移
+        </Button>
+      }
+    >
+      <BatchOffsetForm binding={binding} onClose={() => setOpen(false)} />
+    </ResponsivePopover>
   )
 }
 
@@ -99,13 +97,11 @@ function BatchOffsetForm({ binding, onClose }: { binding: SeasonBinding; onClose
         save.mutate({ mode, value: parsed, updateDefault, applyToSlots })
       }}
     >
-      <PopoverHeader>
-        <PopoverTitle>批量调整偏移</PopoverTitle>
-      </PopoverHeader>
-      <div role="group" aria-label="偏移模式" className="flex gap-1">
+      <div role="group" aria-label="偏移模式" className="flex gap-1.5">
         <Button
           type="button"
           size="xs"
+          className="max-md:h-8 max-md:px-3"
           variant={mode === 'set' ? 'secondary' : 'outline'}
           aria-pressed={mode === 'set'}
           onClick={() => {
@@ -118,6 +114,7 @@ function BatchOffsetForm({ binding, onClose }: { binding: SeasonBinding; onClose
         <Button
           type="button"
           size="xs"
+          className="max-md:h-8 max-md:px-3"
           variant={mode === 'delta' ? 'secondary' : 'outline'}
           aria-pressed={mode === 'delta'}
           onClick={() => {
@@ -131,7 +128,7 @@ function BatchOffsetForm({ binding, onClose }: { binding: SeasonBinding; onClose
       <div className="flex items-center gap-1.5">
         <Input
           aria-label="批量偏移（秒）"
-          className="h-7 flex-1 text-right tabular-nums"
+          className="h-8 flex-1 text-right tabular-nums md:h-7"
           inputMode="decimal"
           placeholder={mode === 'set' ? '例如 -3.5' : '例如 +2 或 -1.5'}
           aria-invalid={invalid}
@@ -144,23 +141,30 @@ function BatchOffsetForm({ binding, onClose }: { binding: SeasonBinding; onClose
         正数表示弹幕延后，负数表示提前（范围 ±{MAX_OFFSET} 秒）。
       </p>
       <div className="grid gap-1.5">
-        <label className="flex cursor-pointer items-center gap-2">
+        <label className="flex cursor-pointer items-center gap-2 max-md:min-h-10 coarse:min-h-10">
           <Checkbox checked={applyToSlots} onCheckedChange={(v) => setApplyToSlots(v)} />
           应用到已建出的 {binding.bindingCount} 个槽位绑定
         </label>
-        <label className="flex cursor-pointer items-center gap-2">
+        <label className="flex cursor-pointer items-center gap-2 max-md:min-h-10 coarse:min-h-10">
           <Checkbox checked={updateDefault} onCheckedChange={(v) => setUpdateDefault(v)} />
           同步更新默认偏移（新补建或替换时继承）
         </label>
       </div>
       {save.error && <ErrorNote onClose={save.reset}>{save.error.message}</ErrorNote>}
       <div className="flex justify-end gap-1.5">
-        <Button type="button" size="xs" variant="ghost" onClick={onClose}>
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          className="max-md:h-9 max-md:px-3"
+          onClick={onClose}
+        >
           取消
         </Button>
         <Button
           type="submit"
           size="xs"
+          className="max-md:h-9 max-md:px-3"
           disabled={save.isPending || parsed === null || (!updateDefault && !applyToSlots)}
         >
           {save.isPending && <Loader2Icon className="size-3 animate-spin" />}

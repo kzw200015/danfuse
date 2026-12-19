@@ -70,7 +70,7 @@ export default function DanmakuAlignCalculator({
         <Input
           id={targetInputId}
           aria-label="目标本地时间"
-          className="h-7 w-28 tabular-nums"
+          className="h-8 w-28 tabular-nums md:h-7"
           placeholder="m:ss 或秒"
           aria-invalid={targetTimeText.trim() !== '' && computedOffset === null}
           value={targetTimeText}

@@ -2,17 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'rea
 import { ListFilterIcon, RadioTowerIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 
+import { ResponsivePopover } from '@/components/ResponsivePopover'
 import { SearchInput } from '@/components/SearchInput'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import {
-  Popover,
-  PopoverContent,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from '@/components/ui/popover'
 import { useSeriesList } from '@/hooks/use-series'
 import { cn } from '@/lib/utils'
 import { useLayoutStore } from '@/stores/layout'
@@ -329,74 +323,73 @@ function FiltersPopover({
     seriesFilterOptions.filter((o) => filters[o.key]).length + (sort !== 'premiere' ? 1 : 0)
   const active = activeCount > 0
   return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <Button
-            variant={active ? 'secondary' : 'ghost'}
-            size="icon"
-            className="relative"
-            aria-label="筛选条件"
-            title="筛选与排序"
-          />
-        }
-      >
-        <ListFilterIcon />
-        {active && (
-          <span
-            aria-hidden="true"
-            className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-medium text-primary-foreground tabular-nums"
-          >
-            {activeCount}
-          </span>
-        )}
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-60 gap-2.5">
-        <PopoverHeader>
-          <PopoverTitle>筛选条件</PopoverTitle>
-        </PopoverHeader>
-        <div className="grid gap-1.5">
-          {seriesFilterOptions.map((o) => (
-            <label
-              key={o.key}
-              className="flex cursor-pointer items-center gap-2 text-sm coarse:min-h-10"
+    <ResponsivePopover
+      align="end"
+      title="筛选条件"
+      popoverClassName="w-60 gap-2.5"
+      sheetBodyClassName="grid gap-3"
+      trigger={
+        <Button
+          variant={active ? 'secondary' : 'ghost'}
+          size="icon"
+          className="relative"
+          aria-label="筛选条件"
+          title="筛选与排序"
+        >
+          <ListFilterIcon />
+          {active && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-medium text-primary-foreground tabular-nums"
             >
-              <Checkbox
-                checked={filters[o.key]}
-                onCheckedChange={(checked) => onChangeFilters({ ...filters, [o.key]: checked })}
-              />
-              {o.optionLabel}
-            </label>
+              {activeCount}
+            </span>
+          )}
+        </Button>
+      }
+    >
+      <div className="grid gap-1.5">
+        {seriesFilterOptions.map((o) => (
+          <label
+            key={o.key}
+            className="flex cursor-pointer items-center gap-2 text-sm max-md:min-h-10 coarse:min-h-10"
+          >
+            <Checkbox
+              checked={filters[o.key]}
+              onCheckedChange={(checked) => onChangeFilters({ ...filters, [o.key]: checked })}
+            />
+            {o.optionLabel}
+          </label>
+        ))}
+      </div>
+      <div className="grid gap-1.5 border-t pt-2.5">
+        <div className="text-xs font-medium">排序方式</div>
+        <div role="group" aria-label="排序方式" className="flex flex-wrap gap-1.5">
+          {seriesSorts.map((s) => (
+            <Button
+              key={s.value}
+              type="button"
+              size="xs"
+              className="max-md:h-8 max-md:px-3"
+              variant={sort === s.value ? 'secondary' : 'outline'}
+              aria-pressed={sort === s.value}
+              onClick={() => onChangeSort(s.value)}
+            >
+              {s.label}
+            </Button>
           ))}
         </div>
-        <div className="grid gap-1.5 border-t pt-2">
-          <div className="text-xs font-medium">排序方式</div>
-          <div role="group" aria-label="排序方式" className="flex flex-wrap gap-1">
-            {seriesSorts.map((s) => (
-              <Button
-                key={s.value}
-                type="button"
-                size="xs"
-                variant={sort === s.value ? 'secondary' : 'outline'}
-                aria-pressed={sort === s.value}
-                onClick={() => onChangeSort(s.value)}
-              >
-                {s.label}
-              </Button>
-            ))}
-          </div>
+      </div>
+      <div className="grid gap-1 border-t pt-2.5 text-xs text-muted-foreground">
+        <div className="flex items-center gap-1.5">
+          <RadioTowerIcon className="size-3 shrink-0 text-emerald-700 dark:text-emerald-400" />
+          <span>追更中（已开启合集追更）</span>
         </div>
-        <div className="grid gap-1 border-t pt-2 text-xs text-muted-foreground">
-          <div className="flex items-center gap-1.5">
-            <RadioTowerIcon className="size-3 shrink-0 text-emerald-700 dark:text-emerald-400" />
-            <span>追更中（已开启合集追更）</span>
-          </div>
-          <div className="flex items-start gap-1.5">
-            <TriangleAlertIcon className="mt-0.5 size-3 shrink-0 text-amber-700 dark:text-amber-400" />
-            <span>无 TMDB ID（改标题或年份会新建剧）</span>
-          </div>
+        <div className="flex items-start gap-1.5">
+          <TriangleAlertIcon className="mt-0.5 size-3 shrink-0 text-amber-700 dark:text-amber-400" />
+          <span>无 TMDB ID（改标题或年份会新建剧）</span>
         </div>
-      </PopoverContent>
-    </Popover>
+      </div>
+    </ResponsivePopover>
   )
 }
