@@ -83,7 +83,7 @@ docker compose up -d             # compose.yaml 是部署示例（danfuse + post
 
 - **API 层**：`src/api/request.ts` 的 `request<T>()` 基于 axios（`baseURL: '/api'`，默认 15 秒超时），自动解包统一响应返回 `data`；非 0 业务码、HTTP 错误、网络错误、非统一结构响应都转换为 `ApiError(message, code, status)`（网络错误 `status=0`、`code=CODE_FAIL`）。
 - **状态管理**：TanStack Query，全局 `QueryClient`（`src/lib/query-client.ts`）设置 `retry: false`，失败直接展示 `ApiError.message`。查询键与 hook 在 `src/hooks/`（测试自动 mock `@/api/*` 时不会把它们一起替换掉）；让列表的键失效会连同已加载的详情一起刷新。
-- **路由**：React Router data mode（从 `react-router` 导入），路由表在 `src/router/routes.ts`（页面用 `lazy` 动态导入 `src/views/*`）；`/` 重定向到 `/catalog`。`App.tsx` 是根布局：顶栏（`Danfuse`、"目录 / 同步"导航、右上角设置弹出层）+ 占满剩余高度的 `<Outlet />` + `Toaster`。
+- **路由**：React Router data mode（从 `react-router` 导入），路由表在 `src/router/routes.ts`（页面用 `lazy` 动态导入 `src/views/*`）；`/` 重定向到 `/catalog`，一级页面为 `/catalog`、`/sync`、`/blocked-words`、`/settings`。`App.tsx` 是根布局：`>= md` 渲染单行顶栏（目录页左栏折叠/抽屉开关、`Danfuse`、四个一级导航），`< md` 渲染固定底部 Tab Bar；主体为文档流 `<Outlet />`（目录页 `md+` 与同步页 `lg+` 各自启用视口限高分栏滚动）+ `Toaster`。跨组件客户端状态（主题、布局偏好）使用 Zustand（`src/stores/`）。
 - **UI**：shadcn/ui（style `base-nova`，底层是 Base UI 而非 Radix）；路径别名 `@/*` → `src/*`。
 
 ## 文档

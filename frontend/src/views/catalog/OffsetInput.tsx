@@ -72,7 +72,7 @@ export default function OffsetInput({
         <Input
           id={inputId}
           aria-label="偏移（秒）"
-          className="h-7 w-20 text-right tabular-nums"
+          className="h-8 w-20 text-right tabular-nums md:h-7"
           inputMode="decimal"
           aria-invalid={invalid}
           value={text}
