@@ -254,7 +254,7 @@ func TestLeaseAssertInTx(t *testing.T) {
 		l, ok, err := database.TryLease(t.Context(), pool, discard, keyA)
 		taken <- takeoverResult{l, ok, err}
 	}()
-	waitForLockWaiter(t, pool)
+	dbtest.WaitLockWaiters(t, pool, 1)
 
 	close(releaseTx)
 	if err := <-txDone; err != nil {
@@ -333,22 +333,6 @@ func TestConnectDefaultTimeouts(t *testing.T) {
 	if txTimeout != "30s" || idleTimeout != "2s" {
 		t.Fatalf("DSN 覆盖后超时 = %q / %q，want 30s / 2s", txTimeout, idleTimeout)
 	}
-}
-
-func waitForLockWaiter(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		var n int
-		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n >= 1 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("timed out waiting for lock waiter")
 }
 
 func exec(t *testing.T, pool *pgxpool.Pool, sql string) {

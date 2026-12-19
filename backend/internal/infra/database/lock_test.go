@@ -3,48 +3,14 @@ package database_test
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 )
-
-func beginTx(t *testing.T, pool *pgxpool.Pool) pgx.Tx {
-	t.Helper()
-	tx, err := pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
-	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	return tx
-}
-
-// waitAdvisoryWaiter 等到当前测试库上有至少 1 个事务正在等待 advisory 锁（按 database 过滤避免并行库互相干扰）。
-func waitAdvisoryWaiter(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		var n int
-		err := pool.QueryRow(t.Context(), `
-			SELECT count(*)
-			FROM pg_locks
-			WHERE locktype = 'advisory'
-			  AND NOT granted
-			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&n)
-		if err != nil {
-			t.Fatalf("query pg_locks: %v", err)
-		}
-		if n >= 1 {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("timed out waiting for advisory lock waiter")
-}
 
 func TestAdvisoryLockStructureMatrix(t *testing.T) {
 	t.Parallel()
@@ -52,8 +18,8 @@ func TestAdvisoryLockStructureMatrix(t *testing.T) {
 	t.Run("shared locks are compatible", func(t *testing.T) {
 		t.Parallel()
 		pool := dbtest.Pool(t)
-		tx1 := beginTx(t, pool)
-		tx2 := beginTx(t, pool)
+		tx1 := dbtest.BeginTx(t, pool)
+		tx2 := dbtest.BeginTx(t, pool)
 
 		if err := database.LockStructureShared(t.Context(), tx1); err != nil {
 			t.Fatalf("tx1 LockStructureShared: %v", err)
@@ -78,7 +44,7 @@ func TestAdvisoryLockStructureMatrix(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			pool := dbtest.Pool(t)
-			tx1 := beginTx(t, pool)
+			tx1 := dbtest.BeginTx(t, pool)
 			if err := tc.first(t.Context(), tx1); err != nil {
 				t.Fatalf("tx1 lock: %v", err)
 			}
@@ -90,7 +56,7 @@ func TestAdvisoryLockStructureMatrix(t *testing.T) {
 				})
 			}()
 
-			waitAdvisoryWaiter(t, pool)
+			dbtest.WaitLockWaiters(t, pool, 1)
 			if err := tc.endTx(tx1, t.Context()); err != nil {
 				t.Fatalf("tx1 %s: %v", tc.endAction, err)
 			}
@@ -117,8 +83,8 @@ func TestAdvisoryLockEntityIsolation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			pool := dbtest.Pool(t)
-			tx1 := beginTx(t, pool)
-			txOther := beginTx(t, pool)
+			tx1 := dbtest.BeginTx(t, pool)
+			txOther := dbtest.BeginTx(t, pool)
 
 			if err := tc.lock(t.Context(), tx1, tc.id); err != nil {
 				t.Fatalf("tx1 lock(%d): %v", tc.id, err)
@@ -134,7 +100,7 @@ func TestAdvisoryLockEntityIsolation(t *testing.T) {
 				})
 			}()
 
-			waitAdvisoryWaiter(t, pool)
+			dbtest.WaitLockWaiters(t, pool, 1)
 			if err := tx1.Commit(t.Context()); err != nil {
 				t.Fatalf("tx1 commit: %v", err)
 			}
@@ -144,35 +110,21 @@ func TestAdvisoryLockEntityIsolation(t *testing.T) {
 		})
 	}
 
-	t.Run("namespaces isolate identical numeric ids", func(t *testing.T) {
+	t.Run("namespaces isolate identical numeric ids including extreme values", func(t *testing.T) {
 		t.Parallel()
 		pool := dbtest.Pool(t)
-		tx1 := beginTx(t, pool)
-		tx2 := beginTx(t, pool)
+		tx1 := dbtest.BeginTx(t, pool)
+		tx2 := dbtest.BeginTx(t, pool)
 
-		if err := database.LockSeasonBinding(t.Context(), tx1, 7); err != nil {
-			t.Fatalf("LockSeasonBinding(7): %v", err)
-		}
-		if err := database.LockBinding(t.Context(), tx2, 7); err != nil {
-			t.Fatalf("LockBinding(7): %v", err)
+		for _, id := range []int64{-1, 0, 7, math.MaxInt64} {
+			if err := database.LockSeasonBinding(t.Context(), tx1, id); err != nil {
+				t.Fatalf("LockSeasonBinding(%d): %v", id, err)
+			}
+			if err := database.LockBinding(t.Context(), tx2, id); err != nil {
+				t.Fatalf("LockBinding(%d): %v", id, err)
+			}
 		}
 	})
-}
-
-func TestAdvisoryLockRejectsInvalidID(t *testing.T) {
-	t.Parallel()
-	pool := dbtest.Pool(t)
-	tx := beginTx(t, pool)
-
-	const overflowID = int64(1) << 56
-	for _, id := range []int64{-1, overflowID} {
-		if err := database.LockSeasonBinding(t.Context(), tx, id); !errors.Is(err, database.ErrLockIDOutOfRange) {
-			t.Errorf("LockSeasonBinding(%d) = %v, want ErrLockIDOutOfRange", id, err)
-		}
-		if err := database.LockBinding(t.Context(), tx, id); !errors.Is(err, database.ErrLockIDOutOfRange) {
-			t.Errorf("LockBinding(%d) = %v, want ErrLockIDOutOfRange", id, err)
-		}
-	}
 }
 
 func TestIsCheckViolation(t *testing.T) {

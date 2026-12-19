@@ -127,8 +127,8 @@ type RecordCollectionListedRow struct {
 	DefaultOffsetMs int32
 }
 
-// 一次列出成功：按"先主表 season_bindings、后子表 season_binding_collections"锁序（与删除路径一致，避免并发死锁），
-// 更新合集标题，恢复为正常、清掉错误并更新是否按集号规则编号，返回更新后的季绑定主表行。季绑定已被删除时没有行。
+// 一次列出成功（调用方已持季绑定咨询锁）：更新合集标题，恢复为正常、清掉错误并更新是否按集号规则编号，
+// 返回更新后的季绑定主表行；季绑定已被删除时没有行。
 func (q *Queries) RecordCollectionListed(ctx context.Context, arg RecordCollectionListedParams) (RecordCollectionListedRow, error) {
 	row := q.db.QueryRow(ctx, recordCollectionListed,
 		arg.Title,

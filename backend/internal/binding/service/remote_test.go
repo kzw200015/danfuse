@@ -1,7 +1,6 @@
 package service_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -613,14 +613,7 @@ func TestDifferentBindingsDoNotBlockEachOther(t *testing.T) {
 	}
 
 	// 锁住 b1 的物理行，使真实 Refetch(b1) 进入事务并持锁后停在 RecordDanmaku 更新行处
-	tx, err := pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	if _, err := tx.Exec(t.Context(), `SELECT id FROM bindings WHERE id = $1 FOR UPDATE`, b1.ID); err != nil {
-		t.Fatal(err)
-	}
+	release := dbtest.HoldRowLock(t, pool, `SELECT id FROM bindings WHERE id = $1 FOR UPDATE`, b1.ID)
 
 	adapter.sources["s1"] = videoV2
 	adapter.sources["s2"] = videoV2
@@ -629,11 +622,7 @@ func TestDifferentBindingsDoNotBlockEachOther(t *testing.T) {
 		_, _, err := svc.Refetch(t.Context(), b1.ID, false)
 		done1 <- err
 	}()
-	for range 100000 {
-		if testenv.QueryInt(t, pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= 1 {
-			break
-		}
-	}
+	dbtest.WaitLockWaiters(t, pool, 1)
 
 	if _, added, err := svc.Refetch(t.Context(), b2.ID, false); err != nil {
 		t.Fatalf("Refetch(b2) blocked or failed: %v", err)
@@ -641,14 +630,13 @@ func TestDifferentBindingsDoNotBlockEachOther(t *testing.T) {
 		t.Errorf("added = %d, want 2", added)
 	}
 
-	_ = tx.Rollback(context.Background())
+	release()
 	if err := <-done1; err != nil {
 		t.Fatalf("Refetch(b1): %v", err)
 	}
 }
 
-// TestBindingOutOfRangeIDReturns404 超出 56 位咨询锁上限的合法正 int64 ID（如 math.MaxInt64）
-// 在删除与改标题时仍保持 404 契约，而不是返回 500。
+// TestBindingOutOfRangeIDReturns404 极端大 ID（如 math.MaxInt64）在删除与改标题时仍保持 404 契约，而不是返回 500。
 func TestBindingOutOfRangeIDReturns404(t *testing.T) {
 	t.Parallel()
 	svc, _ := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))

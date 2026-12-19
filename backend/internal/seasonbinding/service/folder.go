@@ -47,7 +47,7 @@ type EntryHashes struct {
 // 对到集的条目当场建出文件绑定，返回详情。files 的 Name 是以文件夹名开头的相对路径。
 // 季不存在为 404，保存前被删除为 404"这一季已被删除"；文件夹的结构不对为 400，有一份文件解析失败为 422。
 func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danmakufile.File, f FolderForm) (Detail, error) {
-	if err := s.checkSeason(ctx, seasonID); err != nil {
+	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Detail{}, err
 	}
 	upload, err := readFolder(files)
@@ -151,10 +151,10 @@ func (s *Service) SaveFolder(ctx context.Context, id int64, files []danmakufile.
 }
 
 // backfillFolder 文件夹的立即补建：在一个事务里按保存的表单派生，替换、新建槽位，不删除没有条目的槽位（补建从不删除，见 docs/architecture/season-binding.md 的"写入"）。
-func (s *Service) backfillFolder(ctx context.Context, sb dao.SeasonBinding) error {
+func (s *Service) backfillFolder(ctx context.Context, id int64) error {
 	var res folderResult
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		locked, err := lockSeasonBindingExclusive(ctx, tx, s.q.WithTx(tx), sb.ID)
+		locked, err := lockSeasonBindingExclusive(ctx, tx, s.q.WithTx(tx), id)
 		if err != nil {
 			return err
 		}
@@ -164,13 +164,13 @@ func (s *Service) backfillFolder(ctx context.Context, sb dao.SeasonBinding) erro
 	if err != nil {
 		return err
 	}
-	s.logFolder(ctx, "folder season binding backfilled", sb.ID, res)
+	s.logFolder(ctx, "folder season binding backfilled", id, res)
 	return nil
 }
 
 // PreviewNewFolder 预览新建文件夹的季绑定：标题为这次的文件夹名，条目都是新的。不保存任何东西；季不存在为 404。
 func (s *Service) PreviewNewFolder(ctx context.Context, seasonID int64, p PickedFolder, f FolderForm) (Preview, error) {
-	if err := s.checkSeason(ctx, seasonID); err != nil {
+	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Preview{}, err
 	}
 	entries := make([]formEntry, len(p.Entries))

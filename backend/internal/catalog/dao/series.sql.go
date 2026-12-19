@@ -11,48 +11,46 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteEpisode = `-- name: DeleteEpisode :exec
+const deleteEpisode = `-- name: DeleteEpisode :execrows
 DELETE FROM episodes
 WHERE id = $1
 `
 
 // 删除一集，绑定和弹幕随外键级联删除。
-func (q *Queries) DeleteEpisode(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, deleteEpisode, id)
-	return err
+func (q *Queries) DeleteEpisode(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteEpisode, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const deleteSeason = `-- name: DeleteSeason :exec
+const deleteSeason = `-- name: DeleteSeason :execrows
 DELETE FROM seasons
 WHERE id = $1
 `
 
 // 删除一季，集、季绑定、绑定和弹幕随外键级联删除。
-func (q *Queries) DeleteSeason(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, deleteSeason, id)
-	return err
+func (q *Queries) DeleteSeason(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSeason, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const deleteSeries = `-- name: DeleteSeries :exec
+const deleteSeries = `-- name: DeleteSeries :execrows
 DELETE FROM series
 WHERE id = $1
 `
 
 // 删除一部剧，季、集、季绑定、绑定、弹幕和内联海报一起删除。
-func (q *Queries) DeleteSeries(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, deleteSeries, id)
-	return err
-}
-
-const episodeExists = `-- name: EpisodeExists :one
-SELECT EXISTS (SELECT 1 FROM episodes WHERE id = $1)
-`
-
-func (q *Queries) EpisodeExists(ctx context.Context, id int64) (bool, error) {
-	row := q.db.QueryRow(ctx, episodeExists, id)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+func (q *Queries) DeleteSeries(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSeries, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getSeries = `-- name: GetSeries :one
@@ -384,26 +382,4 @@ func (q *Queries) ListStandaloneFileSetIDsByEpisode(ctx context.Context, episode
 		return nil, err
 	}
 	return items, nil
-}
-
-const seasonExists = `-- name: SeasonExists :one
-SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1)
-`
-
-func (q *Queries) SeasonExists(ctx context.Context, id int64) (bool, error) {
-	row := q.db.QueryRow(ctx, seasonExists, id)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const seriesExists = `-- name: SeriesExists :one
-SELECT EXISTS (SELECT 1 FROM series WHERE id = $1)
-`
-
-func (q *Queries) SeriesExists(ctx context.Context, id int64) (bool, error) {
-	row := q.db.QueryRow(ctx, seriesExists, id)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }

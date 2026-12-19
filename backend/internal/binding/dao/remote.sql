@@ -25,7 +25,7 @@ INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duratio
 VALUES (@binding_id, @episode_id, 'remote', @adapter::text, @ref::jsonb, sqlc.narg(duration)::int, @fetched_at::timestamptz, @fetched_at::timestamptz)
 ON CONFLICT (episode_id, adapter, ref) DO NOTHING;
 
--- name: MarkBindingRemoteDead :exec
+-- name: MarkBindingRemoteDead :execrows
 -- 重新拉取时弹幕源已不存在：标为失效，记录失败原因并清除限流退避。已保存的弹幕、计数、标题和时长都不动；
 -- 定时拉取触发失效时递增连续空拉计数以防 60 天窗口内持续空转，手动重拉仍可随时恢复。
 UPDATE binding_remotes

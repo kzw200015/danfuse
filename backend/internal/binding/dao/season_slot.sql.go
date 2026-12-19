@@ -20,7 +20,7 @@ type AddSeasonBindingSlotOffsetsParams struct {
 	SeasonBindingID int64
 }
 
-// 将季绑定下所有槽位绑定的偏移统一叠加指定增量（毫秒，调用方已锁行并校验不越界）。
+// 将季绑定下所有槽位绑定的偏移统一叠加指定增量（毫秒），越界由 bindings_offset_ms_check 原子拒绝。
 func (q *Queries) AddSeasonBindingSlotOffsets(ctx context.Context, arg AddSeasonBindingSlotOffsetsParams) error {
 	_, err := q.db.Exec(ctx, addSeasonBindingSlotOffsets, arg.DeltaMs, arg.SeasonBindingID)
 	return err
@@ -41,39 +41,6 @@ type DeleteSlotsParams struct {
 func (q *Queries) DeleteSlots(ctx context.Context, arg DeleteSlotsParams) error {
 	_, err := q.db.Exec(ctx, deleteSlots, arg.SeasonBindingID, arg.EpisodeIds)
 	return err
-}
-
-const listSeasonBindingSlotOffsets = `-- name: ListSeasonBindingSlotOffsets :many
-SELECT id, offset_ms
-FROM bindings
-WHERE season_binding_id = $1::bigint
-ORDER BY id
-`
-
-type ListSeasonBindingSlotOffsetsRow struct {
-	ID       int64
-	OffsetMs int32
-}
-
-// 批量叠加季绑定下所有槽位偏移前，在已持季绑定咨询锁的事务内读取当前偏移（毫秒）供范围校验。
-func (q *Queries) ListSeasonBindingSlotOffsets(ctx context.Context, seasonBindingID int64) ([]ListSeasonBindingSlotOffsetsRow, error) {
-	rows, err := q.db.Query(ctx, listSeasonBindingSlotOffsets, seasonBindingID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSeasonBindingSlotOffsetsRow
-	for rows.Next() {
-		var i ListSeasonBindingSlotOffsetsRow
-		if err := rows.Scan(&i.ID, &i.OffsetMs); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const setSeasonBindingSlotOffsets = `-- name: SetSeasonBindingSlotOffsets :exec

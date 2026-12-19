@@ -62,7 +62,7 @@ func (s *Service) DeleteFileSetsInTx(ctx context.Context, tx pgx.Tx, fileSetIDs 
 	return nil
 }
 
-// CreateRemoteSlotInTx 在季绑定的写入事务里建出一个远端绑定：锁住集（已被删除时返回 ErrEpisodeGone），
+// CreateRemoteSlotInTx 在季绑定的写入事务里建出一个远端绑定：在已持结构锁的事务内确认集仍存在（已被删除时返回 ErrEpisodeGone），
 // 两步插入 bindings + binding_remotes（撞上同源唯一约束时立刻删除主表行并返回 ErrSourceBound），写入弹幕。
 // 这一集的槽位要先空出来（替换时先 DeleteSlotsInTx），撞上槽位约束是程序错误。提交之后调用 LogFetched。
 func (s *Service) CreateRemoteSlotInTx(ctx context.Context, tx pgx.Tx, b RemoteSlot) (Saved, error) {
@@ -109,22 +109,12 @@ func (s *Service) SetSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.Tx
 }
 
 // DeltaSeasonBindingSlotOffsetsInTx 在调用方已持结构共享锁与季绑定锁的事务内，将该季绑定全部槽位绑定偏移统一叠加 deltaMs（毫秒）；
-// 只要任一槽位叠加后超出 [-danmaku.MaxOffsetMs, danmaku.MaxOffsetMs]，立即拒绝并返回 400（含并发单集改偏移触发 CHECK 约束的兜底）。
+// 只要任一槽位叠加后超出 [-danmaku.MaxOffsetMs, danmaku.MaxOffsetMs]，由数据库 CHECK 约束（23514）原子拒绝并返回 400。
 func (s *Service) DeltaSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.Tx, seasonBindingID int64, deltaMs int32) error {
-	q := s.q.WithTx(tx)
-	rows, err := q.ListSeasonBindingSlotOffsets(ctx, seasonBindingID)
-	if err != nil {
-		return fmt.Errorf("list slot offsets of season binding %d: %w", seasonBindingID, err)
+	if !danmaku.ValidOffsetMs(deltaMs) {
+		return errInvalidOffset
 	}
-	if len(rows) == 0 {
-		return nil
-	}
-	for _, r := range rows {
-		if _, ok := danmaku.AddOffsetMs(r.OffsetMs, deltaMs); !ok {
-			return errBatchOffsetOutOfRange
-		}
-	}
-	if err := q.AddSeasonBindingSlotOffsets(ctx, dao.AddSeasonBindingSlotOffsetsParams{
+	if err := s.q.WithTx(tx).AddSeasonBindingSlotOffsets(ctx, dao.AddSeasonBindingSlotOffsetsParams{
 		SeasonBindingID: seasonBindingID,
 		DeltaMs:         deltaMs,
 	}); err != nil {

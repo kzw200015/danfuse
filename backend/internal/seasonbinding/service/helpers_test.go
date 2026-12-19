@@ -1,7 +1,6 @@
 package service_test
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -270,27 +269,10 @@ func emptySlots(d service.Detail) []string {
 	return got
 }
 
-// holdLock 在另一个事务里执行 fn，返回的函数回滚这个事务、放开锁。
-func (e *seasonEnv) holdLock(fn func(pgx.Tx) error) (release func()) {
-	e.t.Helper()
-	tx, err := e.pool.Begin(e.t.Context())
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	if err := fn(tx); err != nil {
-		_ = tx.Rollback(context.Background())
-		e.t.Fatalf("holdLock: %v", err)
-	}
-	return func() { _ = tx.Rollback(context.Background()) }
-}
-
 // holdRowLock 在另一个事务里执行 sql 锁住行，返回的函数回滚这个事务、放开锁。
 func (e *seasonEnv) holdRowLock(sql string, args ...any) (release func()) {
 	e.t.Helper()
-	return e.holdLock(func(tx pgx.Tx) error {
-		_, err := tx.Exec(e.t.Context(), sql, args...)
-		return err
-	})
+	return dbtest.HoldRowLock(e.t, e.pool, sql, args...)
 }
 
 // goDo 在后台执行 f，结果从返回的 channel 送回。
@@ -300,15 +282,10 @@ func goDo(f func() error) <-chan error {
 	return done
 }
 
-// waitLockWaiters 等到这个库里有 n 个连接在等锁。阻塞在数据库 I/O 上时气泡里的假时间不前进，所以不 sleep，反复查询。
-func (e *seasonEnv) waitLockWaiters(n int64) {
+// waitLockWaiters 等到这个库里有 n 个连接在等锁。
+func (e *seasonEnv) waitLockWaiters(n int) {
 	e.t.Helper()
-	for range 100000 {
-		if testenv.QueryInt(e.t, e.pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= n {
-			return
-		}
-	}
-	e.t.Fatalf("等不到 %d 个连接在等锁", n)
+	dbtest.WaitLockWaiters(e.t, e.pool, n)
 }
 
 func assertStrings(t *testing.T, what string, got, want []string) {

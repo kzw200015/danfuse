@@ -12,6 +12,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -263,8 +264,8 @@ func TestReparseUnparsable(t *testing.T) {
 	}
 }
 
-// TestFileBindingConcurrentWrites 同一独立文件绑定上的并发写操作（追加、重新解析、删除单份文件、删除绑定）
-// 经绑定对象咨询锁串行执行，不死锁且满足全部持久化不变量（由 newBindingService 自动断言 AssertInvariants）。
+// TestFileBindingConcurrentWrites 同一独立文件绑定上的并发写操作（追加、重新解析、删除绑定）
+// 经绑定对象咨询锁确定性串行执行，不死锁且满足全部持久化不变量（由 newBindingService 自动断言 AssertInvariants）。
 func TestFileBindingConcurrentWrites(t *testing.T) {
 	t.Parallel()
 
@@ -276,15 +277,21 @@ func TestFileBindingConcurrentWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// 锁住绑定行：AppendFiles 拿到绑定咨询锁后停在写弹幕的外键/更新行锁上，Reparse 确定性在咨询锁上排队
+		release := dbtest.HoldRowLock(t, pool, `SELECT id FROM bindings WHERE id = $1 FOR UPDATE`, created.ID)
 		errAppend, errReparse := make(chan error, 1), make(chan error, 1)
 		go func() {
 			_, err := svc.AppendFiles(t.Context(), created.ID, []danmakufile.File{snapshot2})
 			errAppend <- err
 		}()
+		dbtest.WaitLockWaiters(t, pool, 1)
 		go func() {
 			_, err := svc.Reparse(t.Context(), created.ID)
 			errReparse <- err
 		}()
+		dbtest.WaitLockWaiters(t, pool, 2)
+		release()
+
 		if err := <-errAppend; err != nil {
 			t.Fatalf("AppendFiles: %v", err)
 		}
@@ -304,23 +311,24 @@ func TestFileBindingConcurrentWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// 锁住绑定行：Delete 拿到绑定咨询锁后停在 DELETE 行锁，AppendFiles 读完事务外快照后在咨询锁上排队
+		release := dbtest.HoldRowLock(t, pool, `SELECT id FROM bindings WHERE id = $1 FOR UPDATE`, created.ID)
 		errAppend, errDelete := make(chan error, 1), make(chan error, 1)
+		go func() {
+			errDelete <- svc.Delete(t.Context(), created.ID)
+		}()
+		dbtest.WaitLockWaiters(t, pool, 1)
 		go func() {
 			_, err := svc.AppendFiles(t.Context(), created.ID, []danmakufile.File{snapshot2})
 			errAppend <- err
 		}()
-		go func() {
-			errDelete <- svc.Delete(t.Context(), created.ID)
-		}()
+		dbtest.WaitLockWaiters(t, pool, 2)
+		release()
+
 		if err := <-errDelete; err != nil {
 			t.Fatalf("Delete: %v", err)
 		}
-		if err := <-errAppend; err != nil {
-			// Delete 可能在 AppendFiles 查库前或拿锁前提交，两种 404 均合法
-			if !strings.Contains(err.Error(), "绑定不存在") && !strings.Contains(err.Error(), "绑定已被删除") {
-				t.Fatalf("AppendFiles unexpected err: %v", err)
-			}
-		}
+		testutil.AssertAppError(t, <-errAppend, http.StatusNotFound, "绑定已被删除")
 		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
 			t.Errorf("file_sets = %d, want 0", n)
 		}

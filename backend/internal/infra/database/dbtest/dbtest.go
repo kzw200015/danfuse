@@ -263,3 +263,51 @@ func Open(t testing.TB, cfg *pgxpool.Config) *pgxpool.Pool {
 	t.Cleanup(pool.Close)
 	return pool
 }
+
+// BeginTx 开启测试事务，并在测试结束时自动回滚兜底。
+func BeginTx(t testing.TB, pool *pgxpool.Pool) pgx.Tx {
+	t.Helper()
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("dbtest: begin tx: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	return tx
+}
+
+// HoldRowLock 在独立事务里执行带锁 SQL，返回幂等的回滚释放函数（测试结束时亦自动兜底回滚）。
+func HoldRowLock(t testing.TB, pool *pgxpool.Pool, sql string, args ...any) (release func()) {
+	t.Helper()
+	tx := BeginTx(t, pool)
+	if _, err := tx.Exec(t.Context(), sql, args...); err != nil {
+		_ = tx.Rollback(context.Background())
+		t.Fatalf("dbtest: hold row lock: %v", err)
+	}
+	return sync.OnceFunc(func() { _ = tx.Rollback(context.Background()) })
+}
+
+// WaitLockWaiters 等到当前测试库上有至少 n 个连接阻塞在数据库锁（行锁或咨询锁）上。
+// 未就绪时通过服务端 pg_sleep(0.005) 退避：既避免高频空转轰炸 pg_stat_activity，
+// 又属于真实网络 I/O 而不依赖 Go 定时器，兼容 testing/synctest 气泡。
+func WaitLockWaiters(t testing.TB, pool *pgxpool.Pool, n int) {
+	t.Helper()
+	const maxAttempts = 1000 // ~5s
+	for range maxAttempts {
+		var count int
+		err := pool.QueryRow(t.Context(), `
+			SELECT count(*)
+			FROM pg_stat_activity
+			WHERE datname = current_database()
+			  AND wait_event_type = 'Lock'`).Scan(&count)
+		if err != nil {
+			t.Fatalf("dbtest: query lock waiters: %v", err)
+		}
+		if count >= n {
+			return
+		}
+		if _, err := pool.Exec(t.Context(), `SELECT pg_sleep(0.005)`); err != nil {
+			t.Fatalf("dbtest: sleep while waiting lock waiters: %v", err)
+		}
+	}
+	t.Fatalf("dbtest: timed out waiting for %d lock waiter(s)", n)
+}

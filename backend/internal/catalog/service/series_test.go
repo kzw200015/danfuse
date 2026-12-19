@@ -13,6 +13,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
@@ -409,27 +410,14 @@ func TestDeleteFileSetReclamation(t *testing.T) {
 // runConcurrentWithStructureLock 在另一个事务里持结构排他咨询锁，并发启动两个操作并等它们都在锁上排队后放锁。
 func runConcurrentWithStructureLock(t *testing.T, pool *pgxpool.Pool, op1, op2 func() error) (error, error) {
 	t.Helper()
-	tx, err := pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	tx := dbtest.BeginTx(t, pool)
 	if err := database.LockStructureExclusive(t.Context(), tx); err != nil {
 		t.Fatalf("LockStructureExclusive: %v", err)
 	}
 	ch1, ch2 := make(chan error, 1), make(chan error, 1)
 	go func() { ch1 <- op1() }()
 	go func() { ch2 <- op2() }()
-	waited := false
-	for range 100000 {
-		if testenv.QueryInt(t, pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= 2 {
-			waited = true
-			break
-		}
-	}
-	if !waited {
-		_ = tx.Rollback(context.Background())
-		t.Fatalf("等不到 2 个连接在等结构咨询锁")
-	}
+	dbtest.WaitLockWaiters(t, pool, 2)
 	_ = tx.Rollback(context.Background())
 	return <-ch1, <-ch2
 }
@@ -573,32 +561,18 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 			catSvc := newCatalogService(t, pool)
 
 			// 锁住第 1 季行，让同步写入事务（持结构共享锁）停在 UpsertSeason 处，再并发触发删季（结构排他锁排队）
-			tx, err := pool.Begin(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := tx.Exec(t.Context(), `SELECT id FROM seasons WHERE id = 1 FOR UPDATE`); err != nil {
-				t.Fatal(err)
-			}
+			release := dbtest.HoldRowLock(t, pool, `SELECT id FROM seasons WHERE id = 1 FOR UPDATE`)
 
 			runID, err := syncSvc.Trigger(t.Context())
 			if err != nil {
 				t.Fatalf("Trigger: %v", err)
 			}
-			for range 100000 {
-				if testenv.QueryInt(t, pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= 1 {
-					break
-				}
-			}
+			dbtest.WaitLockWaiters(t, pool, 1)
 
 			delErr := make(chan error, 1)
 			go func() { delErr <- catSvc.DeleteSeason(t.Context(), 1) }()
-			for range 100000 {
-				if testenv.QueryInt(t, pool, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= 2 {
-					break
-				}
-			}
-			_ = tx.Rollback(context.Background())
+			dbtest.WaitLockWaiters(t, pool, 2)
+			release()
 
 			if err := <-delErr; err != nil {
 				t.Fatalf("DeleteSeason: %v", err)

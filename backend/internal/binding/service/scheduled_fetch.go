@@ -25,7 +25,7 @@ const scheduledFetchScanInterval = time.Minute
 // ctx 取消时进行中的一轮停下，Run 随即返回。窗口为 0 时关闭，Run 只等 ctx 取消。
 //
 // 多实例时同一时间也只跑一轮：每轮持有全局的租约（database.LeaseScheduledFetch），拿不到就跳过这次扫描；
-// 一轮里一个接一个地拉取，对平台的请求不并发。写入靠 Service.refetch 的行锁，与手动重新拉取同时进行也不会出错。
+// 一轮里一个接一个地拉取，对平台的请求不并发。写入靠 Service.refetch 的咨询锁，与手动重新拉取同时进行也不会出错。
 type ScheduledFetchService struct {
 	pool     *pgxpool.Pool // 拿定时拉取的租约
 	q        *dao.Queries
@@ -143,6 +143,6 @@ func (s *ScheduledFetchService) fetchOne(ctx context.Context, lease *database.Le
 		return nil
 	}
 
-	_, added, err := s.bindings.refetch(ctx, lease, item.ID, false, true)
+	added, err := s.bindings.refetch(ctx, lease, item.ID, false, true)
 	return r.record(ctx, item.Adapter, added, err)
 }

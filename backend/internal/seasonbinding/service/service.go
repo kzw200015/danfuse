@@ -170,18 +170,7 @@ func (s *Service) getKind(ctx context.Context, id int64, kind string, mismatch e
 	return sb, err
 }
 
-// checkSeason 确认这一季存在，请求平台、解析文件之前就能返回 404。
-func (s *Service) checkSeason(ctx context.Context, seasonID int64) error {
-	switch exists, err := s.q.SeasonExists(ctx, seasonID); {
-	case err != nil:
-		return fmt.Errorf("check season %d: %w", seasonID, err)
-	case !exists:
-		return errSeasonNotFound
-	}
-	return nil
-}
-
-// ensureSeasonExists 在已持结构锁的事务内确认这一季仍然存在；已被删除时返回 gone。
+// ensureSeasonExists 确认这一季存在（事务外或已持结构锁的事务内均可使用）；不存在时返回 gone。
 func ensureSeasonExists(ctx context.Context, q *dao.Queries, id int64, gone error) error {
 	exists, err := q.SeasonExists(ctx, id)
 	if err != nil {
@@ -214,9 +203,6 @@ func lockSeasonBindingExclusive(ctx context.Context, tx pgx.Tx, q *dao.Queries, 
 
 func lockSeasonBindingAfterStructure(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.SeasonBinding, error) {
 	if err := database.LockSeasonBinding(ctx, tx, id); err != nil {
-		if errors.Is(err, database.ErrLockIDOutOfRange) {
-			return dao.SeasonBinding{}, errSeasonBindingNotFound
-		}
 		return dao.SeasonBinding{}, err
 	}
 	sb, err := q.GetSeasonBindingRow(ctx, id)

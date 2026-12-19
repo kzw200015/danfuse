@@ -209,7 +209,7 @@ func (s *Service) Backfill(ctx context.Context, id int64) (Detail, error) {
 	case KindCollection:
 		err = s.trigger(ctx, id, nil)
 	case KindFolder:
-		err = s.backfillFolder(ctx, row.SeasonBinding)
+		err = s.backfillFolder(ctx, id)
 	default:
 		err = fmt.Errorf("season binding %d: unknown kind %q", id, row.SeasonBinding.Kind)
 	}

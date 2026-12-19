@@ -43,11 +43,8 @@ func (s *Service) Create(ctx context.Context, episodeID int64, link string) (Vie
 	if err != nil {
 		return View{}, SourceAPIError(err)
 	}
-	switch exists, err := s.q.EpisodeExists(ctx, episodeID); {
-	case err != nil:
-		return View{}, fmt.Errorf("check episode %d: %w", episodeID, err)
-	case !exists:
-		return View{}, errEpisodeNotFound
+	if err := ensureEpisodeExists(ctx, s.q, episodeID, errEpisodeNotFound); err != nil {
+		return View{}, err
 	}
 	// 只是省掉一次注定 409 的拉取；并发时以写入事务里的唯一约束为准
 	switch bound, err := s.q.RemoteBindingExists(ctx, dao.RemoteBindingExistsParams{EpisodeID: episodeID, Adapter: adapter.ID(), Ref: ref}); {
@@ -152,8 +149,12 @@ func (s *Service) LogFetched(ctx context.Context, saved Saved) {
 
 // Refetch 重新拉取一个绑定的全部弹幕，返回更新后的绑定和新增条数，见 refetch；适配器的错误转成管理 API 的错误。
 func (s *Service) Refetch(ctx context.Context, id int64, replace bool) (View, int64, error) {
-	view, added, err := s.refetch(ctx, nil, id, replace, false)
-	return view, added, SourceAPIError(err)
+	added, err := s.refetch(ctx, nil, id, replace, false)
+	if err != nil {
+		return View{}, 0, SourceAPIError(err)
+	}
+	view, err := s.view(ctx, id)
+	return view, added, err
 }
 
 // refetchBatchRound 一轮顺序批量拉取（定时拉取、按季批量重拉共用）的统计与适配器限流隔离。
@@ -210,17 +211,17 @@ func (r *refetchBatchRound) record(ctx context.Context, adapter string, added in
 // 拉取失败时记下尝试拉取的时间与失败原因；弹幕源不存在（NotFound）时把绑定标为失效，已保存的弹幕保留；
 // 失效的绑定拉取成功后恢复正常并清除失败原因。
 // 拉取期间绑定被删除时返回 404"绑定已被删除"，拉取结果丢弃。用弹幕文件建的绑定不能重新拉取（400）。
-func (s *Service) refetch(ctx context.Context, lease *database.Lease, id int64, replace, scheduled bool) (View, int64, error) {
+func (s *Service) refetch(ctx context.Context, lease *database.Lease, id int64, replace, scheduled bool) (int64, error) {
 	b, err := s.getBinding(ctx, id)
 	if err != nil {
-		return View{}, 0, err
+		return 0, err
 	}
 	if b.Binding.Kind != KindRemote {
-		return View{}, 0, errNotRemoteBinding
+		return 0, errNotRemoteBinding
 	}
 	adapter, err := s.remoteAdapter(b.Binding.ID, b.Adapter)
 	if err != nil {
-		return View{}, 0, err
+		return 0, err
 	}
 
 	fetchCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout) // 拉完才开写入事务
@@ -231,19 +232,19 @@ func (s *Service) refetch(ctx context.Context, lease *database.Lease, id int64, 
 		case !ok || ctx.Err() != nil: // 服务器内部错误、关闭服务：不算一次尝试
 		case srcErr.Kind == source.NotFound:
 			if err := s.markDead(ctx, lease, b.Binding.ID, adapter.ID(), srcErr, scheduled); err != nil {
-				return View{}, 0, err
+				return 0, err
 			}
 		case srcErr.Kind == source.RateLimited:
 			retryAt := time.Now().Add(source.RateLimitBackoff)
 			if err := s.recordFetchRateLimited(ctx, lease, b.Binding.ID, &srcErr.Message, retryAt); err != nil {
-				return View{}, 0, err
+				return 0, err
 			}
 		default:
 			if err := s.recordFetchAttempt(ctx, lease, b.Binding.ID, &srcErr.Message); err != nil {
-				return View{}, 0, err
+				return 0, err
 			}
 		}
-		return View{}, 0, err
+		return 0, err
 	}
 	fetchedAt := time.Now()
 
@@ -274,11 +275,10 @@ func (s *Service) refetch(ctx context.Context, lease *database.Lease, id int64, 
 		return nil
 	})
 	if err != nil {
-		return View{}, 0, err
+		return 0, err
 	}
 	s.logFetched(ctx, updated, adapter.ID(), fetched, added)
-	view, err := s.view(ctx, id)
-	return view, added, err
+	return added, nil
 }
 
 // markDead 重新拉取时弹幕源已不存在：把绑定标为失效并记录原因，已保存的弹幕保留。
@@ -286,17 +286,20 @@ func (s *Service) refetch(ctx context.Context, lease *database.Lease, id int64, 
 func (s *Service) markDead(ctx context.Context, lease *database.Lease, bindingID int64, adapterID string, reason *source.Error, scheduled bool) error {
 	fetchedAt := time.Now()
 	err := s.inTx(ctx, lease, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		if err := lockBinding(ctx, tx, q, bindingID); err != nil {
+		if err := lockBindingTx(ctx, tx, bindingID); err != nil {
 			return err
 		}
-		if err := q.MarkBindingRemoteDead(ctx, dao.MarkBindingRemoteDeadParams{
+		n, err := s.q.WithTx(tx).MarkBindingRemoteDead(ctx, dao.MarkBindingRemoteDeadParams{
 			BindingID: bindingID,
 			Error:     &reason.Message,
 			Scheduled: scheduled,
 			FetchedAt: fetchedAt,
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("mark binding %d dead: %w", bindingID, err)
+		}
+		if n == 0 {
+			return errBindingDeleted
 		}
 		return nil
 	})

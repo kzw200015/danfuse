@@ -42,7 +42,7 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 	if !danmaku.ValidOffsetMs(f.DefaultOffsetMs) {
 		return Detail{}, apierr.ErrBadRequest.WithMessage("默认偏移超出正负一天范围")
 	}
-	if err := s.checkSeason(ctx, seasonID); err != nil {
+	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Detail{}, err
 	}
 	r, err := s.resolve(ctx, f.Link, f.CollectionKind, "", nil)
@@ -127,7 +127,7 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 	var removed int
 	err = lease.InTx(leaseCtx, func(tx pgx.Tx) error {
 		var err error
-		removed, err = s.saveCollectionTx(leaseCtx, tx, sb.SeasonBinding.SeasonID, id, f, r)
+		removed, err = s.saveCollectionTx(leaseCtx, tx, id, f, r)
 		return err
 	})
 	if err != nil {
@@ -143,9 +143,10 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 }
 
 // saveCollectionTx SaveCollection 的写入事务，返回删掉的槽位数。
-func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, seasonID, id int64, f CollectionForm, r resolved) (int, error) {
+func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, id int64, f CollectionForm, r resolved) (int, error) {
 	q := s.q.WithTx(tx)
-	if _, err := lockSeasonBindingExclusive(ctx, tx, q, id); err != nil {
+	locked, err := lockSeasonBindingExclusive(ctx, tx, q, id)
+	if err != nil {
 		return 0, err
 	}
 	if err := q.SaveCollectionForm(ctx, dao.SaveCollectionFormParams{
@@ -165,7 +166,7 @@ func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, seasonID, id 
 	if err := saveItems(ctx, q, id, r.col); err != nil {
 		return 0, err
 	}
-	episodes, err := episodeSlots(ctx, q, seasonID, &id, r.adapter.ID())
+	episodes, err := episodeSlots(ctx, q, locked.SeasonID, &id, r.adapter.ID())
 	if err != nil {
 		return 0, err
 	}
@@ -187,7 +188,7 @@ type collectionPreviewTarget struct {
 // 每个候选一组。未要求刷新（!f.Refresh）时复用近期同链接的短时预览缓存，调规则与集号对应不反复请求远端。
 // 不看 f.CollectionKind，不写库。季不存在为 404，其余错误见 listCandidates。
 func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f CollectionForm) (Preview, error) {
-	if err := s.checkSeason(ctx, seasonID); err != nil {
+	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Preview{}, err
 	}
 	target := collectionPreviewTarget{seasonID: seasonID}
@@ -338,6 +339,10 @@ func fillCandidateMeta(c *Candidate, col source.Collection, d source.Display, cu
 // collectionPreview 每个候选按 f 的集号规则编号、按 f 的集号对应和 episodes 派生，填上候选的信息；
 // current 不为 nil 时标出 ref 与它相同的候选（编辑时保存的合集）。
 func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidate, f CollectionForm, episodes map[int]Episode, current source.CollectionRef) (Preview, error) {
+	var currentCanonical string
+	if current != nil {
+		currentCanonical = source.CanonicalRef(source.Ref(current))
+	}
 	p := Preview{Candidates: make([]Candidate, len(listed))}
 	for i, l := range listed {
 		d, err := adapter.DescribeCollection(l.Ref)
@@ -346,7 +351,7 @@ func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidat
 		}
 		c := newCandidate(Derive(collectionEntries(l.col, f.Rule), f.Mapping, episodes))
 		c.CollectionKind = new(l.Kind)
-		isCurrent := current != nil && source.CanonicalRef(source.Ref(l.Ref)) == source.CanonicalRef(source.Ref(current))
+		isCurrent := current != nil && source.CanonicalRef(source.Ref(l.Ref)) == currentCanonical
 		fillCandidateMeta(&c, l.col, d, isCurrent)
 		p.Candidates[i] = c
 	}

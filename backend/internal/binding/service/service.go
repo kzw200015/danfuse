@@ -105,16 +105,18 @@ func (s *Service) getBinding(ctx context.Context, id int64) (dao.GetBindingRow, 
 	return b, nil
 }
 
-// lockBinding 重新拉取、标为失效、追加文件、重新解析、删单份文件的写入事务开头：
-// 依次获取结构共享锁与绑定排他咨询锁，再确认绑定仍然存在；绑定已被删除时返回 404"绑定已被删除"。
-func lockBinding(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) error {
+// lockBindingTx 按全局偏序依次获取结构共享锁与绑定排他咨询锁。
+func lockBindingTx(ctx context.Context, tx pgx.Tx, id int64) error {
 	if err := database.LockStructureShared(ctx, tx); err != nil {
 		return err
 	}
-	if err := database.LockBinding(ctx, tx, id); err != nil {
-		if errors.Is(err, database.ErrLockIDOutOfRange) {
-			return errBindingDeleted
-		}
+	return database.LockBinding(ctx, tx, id)
+}
+
+// lockBinding 重新拉取、追加文件写入事务开头：
+// 依次获取结构共享锁与绑定排他咨询锁，再确认绑定仍然存在；绑定已被删除时返回 404"绑定已被删除"。
+func lockBinding(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) error {
+	if err := lockBindingTx(ctx, tx, id); err != nil {
 		return err
 	}
 	exists, err := q.BindingExists(ctx, id)
@@ -127,16 +129,10 @@ func lockBinding(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) error
 	return nil
 }
 
-// lockBindingWithSource 修改标题或删除绑定的写入事务开头：
+// lockBindingWithSource 修改标题、重新解析、删单份文件或删除绑定的写入事务开头：
 // 依次获取结构共享锁与绑定排他咨询锁，再读取校验与 file_set 回收所需的列；不存在时返回 404"绑定不存在"。
 func lockBindingWithSource(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.GetBindingWithSourceRow, error) {
-	if err := database.LockStructureShared(ctx, tx); err != nil {
-		return dao.GetBindingWithSourceRow{}, err
-	}
-	if err := database.LockBinding(ctx, tx, id); err != nil {
-		if errors.Is(err, database.ErrLockIDOutOfRange) {
-			return dao.GetBindingWithSourceRow{}, errBindingNotFound
-		}
+	if err := lockBindingTx(ctx, tx, id); err != nil {
 		return dao.GetBindingWithSourceRow{}, err
 	}
 	row, err := q.GetBindingWithSource(ctx, id)

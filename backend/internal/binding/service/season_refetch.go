@@ -72,7 +72,7 @@ func (s *Service) runSeasonRefetch(lease *database.Lease, seasonID int64, deadOn
 		if r.skipped(target.Adapter) {
 			continue
 		}
-		_, added, err := s.refetch(ctx, lease, target.ID, false, false)
+		added, err := s.refetch(ctx, lease, target.ID, false, false)
 		if err := r.record(ctx, target.Adapter, added, err); err != nil {
 			if ctx.Err() != nil {
 				break

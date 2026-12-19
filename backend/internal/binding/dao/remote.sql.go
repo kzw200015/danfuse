@@ -198,7 +198,7 @@ func (q *Queries) ListSeasonRemoteBindings(ctx context.Context, arg ListSeasonRe
 	return items, nil
 }
 
-const markBindingRemoteDead = `-- name: MarkBindingRemoteDead :exec
+const markBindingRemoteDead = `-- name: MarkBindingRemoteDead :execrows
 UPDATE binding_remotes
 SET status                    = 'dead',
     last_error                = $1::text,
@@ -218,14 +218,17 @@ type MarkBindingRemoteDeadParams struct {
 
 // 重新拉取时弹幕源已不存在：标为失效，记录失败原因并清除限流退避。已保存的弹幕、计数、标题和时长都不动；
 // 定时拉取触发失效时递增连续空拉计数以防 60 天窗口内持续空转，手动重拉仍可随时恢复。
-func (q *Queries) MarkBindingRemoteDead(ctx context.Context, arg MarkBindingRemoteDeadParams) error {
-	_, err := q.db.Exec(ctx, markBindingRemoteDead,
+func (q *Queries) MarkBindingRemoteDead(ctx context.Context, arg MarkBindingRemoteDeadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markBindingRemoteDead,
 		arg.Error,
 		arg.Scheduled,
 		arg.FetchedAt,
 		arg.BindingID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const recordRemoteFetch = `-- name: RecordRemoteFetch :exec

@@ -17,6 +17,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
@@ -280,33 +281,8 @@ func TestDeleteSeasonBindingDuringBackfill(t *testing.T) {
 	})
 }
 
-// TestDeleteSeasonBindingQueuesBehindDeleteSeason 删季已持结构排他锁并停在集行锁上时删除季绑定：
+// TestDeleteSeasonBindingDuringDeleteSeason 删季已持结构排他锁并停在级联删除行锁上时删除季绑定：
 // 删除季绑定在结构排他锁上排在删季之后，不死锁；删季做完后季绑定已不存在。
-func TestDeleteSeasonBindingQueuesBehindDeleteSeason(t *testing.T) {
-	t.Parallel()
-	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
-		src := &testenv.FakeCollector{Collections: map[string]source.Collection{"s": {Items: []source.CollectionItem{entry("a", 1)}}}, Videos: testenv.FakeVideos("a")}
-		env := newSeasonEnv(t, pool, src, 1, 2)
-		id := env.create().ID
-
-		// 第 2 集被另一个事务锁住，真实删季事务持结构排他锁后停在级联删除第 2 集上
-		release := env.holdRowLock(`SELECT id FROM episodes WHERE number = 2 FOR UPDATE`)
-		deletedSeason := goDo(func() error { return env.catalogSvc.DeleteSeason(t.Context(), 1) })
-		env.waitLockWaiters(1)
-		deletedBinding := goDo(func() error { return env.svc.Delete(t.Context(), id) })
-		env.waitLockWaiters(2)
-		release()
-
-		if err := <-deletedSeason; err != nil {
-			t.Fatalf("删季: %v", err)
-		}
-		testutil.AssertAppError(t, <-deletedBinding, http.StatusNotFound, "季绑定不存在")
-		assertStrings(t, "绑定", env.bindings(), nil)
-	})
-}
-
-// TestDeleteSeasonBindingDuringDeleteSeason 删季停在第 2 集上手动建的绑定上时，删除季绑定：
-// 删除季绑定在结构排他锁上排队，不死锁；删季做完后季绑定已不存在。
 func TestDeleteSeasonBindingDuringDeleteSeason(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -416,7 +392,7 @@ func TestSameSeasonBindingConcurrentWrites(t *testing.T) {
 	})
 }
 
-// TestSeasonBindingOutOfRangeIDReturns404 超出 56 位咨询锁上限的正 int64 ID 在删除与改偏移时返回 404，而非 500。
+// TestSeasonBindingOutOfRangeIDReturns404 极端大 ID（如 math.MaxInt64）在删除与改偏移时返回 404，而非 500。
 func TestSeasonBindingOutOfRangeIDReturns404(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -432,8 +408,8 @@ func TestSeasonBindingOutOfRangeIDReturns404(t *testing.T) {
 	})
 }
 
-// TestUpdateOffsetDeltaConcurrentCheckViolation 批量叠加槽位偏移时，若并发的单集改偏移在预检之后把槽位推到边界，
-// 写库阶段由数据库 CHECK 约束（23514）拦截并映射为 400，且整个事务回滚（默认偏移不变）。
+// TestUpdateOffsetDeltaConcurrentCheckViolation 批量叠加槽位偏移时，若并发的单集改偏移把槽位推到边界，
+// 写库阶段由数据库 CHECK 约束（23514）原子拦截并映射为 400，且整个事务回滚（默认偏移不变）。
 func TestUpdateOffsetDeltaConcurrentCheckViolation(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -445,11 +421,8 @@ func TestUpdateOffsetDeltaConcurrentCheckViolation(t *testing.T) {
 		sb := env.create()
 		slotBindingID := testenv.QueryInt(t, pool, `SELECT id FROM bindings WHERE season_binding_id = $1`, sb.ID)
 
-		// 并发事务把该槽位偏移改到正上限但尚未提交：UpdateOffset 预检看到旧值 0 通过，在 UPDATE 处等待该行锁
-		tx, err := pool.Begin(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
+		// 并发事务把该槽位偏移改到正上限但尚未提交：UpdateOffset 在 UPDATE 处等待该行锁，提交后由 CHECK 约束拦截
+		tx := dbtest.BeginTx(t, pool)
 		if _, err := tx.Exec(t.Context(), `UPDATE bindings SET offset_ms = $1 WHERE id = $2`, danmaku.MaxOffsetMs, slotBindingID); err != nil {
 			t.Fatal(err)
 		}
