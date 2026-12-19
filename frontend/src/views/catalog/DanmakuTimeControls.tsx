@@ -21,7 +21,8 @@ export default function DanmakuTimeControls({
   fromMs: number | null
   onJump: (fromMs: number | null) => void
 }) {
-  const [text, setText] = useState('')
+  // 移动端折叠控件重新展开时，输入框需与外部当前的 fromMs 对齐
+  const [text, setText] = useState(() => (fromMs === null ? '' : formatDurationMs(fromMs)))
   // 拖动中的位置，没在拖动时为 null
   const [dragMs, setDragMs] = useState<number | null>(null)
 
