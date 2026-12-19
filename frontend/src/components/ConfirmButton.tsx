@@ -12,6 +12,39 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 
+function ConfirmDialogContent({
+  title,
+  children,
+  confirmLabel,
+  onConfirm,
+}: {
+  title: string
+  children: ReactNode
+  confirmLabel: string
+  onConfirm: () => void
+}) {
+  return (
+    <AlertDialogContent className="data-[size=default]:sm:max-w-md">
+      <AlertDialogHeader>
+        <AlertDialogTitle>{title}</AlertDialogTitle>
+        <AlertDialogDescription
+          render={
+            <div className="grid min-h-0 max-h-[50dvh] gap-2 overflow-y-auto pr-1 text-left" />
+          }
+        >
+          {children}
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>取消</AlertDialogCancel>
+        <AlertDialogAction variant="destructive" onClick={onConfirm}>
+          {confirmLabel}
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  )
+}
+
 /**
  * 受控确认框：供需要从多处（如宽容器平铺按钮与窄容器下拉菜单）共同唤起同一确认闭环的场景复用。
  * 确认后立即关闭并调用 onConfirm；进行中状态与失败提示由调用方在原地展示。
@@ -34,30 +67,16 @@ export function ConfirmDialog({
 }) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="data-[size=default]:sm:max-w-md">
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription
-            render={
-              <div className="grid min-h-0 max-h-[50dvh] gap-2 overflow-y-auto pr-1 text-left" />
-            }
-          >
-            {children}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            onClick={() => {
-              onOpenChange(false)
-              onConfirm()
-            }}
-          >
-            {confirmLabel}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
+      <ConfirmDialogContent
+        title={title}
+        confirmLabel={confirmLabel}
+        onConfirm={() => {
+          onOpenChange(false)
+          onConfirm()
+        }}
+      >
+        {children}
+      </ConfirmDialogContent>
     </AlertDialog>
   )
 }
@@ -84,30 +103,16 @@ export function ConfirmButton({
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
       <AlertDialogTrigger render={trigger} />
-      <AlertDialogContent className="data-[size=default]:sm:max-w-md">
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription
-            render={
-              <div className="grid min-h-0 max-h-[50dvh] gap-2 overflow-y-auto pr-1 text-left" />
-            }
-          >
-            {children}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            onClick={() => {
-              setOpen(false)
-              onConfirm()
-            }}
-          >
-            {confirmLabel}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
+      <ConfirmDialogContent
+        title={title}
+        confirmLabel={confirmLabel}
+        onConfirm={() => {
+          setOpen(false)
+          onConfirm()
+        }}
+      >
+        {children}
+      </ConfirmDialogContent>
     </AlertDialog>
   )
 }

@@ -106,18 +106,7 @@ export default function BindingCard({
     },
     onError: showError,
   })
-  const {
-    fileInput,
-    renderExposedAction,
-    renderWideActions,
-    renderWideDestructiveAction,
-    openClearRefetchConfirm,
-    triggerAppendFiles,
-    triggerReparse,
-    reparsing,
-    clearConfirmDialog,
-    progressBar,
-  } = useBindingSourceActions(binding, {
+  const sourceActions = useBindingSourceActions(binding, {
     onStart: clearError,
     onError: showError,
   })
@@ -156,7 +145,6 @@ export default function BindingCard({
     binding.kind === 'remote' &&
     binding.fetchAttemptedAt !== null &&
     binding.fetchAttemptedAt !== binding.lastFetchedAt
-  const wideDestructiveSourceAction = renderWideDestructiveAction(busy)
   const exportUrl = bindingExportUrl(binding.id)
   const exportDisabled = binding.danmakuCount === 0
   const startRename = () => {
@@ -172,7 +160,7 @@ export default function BindingCard({
         (dead || binding.lastError) && 'border-destructive/40',
       )}
     >
-      {fileInput}
+      {sourceActions.fileInput}
       <div className="flex flex-wrap items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
           {titleDraft !== null ? (
@@ -287,9 +275,57 @@ export default function BindingCard({
           onCommit={commitOffset}
         />
         <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-          {renderExposedAction(busy)}
+          {binding.kind === 'remote' && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              title="只插入新弹幕，不删除已有的弹幕"
+              onClick={sourceActions.triggerRefetch}
+            >
+              {sourceActions.refetchingIncremental ? (
+                <Loader2Icon className="animate-spin" />
+              ) : (
+                <RefreshCwIcon />
+              )}
+              {sourceActions.refetchingIncremental
+                ? `拉取中 ${sourceActions.refetchElapsed}s`
+                : '重新拉取'}
+            </Button>
+          )}
           <div className="hidden flex-wrap items-center justify-end gap-1 @md:flex">
-            {renderWideActions(busy)}
+            {binding.kind === 'file' && (
+              <>
+                {!tag && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    title="加入更多弹幕文件；绑定里已有的文件跳过"
+                    onClick={sourceActions.triggerAppendFiles}
+                  >
+                    {sourceActions.appending ? (
+                      <Loader2Icon className="animate-spin" />
+                    ) : (
+                      <FilePlusIcon />
+                    )}
+                    {sourceActions.appending
+                      ? `上传中 ${sourceActions.appendProgress}%`
+                      : '追加文件'}
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  title="按保存的弹幕文件重新解析，替换现有弹幕"
+                  onClick={sourceActions.triggerReparse}
+                >
+                  {sourceActions.reparsing && <Loader2Icon className="animate-spin" />}
+                  重新解析
+                </Button>
+              </>
+            )}
             <ExportButton
               href={exportUrl}
               label="导出 XML"
@@ -298,9 +334,21 @@ export default function BindingCard({
                 exportDisabled ? '这个绑定还没有弹幕' : '导出这个绑定保存的弹幕（XML，按偏移校正）'
               }
             />
-            {(wideDestructiveSourceAction || !tag) && (
+            {(binding.kind === 'remote' || !tag) && (
               <div className="ml-1 flex items-center gap-1 border-l pl-1">
-                {wideDestructiveSourceAction}
+                {binding.kind === 'remote' && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={sourceActions.openClearRefetchConfirm}
+                  >
+                    {sourceActions.refetchingClear && <Loader2Icon className="animate-spin" />}
+                    {sourceActions.refetchingClear
+                      ? `拉取中 ${sourceActions.refetchElapsed}s`
+                      : '清空后重新拉取'}
+                  </Button>
+                )}
                 {!tag && (
                   <Button
                     variant="ghost"
@@ -327,13 +375,13 @@ export default function BindingCard({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-auto min-w-44">
                 {binding.kind === 'file' && !tag && (
-                  <DropdownMenuItem disabled={busy} onClick={triggerAppendFiles}>
+                  <DropdownMenuItem disabled={busy} onClick={sourceActions.triggerAppendFiles}>
                     <FilePlusIcon />
                     追加文件
                   </DropdownMenuItem>
                 )}
                 {binding.kind === 'file' && (
-                  <DropdownMenuItem disabled={busy} onClick={triggerReparse}>
+                  <DropdownMenuItem disabled={busy} onClick={sourceActions.triggerReparse}>
                     <RefreshCwIcon />
                     重新解析
                   </DropdownMenuItem>
@@ -360,7 +408,7 @@ export default function BindingCard({
                   <DropdownMenuItem
                     variant="destructive"
                     disabled={busy}
-                    onClick={openClearRefetchConfirm}
+                    onClick={sourceActions.openClearRefetchConfirm}
                   >
                     <RefreshCwIcon />
                     清空后重新拉取
@@ -381,7 +429,7 @@ export default function BindingCard({
           </div>
         </div>
       </div>
-      {clearConfirmDialog}
+      {sourceActions.clearConfirmDialog}
       {!tag && (
         <ConfirmDialog
           open={deleteConfirmOpen}
@@ -396,11 +444,11 @@ export default function BindingCard({
           </p>
         </ConfirmDialog>
       )}
-      {progressBar}
+      {sourceActions.progressBar}
       {refetching && (
         <p className="text-xs text-muted-foreground">正在拉取全部弹幕，最长约 25 秒…</p>
       )}
-      {reparsing && (
+      {sourceActions.reparsing && (
         <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
           <Loader2Icon className="size-3 animate-spin" />
           正在重新解析弹幕…

@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
-  DownloadIcon,
   LinkIcon,
   MoreHorizontalIcon,
   UploadIcon,
@@ -16,9 +15,6 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
@@ -29,7 +25,7 @@ import AddLinkBindingForm from './AddLinkBindingForm'
 import BindingCard from './BindingCard'
 import { hasDanmaku, isEditableTarget, seasonLabel, seasonName } from './catalog'
 import DeleteButton from './DeleteButton'
-import ExportButton from './ExportButton'
+import ExportButton, { ExportMenuItems } from './ExportButton'
 import { PlatformSearchLinks, SeriesHeader } from './SeriesColumn'
 import { CatalogDrawerButton, DrillHeader, useCatalogPath } from './shared'
 
@@ -204,40 +200,11 @@ export default function EpisodePanel({
                     <MoreHorizontalIcon />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-auto min-w-56">
-                    <DropdownMenuGroup>
-                      <DropdownMenuLabel>导出弹幕</DropdownMenuLabel>
-                      {exportOptions.map((opt) =>
-                        canExport ? (
-                          <DropdownMenuItem
-                            key={opt.href}
-                            render={<a href={opt.href} download />}
-                            className="flex-col items-start gap-0.5 py-1.5"
-                          >
-                            <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-                              <DownloadIcon className="size-3.5" />
-                              {opt.label}
-                            </span>
-                            <span className="text-[11px] text-muted-foreground">
-                              {opt.description}
-                            </span>
-                          </DropdownMenuItem>
-                        ) : (
-                          <DropdownMenuItem
-                            key={opt.href}
-                            disabled
-                            className="flex-col items-start gap-0.5 py-1.5"
-                          >
-                            <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-                              <DownloadIcon className="size-3.5" />
-                              {opt.label}
-                            </span>
-                            <span className="text-[11px] text-muted-foreground">
-                              {opt.description}
-                            </span>
-                          </DropdownMenuItem>
-                        ),
-                      )}
-                    </DropdownMenuGroup>
+                    <ExportMenuItems
+                      label="导出弹幕"
+                      options={exportOptions}
+                      disabled={!canExport}
+                    />
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>

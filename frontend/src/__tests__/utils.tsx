@@ -3,6 +3,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 
+import { matchWidthQuery, VIEWPORT_WIDTHS, type ViewportTier } from '@/__tests__/media-query'
 import type { FileBinding, RemoteBinding } from '@/api/bindings'
 import { ApiError } from '@/api/request'
 import type { CollectionSeasonBinding, FolderSeasonBinding } from '@/api/season-bindings'
@@ -298,36 +299,7 @@ export function picked(path: string) {
   return file
 }
 
-/** 语义化视口档位对应的测试宽度（px，1rem = 16px） */
-export const VIEWPORT_WIDTHS = {
-  mobile: 375,
-  tablet: 768,
-  laptop: 1024,
-  desktop: 1440,
-} as const
-
-export type ViewportTier = keyof typeof VIEWPORT_WIDTHS
-
-/** 按视口像素宽度求值宽度媒体查询（1rem = 16px），非宽度查询返回 false */
-function matchWidthQuery(query: string, widthPx: number): boolean {
-  const q = query.trim()
-  const range = /^\(\s*width\s*(<=|>=|<|>)\s*(\d+(?:\.\d+)?)(rem|px)\s*\)$/.exec(q)
-  if (range) {
-    const [, op, raw, unit] = range
-    const threshold = Number(raw) * (unit === 'rem' ? 16 : 1)
-    if (op === '<') return widthPx < threshold
-    if (op === '<=') return widthPx <= threshold
-    if (op === '>') return widthPx > threshold
-    return widthPx >= threshold
-  }
-  const bound = /^\(\s*(min|max)-width\s*:\s*(\d+(?:\.\d+)?)(rem|px)\s*\)$/.exec(q)
-  if (bound) {
-    const [, kind, raw, unit] = bound
-    const threshold = Number(raw) * (unit === 'rem' ? 16 : 1)
-    return kind === 'min' ? widthPx >= threshold : widthPx <= threshold
-  }
-  return false
-}
+export { VIEWPORT_WIDTHS, type ViewportTier }
 
 /** 临时覆写 window.matchMedia 以覆盖响应式断点分支，支持动态更新并派发 change 事件；用例结束时自动还原 */
 export function mockMatchMedia(initialMatch: (query: string) => boolean) {
@@ -407,15 +379,17 @@ export function mockMatchMedia(initialMatch: (query: string) => boolean) {
   }
 }
 
+function resolveViewportWidth(target: ViewportTier | number) {
+  return typeof target === 'number' ? target : VIEWPORT_WIDTHS[target]
+}
+
 /** 按语义化视口档位或像素宽度模拟 window.matchMedia，支持在单个用例内动态切换并派发断点变更事件 */
 export function mockViewport(initial: ViewportTier | number = 'desktop') {
-  const resolveWidth = (target: ViewportTier | number) =>
-    typeof target === 'number' ? target : VIEWPORT_WIDTHS[target]
-  let width = resolveWidth(initial)
+  let width = resolveViewportWidth(initial)
   const controller = mockMatchMedia((query) => matchWidthQuery(query, width))
   return {
     set(next: ViewportTier | number) {
-      width = resolveWidth(next)
+      width = resolveViewportWidth(next)
       controller.update((query) => matchWidthQuery(query, width))
     },
   }

@@ -553,6 +553,96 @@ function TableBox({ className, ...props }: ComponentProps<'div'>) {
   return <div className={cn('min-h-0 flex-1', className)} {...props} />
 }
 
+interface DanmakuItemViewProps {
+  item: DanmakuItem
+  offsetMs: number
+  canAlign: boolean
+  blocking: boolean
+  onAlign: () => void
+  onCopy: () => void
+  onBlock: () => void
+}
+
+/** 计算单条弹幕在列表中的派生展示数据：十六进制颜色、本地时间、跳过标记与模式标签 */
+function deriveDanmakuDisplay(item: DanmakuItem, offsetMs: number) {
+  const color = `#${item.color.toString(16).padStart(6, '0')}`
+  const localMs = item.timeMs + offsetMs
+  return {
+    color,
+    showColor: item.color !== WHITE,
+    localMs,
+    skipped: localMs < 0,
+    modeLabel: modeLabels[item.mode],
+  }
+}
+
+/** 弹幕行快捷操作：设为对轴参考、复制正文、快捷屏蔽（宽表与窄屏卡片共用） */
+function DanmakuQuickActions({
+  canAlign,
+  blocking,
+  compact = false,
+  onAlign,
+  onCopy,
+  onBlock,
+}: {
+  canAlign: boolean
+  blocking: boolean
+  compact?: boolean
+  onAlign: () => void
+  onCopy: () => void
+  onBlock: () => void
+}) {
+  const size = compact ? 'icon-sm' : 'icon-xs'
+  const buttonClass = compact ? 'size-8 coarse:size-9' : undefined
+  const iconClass = compact ? 'size-3.5' : 'size-3'
+  return (
+    <div
+      className={
+        compact
+          ? 'flex shrink-0 items-center gap-1'
+          : 'inline-flex items-center justify-end gap-0.5'
+      }
+    >
+      {canAlign && (
+        <Button
+          type="button"
+          variant="ghost"
+          size={size}
+          className={buttonClass}
+          aria-label="设为对轴参考"
+          title="设为对轴参考"
+          onClick={onAlign}
+        >
+          <CrosshairIcon className={iconClass} />
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size={size}
+        className={buttonClass}
+        aria-label="复制正文"
+        title="复制正文"
+        onClick={onCopy}
+      >
+        <CopyIcon className={iconClass} />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size={size}
+        className={buttonClass}
+        aria-label="快捷屏蔽"
+        title="加入关键词屏蔽词"
+        disabled={blocking}
+        onClick={onBlock}
+      >
+        <BanIcon className={iconClass} />
+      </Button>
+    </div>
+  )
+}
+
 /** 窄屏（< sm）双行紧凑弹幕卡片：首行源时间/本地时间/标记与三个易点触按钮，次行完整换行正文 */
 function DanmakuCompactItem({
   item,
@@ -562,19 +652,8 @@ function DanmakuCompactItem({
   onAlign,
   onCopy,
   onBlock,
-}: {
-  item: DanmakuItem
-  offsetMs: number
-  canAlign: boolean
-  blocking: boolean
-  onAlign: () => void
-  onCopy: () => void
-  onBlock: () => void
-}) {
-  const color = `#${item.color.toString(16).padStart(6, '0')}`
-  const localMs = item.timeMs + offsetMs
-  const skipped = localMs < 0
-  const modeLabel = modeLabels[item.mode]
+}: DanmakuItemViewProps) {
+  const { color, showColor, localMs, skipped, modeLabel } = deriveDanmakuDisplay(item, offsetMs)
 
   return (
     <li className={cn('grid min-w-0 gap-1 px-3 py-2', skipped && 'opacity-50')}>
@@ -595,7 +674,7 @@ function DanmakuCompactItem({
               {modeLabel}
             </Badge>
           )}
-          {item.color !== WHITE && (
+          {showColor && (
             <span
               aria-label={`颜色 ${color}`}
               title={color}
@@ -604,44 +683,14 @@ function DanmakuCompactItem({
             />
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {canAlign && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-8 coarse:size-9"
-              aria-label="设为对轴参考"
-              title="设为对轴参考"
-              onClick={onAlign}
-            >
-              <CrosshairIcon className="size-3.5" />
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-8 coarse:size-9"
-            aria-label="复制正文"
-            title="复制正文"
-            onClick={onCopy}
-          >
-            <CopyIcon className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-8 coarse:size-9"
-            aria-label="快捷屏蔽"
-            title="加入关键词屏蔽词"
-            disabled={blocking}
-            onClick={onBlock}
-          >
-            <BanIcon className="size-3.5" />
-          </Button>
-        </div>
+        <DanmakuQuickActions
+          compact
+          canAlign={canAlign}
+          blocking={blocking}
+          onAlign={onAlign}
+          onCopy={onCopy}
+          onBlock={onBlock}
+        />
       </div>
       <p className="text-sm leading-snug break-words whitespace-normal">{item.text}</p>
     </li>
@@ -657,18 +706,8 @@ function DanmakuRow({
   onAlign,
   onCopy,
   onBlock,
-}: {
-  item: DanmakuItem
-  offsetMs: number
-  canAlign: boolean
-  blocking: boolean
-  onAlign: () => void
-  onCopy: () => void
-  onBlock: () => void
-}) {
-  const color = `#${item.color.toString(16).padStart(6, '0')}`
-  const localMs = item.timeMs + offsetMs
-  const skipped = localMs < 0
+}: DanmakuItemViewProps) {
+  const { color, showColor, localMs, skipped, modeLabel } = deriveDanmakuDisplay(item, offsetMs)
 
   return (
     <TableRow className={cn(skipped && 'opacity-50')}>
@@ -683,9 +722,9 @@ function DanmakuRow({
           </Badge>
         )}
       </TableCell>
-      <TableCell className="px-1.5 sm:px-2">{modeLabels[item.mode]}</TableCell>
+      <TableCell className="px-1.5 sm:px-2">{modeLabel}</TableCell>
       <TableCell className="px-1.5 sm:px-2">
-        {item.color !== WHITE && (
+        {showColor && (
           <span
             aria-label={`颜色 ${color}`}
             title={color}
@@ -696,41 +735,13 @@ function DanmakuRow({
       </TableCell>
       <TableCell className="px-1.5 whitespace-normal break-all sm:px-2">{item.text}</TableCell>
       <TableCell className="px-1.5 text-right sm:px-2">
-        <div className="inline-flex items-center justify-end gap-0.5">
-          {canAlign && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="设为对轴参考"
-              title="设为对轴参考"
-              onClick={onAlign}
-            >
-              <CrosshairIcon className="size-3" />
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="复制正文"
-            title="复制正文"
-            onClick={onCopy}
-          >
-            <CopyIcon className="size-3" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="快捷屏蔽"
-            title="加入关键词屏蔽词"
-            disabled={blocking}
-            onClick={onBlock}
-          >
-            <BanIcon className="size-3" />
-          </Button>
-        </div>
+        <DanmakuQuickActions
+          canAlign={canAlign}
+          blocking={blocking}
+          onAlign={onAlign}
+          onCopy={onCopy}
+          onBlock={onBlock}
+        />
       </TableCell>
     </TableRow>
   )

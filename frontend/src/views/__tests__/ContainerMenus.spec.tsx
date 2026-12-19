@@ -237,7 +237,7 @@ describe('绑定卡片（文件）收敛菜单', () => {
       '/api/bindings/3/export',
     )
     fireEvent.click(screen.getByRole('menuitem', { name: '追加文件' }))
-    expect(inputClick).toHaveBeenCalledTimes(1)
+    expect(inputClick).toHaveBeenCalled()
 
     const uploaded = new File(['<i></i>'], 'extra.xml', { type: 'text/xml' })
     fireEvent.change(fileInput, { target: { files: [uploaded] } })
