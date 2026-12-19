@@ -1,29 +1,22 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { CopyIcon, Loader2Icon, TriangleAlertIcon } from 'lucide-react'
-import { useSearchParams } from 'react-router'
+import { ArrowLeftIcon, CopyIcon, Loader2Icon, TriangleAlertIcon } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 
 import { triggerSync, type SyncRun, type SyncRunDetail } from '@/api/sync'
 import { ErrorNote } from '@/components/ErrorNote'
 import { SearchInput } from '@/components/SearchInput'
 import { RunStatusIcon } from '@/components/SyncStatus'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { useElapsed } from '@/hooks/use-elapsed'
-import { BELOW_BREAKPOINT_QUERY } from '@/hooks/use-media-query'
+import { useBelowBreakpoint } from '@/hooks/use-media-query'
 import { useSettings } from '@/hooks/use-settings'
 import { useReloadSyncRuns, useSyncRun, useSyncRuns } from '@/hooks/use-sync-runs'
 import { copyText } from '@/lib/clipboard'
+import { parseId } from '@/lib/route'
 import {
   progressValue,
   runProgressText,
@@ -31,53 +24,98 @@ import {
   scheduleText,
   triggerText,
 } from '@/lib/sync'
-import { parseId } from '@/lib/route'
 import { formatAgo, formatDateTime, formatSeconds, secondsBetween } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
 export default function SyncView() {
   const [searchParams, setSearchParams] = useSearchParams()
+  const isCompact = useBelowBreakpoint('lg')
+  const isMobile = useBelowBreakpoint('md')
   const runs = useSyncRuns()
   const latest = runs.data?.[0]
-  // ?run=:id 选中某一次同步，没有时看最近一次；不是合法的 ID 时不发请求，与后端 404 一样提示不存在
+
+  // ?run=:id 定位某次同步；非法 ID 不发请求，与后端 404 一样提示不存在
   const runParam = searchParams.get('run')
-  const selectedId = runParam === null ? latest?.id : parseId(runParam)
+  const parsedRunId = runParam === null ? undefined : parseId(runParam)
+  const handleSelect = (id: number) => setSearchParams({ run: String(id) })
 
-  const panelRef = useRef<HTMLDivElement>(null)
-
-  const handleSelect = (id: number) => {
-    setSearchParams({ run: String(id) })
-    if (typeof window !== 'undefined' && window.matchMedia?.(BELOW_BREAKPOINT_QUERY.md).matches) {
-      panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  if (isCompact) {
+    if (runParam !== null) {
+      return (
+        <div>
+          <div
+            className={cn(
+              'sticky z-20 border-b bg-background/95 px-2 backdrop-blur supports-[backdrop-filter]:bg-background/80',
+              isMobile ? 'top-0 pt-[env(safe-area-inset-top)]' : 'top-12',
+            )}
+          >
+            <div className="flex h-12 items-center gap-2">
+              <Link
+                to="/sync"
+                className={buttonVariants({ variant: 'ghost', size: 'sm', className: 'px-2' })}
+              >
+                <ArrowLeftIcon className="shrink-0" />
+                返回同步列表
+              </Link>
+            </div>
+          </div>
+          <section aria-label="同步详情" className="p-4 md:p-5">
+            {parsedRunId !== undefined ? (
+              <SyncRunPanel id={parsedRunId} />
+            ) : (
+              <ErrorNote>同步记录不存在</ErrorNote>
+            )}
+          </section>
+        </div>
+      )
     }
+
+    return (
+      <CompactSyncList
+        latest={latest}
+        isMobile={isMobile}
+        runs={runs.data}
+        runsError={runs.error}
+        onSelect={handleSelect}
+      />
+    )
   }
 
+  // 桌面端（>= lg）未指定 ?run 时默认高亮并展示最近一次同步
+  const selectedId = runParam === null ? latest?.id : parsedRunId
+
   return (
-    <div className="grid gap-5 p-5">
-      <SyncHeader latest={latest} onTriggered={(id) => setSearchParams({ run: String(id) })} />
-      {runs.error && <ErrorNote>{runs.error.message}</ErrorNote>}
-      {runs.data && (
-        <SyncRunTable runs={runs.data} selectedId={selectedId} onSelect={handleSelect} />
-      )}
-      <div ref={panelRef} className="scroll-mt-3">
-        {selectedId !== undefined ? (
-          <SyncRunPanel id={selectedId} />
-        ) : (
-          runParam !== null && <ErrorNote>同步记录不存在</ErrorNote>
-        )}
+    <div className="flex h-[calc(100dvh-3rem-1px-env(safe-area-inset-top))] flex-col overflow-hidden">
+      <div className="shrink-0 border-b px-5 py-3.5">
+        <SyncHeader latest={latest} onTriggered={handleSelect} />
+      </div>
+      <div className="grid min-h-0 flex-1 grid-cols-[21rem_minmax(0,1fr)] xl:grid-cols-[23rem_minmax(0,1fr)]">
+        <section aria-label="同步记录" className="min-h-0 overflow-y-auto border-r p-4">
+          <div className="grid gap-3">
+            {runs.error && <ErrorNote>{runs.error.message}</ErrorNote>}
+            {runs.data && (
+              <SyncRunList runs={runs.data} selectedId={selectedId} onSelect={handleSelect} />
+            )}
+          </div>
+        </section>
+        <section aria-label="同步详情" className="min-h-0 overflow-y-auto p-5">
+          {selectedId !== undefined ? (
+            <SyncRunPanel id={selectedId} showBackLinkOnError={runParam !== null} />
+          ) : runParam !== null ? (
+            <SyncRunError message="同步记录不存在" showBackLink />
+          ) : (
+            runs.data?.length === 0 && (
+              <p className="py-12 text-center text-sm text-muted-foreground">还没有同步记录</p>
+            )
+          )}
+        </section>
       </div>
     </div>
   )
 }
 
-/** 标题行：定时间隔、最近一次同步的开始时间、"立即同步" */
-function SyncHeader({
-  latest,
-  onTriggered,
-}: {
-  latest: SyncRun | undefined
-  onTriggered: (id: number) => void
-}) {
+/** 立即同步按钮与定时规则摘要的状态逻辑 */
+function useSyncHeaderState(latest: SyncRun | undefined, onTriggered: (id: number) => void) {
   const reloadSyncRuns = useReloadSyncRuns()
   const { data: settings } = useSettings()
   const unconfigured = settings?.catalogSource === null
@@ -92,37 +130,111 @@ function SyncHeader({
   const running = latest?.status === 'running'
   const busy = trigger.isPending || running
 
+  const scheduleSummary = settings && (
+    <span
+      className={cn(
+        'text-sm text-muted-foreground',
+        unconfigured && 'text-amber-700 dark:text-amber-400',
+      )}
+    >
+      {scheduleText(settings)}
+      {latest && `，最近一次开始于 ${formatAgo(latest.startedAt)}`}
+    </span>
+  )
+
+  const syncButton = (
+    <Button
+      size="sm"
+      className="ml-auto shrink-0"
+      disabled={unconfigured || busy}
+      onClick={() => trigger.mutate()}
+    >
+      {busy && <Loader2Icon className="animate-spin" />}
+      {trigger.isPending ? '提交中…' : running ? '同步中…' : '立即同步'}
+    </Button>
+  )
+
+  return { scheduleSummary, syncButton, trigger }
+}
+
+/** 中窄屏（< lg）列表视图：手机端带单层粘性页头，平板端位于全局顶栏下方 */
+function CompactSyncList({
+  latest,
+  isMobile,
+  runs,
+  runsError,
+  onSelect,
+}: {
+  latest: SyncRun | undefined
+  isMobile: boolean
+  runs: SyncRun[] | undefined
+  runsError: Error | null
+  onSelect: (id: number) => void
+}) {
+  const { scheduleSummary, syncButton, trigger } = useSyncHeaderState(latest, onSelect)
+
+  return (
+    <div>
+      {isMobile && (
+        <div className="sticky top-0 z-20 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
+          <div className="flex h-12 items-center gap-2">
+            <h1 className="text-base font-semibold">同步</h1>
+            {syncButton}
+          </div>
+        </div>
+      )}
+      <div className="grid gap-4 p-4 md:p-5">
+        {isMobile ? (
+          <>
+            {scheduleSummary}
+            {trigger.error && (
+              <ErrorNote onClose={trigger.reset}>{trigger.error.message}</ErrorNote>
+            )}
+          </>
+        ) : (
+          <div className="grid gap-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 className="text-lg font-semibold">同步</h1>
+              {scheduleSummary}
+              {syncButton}
+            </div>
+            {trigger.error && (
+              <ErrorNote onClose={trigger.reset}>{trigger.error.message}</ErrorNote>
+            )}
+          </div>
+        )}
+        {runsError && <ErrorNote>{runsError.message}</ErrorNote>}
+        <section aria-label="同步记录">
+          {runs && <SyncRunList runs={runs} selectedId={undefined} onSelect={onSelect} />}
+        </section>
+      </div>
+    </div>
+  )
+}
+
+/** 标题行：定时间隔、最近一次同步的开始时间、"立即同步" */
+function SyncHeader({
+  latest,
+  onTriggered,
+}: {
+  latest: SyncRun | undefined
+  onTriggered: (id: number) => void
+}) {
+  const { scheduleSummary, syncButton, trigger } = useSyncHeaderState(latest, onTriggered)
+
   return (
     <div className="grid gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h1 className="text-lg font-semibold">同步</h1>
-        {settings && (
-          <span
-            className={cn(
-              'text-sm text-muted-foreground',
-              unconfigured && 'text-amber-700 dark:text-amber-400',
-            )}
-          >
-            {scheduleText(settings)}
-            {latest && `，最近一次开始于 ${formatAgo(latest.startedAt)}`}
-          </span>
-        )}
-        <Button
-          size="sm"
-          className="ml-auto"
-          disabled={unconfigured || busy}
-          onClick={() => trigger.mutate()}
-        >
-          {busy && <Loader2Icon className="animate-spin" />}
-          {trigger.isPending ? '提交中…' : running ? '同步中…' : '立即同步'}
-        </Button>
+        {scheduleSummary}
+        {syncButton}
       </div>
       {trigger.error && <ErrorNote onClose={trigger.reset}>{trigger.error.message}</ErrorNote>}
     </div>
   )
 }
 
-function SyncRunTable({
+function SyncRunList({
   runs,
   selectedId,
   onSelect,
@@ -131,127 +243,101 @@ function SyncRunTable({
   selectedId: number | undefined
   onSelect: (id: number) => void
 }) {
+  if (runs.length === 0) {
+    return (
+      <p className="rounded-lg border py-6 text-center text-sm text-muted-foreground">
+        还没有同步过
+      </p>
+    )
+  }
+
   return (
-    <>
-      <div className="hidden md:block">
-        <Table>
-          <TableHeader>
-            <TableRow className="text-xs hover:bg-transparent">
-              <TableHead>编号</TableHead>
-              <TableHead>触发方式</TableHead>
-              <TableHead>状态</TableHead>
-              <TableHead>开始时间</TableHead>
-              <TableHead>进度</TableHead>
-              <TableHead>新增 剧 / 季 / 集</TableHead>
-              <TableHead>警告</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {runs.length === 0 && (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={7} className="py-6 text-center text-muted-foreground">
-                  还没有同步过
-                </TableCell>
-              </TableRow>
-            )}
-            {runs.map((run) => (
-              <TableRow
-                key={run.id}
-                data-state={run.id === selectedId ? 'selected' : undefined}
-                className="cursor-pointer"
-                onClick={() => onSelect(run.id)}
-              >
-                <TableCell className="tabular-nums">#{run.id}</TableCell>
-                <TableCell>{triggerText[run.trigger]}</TableCell>
-                <TableCell>
-                  <span className="inline-flex items-center gap-1">
+    <ul className="grid gap-2" aria-label="同步记录列表">
+      {runs.map((run) => {
+        const selected = run.id === selectedId
+        return (
+          <li key={run.id}>
+            <button
+              type="button"
+              aria-pressed={selected}
+              onClick={() => onSelect(run.id)}
+              className={cn(
+                'grid w-full gap-1.5 rounded-lg border bg-card p-3 text-left transition-colors',
+                selected
+                  ? 'border-primary/50 bg-accent/60 ring-1 ring-primary/40'
+                  : 'hover:bg-muted/40',
+              )}
+            >
+              <div className="flex items-center justify-between gap-2 text-sm">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-medium tabular-nums">#{run.id}</span>
+                  <span className="text-xs text-muted-foreground">{triggerText[run.trigger]}</span>
+                  <span className="inline-flex items-center gap-1 text-xs">
                     <RunStatusIcon status={run.status} className="size-3.5" />
                     {runStatusText[run.status]}
                   </span>
-                </TableCell>
-                <TableCell className="tabular-nums">{formatDateTime(run.startedAt)}</TableCell>
-                <TableCell className="tabular-nums">{runProgressText(run)}</TableCell>
-                <TableCell className="tabular-nums">
-                  {run.createdSeries} / {run.createdSeasons} / {run.createdEpisodes}
-                </TableCell>
-                <TableCell
-                  className={cn(
-                    'tabular-nums',
-                    run.warningCount > 0 && 'text-amber-700 dark:text-amber-400',
-                  )}
+                </div>
+                <span
+                  className="shrink-0 text-xs text-muted-foreground tabular-nums"
+                  title={formatDateTime(run.startedAt)}
                 >
-                  {run.warningCount}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-
-      {/* 手机端卡片列表，避免 7 列宽表横向滚动；点击后平滑滚动至下方详情 */}
-      {runs.length === 0 ? (
-        <p className="rounded-lg border py-6 text-center text-sm text-muted-foreground md:hidden">
-          还没有同步过
-        </p>
-      ) : (
-        <ul className="grid gap-2 md:hidden" aria-label="同步记录列表">
-          {runs.map((run) => {
-            const selected = run.id === selectedId
-            return (
-              <li key={run.id}>
-                <button
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => onSelect(run.id)}
-                  className={cn(
-                    'grid w-full gap-1.5 rounded-lg border bg-card p-3 text-left transition-colors',
-                    selected ? 'bg-muted/50 ring-2 ring-primary' : 'hover:bg-muted/40',
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2 text-sm">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium tabular-nums">#{run.id}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {triggerText[run.trigger]}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-xs">
-                        <RunStatusIcon status={run.status} className="size-3.5" />
-                        {runStatusText[run.status]}
-                      </span>
-                    </div>
-                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                      {formatAgo(run.startedAt)}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
-                    <span>
-                      进度 {runProgressText(run)} · 新增 {run.createdSeries} / {run.createdSeasons}{' '}
-                      / {run.createdEpisodes}
-                    </span>
-                    {run.warningCount > 0 && (
-                      <span className="inline-flex items-center gap-0.5 font-medium text-amber-700 dark:text-amber-400">
-                        <TriangleAlertIcon className="size-3" />
-                        {run.warningCount}
-                      </span>
-                    )}
-                  </div>
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-    </>
+                  {formatAgo(run.startedAt)}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
+                <span>
+                  进度 {runProgressText(run)} · 新增 {run.createdSeries} / {run.createdSeasons} /{' '}
+                  {run.createdEpisodes}
+                </span>
+                {run.warningCount > 0 && (
+                  <span className="inline-flex items-center gap-0.5 font-medium text-amber-700 dark:text-amber-400">
+                    <TriangleAlertIcon className="size-3" aria-hidden="true" />
+                    {run.warningCount}
+                  </span>
+                )}
+              </div>
+            </button>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
-/** 选中的那次同步：左边是状态与进度，右边是警告 */
-function SyncRunPanel({ id }: { id: number }) {
+function SyncRunError({ message, showBackLink }: { message: string; showBackLink?: boolean }) {
+  return (
+    <div className="grid gap-3">
+      <ErrorNote>{message}</ErrorNote>
+      {showBackLink && (
+        <Link
+          to="/sync"
+          className={buttonVariants({
+            variant: 'outline',
+            size: 'sm',
+            className: 'justify-self-start',
+          })}
+        >
+          <ArrowLeftIcon />
+          返回同步列表
+        </Link>
+      )}
+    </div>
+  )
+}
+
+/** 选中的那次同步：上方是状态与进度，下方是警告 */
+function SyncRunPanel({
+  id,
+  showBackLinkOnError = false,
+}: {
+  id: number
+  showBackLinkOnError?: boolean
+}) {
   const { data: run, error } = useSyncRun(id)
-  if (error) return <ErrorNote>{error.message}</ErrorNote>
+  if (error) return <SyncRunError message={error.message} showBackLink={showBackLinkOnError} />
   if (!run) return null
   return (
-    <div className="grid items-start gap-4 md:grid-cols-2">
+    <div className="grid gap-4">
       <Card size="sm">
         <CardHeader>
           <CardTitle>同步 #{run.id}</CardTitle>
@@ -324,7 +410,7 @@ function WarningList({ run }: { run: SyncRunDetail }) {
   }
 
   return (
-    <div className="grid gap-1.5">
+    <div className="grid gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
           共 {run.warningCount} 条
@@ -354,10 +440,7 @@ function WarningList({ run }: { run: SyncRunDetail }) {
       {visible.length === 0 ? (
         <p className="text-xs text-muted-foreground">没有匹配的警告</p>
       ) : (
-        <ul
-          aria-label="警告"
-          className="max-h-80 overflow-y-auto rounded-md border bg-muted/30 p-2 text-xs leading-relaxed"
-        >
+        <ul aria-label="警告" className="rounded-md border bg-muted/30 p-2 text-xs leading-relaxed">
           {visible.map((warning, i) => (
             <li key={i}>{warning}</li>
           ))}

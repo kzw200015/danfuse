@@ -223,8 +223,9 @@ describe('"同步"导航项上的同步状态', () => {
     vi.mocked(getSyncRun).mockResolvedValue(latest)
     renderRoutes('/sync')
 
-    // 同步页的表格出现时列表已经取到
-    await screen.findByRole('cell', { name: '#1' })
+    // 同步页的记录列表出现时列表已经取到
+    const list = await screen.findByRole('list', { name: '同步记录列表' })
+    await within(list).findByRole('button', { name: /#1\b/ })
     await waitFor(() =>
       expect(screen.getByRole('link', { name: /^同步/ })).toHaveAccessibleName(want),
     )
