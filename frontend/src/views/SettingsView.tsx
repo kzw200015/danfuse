@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CopyIcon, Loader2Icon, MonitorIcon, MoonIcon, RefreshCwIcon, SunIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -11,23 +11,26 @@ import {
   type SourceSettings,
 } from '@/api/settings'
 import { ErrorNote } from '@/components/ErrorNote'
+import { StickyHeader } from '@/components/StickyHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { chConvertKeys, useChConvert } from '@/hooks/use-ch-convert'
+import { useCopyFeedback } from '@/hooks/use-copy'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { settingsKeys, useSettings } from '@/hooks/use-settings'
-import { copyText } from '@/lib/clipboard'
 import { dandanUrl } from '@/lib/dandan-url'
 import { scheduledFetchRuleText } from '@/lib/follow'
 import { formatAgo, formatDateTime, formatSeconds } from '@/lib/time'
 import { useThemeStore } from '@/stores/theme'
+import { BlockedWordsSection } from '@/views/settings/BlockedWordsSection'
 
 /** 目录源种类的显示名 */
 const catalogSourceKinds: Record<string, string> = { jellyfin: 'Jellyfin' }
 
-const SETTINGS_DESCRIPTION = '外观与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效'
+const SETTINGS_DESCRIPTION =
+  '外观、简繁转换与屏蔽词立即生效；其余设置来自配置，只读，修改后重启服务生效'
 
 export default function SettingsView() {
   // 进入设置页时刷新一次设置，以获取运行期自动标记的源凭据健康状态
@@ -35,11 +38,12 @@ export default function SettingsView() {
 
   return (
     <>
-      <div className="sticky top-0 z-20 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80 md:static md:mx-auto md:max-w-3xl md:border-0 md:bg-transparent md:px-5 md:pt-5 md:backdrop-blur-none">
-        <div className="flex h-12 items-center md:h-auto">
-          <h1 className="text-base font-semibold md:text-lg">设置</h1>
-        </div>
-      </div>
+      <StickyHeader
+        className="px-4 md:static md:mx-auto md:max-w-3xl md:border-0 md:bg-transparent md:px-5 md:pt-5 md:backdrop-blur-none"
+        contentClassName="md:h-auto"
+      >
+        <h1 className="text-base font-semibold md:text-lg">设置</h1>
+      </StickyHeader>
 
       <div className="mx-auto grid max-w-3xl gap-4 px-4 py-4 md:gap-5 md:px-5 md:pt-1 md:pb-5">
         <p className="text-sm text-muted-foreground">{SETTINGS_DESCRIPTION}</p>
@@ -52,6 +56,8 @@ export default function SettingsView() {
             <ThemeControl />
           </CardContent>
         </Card>
+
+        <BlockedWordsSection />
 
         {error ? (
           <ErrorNote>{error.message}</ErrorNote>
@@ -296,16 +302,11 @@ function ChConvertControl() {
 /** 填进播放器的弹弹 API 地址，按当前打开管理界面的地址拼出 */
 function DandanUrl({ token }: { token: string | null }) {
   const url = dandanUrl(location.origin, token)
-  const [copyFailed, setCopyFailed] = useState(false)
-
-  async function copy() {
-    setCopyFailed(false)
-    if (await copyText(url)) {
-      toast.success('已复制弹弹 API 地址')
-      return
-    }
-    setCopyFailed(true)
-  }
+  const {
+    copy,
+    error: copyError,
+    clearError: clearCopyError,
+  } = useCopyFeedback('浏览器不允许这个页面写剪贴板，请点一下地址选中后手动复制')
 
   return (
     <div className="grid gap-2">
@@ -313,16 +314,12 @@ function DandanUrl({ token }: { token: string | null }) {
         <code className="min-w-0 flex-1 rounded bg-muted px-2.5 py-1.5 font-mono text-xs break-all whitespace-normal select-all sm:truncate">
           {url}
         </code>
-        <Button size="sm" variant="outline" onClick={copy}>
+        <Button size="sm" variant="outline" onClick={() => void copy(url, '已复制弹弹 API 地址')}>
           <CopyIcon />
           复制
         </Button>
       </div>
-      {copyFailed && (
-        <ErrorNote onClose={() => setCopyFailed(false)}>
-          浏览器不允许这个页面写剪贴板，请点一下地址选中后手动复制
-        </ErrorNote>
-      )}
+      {copyError && <ErrorNote onClose={clearCopyError}>{copyError}</ErrorNote>}
       <p className="text-xs text-muted-foreground">
         填进 jellyfin-danmaku 插件或播放器的自定义弹幕 API，它们会在后面拼
         /api/v2。通过反向代理访问时，把前半段换成反代的地址。

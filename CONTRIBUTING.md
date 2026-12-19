@@ -27,7 +27,7 @@ danfuse 由 `backend/`（Go · net/http + chi/v5 · pgx/v5 · sqlc · goose · v
 │   │   ├── app/          # 组装各领域 service/handler、集中注册路由（routes.go），管理启动与优雅关闭顺序
 │   │   ├── infra/        # 基础设施（不依赖业务包）：server、background、config、database、httpx、logger、testutil
 │   │   ├── testenv/      # 测试环境：在独立数据库上组装各领域 service 与假适配器
-│   │   └── ...           # 业务领域（catalog、binding、seasonbinding、dandan、export、blockword、chconvert、health、settings）
+│   │   └── ...           # 业务领域（catalog、binding、seasonbinding、dandan、export、blockword、chconvert、health、settings、logs）
 │   │                     #   及纯计算包（source、danmaku、danmakufile、naming）
 │   └── web/            # 内嵌的前端构建产物与占位页
 ├── frontend/

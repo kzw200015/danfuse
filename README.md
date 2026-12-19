@@ -133,6 +133,7 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 | `server.max_body_bytes` | `DANFUSE_SERVER_MAX_BODY_BYTES` | `1048576` | 普通接口请求体上限（默认 1 MiB，`0` 表示不限；弹幕文件上传接口由 `danmaku_file.*` 单独限额） |
 | `log.level` | `DANFUSE_LOG_LEVEL` | `info` | 日志级别：`debug`、`info`、`warn`、`error` |
 | `log.format` | `DANFUSE_LOG_FORMAT` | `json` | 日志格式：`text`、`json` |
+| `log.buffer_size` | `DANFUSE_LOG_BUFFER_SIZE` | `1000` | 内存中保留的最近日志条数上限（供管理界面「日志」页查看，超出自动覆盖最早日志，重启后清空），至少 `1` |
 | `database.dsn` | `DANFUSE_DATABASE_DSN` | 无，必填 | PostgreSQL 连接串，例如 `postgres://user:pass@host:5432/danfuse?sslmode=disable` |
 | `database.max_conns` | `DANFUSE_DATABASE_MAX_CONNS` | `10` | 连接池的连接数上限。`0` 表示用 pgx 的默认值 |
 | `database.min_conns` | `DANFUSE_DATABASE_MIN_CONNS` | `1` | 连接池保持的最少连接数 |
@@ -172,7 +173,7 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 
 - `catalog_source.kind` 为 `jellyfin` 时，`url`、`api_key`、`libraries` 都必须填写；`sync.interval` 大于 0 时必须配置目录源。
 - 例如，`url` 填 `http://jellyfin:8096`，`public_url` 填 `https://media.example.com/jellyfin`。
-- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池参数非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout`、`sources.bahamut.requests_per_second`、`sources.bahamut.request_timeout` 不大于 0，`sources.bilibili.burst`、`sources.bilibili.fetch_concurrency`、`sources.bahamut.burst` 小于 1，`sources.bahamut.proxy` 不是合法的 `http(s)`/`socks5` 代理地址；上传弹幕文件的五个上限有小于 1 的。
+- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法，`log.buffer_size` 小于 1；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池参数非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout`、`sources.bahamut.requests_per_second`、`sources.bahamut.request_timeout` 不大于 0，`sources.bilibili.burst`、`sources.bilibili.fetch_concurrency`、`sources.bahamut.burst` 小于 1，`sources.bahamut.proxy` 不是合法的 `http(s)`/`socks5` 代理地址；上传弹幕文件的五个上限有小于 1 的。
 - 启动时不连接 Jellyfin，两个服务的启动顺序互不影响；媒体库存不存在、类型对不对在每次同步时检查，有问题的会出现在同步记录的警告里。
 - **SESSDATA**：在浏览器里登录 B 站，从开发者工具的 Cookie 里找到 `SESSDATA`，原样复制它的值（里面的逗号显示为 `%2C`，不要还原），不能含空格、逗号、分号、引号和反斜杠。它可能会过期，可在「设置」页点击"检测凭据"查看登录态是否有效（拉取遇到登录失效时也会自动标为疑似失效并在导航入口显示红点提醒），换上新值后重启生效。没有配置时以未登录的身份拉取，弹幕可能不全。
 - Jellyfin 的 API key、SESSDATA 和 token 都不会写进日志；API key 和 SESSDATA 不入库，「设置」页仅显示凭据是否已配置。
@@ -326,9 +327,9 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 
 ### 界面与导航
 
-管理界面包含「目录」「同步」「屏蔽词」「设置」四个一级页面：
+管理界面包含「目录」「同步」「日志」「设置」四个一级页面：
 
-- **桌面与平板（宽屏与中屏）**：顶部单行导航栏切换四个一级页面。「同步」导航项持续显示最新同步状态；任意远端弹幕源凭据疑似失效时，「设置」导航项会出现红点提示。
+- **桌面与平板（宽屏与中屏）**：顶部单行导航栏切换四个一级页面，最右侧提供快捷深浅色切换开关。「同步」导航项持续显示最新同步状态；任意远端弹幕源凭据疑似失效时，「设置」导航项会出现红点提示。
   - **目录页**：1280px 及以上宽屏默认「剧列表 | 剧与季/集 | 集或季面板」三栏并排，可通过剧列表右上角按钮一键收起左栏（折叠后从目录区左侧窄边条随时展开，自动记住偏好）；平板与小桌面（768px–1279px）未选剧时直接展示剧列表，选剧后自动转为中右双栏并可从目录区左侧窄边条随时唤出剧列表抽屉。按 `/` 快捷键可直接聚焦剧列表搜索框（左栏折叠或处于抽屉模式时会自动展开）。
   - **电影布局**：打开电影时不再占用中栏，直接在同一工作区呈现剧头信息与正片绑定面板。
   - **同步页**：桌面端采用左右分栏，左侧浏览同步记录、右侧常驻查看进度摘要与警告面板。
@@ -359,7 +360,7 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 - B 站番剧一季的链接（ss、md）、UP 主空间里的合集页链接，以及动画疯作品页链接要在季面板绑定，见[季绑定](#季绑定)。
 - 一集可以挂多个绑定，例如不同 UP 主的搬运。播放时合并输出，不同绑定之间重复的弹幕只保留一条；同一个弹幕源里多人刷的同一句话照常保留。同一个弹幕源在同一集上只能绑定一次（不管写成 BV 还是 av）。
 - 绑定卡片上并排显示弹幕源的时长和本集的时长，相差 3 秒以上时标出，提示可能需要调[偏移](#偏移)。
-- 点卡片上的"弹幕 N 条"可以查看这个绑定保存的弹幕，同时展示弹幕源时间与按当前偏移校正后的本地时间，支持关键词搜索、拖动时间轴或输入时间跳转、点选参考弹幕一键对轴计算并保存偏移、快捷加入屏蔽词，以及携带当前集直达「屏蔽词」页试测；手机端以全屏面板与双行紧凑列表展示，并可折叠展开时间轴与偏移栏。用弹幕文件建的绑定也一样。
+- 点卡片上的"弹幕 N 条"可以查看这个绑定保存的弹幕，同时展示弹幕源时间与按当前偏移校正后的本地时间，支持关键词搜索、拖动时间轴或输入时间跳转、点选参考弹幕一键对轴计算并保存偏移、快捷加入屏蔽词，以及携带当前集直达「设置」页试测屏蔽词；手机端以全屏面板与双行紧凑列表展示，并可折叠展开时间轴与偏移栏。用弹幕文件建的绑定也一样。
 - 一个文件包含两集（例如 `S01E01-E02`）时，插件播放这个文件只会取第 1 集的弹幕。要显示两集的弹幕，在第 1 集上建两个绑定，把第二个的偏移设为第一集的时长。
 
 ### 上传弹幕文件
@@ -498,7 +499,7 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 
 ### 屏蔽词
 
-打开「屏蔽词」页，可以添加、搜索、批量导入、按集试测和删除屏蔽词（宽屏下左右分栏同时展示列表与试测/批量导入工具区，中窄屏可按需展开工具区；误删后可在提示条里点"撤销"恢复）。正文命中屏蔽词的弹幕在取弹幕时不输出，对所有集、所有观众生效，播放器下次取弹幕时生效。
+在「设置」页的「屏蔽词」卡片中，可以添加、搜索、按需展开批量导入与按集试测，以及删除屏蔽词（误删后可在提示条里点"撤销"恢复）。正文命中屏蔽词的弹幕在取弹幕时不输出，对所有集、所有观众生效，播放器下次取弹幕时生效。
 
 - **关键词**：正文包含这段文字就屏蔽。比较时不分英文大小写、不分全角半角，忽略所有空白，例如屏蔽 `awsl` 也会屏蔽"Ａ W S L"；不做简繁转换。
 - **正则**：RE2 语法，对弹幕的原文匹配，区分大小写，要忽略大小写时在开头加 `(?i)`。例如 `^\d+$` 屏蔽只有数字的弹幕。

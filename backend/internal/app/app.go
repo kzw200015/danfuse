@@ -26,7 +26,9 @@ import (
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
 	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
+	logshandler "github.com/kzw200015/danfuse/backend/internal/logs/handler"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
@@ -49,22 +51,23 @@ type App struct {
 	background []func(context.Context)
 }
 
-// New 组装各领域的 service 和 handler。pool 已连通、已迁移，由调用方在 Run 返回之后关闭。
+// New 组装各领域的 service 和 handler。pool 已连通、已迁移，由调用方在 Run 返回之后关闭；
+// logBuf 为 nil 时不挂载 /api/logs 路由（供不关注日志的测试使用）。
 // 领域之间的依赖：catalog → seasonbinding → binding，dandan → binding、blockword、chconvert；同步（catalog.SyncService）与导出独立。
-func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool) *App {
+func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxpool.Pool) *App {
 	// 适配器子包只由 app 引用，业务代码只依赖领域包的接口。
 	// 各源适配器里有全局令牌桶，整个进程只构造这一个。
 	sources := source.NewRegistry(
-		bilibili.New(cfg.Sources.Bilibili, logger),
-		bahamut.New(cfg.Sources.Bahamut, logger),
+		bilibili.New(cfg.Sources.Bilibili, log),
+		bahamut.New(cfg.Sources.Bahamut, log),
 	)
 	catalogSource := newCatalogSource(cfg.CatalogSource)
 
-	bindings := bindingsvc.NewService(pool, sources, logger)
-	scheduledFetch := bindingsvc.NewScheduledFetchService(pool, bindings, cfg.ScheduledFetch, logger)
-	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, cfg.Follow, logger)
+	bindings := bindingsvc.NewService(pool, sources, log)
+	scheduledFetch := bindingsvc.NewScheduledFetchService(pool, bindings, cfg.ScheduledFetch, log)
+	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, cfg.Follow, log)
 	catalogs := catalogsvc.NewService(pool, catalogSource, bindings, seasonBindings)
-	syncs := catalogsvc.NewSyncService(pool, catalogSource, cfg.Sync, logger)
+	syncs := catalogsvc.NewSyncService(pool, catalogSource, cfg.Sync, log)
 	blockedWords := blockwordsvc.NewService(pool)
 	chConverts := chconvertsvc.NewService(pool)
 	dandans := dandansvc.NewService(pool, bindings, blockedWords, chConverts)
@@ -81,8 +84,11 @@ func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool) *App {
 		Export:        exporthandler.NewHandler(exportsvc.NewService(pool)),
 		Dandan:        dandanhandler.NewHandler(dandans, cfg.Dandanplay),
 	}
+	if logBuf != nil {
+		handlers.Logs = logshandler.NewHandler(logBuf)
+	}
 	return &App{
-		server:     server.New(cfg.Server, logger, handlers.Mounts(cfg.Server.MaxBodyBytes), web.FS(), handlers.ServerOptions()),
+		server:     server.New(cfg.Server, log, handlers.Mounts(cfg.Server.MaxBodyBytes), web.FS(), handlers.ServerOptions()),
 		background: []func(context.Context){syncs.Run, seasonBindings.Run, scheduledFetch.Run, bindings.Run},
 	}
 }

@@ -21,8 +21,8 @@ export const routes: RouteObject[] = [
         lazy: async () => ({ Component: (await import('@/views/SyncView')).default }),
       },
       {
-        path: 'blocked-words',
-        lazy: async () => ({ Component: (await import('@/views/BlockedWordsView')).default }),
+        path: 'logs',
+        lazy: async () => ({ Component: (await import('@/views/LogsView')).default }),
       },
       {
         path: 'settings',

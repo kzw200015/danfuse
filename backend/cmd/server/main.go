@@ -36,7 +36,7 @@ func run(configPath string, migrateOnly bool) error {
 	if err != nil {
 		return err
 	}
-	log := logger.New(cfg.Log)
+	log, logBuf := logger.NewWithBuffer(cfg.Log)
 
 	// 启动时连接数据库并按配置执行未应用的迁移，不连目录源和 B 站
 	pool, err := database.Connect(ctx, cfg.Database, log)
@@ -58,5 +58,5 @@ func run(configPath string, migrateOnly bool) error {
 		return nil
 	}
 
-	return app.New(cfg, log, pool).Run(ctx)
+	return app.New(cfg, log, logBuf, pool).Run(ctx)
 }

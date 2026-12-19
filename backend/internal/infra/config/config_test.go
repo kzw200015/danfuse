@@ -150,6 +150,7 @@ func TestLoadDefaultsWithoutCatalogSource(t *testing.T) {
 func TestLoadTunablesFromEnv(t *testing.T) {
 	setEnv(t, map[string]string{
 		"DATABASE_DSN":                           dsn,
+		"LOG_BUFFER_SIZE":                        "2500",
 		"DATABASE_CONNECT_TIMEOUT":               "1m",
 		"CATALOG_SOURCE_JELLYFIN_LIST_TIMEOUT":   "10m",
 		"CATALOG_SOURCE_JELLYFIN_POSTER_TIMEOUT": "2m",
@@ -176,6 +177,9 @@ func TestLoadTunablesFromEnv(t *testing.T) {
 	cfg, err := Load("")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.Log.BufferSize != 2500 {
+		t.Errorf("log.buffer_size = %d, want 2500", cfg.Log.BufferSize)
 	}
 	if got := cfg.Database.ConnectTimeout; got != time.Minute {
 		t.Errorf("connect_timeout = %v, want 1m", got)
@@ -269,6 +273,8 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"max_body_bytes 为负", map[string]string{"SERVER_MAX_BODY_BYTES": "-1"}, "server.max_body_bytes"},
 		{"log.level 非法", map[string]string{"LOG_LEVEL": "warning"}, "log.level"},
 		{"log.format 非法", map[string]string{"LOG_FORMAT": "jsn"}, "log.format"},
+		{"log.buffer_size 为 0", map[string]string{"LOG_BUFFER_SIZE": "0"}, "log.buffer_size"},
+		{"log.buffer_size 为负", map[string]string{"LOG_BUFFER_SIZE": "-10"}, "log.buffer_size"},
 		{"缺 dsn", map[string]string{"DATABASE_DSN": " "}, "database.dsn"},
 		{"max_conns 为负", map[string]string{"DATABASE_MAX_CONNS": "-1"}, "database.max_conns"},
 		{"min_conns 为负", map[string]string{"DATABASE_MIN_CONNS": "-1"}, "database.min_conns"},
