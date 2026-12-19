@@ -1,11 +1,26 @@
 import { useEffect, useState } from 'react'
-import { ChevronLeftIcon, ChevronRightIcon, LinkIcon, UploadIcon } from 'lucide-react'
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  DownloadIcon,
+  LinkIcon,
+  MoreHorizontalIcon,
+  UploadIcon,
+} from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 
 import type { Binding } from '@/api/bindings'
 import { episodeExportUrl } from '@/api/export'
 import { deleteEpisode, type Episode, type Season, type SeriesDetail } from '@/api/series'
 import { Button, buttonVariants } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
 import { formatDuration } from '@/lib/time'
 
@@ -70,6 +85,19 @@ export default function EpisodePanel({
 
   const toEpisode = (episodeId: number) => path(series.id, season.id, episodeId)
   const hasEpisodeNav = !movie && Boolean(prevEpisode || nextEpisode)
+  const canExport = hasDanmaku(episode)
+  const exportOptions = [
+    {
+      href: episodeExportUrl(episode.id),
+      label: '原始导出（ZIP）',
+      description: '每个绑定一份 XML，仅按偏移校正，保留原文',
+    },
+    {
+      href: episodeExportUrl(episode.id, { merged: true }),
+      label: '合并导出（XML）',
+      description: '偏移校正、屏蔽词过滤、跨源去重并按设置转简繁，适合直接外挂',
+    },
+  ]
 
   return (
     <div>
@@ -97,7 +125,7 @@ export default function EpisodePanel({
             }
           />
         ))}
-      <div className="mx-auto grid max-w-3xl gap-4 p-5">
+      <div className="@container mx-auto grid max-w-3xl gap-4 p-5">
         {movie && <SeriesHeader series={series} asHeading={false} className="border-b pb-4" />}
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
@@ -133,23 +161,14 @@ export default function EpisodePanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-medium">绑定（{episode.bindings.length}）</h3>
             <div className="flex flex-wrap items-center gap-1">
-              <ExportButton
-                label="导出弹幕"
-                title="导出这一集的弹幕（可选原始 ZIP 或合并单 XML）"
-                disabled={!hasDanmaku(episode)}
-                options={[
-                  {
-                    href: episodeExportUrl(episode.id),
-                    label: '原始导出（ZIP）',
-                    description: '每个绑定一份 XML，仅按偏移校正，保留原文',
-                  },
-                  {
-                    href: episodeExportUrl(episode.id, { merged: true }),
-                    label: '合并导出（XML）',
-                    description: '偏移校正、屏蔽词过滤、跨源去重并按设置转简繁，适合直接外挂',
-                  },
-                ]}
-              />
+              <div className="hidden @md:block">
+                <ExportButton
+                  label="导出弹幕"
+                  title="导出这一集的弹幕（可选原始 ZIP 或合并单 XML）"
+                  disabled={!canExport}
+                  options={exportOptions}
+                />
+              </div>
               {canLink && (
                 <Button
                   variant={open === 'remote' ? 'secondary' : 'outline'}
@@ -170,6 +189,58 @@ export default function EpisodePanel({
                 <UploadIcon />
                 上传弹幕文件
               </Button>
+              <div className="@md:hidden">
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="outline"
+                        size="icon-sm"
+                        aria-label="本集更多操作"
+                        title="更多操作"
+                      />
+                    }
+                  >
+                    <MoreHorizontalIcon />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-auto min-w-56">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>导出弹幕</DropdownMenuLabel>
+                      {exportOptions.map((opt) =>
+                        canExport ? (
+                          <DropdownMenuItem
+                            key={opt.href}
+                            render={<a href={opt.href} download />}
+                            className="flex-col items-start gap-0.5 py-1.5"
+                          >
+                            <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                              <DownloadIcon className="size-3.5" />
+                              {opt.label}
+                            </span>
+                            <span className="text-[11px] text-muted-foreground">
+                              {opt.description}
+                            </span>
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem
+                            key={opt.href}
+                            disabled
+                            className="flex-col items-start gap-0.5 py-1.5"
+                          >
+                            <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                              <DownloadIcon className="size-3.5" />
+                              {opt.label}
+                            </span>
+                            <span className="text-[11px] text-muted-foreground">
+                              {opt.description}
+                            </span>
+                          </DropdownMenuItem>
+                        ),
+                      )}
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             </div>
           </div>
           {open === 'remote' && <AddLinkBindingForm episodeId={episode.id} onClose={close} />}

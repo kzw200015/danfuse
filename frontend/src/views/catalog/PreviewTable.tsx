@@ -60,7 +60,7 @@ export function EpisodeStatusLink({
 
 /**
  * 条目的表格，预览表与条目表共用：序号 | 条目 | statusHead；
- * 桌面端限高滚动并固定表头，手机端切为限高滚动的紧凑双行卡片。
+ * 响应自身容器宽度（@md）：宽容器下限高滚动并固定表头，窄容器下切为限高滚动的紧凑双行卡片。
  */
 export function ItemTable({
   label,
@@ -81,8 +81,8 @@ export function ItemTable({
   episodeLink?: (episodeNumber: number) => string | undefined
 }) {
   return (
-    <>
-      <div className="hidden max-h-[48dvh] overflow-auto rounded-md border sm:block">
+    <div className="@container min-w-0">
+      <div className="hidden max-h-[48dvh] overflow-auto rounded-md border @md:block">
         <Table aria-label={label} className="text-xs" containerClassName="overflow-visible">
           <TableHeader className="sticky top-0 z-10 bg-background">
             <TableRow>
@@ -132,7 +132,7 @@ export function ItemTable({
         </Table>
       </div>
       <ul
-        className="max-h-[45dvh] divide-y overflow-y-auto rounded-md border text-xs sm:hidden"
+        className="max-h-[45dvh] divide-y overflow-y-auto rounded-md border text-xs @md:hidden"
         aria-label={`${label}（移动端列表）`}
       >
         {items.map((item, i) => {
@@ -176,7 +176,7 @@ export function ItemTable({
           </li>
         ))}
       </ul>
-    </>
+    </div>
   )
 }
 

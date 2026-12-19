@@ -1,16 +1,34 @@
 import { useState } from 'react'
 import { useIsMutating, useMutation } from '@tanstack/react-query'
-import { CheckIcon, Loader2Icon, LockIcon, PencilIcon, XIcon } from 'lucide-react'
+import {
+  CheckIcon,
+  DownloadIcon,
+  FilePlusIcon,
+  Loader2Icon,
+  LockIcon,
+  MoreHorizontalIcon,
+  PencilIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+  XIcon,
+} from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 
 import { deleteBinding, updateBinding, type Binding } from '@/api/bindings'
 import { bindingExportUrl } from '@/api/export'
 import type { Season } from '@/api/series'
-import { ConfirmButton } from '@/components/ConfirmButton'
+import { ConfirmDialog } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { bindingKeys } from '@/hooks/use-bindings'
 import { useReloadSeries } from '@/hooks/use-series'
@@ -33,7 +51,7 @@ const invalidOffset = `偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间�
 /**
  * 一个绑定的卡片：状态、弹幕源标题（独立文件绑定可改标题）、来源标签、弹幕条数（点开查看与对轴）、
  * 上次拉取/尝试时间、最近失败原因、时长差异方向提示、偏移输入（支持方向键步进与 Esc 撤销）、
- * 导出 XML（0 条时禁用）与操作区（破坏性操作做视觉区隔）。
+ * 导出 XML（0 条时禁用）与操作区（宽容器平铺、窄容器经容器查询收敛次要与破坏性操作至「更多操作」菜单）。
  */
 export default function BindingCard({
   binding,
@@ -52,6 +70,7 @@ export default function BindingCard({
 }) {
   const [error, setError] = useState<string | null>(null)
   const [titleDraft, setTitleDraft] = useState<string | null>(null)
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const clearError = () => setError(null)
   const showError = (e: Error) => setError(e.message)
   // 卡片显示最新的绑定
@@ -87,13 +106,21 @@ export default function BindingCard({
     },
     onError: showError,
   })
-  const { renderPrimaryActions, renderDestructiveAction, progressBar } = useBindingSourceActions(
-    binding,
-    {
-      onStart: clearError,
-      onError: showError,
-    },
-  )
+  const {
+    fileInput,
+    renderExposedAction,
+    renderWideActions,
+    renderWideDestructiveAction,
+    openClearRefetchConfirm,
+    triggerAppendFiles,
+    triggerReparse,
+    reparsing,
+    clearConfirmDialog,
+    progressBar,
+  } = useBindingSourceActions(binding, {
+    onStart: clearError,
+    onError: showError,
+  })
   // 经全局 MutationCache 追踪进行中的写操作，切集再切回仍保持锁定与拉取提示
   const busy = useIsMutating({ mutationKey: bindingKeys.write(binding.id) }) > 0
   const refetching = useIsMutating({ mutationKey: bindingKeys.refetch(binding.id) }) > 0
@@ -129,16 +156,23 @@ export default function BindingCard({
     binding.kind === 'remote' &&
     binding.fetchAttemptedAt !== null &&
     binding.fetchAttemptedAt !== binding.lastFetchedAt
-  const destructiveSourceAction = renderDestructiveAction(busy)
+  const wideDestructiveSourceAction = renderWideDestructiveAction(busy)
+  const exportUrl = bindingExportUrl(binding.id)
+  const exportDisabled = binding.danmakuCount === 0
+  const startRename = () => {
+    clearError()
+    setTitleDraft(binding.title)
+  }
 
   return (
     <article
       aria-label={binding.title}
       className={cn(
-        'grid gap-2 rounded-lg border p-3',
+        '@container grid min-w-0 gap-2 rounded-lg border p-3',
         (dead || binding.lastError) && 'border-destructive/40',
       )}
     >
+      {fileInput}
       <div className="flex flex-wrap items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
           {titleDraft !== null ? (
@@ -195,14 +229,11 @@ export default function BindingCard({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="shrink-0 text-muted-foreground"
+                  className="hidden shrink-0 text-muted-foreground @md:inline-flex"
                   aria-label="修改标题"
                   title="修改标题"
                   disabled={busy}
-                  onClick={() => {
-                    clearError()
-                    setTitleDraft(binding.title)
-                  }}
+                  onClick={startRename}
                 >
                   <PencilIcon className="size-3" />
                 </Button>
@@ -256,45 +287,130 @@ export default function BindingCard({
           onCommit={commitOffset}
         />
         <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-          {renderPrimaryActions(busy)}
-          <ExportButton
-            href={bindingExportUrl(binding.id)}
-            label="导出 XML"
-            disabled={binding.danmakuCount === 0}
-            title={
-              binding.danmakuCount === 0
-                ? '这个绑定还没有弹幕'
-                : '导出这个绑定保存的弹幕（XML，按偏移校正）'
-            }
-          />
-          {(destructiveSourceAction || !tag) && (
-            <div className="ml-1 flex items-center gap-1 border-l pl-1">
-              {destructiveSourceAction}
-              {!tag && (
-                <ConfirmButton
-                  trigger={
-                    <Button variant="ghost" size="sm" className="text-destructive" disabled={busy}>
-                      {remove.isPending && <Loader2Icon className="animate-spin" />}
-                      删除
-                    </Button>
-                  }
-                  title="删除这个绑定？"
-                  confirmLabel="删除"
-                  onConfirm={() => remove.mutate()}
-                >
-                  <p>
-                    「{binding.title}」的 {binding.danmakuCount.toLocaleString()} 条弹幕
-                    {binding.kind === 'file' && '和上传的弹幕文件'}会一起删除，无法恢复。
-                  </p>
-                </ConfirmButton>
-              )}
-            </div>
-          )}
+          {renderExposedAction(busy)}
+          <div className="hidden flex-wrap items-center justify-end gap-1 @md:flex">
+            {renderWideActions(busy)}
+            <ExportButton
+              href={exportUrl}
+              label="导出 XML"
+              disabled={exportDisabled}
+              title={
+                exportDisabled ? '这个绑定还没有弹幕' : '导出这个绑定保存的弹幕（XML，按偏移校正）'
+              }
+            />
+            {(wideDestructiveSourceAction || !tag) && (
+              <div className="ml-1 flex items-center gap-1 border-l pl-1">
+                {wideDestructiveSourceAction}
+                {!tag && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive"
+                    disabled={busy}
+                    onClick={() => setDeleteConfirmOpen(true)}
+                  >
+                    {remove.isPending && <Loader2Icon className="animate-spin" />}
+                    删除
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="@md:hidden">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button variant="outline" size="icon-sm" aria-label="更多操作" title="更多操作" />
+                }
+              >
+                <MoreHorizontalIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto min-w-44">
+                {binding.kind === 'file' && !tag && (
+                  <DropdownMenuItem disabled={busy} onClick={triggerAppendFiles}>
+                    <FilePlusIcon />
+                    追加文件
+                  </DropdownMenuItem>
+                )}
+                {binding.kind === 'file' && (
+                  <DropdownMenuItem disabled={busy} onClick={triggerReparse}>
+                    <RefreshCwIcon />
+                    重新解析
+                  </DropdownMenuItem>
+                )}
+                {exportDisabled ? (
+                  <DropdownMenuItem disabled>
+                    <DownloadIcon />
+                    导出 XML
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem render={<a href={exportUrl} download />}>
+                    <DownloadIcon />
+                    导出 XML
+                  </DropdownMenuItem>
+                )}
+                {canRename && (
+                  <DropdownMenuItem disabled={busy || titleDraft !== null} onClick={startRename}>
+                    <PencilIcon />
+                    修改标题
+                  </DropdownMenuItem>
+                )}
+                {(binding.kind === 'remote' || !tag) && <DropdownMenuSeparator />}
+                {binding.kind === 'remote' && (
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={busy}
+                    onClick={openClearRefetchConfirm}
+                  >
+                    <RefreshCwIcon />
+                    清空后重新拉取
+                  </DropdownMenuItem>
+                )}
+                {!tag && (
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={busy}
+                    onClick={() => setDeleteConfirmOpen(true)}
+                  >
+                    <Trash2Icon />
+                    删除
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
       </div>
+      {clearConfirmDialog}
+      {!tag && (
+        <ConfirmDialog
+          open={deleteConfirmOpen}
+          onOpenChange={setDeleteConfirmOpen}
+          title="删除这个绑定？"
+          confirmLabel="删除"
+          onConfirm={() => remove.mutate()}
+        >
+          <p>
+            「{binding.title}」的 {binding.danmakuCount.toLocaleString()} 条弹幕
+            {binding.kind === 'file' && '和上传的弹幕文件'}会一起删除，无法恢复。
+          </p>
+        </ConfirmDialog>
+      )}
       {progressBar}
       {refetching && (
         <p className="text-xs text-muted-foreground">正在拉取全部弹幕，最长约 25 秒…</p>
+      )}
+      {reparsing && (
+        <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <Loader2Icon className="size-3 animate-spin" />
+          正在重新解析弹幕…
+        </p>
+      )}
+      {remove.isPending && (
+        <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <Loader2Icon className="size-3 animate-spin" />
+          正在删除绑定…
+        </p>
       )}
       {error && <ErrorNote onClose={clearError}>{error}</ErrorNote>}
     </article>
