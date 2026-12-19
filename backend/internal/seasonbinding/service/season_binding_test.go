@@ -12,9 +12,12 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
@@ -278,8 +281,8 @@ func TestDeleteSeasonBindingDuringBackfill(t *testing.T) {
 	})
 }
 
-// TestDeleteSeasonBindingQueuesBehindDeleteSeason 删季锁住了季和第 1 集、还没删到季绑定时删除季绑定：
-// 删除季绑定的第一句先锁季，排在删季之后，删季做完后季绑定已不存在。
+// TestDeleteSeasonBindingQueuesBehindDeleteSeason 删季已持结构排他锁并停在集行锁上时删除季绑定：
+// 删除季绑定在结构排他锁上排在删季之后，不死锁；删季做完后季绑定已不存在。
 func TestDeleteSeasonBindingQueuesBehindDeleteSeason(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -287,9 +290,9 @@ func TestDeleteSeasonBindingQueuesBehindDeleteSeason(t *testing.T) {
 		env := newSeasonEnv(t, pool, src, 1, 2)
 		id := env.create().ID
 
-		// 第 2 集被另一个事务锁住，删季锁住季和第 1 集之后停在第 2 集上
+		// 第 2 集被另一个事务锁住，真实删季事务持结构排他锁后停在级联删除第 2 集上
 		release := env.holdRowLock(`SELECT id FROM episodes WHERE number = 2 FOR UPDATE`)
-		deletedSeason := goDo(func() error { _, err := pool.Exec(t.Context(), `DELETE FROM seasons WHERE id = 1`); return err })
+		deletedSeason := goDo(func() error { return env.catalogSvc.DeleteSeason(t.Context(), 1) })
 		env.waitLockWaiters(1)
 		deletedBinding := goDo(func() error { return env.svc.Delete(t.Context(), id) })
 		env.waitLockWaiters(2)
@@ -303,8 +306,8 @@ func TestDeleteSeasonBindingQueuesBehindDeleteSeason(t *testing.T) {
 	})
 }
 
-// TestDeleteSeasonBindingDuringDeleteSeason 删季停在第 2 集上手动建的绑定上时（季、集、季绑定都已锁住），删除季绑定：
-// 删除季绑定在锁季那一句就排队，不死锁；删季做完后季绑定已不存在。
+// TestDeleteSeasonBindingDuringDeleteSeason 删季停在第 2 集上手动建的绑定上时，删除季绑定：
+// 删除季绑定在结构排他锁上排队，不死锁；删季做完后季绑定已不存在。
 func TestDeleteSeasonBindingDuringDeleteSeason(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -313,9 +316,9 @@ func TestDeleteSeasonBindingDuringDeleteSeason(t *testing.T) {
 		env.bindManually(2, "m")
 		id := env.create().ID
 
-		// 第 2 集上手动建的绑定被另一个事务锁住，删季（季 → 集 → 季绑定 → 绑定）停在它上面
+		// 第 2 集上手动建的绑定被另一个事务锁住，删季持结构排他锁后停在级联删除该绑定上
 		release := env.holdRowLock(`SELECT b.id FROM bindings b JOIN binding_remotes br ON br.binding_id = b.id WHERE br.ref->>'name' = 'm' FOR UPDATE`)
-		deletedSeason := goDo(func() error { _, err := pool.Exec(t.Context(), `DELETE FROM seasons WHERE id = 1`); return err })
+		deletedSeason := goDo(func() error { return env.catalogSvc.DeleteSeason(t.Context(), 1) })
 		env.waitLockWaiters(1)
 		deletedBinding := goDo(func() error { return env.svc.Delete(t.Context(), id) })
 		env.waitLockWaiters(2)
@@ -326,5 +329,123 @@ func TestDeleteSeasonBindingDuringDeleteSeason(t *testing.T) {
 		}
 		testutil.AssertAppError(t, <-deletedBinding, http.StatusNotFound, "季绑定不存在")
 		assertStrings(t, "绑定", env.bindings(), nil)
+	})
+}
+
+// TestDeleteSeasonBindingDuringRefetchReplace 删除季绑定（级联删 bindings → danmaku）与槽位绑定的
+// 清空后重新拉取（删 danmaku → 改 bindings）交错执行：经由结构读写咨询锁隔离，不死锁且无残留数据。
+func TestDeleteSeasonBindingDuringRefetchReplace(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{"s": {Items: []source.CollectionItem{entry("a", 1)}}},
+			Videos:      testenv.FakeVideos("a"),
+		}
+		env := newSeasonEnv(t, pool, src, 1)
+		sb := env.create()
+		slotBindingID := testenv.QueryInt(t, pool, `SELECT id FROM bindings WHERE season_binding_id = $1`, sb.ID)
+
+		// 在另一个事务里持结构排他锁，让 Refetch(replace=true) 与 Delete(sb) 同时排队后一齐放行
+		release := env.holdLock(func(tx pgx.Tx) error {
+			return database.LockStructureExclusive(t.Context(), tx)
+		})
+		refetched := goDo(func() error {
+			_, _, err := env.bindingSvc.Refetch(t.Context(), slotBindingID, true)
+			return err
+		})
+		deleted := goDo(func() error {
+			return env.svc.Delete(t.Context(), sb.ID)
+		})
+		env.waitLockWaiters(2)
+		release()
+
+		if err := <-deleted; err != nil {
+			t.Fatalf("Delete season binding: %v", err)
+		}
+		if err := <-refetched; err != nil {
+			testutil.AssertAppError(t, err, http.StatusNotFound, "绑定已被删除")
+		}
+		assertStrings(t, "绑定", env.bindings(), nil)
+	})
+}
+
+// TestUpdateOffsetDeltaConcurrentCheckViolation 批量叠加槽位偏移时，若并发的单集改偏移在预检之后把槽位推到边界，
+// 写库阶段由数据库 CHECK 约束（23514）拦截并映射为 400，且整个事务回滚（默认偏移不变）。
+func TestUpdateOffsetDeltaConcurrentCheckViolation(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{"s": {Items: []source.CollectionItem{entry("a", 1)}}},
+			Videos:      testenv.FakeVideos("a"),
+		}
+		env := newSeasonEnv(t, pool, src, 1)
+		sb := env.create()
+		slotBindingID := testenv.QueryInt(t, pool, `SELECT id FROM bindings WHERE season_binding_id = $1`, sb.ID)
+
+		// 并发事务把该槽位偏移改到正上限但尚未提交：UpdateOffset 预检看到旧值 0 通过，在 UPDATE 处等待该行锁
+		tx, err := pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(t.Context(), `UPDATE bindings SET offset_ms = $1 WHERE id = $2`, danmaku.MaxOffsetMs, slotBindingID); err != nil {
+			t.Fatal(err)
+		}
+
+		updated := goDo(func() error {
+			_, err := env.svc.UpdateOffset(t.Context(), sb.ID, service.OffsetUpdate{
+				Mode:          service.OffsetModeDelta,
+				ValueMs:       1000,
+				UpdateDefault: true,
+				ApplyToSlots:  true,
+			})
+			return err
+		})
+		env.waitLockWaiters(1)
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		testutil.AssertAppError(t, <-updated, http.StatusBadRequest, "批量叠加后部分绑定的偏移超出正负一天范围，未做修改")
+		if got := env.get(sb.ID).DefaultOffset; got != 0 {
+			t.Errorf("defaultOffset = %v, want 0（越界时整个事务应回滚）", got)
+		}
+	})
+}
+
+// TestDifferentSeasonBindingsDoNotBlockEachOther 不同季绑定的日常写入（共享结构锁 + 各自季绑定对象锁）互不阻塞。
+func TestDifferentSeasonBindingsDoNotBlockEachOther(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{
+				"s1": {Items: []source.CollectionItem{entry("a", 1)}},
+				"s2": {Items: []source.CollectionItem{entry("b", 1)}},
+			},
+			Videos: testenv.FakeVideos("a", "b"),
+		}
+		env := newSeasonEnv(t, pool, src, 1)
+		sb1 := env.createWith(collectionForm("list/s1"))
+		sb2 := env.createWith(collectionForm("list/s2"))
+
+		release := env.holdLock(func(tx pgx.Tx) error {
+			if err := database.LockStructureShared(t.Context(), tx); err != nil {
+				return err
+			}
+			return database.LockSeasonBinding(t.Context(), tx, sb1.ID)
+		})
+		defer release()
+
+		got, err := env.svc.UpdateOffset(t.Context(), sb2.ID, service.OffsetUpdate{
+			Mode:          service.OffsetModeSet,
+			ValueMs:       5000,
+			UpdateDefault: true,
+			ApplyToSlots:  true,
+		})
+		if err != nil {
+			t.Fatalf("UpdateOffset(sb2) blocked or failed: %v", err)
+		}
+		if got.DefaultOffset != 5 {
+			t.Errorf("defaultOffset = %v, want 5", got.DefaultOffset)
+		}
 	})
 }

@@ -240,13 +240,9 @@ func (s *Service) UpdateOffset(ctx context.Context, id int64, p OffsetUpdate) (D
 	if !danmaku.ValidOffsetMs(p.ValueMs) {
 		return Detail{}, apierr.ErrBadRequest.WithMessage("偏移须在正负一天以内")
 	}
-	row, err := s.getSeasonBinding(ctx, id, errSeasonBindingNotFound)
-	if err != nil {
-		return Detail{}, err
-	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		sb, err := lockSeasonBinding(ctx, q, row.SeasonBinding.SeasonID, id)
+		sb, err := lockSeasonBindingShared(ctx, tx, q, id)
 		if err != nil {
 			return err
 		}
@@ -289,18 +285,14 @@ func (s *Service) UpdateOffset(ctx context.Context, id int64, p OffsetUpdate) (D
 	return s.Get(ctx, id)
 }
 
-// Delete 删除季绑定，两种一样，不拿租约：一个事务里先锁住季和它（lockSeasonBinding；进行中的补建写入事务先提交，
-// 之后补建再也锁不到它，随即结束），若为文件夹季绑定先收集条目的 file_set_id，再删掉季绑定（建出的绑定、子表、条目随外键级联删除），
+// Delete 删除季绑定，两种一样，不拿租约：一个事务里先拿结构排他锁与季绑定锁（进行中的补建写入事务先提交，
+// 之后补建再也查不到它，随即结束），若为文件夹季绑定先收集条目的 file_set_id，再删掉季绑定（建出的绑定、子表、条目随外键级联删除），
 // 最后由 binding.Service.DeleteFileSetsInTx 显式回收 file_sets。
 // 不存在时返回 404（删除前季被删除也是）。
 func (s *Service) Delete(ctx context.Context, id int64) error {
-	row, err := s.getSeasonBinding(ctx, id, errSeasonBindingNotFound)
-	if err != nil {
-		return err
-	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		locked, err := lockSeasonBinding(ctx, q, row.SeasonBinding.SeasonID, id)
+		locked, err := lockSeasonBindingExclusive(ctx, tx, q, id)
 		if err != nil {
 			return err
 		}

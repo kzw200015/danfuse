@@ -11,5 +11,6 @@
 ## Consequences
 
 - 进程崩溃（没来得及释放）后，锁最多 30 秒才过期，期间界面仍显示"同步中""正在补建"，手动触发的同步和补建都得到 409。正常关闭会主动释放。
-- 持有者丢了租约（续约发现已被接管，或续约一直失败到本地估计的过期时间）时，这一轮的 ctx 被取消，按被打断处理。每次拿锁得到一个单调递增的 token（fencing token），续约、释放以及需要防旧数据覆写的业务写入事务（经 `Lease.InTx` / `Lease.AssertInTx` 加 `FOR SHARE` 行锁与短事务超时）都会核对它，结合行锁和唯一约束兜底。
+- 持有者丢了租约（续约发现已被接管，或续约一直失败到本地估计的过期时间）时，这一轮的 ctx 被取消，按被打断处理。每次拿锁得到一个单调递增的 token（fencing token），续约、释放以及需要防旧数据覆写的业务写入事务（经 `Lease.InTx` / `Lease.AssertInTx` 加 `FOR SHARE` 行锁与短事务超时）都会核对它，结合业务写入事务锁和唯一约束兜底。
 - 过期时间按数据库的 `now()` 判断，不受各实例时钟偏差影响；与追更比较的时间仍用应用的时钟，两者无关。
+- 本决策禁止的是跨请求、跨外部网络 IO 持有的**会话级** advisory lock；纯数据库短写入事务内部使用的**事务级**咨询锁（`pg_advisory_xact_lock` / `pg_advisory_xact_lock_shared`，见 `internal/infra/database/lock.go`）随事务提交或回滚自动释放，不跨事务占用连接，同样兼容 PgBouncer transaction pooling，不受本条限制。

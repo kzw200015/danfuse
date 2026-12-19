@@ -65,6 +65,9 @@ func (s *Service) Create(ctx context.Context, episodeID int64, link string) (Vie
 
 	var saved Saved
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := database.LockStructureShared(ctx, tx); err != nil {
+			return err
+		}
 		var err error
 		saved, err = insertRemoteBinding(ctx, s.q.WithTx(tx), remoteInsertParams{
 			EpisodeID: episodeID,
@@ -101,11 +104,11 @@ type remoteInsertParams struct {
 	CreatedAt       time.Time
 }
 
-// insertRemoteBinding 在写入事务里两步建出远端绑定：锁住集到提交（集已被删除时返回 gone），
+// insertRemoteBinding 在已持结构锁的写入事务里两步建出远端绑定：确认集仍存在（集已被删除时返回 gone），
 // 插入 bindings 主表行再插入 binding_remotes（撞上同源唯一约束 (episode_id, adapter, ref) 时立刻删除刚插入的
 // bindings 主表行再返回 ErrSourceBound，不留孤儿主表行），最后写入拉取结果与弹幕。
 func insertRemoteBinding(ctx context.Context, q *dao.Queries, p remoteInsertParams, fetched source.Fetched, gone error) (Saved, error) {
-	if err := lockEpisode(ctx, q, p.EpisodeID, gone); err != nil {
+	if err := ensureEpisodeExists(ctx, q, p.EpisodeID, gone); err != nil {
 		return Saved{}, err
 	}
 	id, err := q.InsertBinding(ctx, dao.InsertBindingParams{
@@ -250,7 +253,7 @@ func (s *Service) refetch(ctx context.Context, lease *database.Lease, id int64, 
 	)
 	err = s.inTx(ctx, lease, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := lockBinding(ctx, q, id); err != nil {
+		if err := lockBinding(ctx, tx, q, id); err != nil {
 			return err
 		}
 		var err error
@@ -284,7 +287,7 @@ func (s *Service) markDead(ctx context.Context, lease *database.Lease, bindingID
 	fetchedAt := time.Now()
 	err := s.inTx(ctx, lease, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := lockBinding(ctx, q, bindingID); err != nil {
+		if err := lockBinding(ctx, tx, q, bindingID); err != nil {
 			return err
 		}
 		if err := q.MarkBindingRemoteDead(ctx, dao.MarkBindingRemoteDeadParams{

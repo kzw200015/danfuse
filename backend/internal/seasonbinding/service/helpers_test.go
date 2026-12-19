@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
+	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
@@ -60,6 +61,7 @@ type seasonEnv struct {
 	svc  *service.Service
 	// bindingSvc 与 svc 共用的 binding.Service，查看建出的绑定、写入文件夹的槽位用
 	bindingSvc *bindingsvc.Service
+	catalogSvc *catalogsvc.Service  // 真实目录服务入口，并发删季测试用
 	stop       func()               // 取消 Run 并等它返回
 	logs       testenv.LockedBuffer // 服务的日志，同时写进测试输出
 }
@@ -90,6 +92,7 @@ func (e *seasonEnv) start() {
 	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
 	e.bindingSvc = bindingsvc.NewService(e.pool, sources, logger)
 	e.svc = service.NewService(e.pool, sources, e.bindingSvc, testFollow, logger)
+	e.catalogSvc = catalogsvc.NewService(e.pool, nil, e.bindingSvc, e.svc)
 	e.stop = testenv.RunInBackground(e.t, e.svc)
 }
 
@@ -265,6 +268,20 @@ func emptySlots(d service.Detail) []string {
 		got[i] = fmt.Sprintf("%d %s", s.EpisodeNumber, s.Title)
 	}
 	return got
+}
+
+// holdLock 在另一个事务里执行 fn（例如获取事务级咨询锁），返回的函数回滚这个事务、放开锁。
+func (e *seasonEnv) holdLock(fn func(pgx.Tx) error) (release func()) {
+	e.t.Helper()
+	tx, err := e.pool.Begin(e.t.Context())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback(context.Background())
+		e.t.Fatalf("holdLock: %v", err)
+	}
+	return func() { _ = tx.Rollback(context.Background()) }
 }
 
 // holdRowLock 在另一个事务里执行 sql 锁住行，返回的函数回滚这个事务、放开锁。

@@ -43,58 +43,28 @@ func (q *Queries) DeleteSlots(ctx context.Context, arg DeleteSlotsParams) error 
 	return err
 }
 
-const lockEpisodes = `-- name: LockEpisodes :many
-SELECT id
-FROM episodes
-WHERE id = ANY($1::bigint[])
-ORDER BY id
-FOR KEY SHARE
-`
-
-// 季绑定删除槽位时，在锁住季、季绑定之后按 ID 顺序锁住这些集到提交（随后可能在同一集上写入新的槽位），已被删除的集没有行。
-func (q *Queries) LockEpisodes(ctx context.Context, ids []int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, lockEpisodes, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const lockSeasonBindingSlotBindings = `-- name: LockSeasonBindingSlotBindings :many
+const listSeasonBindingSlotOffsets = `-- name: ListSeasonBindingSlotOffsets :many
 SELECT id, offset_ms
 FROM bindings
 WHERE season_binding_id = $1::bigint
 ORDER BY id
-FOR UPDATE
 `
 
-type LockSeasonBindingSlotBindingsRow struct {
+type ListSeasonBindingSlotOffsetsRow struct {
 	ID       int64
 	OffsetMs int32
 }
 
-// 批量修改季绑定下所有槽位偏移前，锁住相关绑定并取出当前偏移（毫秒）供范围校验。
-func (q *Queries) LockSeasonBindingSlotBindings(ctx context.Context, seasonBindingID int64) ([]LockSeasonBindingSlotBindingsRow, error) {
-	rows, err := q.db.Query(ctx, lockSeasonBindingSlotBindings, seasonBindingID)
+// 批量叠加季绑定下所有槽位偏移前，在已持季绑定咨询锁的事务内读取当前偏移（毫秒）供范围校验。
+func (q *Queries) ListSeasonBindingSlotOffsets(ctx context.Context, seasonBindingID int64) ([]ListSeasonBindingSlotOffsetsRow, error) {
+	rows, err := q.db.Query(ctx, listSeasonBindingSlotOffsets, seasonBindingID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []LockSeasonBindingSlotBindingsRow
+	var items []ListSeasonBindingSlotOffsetsRow
 	for rows.Next() {
-		var i LockSeasonBindingSlotBindingsRow
+		var i ListSeasonBindingSlotOffsetsRow
 		if err := rows.Scan(&i.ID, &i.OffsetMs); err != nil {
 			return nil, err
 		}

@@ -17,10 +17,10 @@
 ## 剧列表统计与删除回收（ADR 0012）
 
 - `ListSeries`（`dao/series.sql`）：通过 `LEFT JOIN binding_remotes` 统计远端失效绑定数（`dead_binding_count`，`br.status = 'dead'`），统计季绑定异常数（`season_binding_error_count`，合集失效、`last_error` 非空或存在补建失败条目），并通过 `EXISTS` 查询 `season_binding_collections`（`sbc.follow`）判断是否有开着追更的合集季绑定（`following`）。
-- 删除剧、季、集（`service/series.go`）全部在显式事务内按自顶向下顺序 `FOR UPDATE` 加锁，阻塞并发的同步写入、单集上传与按季上传，并在级联删除之后显式调用 `binding.Service.DeleteFileSetsInTx` 回收不再被引用的 `file_sets`（不靠数据库触发器，外键 `ON DELETE RESTRICT` 兜底）：
-  - `DeleteEpisode`：锁 `episode`（`FOR UPDATE`），**只收集该集上 `season_binding_id IS NULL` 的独立文件绑定的 `file_set_id`**（`ListStandaloneFileSetIDsByEpisode`，绝不回收季绑定槽位引用的文件夹条目 `file_set`），删集后回收。
-  - `DeleteSeason`：锁 `season` → 按 `id` 升序锁本季全部 `episodes`（`FOR UPDATE`），收集本季全部独立文件绑定与本季所有文件夹条目的 `file_set_id`（`ListFileSetIDsBySeason`），删季后批量回收。
-  - `DeleteSeries`：按 `series` → `seasons (ORDER BY id)` → `episodes (ORDER BY id)` 自顶向下 `FOR UPDATE` 加锁，收集本剧全部独立文件绑定与文件夹条目的 `file_set_id`（`ListFileSetIDsBySeries`），删剧（连同内联海报）后再批量回收。
+- 删除剧、季、集（`service/series.go`）全部在显式事务内先获取全局结构排他咨询锁（`database.LockStructureExclusive`），排空并发的同步写入（持 `LockStructureShared`）、单集上传与按季上传，并在级联删除之后显式调用 `binding.Service.DeleteFileSetsInTx` 回收不再被引用的 `file_sets`（不靠数据库触发器，外键 `ON DELETE RESTRICT` 兜底）：
+  - `DeleteEpisode`：持结构排他锁并确认集存在，**只收集该集上 `season_binding_id IS NULL` 的独立文件绑定的 `file_set_id`**（`ListStandaloneFileSetIDsByEpisode`，绝不回收季绑定槽位引用的文件夹条目 `file_set`），删集后回收。
+  - `DeleteSeason`：持结构排他锁并确认季存在，收集本季全部独立文件绑定与本季所有文件夹条目的 `file_set_id`（`ListFileSetIDsBySeason`），删季后批量回收。
+  - `DeleteSeries`：持结构排他锁并确认剧存在，收集本剧全部独立文件绑定与文件夹条目的 `file_set_id`（`ListFileSetIDsBySeries`），删剧（连同内联海报）后再批量回收。
 
 ## 管理界面的同步状态
 

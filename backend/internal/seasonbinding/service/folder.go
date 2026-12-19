@@ -13,6 +13,7 @@ import (
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
@@ -21,7 +22,7 @@ import (
 var errNotFolder = apierr.ErrBadRequest.WithMessage("这不是文件夹的季绑定")
 
 // 文件夹的季绑定：条目和条目的文件存在库里，四种写入（创建、保存表单、换文件夹、立即补建）都在一个事务里当场完成：
-// 锁季、锁季绑定（FOR UPDATE，与另一次写入排队，不拿租约），写表单，派生，删掉要删的槽位，再按条目建出文件绑定。
+// 按全局偏序获取事务级咨询锁（新建拿结构共享锁，保存/补建拿结构排他锁与季绑定锁，不拿租约），写表单，派生，删掉要删的槽位，再按条目建出文件绑定。
 // 有上传的文件时，先在事务之外分成条目、逐份解析，有一份失败就整次 422，什么都不保存。
 
 // FolderForm 文件夹的表单里条目以外的部分：集号对应、集号规则。
@@ -58,8 +59,11 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 		res folderResult
 	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := database.LockStructureShared(ctx, tx); err != nil {
+			return err
+		}
 		q := s.q.WithTx(tx)
-		if err := lockSeason(ctx, q, seasonID, errSeasonDeleted); err != nil {
+		if err := ensureSeasonExists(ctx, q, seasonID, errSeasonDeleted); err != nil {
 			return err
 		}
 		sb, err := q.InsertFolderSeasonBinding(ctx, dao.InsertFolderSeasonBindingParams{
@@ -104,11 +108,9 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 // 派生之后删掉没有条目的槽位，替换、新建槽位。每次保存都走这一套，不比较表单改没改。
 // 不存在时 404（保存前季或季绑定被删除也是），合集的季绑定 400；文件夹的结构不对为 400，有一份文件解析失败为 422。
 func (s *Service) SaveFolder(ctx context.Context, id int64, files []danmakufile.File, f FolderForm) (Detail, error) {
-	row, err := s.getFolder(ctx, id)
-	if err != nil {
+	if _, err := s.getFolder(ctx, id); err != nil {
 		return Detail{}, err
 	}
-	sb := row.SeasonBinding
 	var upload *uploadedFolder
 	if len(files) > 0 {
 		u, err := readFolder(files)
@@ -118,9 +120,9 @@ func (s *Service) SaveFolder(ctx context.Context, id int64, files []danmakufile.
 		upload = &u
 	}
 	var res folderResult
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		locked, err := lockSeasonBinding(ctx, q, sb.SeasonID, id)
+		locked, err := lockSeasonBindingExclusive(ctx, tx, q, id)
 		if err != nil {
 			return err
 		}
@@ -152,7 +154,7 @@ func (s *Service) SaveFolder(ctx context.Context, id int64, files []danmakufile.
 func (s *Service) backfillFolder(ctx context.Context, sb dao.SeasonBinding) error {
 	var res folderResult
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		locked, err := lockSeasonBinding(ctx, s.q.WithTx(tx), sb.SeasonID, sb.ID)
+		locked, err := lockSeasonBindingExclusive(ctx, tx, s.q.WithTx(tx), sb.ID)
 		if err != nil {
 			return err
 		}

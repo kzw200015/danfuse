@@ -1,11 +1,3 @@
--- name: LockEpisode :one
--- 锁住这一集到提交，期间删不掉它：创建绑定的写入事务的第一句；季绑定写入槽位时在锁住季、季绑定之后也用它锁集。
--- FOR KEY SHARE 与同步的 upsert 兼容。这一集已被删除时没有行。
-SELECT id
-FROM episodes
-WHERE id = $1
-FOR KEY SHARE;
-
 -- name: GetSeasonBindingTitle :one
 -- 建出的绑定不能单独删除、追加文件，提示里写明建出它的季绑定。
 SELECT title
@@ -29,24 +21,19 @@ LEFT JOIN binding_remotes br ON br.binding_id = b.id
 LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
 WHERE b.id = $1;
 
--- name: LockBinding :one
--- 重新拉取、标为失效、追加文件、重新解析的写入事务的第一句：锁住这个绑定到提交。
--- 同一个绑定的写入因此排队执行，计数的算术准确；绑定已被删除时没有行。
-SELECT id
-FROM bindings
-WHERE id = $1
-FOR UPDATE;
+-- name: BindingExists :one
+-- 在已持绑定咨询锁的事务内确认绑定仍然存在。
+SELECT EXISTS (SELECT 1 FROM bindings WHERE id = $1);
 
--- name: LockBindingWithSource :one
--- 修改标题或删除绑定的写入事务第一句：锁住绑定并一步取出校验与 file_set 回收所需的列。绑定不存在时没有行。
+-- name: GetBindingWithSource :one
+-- 修改标题或删除绑定时在持咨询锁后读取校验与 file_set 回收所需的列。绑定不存在时没有行。
 SELECT b.id,
        b.kind,
        b.season_binding_id,
        bfs.file_set_id
 FROM bindings b
 LEFT JOIN binding_file_sources bfs ON bfs.binding_id = b.id
-WHERE b.id = $1
-FOR UPDATE OF b;
+WHERE b.id = $1;
 
 -- name: UpdateBinding :one
 -- 部分更新绑定的偏移和/或标题，未传列保持不变；content_version 不变。

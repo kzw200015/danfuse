@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 )
 
@@ -208,23 +209,21 @@ func (s *Service) GetSeriesPoster(ctx context.Context, seriesID int64) (Poster, 
 	}, nil
 }
 
-// DeleteSeries 删除一部剧，连同内联海报与关联文件集：事务内自顶向下 FOR UPDATE 锁剧、季、集，
+// DeleteSeries 删除一部剧，连同内联海报与关联文件集：事务内先拿结构排他锁排空在途子写入，
 // 收集全部独立文件绑定与文件夹条目的 file_set_id，删剧（季、集、季绑定、绑定与内联海报一起删除），
 // 再通过 binding.Service.DeleteFileSetsInTx 显式回收 file_sets。剧不存在时返回 404。
 func (s *Service) DeleteSeries(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := database.LockStructureExclusive(ctx, tx); err != nil {
+			return err
+		}
 		q := s.q.WithTx(tx)
-		if _, err := q.LockSeriesForUpdate(ctx, id); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errSeriesNotFound
-			}
-			return fmt.Errorf("lock series %d: %w", id, err)
+		exists, err := q.SeriesExists(ctx, id)
+		if err != nil {
+			return fmt.Errorf("check series %d: %w", id, err)
 		}
-		if _, err := q.LockSeasonsBySeriesForUpdate(ctx, id); err != nil {
-			return fmt.Errorf("lock seasons of series %d: %w", id, err)
-		}
-		if _, err := q.LockEpisodesBySeriesForUpdate(ctx, id); err != nil {
-			return fmt.Errorf("lock episodes of series %d: %w", id, err)
+		if !exists {
+			return errSeriesNotFound
 		}
 		fileSetIDs, err := q.ListFileSetIDsBySeries(ctx, id)
 		if err != nil {
@@ -237,19 +236,20 @@ func (s *Service) DeleteSeries(ctx context.Context, id int64) error {
 	})
 }
 
-// DeleteSeason 删除一季：事务内自顶向下 FOR UPDATE 锁季及本季全部集，收集本季全部独立文件绑定与文件夹条目的 file_set_id，
+// DeleteSeason 删除一季：事务内先拿结构排他锁排空在途子写入，收集本季全部独立文件绑定与文件夹条目的 file_set_id，
 // 删季（集、季绑定、绑定随外键级联删除），再通过 binding.Service.DeleteFileSetsInTx 显式回收 file_sets。季不存在时返回 404。
 func (s *Service) DeleteSeason(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		if _, err := q.LockSeasonForUpdate(ctx, id); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errSeasonNotFound
-			}
-			return fmt.Errorf("lock season %d: %w", id, err)
+		if err := database.LockStructureExclusive(ctx, tx); err != nil {
+			return err
 		}
-		if _, err := q.LockEpisodesBySeasonForUpdate(ctx, id); err != nil {
-			return fmt.Errorf("lock episodes of season %d: %w", id, err)
+		q := s.q.WithTx(tx)
+		exists, err := q.SeasonExists(ctx, id)
+		if err != nil {
+			return fmt.Errorf("check season %d: %w", id, err)
+		}
+		if !exists {
+			return errSeasonNotFound
 		}
 		fileSetIDs, err := q.ListFileSetIDsBySeason(ctx, id)
 		if err != nil {
@@ -262,16 +262,20 @@ func (s *Service) DeleteSeason(ctx context.Context, id int64) error {
 	})
 }
 
-// DeleteEpisode 删除一集：事务内 FOR UPDATE 锁集，仅收集独立文件绑定（season_binding_id IS NULL）的 file_set_id
+// DeleteEpisode 删除一集：事务内先拿结构排他锁排空在途子写入，仅收集独立文件绑定（season_binding_id IS NULL）的 file_set_id
 // （绝不回收季绑定槽位引用的文件夹条目 file_set），删集后通过 binding.Service.DeleteFileSetsInTx 显式回收。集不存在时返回 404。
 func (s *Service) DeleteEpisode(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := database.LockStructureExclusive(ctx, tx); err != nil {
+			return err
+		}
 		q := s.q.WithTx(tx)
-		if _, err := q.LockEpisodeForUpdate(ctx, id); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errEpisodeNotFound
-			}
-			return fmt.Errorf("lock episode %d: %w", id, err)
+		exists, err := q.EpisodeExists(ctx, id)
+		if err != nil {
+			return fmt.Errorf("check episode %d: %w", id, err)
+		}
+		if !exists {
+			return errEpisodeNotFound
 		}
 		fileSetIDs, err := q.ListStandaloneFileSetIDsByEpisode(ctx, id)
 		if err != nil {

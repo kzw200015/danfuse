@@ -1,20 +1,12 @@
 -- name: SeasonExists :one
--- 预览、创建季绑定前确认这一季存在，请求平台、解析文件之前就能返回 404。
+-- 预览、创建季绑定前或持结构锁后确认这一季存在。
 SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1);
 
--- name: LockSeason :one
--- 写入事务的第一句：锁住这一季到提交，期间删不掉它。这一季已被删除时没有行。
-SELECT id
-FROM seasons
-WHERE id = $1
-FOR KEY SHARE;
-
--- name: LockSeasonBindingForUpdate :one
--- 保存表单、删除季绑定、文件夹的写入事务里锁季之后锁住季绑定（FOR UPDATE）：与进行中的补建写入、另一次写入排队。季绑定已被删除时没有行。
+-- name: GetSeasonBindingRow :one
+-- 在已持季绑定咨询锁的事务内读取季绑定最新行。季绑定已被删除时没有行。
 SELECT *
 FROM season_bindings
-WHERE id = $1
-FOR UPDATE;
+WHERE id = $1;
 
 -- name: GetSeasonBinding :one
 -- 季绑定连同合集子表信息（LEFT JOIN）。不存在时没有行。

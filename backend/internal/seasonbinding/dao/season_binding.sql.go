@@ -77,6 +77,30 @@ func (q *Queries) GetSeasonBinding(ctx context.Context, id int64) (GetSeasonBind
 	return i, err
 }
 
+const getSeasonBindingRow = `-- name: GetSeasonBindingRow :one
+SELECT id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind, default_offset_ms
+FROM season_bindings
+WHERE id = $1
+`
+
+// 在已持季绑定咨询锁的事务内读取季绑定最新行。季绑定已被删除时没有行。
+func (q *Queries) GetSeasonBindingRow(ctx context.Context, id int64) (SeasonBinding, error) {
+	row := q.db.QueryRow(ctx, getSeasonBindingRow, id)
+	var i SeasonBinding
+	err := row.Scan(
+		&i.ID,
+		&i.SeasonID,
+		&i.Title,
+		&i.MappingFrom,
+		&i.MappingTo,
+		&i.CreatedAt,
+		&i.EpisodePatterns,
+		&i.Kind,
+		&i.DefaultOffsetMs,
+	)
+	return i, err
+}
+
 const getSeasonBindingSummary = `-- name: GetSeasonBindingSummary :one
 SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind, sb.default_offset_ms,
        sbc.adapter,
@@ -273,51 +297,11 @@ func (q *Queries) ListSeasonBindingSummariesBySeries(ctx context.Context, arg Li
 	return items, nil
 }
 
-const lockSeason = `-- name: LockSeason :one
-SELECT id
-FROM seasons
-WHERE id = $1
-FOR KEY SHARE
-`
-
-// 写入事务的第一句：锁住这一季到提交，期间删不掉它。这一季已被删除时没有行。
-func (q *Queries) LockSeason(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockSeason, id)
-	var id_2 int64
-	err := row.Scan(&id_2)
-	return id_2, err
-}
-
-const lockSeasonBindingForUpdate = `-- name: LockSeasonBindingForUpdate :one
-SELECT id, season_id, title, mapping_from, mapping_to, created_at, episode_patterns, kind, default_offset_ms
-FROM season_bindings
-WHERE id = $1
-FOR UPDATE
-`
-
-// 保存表单、删除季绑定、文件夹的写入事务里锁季之后锁住季绑定（FOR UPDATE）：与进行中的补建写入、另一次写入排队。季绑定已被删除时没有行。
-func (q *Queries) LockSeasonBindingForUpdate(ctx context.Context, id int64) (SeasonBinding, error) {
-	row := q.db.QueryRow(ctx, lockSeasonBindingForUpdate, id)
-	var i SeasonBinding
-	err := row.Scan(
-		&i.ID,
-		&i.SeasonID,
-		&i.Title,
-		&i.MappingFrom,
-		&i.MappingTo,
-		&i.CreatedAt,
-		&i.EpisodePatterns,
-		&i.Kind,
-		&i.DefaultOffsetMs,
-	)
-	return i, err
-}
-
 const seasonExists = `-- name: SeasonExists :one
 SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1)
 `
 
-// 预览、创建季绑定前确认这一季存在，请求平台、解析文件之前就能返回 404。
+// 预览、创建季绑定前或持结构锁后确认这一季存在。
 func (q *Queries) SeasonExists(ctx context.Context, id int64) (bool, error) {
 	row := q.db.QueryRow(ctx, seasonExists, id)
 	var exists bool

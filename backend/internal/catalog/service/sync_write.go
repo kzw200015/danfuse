@@ -120,6 +120,9 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 
 	var created createdCounts
 	err := lease.InTx(ctx, func(tx pgx.Tx) error {
+		if err := database.LockStructureShared(ctx, tx); err != nil {
+			return err
+		}
 		q := s.q.WithTx(tx)
 		seriesRow, seriesCreated, err := upsertSeries(ctx, q, series, searchTitle, searchOriginalTitle, now)
 		if err != nil {

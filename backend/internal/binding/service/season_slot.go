@@ -11,12 +11,13 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 // 供季绑定与目录领域调用的事务内方法：文件集（file_sets / file_set_files）的创建与回收，
 // 以及季绑定在各集槽位上的写/删（一个季绑定在一集上至多建出一个绑定，唯一约束 (season_binding_id, episode_id)）。
-// 调用方自己开事务，先锁住上层行（季、季绑定）；这里先锁集，再写绑定。
+// 调用方自己开事务并按全局偏序持有事务级咨询锁（结构锁 → 季绑定锁）。
 
 var (
 	// ErrEpisodeGone CreateRemoteSlotInTx、CreateFileSlotInTx：要写入的集已被删除（例如拉取期间）。
@@ -75,12 +76,12 @@ func (s *Service) CreateRemoteSlotInTx(ctx context.Context, tx pgx.Tx, b RemoteS
 	}, b.Fetched, ErrEpisodeGone)
 }
 
-// CreateFileSlotInTx 在季绑定的写入事务里按一个文件集建出文件绑定：锁住集（已被删除时返回 ErrEpisodeGone），
+// CreateFileSlotInTx 在季绑定的写入事务里按一个文件集建出文件绑定：确认集仍存在（已被删除时返回 ErrEpisodeGone），
 // 插入带季绑定的文件绑定并关联 FileSetID，写入弹幕（按主键去重）。
 // 同一集上已有别的绑定时照常建。这一集的槽位要先空出来，撞上槽位约束是程序错误。
 func (s *Service) CreateFileSlotInTx(ctx context.Context, tx pgx.Tx, b FileSlot) error {
 	q := s.q.WithTx(tx)
-	if err := lockEpisode(ctx, q, b.EpisodeID, ErrEpisodeGone); err != nil {
+	if err := ensureEpisodeExists(ctx, q, b.EpisodeID, ErrEpisodeGone); err != nil {
 		return err
 	}
 	_, _, err := insertFileBinding(ctx, q, fileInsertParams{
@@ -93,20 +94,12 @@ func (s *Service) CreateFileSlotInTx(ctx context.Context, tx pgx.Tx, b FileSlot)
 	return err
 }
 
-// SetSeasonBindingSlotOffsetsInTx 在调用方已锁季与季绑定的事务内，将该季绑定全部槽位绑定偏移统一设为 offsetMs（毫秒）。
+// SetSeasonBindingSlotOffsetsInTx 在调用方已持结构共享锁与季绑定锁的事务内，将该季绑定全部槽位绑定偏移统一设为 offsetMs（毫秒）。
 func (s *Service) SetSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.Tx, seasonBindingID int64, offsetMs int32) error {
 	if !danmaku.ValidOffsetMs(offsetMs) {
 		return errInvalidOffset
 	}
-	q := s.q.WithTx(tx)
-	rows, err := q.LockSeasonBindingSlotBindings(ctx, seasonBindingID)
-	if err != nil {
-		return fmt.Errorf("lock slot bindings of season binding %d: %w", seasonBindingID, err)
-	}
-	if len(rows) == 0 {
-		return nil
-	}
-	if err := q.SetSeasonBindingSlotOffsets(ctx, dao.SetSeasonBindingSlotOffsetsParams{
+	if err := s.q.WithTx(tx).SetSeasonBindingSlotOffsets(ctx, dao.SetSeasonBindingSlotOffsetsParams{
 		SeasonBindingID: seasonBindingID,
 		OffsetMs:        offsetMs,
 	}); err != nil {
@@ -115,13 +108,13 @@ func (s *Service) SetSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.Tx
 	return nil
 }
 
-// DeltaSeasonBindingSlotOffsetsInTx 在调用方已锁季与季绑定的事务内，将该季绑定全部槽位绑定偏移统一叠加 deltaMs（毫秒）；
-// 只要任一槽位叠加后超出 [-danmaku.MaxOffsetMs, danmaku.MaxOffsetMs]，立即拒绝并返回 400。
+// DeltaSeasonBindingSlotOffsetsInTx 在调用方已持结构共享锁与季绑定锁的事务内，将该季绑定全部槽位绑定偏移统一叠加 deltaMs（毫秒）；
+// 只要任一槽位叠加后超出 [-danmaku.MaxOffsetMs, danmaku.MaxOffsetMs]，立即拒绝并返回 400（含并发单集改偏移触发 CHECK 约束的兜底）。
 func (s *Service) DeltaSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.Tx, seasonBindingID int64, deltaMs int32) error {
 	q := s.q.WithTx(tx)
-	rows, err := q.LockSeasonBindingSlotBindings(ctx, seasonBindingID)
+	rows, err := q.ListSeasonBindingSlotOffsets(ctx, seasonBindingID)
 	if err != nil {
-		return fmt.Errorf("lock slot bindings of season binding %d: %w", seasonBindingID, err)
+		return fmt.Errorf("list slot offsets of season binding %d: %w", seasonBindingID, err)
 	}
 	if len(rows) == 0 {
 		return nil
@@ -135,20 +128,18 @@ func (s *Service) DeltaSeasonBindingSlotOffsetsInTx(ctx context.Context, tx pgx.
 		SeasonBindingID: seasonBindingID,
 		DeltaMs:         deltaMs,
 	}); err != nil {
+		if database.IsCheckViolation(err) {
+			return errBatchOffsetOutOfRange
+		}
 		return fmt.Errorf("delta slot offsets of season binding %d: %w", seasonBindingID, err)
 	}
 	return nil
 }
 
-// DeleteSlotsInTx 在季绑定的写入事务里删掉它在这些集上的槽位（建出的绑定，弹幕与子表行随之级联删除）：
-// 先锁住这些集（随后可能在同一集上建出新的绑定，期间删不掉这一集），再删绑定。
+// DeleteSlotsInTx 在调用方已持结构排他锁与季绑定锁的写入事务里删掉它在这些集上的槽位（建出的绑定，弹幕与子表行随之级联删除）。
 // 已被删除的集、没有槽位的集跳过。
 func (s *Service) DeleteSlotsInTx(ctx context.Context, tx pgx.Tx, seasonBindingID int64, episodeIDs []int64) error {
-	q := s.q.WithTx(tx)
-	if _, err := q.LockEpisodes(ctx, episodeIDs); err != nil {
-		return fmt.Errorf("lock episodes of season binding %d: %w", seasonBindingID, err)
-	}
-	err := q.DeleteSlots(ctx, dao.DeleteSlotsParams{SeasonBindingID: seasonBindingID, EpisodeIds: episodeIDs})
+	err := s.q.WithTx(tx).DeleteSlots(ctx, dao.DeleteSlotsParams{SeasonBindingID: seasonBindingID, EpisodeIds: episodeIDs})
 	if err != nil {
 		return fmt.Errorf("delete slots of season binding %d: %w", seasonBindingID, err)
 	}

@@ -23,8 +23,10 @@
 
 - 隔离级别保持默认的 `READ COMMITTED`，不在应用里加内存锁；跨实例互斥使用 `database.TryLease`，租约键集中登记在 `internal/infra/database/lease.go`，持租约后的关键数据库写入须经 `lease.InTx` / `lease.AssertInTx` 校验 fencing token 并收紧短事务超时，防止失锁后旧数据覆写。隔离级别例外只有导出：一次导出的全部读取在一个只读的 `REPEATABLE READ` 事务里，压缩包是同一时刻的快照（见 `docs/architecture/export.md`）；只读、不加锁，不与写入事务冲突。
 - 外部网络请求（取目录源、拉取弹幕）放在事务之外，拿到结果再开写入事务；事务统一用 `pgx.BeginFunc(ctx, s.pool, ...)`，回调里只用 `s.q.WithTx(tx)` 得到的 `q`（以及把 `tx` 传给别的领域）。
-- 写入事务的第一句锁住要写的行（`LockEpisode` 以 `FOR KEY SHARE` 锁集，查不到返回"这一集已被删除"的 404；`LockBinding` 以 `FOR UPDATE` 锁绑定，查不到返回"绑定已被删除"的 404），不靠捕获外键错误。
-- 一个事务要锁一个层级以下的多行时，第一句先锁它们共同的上层行（目前是季，`FOR KEY SHARE`）。删季的第一步也是锁季，两边在季上排队，所以之后的加锁顺序不必与删季的级联（季 → 集 → 季绑定 → 绑定、条目表、条目、条目文件）一致，季绑定的写入就是季 → 季绑定 → 集 → 绑定；只删一集时先锁集、再删它的绑定，写入也要先锁集、再写这一集的绑定。
+- 写入事务开头按全局偏序获取 `internal/infra/database` 提供的语义化事务级咨询锁（`pg_advisory_xact_lock` / `pg_advisory_xact_lock_shared`，随事务提交/回滚自动释放，兼容 PgBouncer transaction pooling），再执行普通存在性或状态查询（查不到返回对应 404，不靠捕获外键错误）；业务 DAO 不写 `FOR UPDATE` / `FOR KEY SHARE` 行锁语句。
+- 全业务唯一加锁偏序为：`Structure (Shared / Exclusive)` → `SeasonBinding(id)` → `Binding(id)`：
+  - 日常写入与目录同步写入持 `LockStructureShared`（彼此完全并发），涉及目录级联删除、删季绑定、保存季绑定表单、补建替换槽位等可能级联删绑定或回收 `file_sets` 的写事务持 `LockStructureExclusive`；
+  - 同季绑定写事务追加 `LockSeasonBinding(id)`，同绑定写事务追加 `LockBinding(id)`；不跨领域维护多表行锁排序协议。
 - 拉取前的查重只为省一次请求，并发唯一性以数据库唯一约束为准（`database.IsUniqueViolation`）；查无记录比较 `pgx.ErrNoRows`。
 - 写回时只更新自己负责的列（例如拉取不覆盖 offset）。
 - 批量写/删使用数组参数（`ANY(@ids::bigint[])` 或 `unnest`）在单条 SQL 内完成，需要去重时用 `ON CONFLICT DO NOTHING`、`:execrows` 返回实际插入条数；`danmaku_count` 这类大表计数在同一个事务里按插入条数维护，读取时不 COUNT。

@@ -44,6 +44,17 @@ func (q *Queries) DeleteSeries(ctx context.Context, id int64) error {
 	return err
 }
 
+const episodeExists = `-- name: EpisodeExists :one
+SELECT EXISTS (SELECT 1 FROM episodes WHERE id = $1)
+`
+
+func (q *Queries) EpisodeExists(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, episodeExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getSeries = `-- name: GetSeries :one
 SELECT id, type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, poster_sha256
 FROM series
@@ -375,129 +386,24 @@ func (q *Queries) ListStandaloneFileSetIDsByEpisode(ctx context.Context, episode
 	return items, nil
 }
 
-const lockEpisodeForUpdate = `-- name: LockEpisodeForUpdate :one
-SELECT id
-FROM episodes
-WHERE id = $1
-FOR UPDATE
+const seasonExists = `-- name: SeasonExists :one
+SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1)
 `
 
-func (q *Queries) LockEpisodeForUpdate(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockEpisodeForUpdate, id)
-	var id_2 int64
-	err := row.Scan(&id_2)
-	return id_2, err
+func (q *Queries) SeasonExists(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, seasonExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
-const lockEpisodesBySeasonForUpdate = `-- name: LockEpisodesBySeasonForUpdate :many
-SELECT id
-FROM episodes
-WHERE season_id = $1
-ORDER BY id
-FOR UPDATE
+const seriesExists = `-- name: SeriesExists :one
+SELECT EXISTS (SELECT 1 FROM series WHERE id = $1)
 `
 
-func (q *Queries) LockEpisodesBySeasonForUpdate(ctx context.Context, seasonID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, lockEpisodesBySeasonForUpdate, seasonID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const lockEpisodesBySeriesForUpdate = `-- name: LockEpisodesBySeriesForUpdate :many
-SELECT e.id
-FROM episodes e
-JOIN seasons se ON se.id = e.season_id
-WHERE se.series_id = $1
-ORDER BY e.id
-FOR UPDATE OF e
-`
-
-func (q *Queries) LockEpisodesBySeriesForUpdate(ctx context.Context, seriesID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, lockEpisodesBySeriesForUpdate, seriesID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const lockSeasonForUpdate = `-- name: LockSeasonForUpdate :one
-SELECT id
-FROM seasons
-WHERE id = $1
-FOR UPDATE
-`
-
-func (q *Queries) LockSeasonForUpdate(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockSeasonForUpdate, id)
-	var id_2 int64
-	err := row.Scan(&id_2)
-	return id_2, err
-}
-
-const lockSeasonsBySeriesForUpdate = `-- name: LockSeasonsBySeriesForUpdate :many
-SELECT id
-FROM seasons
-WHERE series_id = $1
-ORDER BY id
-FOR UPDATE
-`
-
-func (q *Queries) LockSeasonsBySeriesForUpdate(ctx context.Context, seriesID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, lockSeasonsBySeriesForUpdate, seriesID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const lockSeriesForUpdate = `-- name: LockSeriesForUpdate :one
-SELECT id
-FROM series
-WHERE id = $1
-FOR UPDATE
-`
-
-func (q *Queries) LockSeriesForUpdate(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockSeriesForUpdate, id)
-	var id_2 int64
-	err := row.Scan(&id_2)
-	return id_2, err
+func (q *Queries) SeriesExists(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, seriesExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }

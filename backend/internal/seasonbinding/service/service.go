@@ -17,6 +17,7 @@ import (
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -48,8 +49,8 @@ const (
 // 后台补建的生命周期同同步（catalog.SyncService）：App.Run 运行 Run(ctx)（循环是 background.Loop），补建都用 Run 的 ctx，
 // 不用 HTTP 请求的 ctx；ctx 取消时进行中的扫描和补建停下，Run 等它们返回，之后 main 才关闭连接池。
 // "补建中"以按季绑定的租约（database.LeaseSeasonBackfill）为准，多实例同样成立，季绑定上不存运行状态。
-// 网络请求都在事务之外；写入事务的第一句锁季，再锁季绑定，写一集的绑定之前先锁那一集。不死锁靠先锁季：
-// 删季的第一步也是锁季，两边在这里排队，之后的顺序不必与删季的级联（季 → 集 → 季绑定 → 绑定）一致。
+// 网络请求都在事务之外；写入事务开头按全局偏序获取事务级咨询锁（结构锁 → 季绑定对象锁），
+// 删季绑定、保存表单、补建替换槽位等涉及级联删绑定/回收文件集的操作持结构排他锁，日常创建、补建新增与改偏移持结构共享锁。
 const (
 	previewCacheTTL   = 5 * time.Minute
 	previewCacheLimit = 32
@@ -180,29 +181,47 @@ func (s *Service) checkSeason(ctx context.Context, seasonID int64) error {
 	return nil
 }
 
-// lockSeason 写入事务的第一句：锁住一季到提交（FOR KEY SHARE），期间删不掉它；这一季已被删除时返回 gone。
-func lockSeason(ctx context.Context, q *dao.Queries, id int64, gone error) error {
-	if _, err := q.LockSeason(ctx, id); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return gone
-		}
-		return fmt.Errorf("lock season %d: %w", id, err)
+// ensureSeasonExists 在已持结构锁的事务内确认这一季仍然存在；已被删除时返回 gone。
+func ensureSeasonExists(ctx context.Context, q *dao.Queries, id int64, gone error) error {
+	exists, err := q.SeasonExists(ctx, id)
+	if err != nil {
+		return fmt.Errorf("check season %d: %w", id, err)
+	}
+	if !exists {
+		return gone
 	}
 	return nil
 }
 
-// lockSeasonBinding 保存表单、删除和文件夹的写入事务的前两句：锁季（lockSeason），再 FOR UPDATE 锁季绑定，
-// 与进行中的补建写入、另一次写入排队；返回锁住时的季绑定。季或季绑定已被删除时 404"季绑定不存在"（季删除时季绑定随之删除）。
-func lockSeasonBinding(ctx context.Context, q *dao.Queries, seasonID, id int64) (dao.SeasonBinding, error) {
-	if err := lockSeason(ctx, q, seasonID, errSeasonBindingNotFound); err != nil {
+// lockSeasonBindingShared 在事务内依次获取结构共享锁与季绑定排他咨询锁，再读取最新季绑定行。
+// 适用于不删除槽位、不回收 file_sets 的写入（如批量改偏移）。季绑定已被删除时返回 404"季绑定不存在"。
+func lockSeasonBindingShared(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.SeasonBinding, error) {
+	if err := database.LockStructureShared(ctx, tx); err != nil {
 		return dao.SeasonBinding{}, err
 	}
-	sb, err := q.LockSeasonBindingForUpdate(ctx, id)
+	return lockSeasonBindingAfterStructure(ctx, tx, q, id)
+}
+
+// lockSeasonBindingExclusive 在事务内依次获取结构排他锁与季绑定排他咨询锁，再读取最新季绑定行。
+// 适用于可能删除槽位或级联删绑定/回收 file_sets 的写入（保存表单、删除季绑定、文件夹保存与补建）。
+// 季绑定已被删除时返回 404"季绑定不存在"。
+func lockSeasonBindingExclusive(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.SeasonBinding, error) {
+	if err := database.LockStructureExclusive(ctx, tx); err != nil {
+		return dao.SeasonBinding{}, err
+	}
+	return lockSeasonBindingAfterStructure(ctx, tx, q, id)
+}
+
+func lockSeasonBindingAfterStructure(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.SeasonBinding, error) {
+	if err := database.LockSeasonBinding(ctx, tx, id); err != nil {
+		return dao.SeasonBinding{}, err
+	}
+	sb, err := q.GetSeasonBindingRow(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return dao.SeasonBinding{}, errSeasonBindingNotFound
 	}
 	if err != nil {
-		return dao.SeasonBinding{}, fmt.Errorf("lock season binding %d: %w", id, err)
+		return dao.SeasonBinding{}, fmt.Errorf("get season binding %d: %w", id, err)
 	}
 	return sb, nil
 }

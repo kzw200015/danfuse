@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -592,6 +594,40 @@ func TestRefetchConcurrently(t *testing.T) {
 				t.Errorf("落库的弹幕 = %v, want %v", ids, tt.wantIDs)
 			}
 		})
+	}
+}
+
+// TestDifferentBindingsDoNotBlockEachOther 不同绑定的日常写入（共享结构锁 + 各自绑定对象锁）互不阻塞。
+func TestDifferentBindingsDoNotBlockEachOther(t *testing.T) {
+	t.Parallel()
+	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video, "s2": video}}
+	svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+	b1, err := svc.Create(t.Context(), 1, "fake/s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := svc.Create(t.Context(), 1, "fake/s2")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if err := database.LockStructureShared(t.Context(), tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.LockBinding(t.Context(), tx, b1.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	adapter.sources["s2"] = videoV2
+	if _, added, err := svc.Refetch(t.Context(), b2.ID, false); err != nil {
+		t.Fatalf("Refetch(b2) blocked or failed: %v", err)
+	} else if added != 2 {
+		t.Errorf("added = %d, want 2", added)
 	}
 }
 

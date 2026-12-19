@@ -13,6 +13,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
@@ -63,8 +64,11 @@ func (s *Service) CreateFromFiles(ctx context.Context, episodeID int64, files []
 		added     int64
 	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := database.LockStructureShared(ctx, tx); err != nil {
+			return err
+		}
 		q := s.q.WithTx(tx)
-		if err := lockEpisode(ctx, q, episodeID, errEpisodeNotFound); err != nil {
+		if err := ensureEpisodeExists(ctx, q, episodeID, errEpisodeNotFound); err != nil {
 			return err
 		}
 		uploadedAt := time.Now()
@@ -143,7 +147,7 @@ func (s *Service) AppendFiles(ctx context.Context, id int64, files []danmakufile
 	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := lockBinding(ctx, q, id); err != nil {
+		if err := lockBinding(ctx, tx, q, id); err != nil {
 			return err
 		}
 		uploadedAt := time.Now()
@@ -240,7 +244,7 @@ func (s *Service) Reparse(ctx context.Context, id int64) (View, error) {
 	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := lockBinding(ctx, q, id); err != nil {
+		if err := lockBinding(ctx, tx, q, id); err != nil {
 			return err
 		}
 		list, err := q.ListFileSetFiles(ctx, fileSetID)
@@ -273,7 +277,7 @@ func (s *Service) DeleteFile(ctx context.Context, bindingID, fileID int64) (View
 	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := lockBinding(ctx, q, bindingID); err != nil {
+		if err := lockBinding(ctx, tx, q, bindingID); err != nil {
 			return err
 		}
 		list, err := q.ListFileSetFiles(ctx, fileSetID)

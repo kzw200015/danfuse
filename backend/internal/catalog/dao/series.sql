@@ -69,26 +69,8 @@ JOIN seasons se ON se.id = e.season_id
 WHERE se.series_id = $1
 ORDER BY e.number;
 
--- name: LockSeriesForUpdate :one
-SELECT id
-FROM series
-WHERE id = $1
-FOR UPDATE;
-
--- name: LockSeasonsBySeriesForUpdate :many
-SELECT id
-FROM seasons
-WHERE series_id = $1
-ORDER BY id
-FOR UPDATE;
-
--- name: LockEpisodesBySeriesForUpdate :many
-SELECT e.id
-FROM episodes e
-JOIN seasons se ON se.id = e.season_id
-WHERE se.series_id = $1
-ORDER BY e.id
-FOR UPDATE OF e;
+-- name: SeriesExists :one
+SELECT EXISTS (SELECT 1 FROM series WHERE id = $1);
 
 -- name: ListFileSetIDsBySeries :many
 -- 删剧前收集本剧全部独立文件绑定与文件夹条目的 file_set_id，删剧后由 binding.Service.DeleteFileSetsInTx 回收。
@@ -112,18 +94,8 @@ ORDER BY file_set_id;
 DELETE FROM series
 WHERE id = $1;
 
--- name: LockSeasonForUpdate :one
-SELECT id
-FROM seasons
-WHERE id = $1
-FOR UPDATE;
-
--- name: LockEpisodesBySeasonForUpdate :many
-SELECT id
-FROM episodes
-WHERE season_id = $1
-ORDER BY id
-FOR UPDATE;
+-- name: SeasonExists :one
+SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1);
 
 -- name: ListFileSetIDsBySeason :many
 -- 删季前收集本季全部独立文件绑定与文件夹条目的 file_set_id，删季后由 binding.Service.DeleteFileSetsInTx 回收。
@@ -145,11 +117,8 @@ ORDER BY file_set_id;
 DELETE FROM seasons
 WHERE id = $1;
 
--- name: LockEpisodeForUpdate :one
-SELECT id
-FROM episodes
-WHERE id = $1
-FOR UPDATE;
+-- name: EpisodeExists :one
+SELECT EXISTS (SELECT 1 FROM episodes WHERE id = $1);
 
 -- name: ListStandaloneFileSetIDsByEpisode :many
 -- 删集前只收集这一集的独立文件绑定（season_binding_id IS NULL）的 file_set_id；

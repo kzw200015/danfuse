@@ -11,6 +11,7 @@ import (
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
@@ -51,9 +52,12 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 
 	var id int64
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := database.LockStructureShared(ctx, tx); err != nil {
+			return err
+		}
 		q := s.q.WithTx(tx)
-		// 锁住这一季到提交：之后的删除要等这个事务提交，再连同季绑定一起删掉
-		if err := lockSeason(ctx, q, seasonID, errSeasonDeleted); err != nil {
+		// 确认这一季仍存在：已持结构共享锁，期间删不掉它
+		if err := ensureSeasonExists(ctx, q, seasonID, errSeasonDeleted); err != nil {
 			return err
 		}
 		follow := true
@@ -96,7 +100,7 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 // SaveCollection 保存合集的季绑定的表单，每次都走一遍，不比较表单改没改（没改也能保存，用来清掉补建留下的空槽位）：
 //  1. 拿这个季绑定的补建租约，拿不到（正在补建或保存）为 409，持有到写入提交；
 //  2. 重新识别链接、按 collectionKind 选候选、列出合集（见 resolve）。删除以这次列出的结果为准，不和预览核对；
-//  3. 一个事务里锁季、FOR UPDATE 锁季绑定，写表单（换成另一个合集时清掉上次检查时间），保存这次列出的结果，
+//  3. 一个事务里拿结构排他锁与季绑定锁，写表单（换成另一个合集时清掉上次检查时间），保存这次列出的结果，
 //     派生，删掉没有条目的槽位（DeleteSlotsInTx）。替换和新建不在这里做；
 //  4. 释放租约，随即在后台补建，返回详情。
 //
@@ -141,7 +145,7 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 // saveCollectionTx SaveCollection 的写入事务，返回删掉的槽位数。
 func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, seasonID, id int64, f CollectionForm, r resolved) (int, error) {
 	q := s.q.WithTx(tx)
-	if _, err := lockSeasonBinding(ctx, q, seasonID, id); err != nil {
+	if _, err := lockSeasonBindingExclusive(ctx, tx, q, id); err != nil {
 		return 0, err
 	}
 	if err := q.SaveCollectionForm(ctx, dao.SaveCollectionFormParams{

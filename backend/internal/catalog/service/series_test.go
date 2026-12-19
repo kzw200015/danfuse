@@ -12,6 +12,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
@@ -405,15 +406,15 @@ func TestDeleteFileSetReclamation(t *testing.T) {
 	})
 }
 
-// runConcurrentWithLock 在另一个事务里持锁，并发启动两个操作并等它们都在数据库锁上排队后放锁。
-func runConcurrentWithLock(t *testing.T, pool *pgxpool.Pool, lockSQL string, lockArgs []any, op1, op2 func() error) (error, error) {
+// runConcurrentWithStructureLock 在另一个事务里持结构排他咨询锁，并发启动两个操作并等它们都在锁上排队后放锁。
+func runConcurrentWithStructureLock(t *testing.T, pool *pgxpool.Pool, op1, op2 func() error) (error, error) {
 	t.Helper()
 	tx, err := pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(t.Context(), lockSQL, lockArgs...); err != nil {
-		t.Fatalf("%s: %v", lockSQL, err)
+	if err := database.LockStructureExclusive(t.Context(), tx); err != nil {
+		t.Fatalf("LockStructureExclusive: %v", err)
 	}
 	ch1, ch2 := make(chan error, 1), make(chan error, 1)
 	go func() { ch1 <- op1() }()
@@ -427,14 +428,14 @@ func runConcurrentWithLock(t *testing.T, pool *pgxpool.Pool, lockSQL string, loc
 	}
 	if !waited {
 		_ = tx.Rollback(context.Background())
-		t.Fatalf("等不到 2 个连接在等锁（%s）", lockSQL)
+		t.Fatalf("等不到 2 个连接在等结构咨询锁")
 	}
 	_ = tx.Rollback(context.Background())
 	return <-ch1, <-ch2
 }
 
 // TestConcurrentUploadVsDelete 验证并发上传（单集文件创建/追加、文件夹创建/换文件夹）与删集/删季/删剧交错时，
-// 依靠自顶向下 FOR UPDATE 行锁与事务内回收，不发生死锁且不产生任何孤儿 file_sets（AssertInvariants 全绿）。
+// 依靠结构读写咨询锁与事务内回收，不发生死锁且不产生任何孤儿 file_sets（AssertInvariants 全绿）。
 func TestConcurrentUploadVsDelete(t *testing.T) {
 	t.Parallel()
 
@@ -444,7 +445,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 			testenv.SeedEpisodes(t, pool)
 			env := testenv.NewWithPool(t, pool)
 
-			errUpload, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM episodes WHERE id = 1 FOR UPDATE`, nil,
+			errUpload, errDel := runConcurrentWithStructureLock(t, pool,
 				func() error {
 					_, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{testenv.Snapshot1("a.xml")})
 					return err
@@ -476,7 +477,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			errAppend, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM bindings WHERE id = $1 FOR UPDATE`, []any{b.ID},
+			errAppend, errDel := runConcurrentWithStructureLock(t, pool,
 				func() error {
 					_, err := env.Bindings.AppendFiles(t.Context(), b.ID, []danmakufile.File{testenv.Snapshot2("b.xml")})
 					return err
@@ -503,7 +504,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 			testenv.SeedEpisodes(t, pool)
 			env := testenv.NewWithPool(t, pool)
 
-			errFolder, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM seasons WHERE id = 1 FOR UPDATE`, nil,
+			errFolder, errDel := runConcurrentWithStructureLock(t, pool,
 				func() error {
 					_, err := env.SeasonBindings.CreateFolder(t.Context(), 1, []danmakufile.File{
 						testenv.Snapshot1("星海旅人/01.xml"),
@@ -539,7 +540,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			errSave, errDel := runConcurrentWithLock(t, pool, `SELECT id FROM seasons WHERE id = 1 FOR UPDATE`, nil,
+			errSave, errDel := runConcurrentWithStructureLock(t, pool,
 				func() error {
 					_, err := env.SeasonBindings.SaveFolder(t.Context(), d.ID, []danmakufile.File{
 						testenv.Snapshot2("星海旅人 新/01.xml"),
