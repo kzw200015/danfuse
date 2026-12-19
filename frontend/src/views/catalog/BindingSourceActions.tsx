@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 
 import { appendBindingFiles, refetchBinding, reparseBinding, type Binding } from '@/api/bindings'
 import { isApiStatus } from '@/api/request'
-import { ConfirmButton } from '@/components/ConfirmButton'
+import { ConfirmDialog } from '@/components/ConfirmButton'
 import { Button } from '@/components/ui/button'
 import { bindingKeys, useRefreshBindingFiles } from '@/hooks/use-bindings'
 import { useElapsed } from '@/hooks/use-elapsed'
@@ -18,7 +18,7 @@ import { takeFiles, UploadProgress } from './shared'
 /**
  * 绑定卡片上按弹幕源形态不同的写操作（远端：重新拉取、清空后重新拉取；文件：追加文件、重新解析）。
  * 所有写操作挂上 bindingKeys.write / bindingKeys.refetch，卡片经 useIsMutating 联动禁用与展示提示。
- * 将常规操作与破坏性操作（清空后重新拉取）拆开返回，便于卡片在视觉上区隔防误触。
+ * 将受控确认框与隐藏文件输入挂载在菜单 Portal 之外，确保宽容器平铺按钮与窄容器下拉菜单复用同一闭环。
  */
 export function useBindingSourceActions(
   binding: Binding,
@@ -30,6 +30,7 @@ export function useBindingSourceActions(
   const accept = danmakuFileAccept(settings)
   const input = useRef<HTMLInputElement>(null)
   const [appendProgress, setAppendProgress] = useState(0)
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
 
   const refetch = useMutation({
     mutationKey: bindingKeys.refetch(binding.id),
@@ -79,52 +80,27 @@ export function useBindingSourceActions(
   })
 
   const elapsed = useElapsed(refetch.isPending)
+  const derived = binding.seasonBindingId !== null
 
-  function renderPrimaryActions(disabled: boolean) {
-    if (binding.kind === 'file') {
-      const derived = binding.seasonBindingId !== null
-      return (
-        <>
-          {!derived && (
-            <>
-              <input
-                ref={input}
-                type="file"
-                multiple
-                accept={accept}
-                className="hidden"
-                aria-label="追加文件"
-                onChange={(e) => {
-                  const files = takeFiles(e.target)
-                  if (files.length > 0) append.mutate(files)
-                }}
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={disabled}
-                title="加入更多弹幕文件；绑定里已有的文件跳过"
-                onClick={() => input.current?.click()}
-              >
-                {append.isPending ? <Loader2Icon className="animate-spin" /> : <FilePlusIcon />}
-                {append.isPending ? `上传中 ${appendProgress}%` : '追加文件'}
-              </Button>
-            </>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={disabled}
-            title="按保存的弹幕文件重新解析，替换现有弹幕"
-            onClick={() => reparse.mutate(binding.danmakuCount)}
-          >
-            {reparse.isPending && <Loader2Icon className="animate-spin" />}
-            重新解析
-          </Button>
-        </>
-      )
-    }
+  const fileInput =
+    binding.kind === 'file' && !derived ? (
+      <input
+        ref={input}
+        type="file"
+        multiple
+        accept={accept}
+        className="hidden"
+        aria-label="追加文件"
+        onChange={(e) => {
+          const files = takeFiles(e.target)
+          if (files.length > 0) append.mutate(files)
+        }}
+      />
+    ) : null
 
+  /** 窄容器下也保持外露的主刷新动作（仅远端绑定） */
+  function renderExposedAction(disabled: boolean) {
+    if (binding.kind !== 'remote') return null
     const refetching = refetch.isPending && !refetch.variables
     return (
       <Button
@@ -140,17 +116,59 @@ export function useBindingSourceActions(
     )
   }
 
-  function renderDestructiveAction(disabled: boolean) {
+  /** 仅宽容器下平铺展示的常规操作（文件绑定的追加文件与重新解析） */
+  function renderWideActions(disabled: boolean) {
+    if (binding.kind !== 'file') return null
+    return (
+      <>
+        {!derived && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            title="加入更多弹幕文件；绑定里已有的文件跳过"
+            onClick={() => input.current?.click()}
+          >
+            {append.isPending ? <Loader2Icon className="animate-spin" /> : <FilePlusIcon />}
+            {append.isPending ? `上传中 ${appendProgress}%` : '追加文件'}
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={disabled}
+          title="按保存的弹幕文件重新解析，替换现有弹幕"
+          onClick={() => reparse.mutate(binding.danmakuCount)}
+        >
+          {reparse.isPending && <Loader2Icon className="animate-spin" />}
+          重新解析
+        </Button>
+      </>
+    )
+  }
+
+  /** 仅宽容器下平铺展示的破坏性源操作（远端绑定的清空后重新拉取） */
+  function renderWideDestructiveAction(disabled: boolean) {
     if (binding.kind !== 'remote') return null
     const clearing = refetch.isPending && refetch.variables
     return (
-      <ConfirmButton
-        trigger={
-          <Button variant="ghost" size="sm" disabled={disabled}>
-            {clearing && <Loader2Icon className="animate-spin" />}
-            {clearing ? `拉取中 ${elapsed}s` : '清空后重新拉取'}
-          </Button>
-        }
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={disabled}
+        onClick={() => setClearConfirmOpen(true)}
+      >
+        {clearing && <Loader2Icon className="animate-spin" />}
+        {clearing ? `拉取中 ${elapsed}s` : '清空后重新拉取'}
+      </Button>
+    )
+  }
+
+  const clearConfirmDialog =
+    binding.kind === 'remote' ? (
+      <ConfirmDialog
+        open={clearConfirmOpen}
+        onOpenChange={setClearConfirmOpen}
         title="清空后重新拉取？"
         confirmLabel="清空并重新拉取"
         onConfirm={() => refetch.mutate(true)}
@@ -158,9 +176,8 @@ export function useBindingSourceActions(
         <p>先完整拉取一遍，成功后替换现有弹幕。</p>
         <p className="font-medium text-destructive">源上已经删除或不可用的弹幕可能会丢失。</p>
         <p>拉取失败时不做任何改动。</p>
-      </ConfirmButton>
-    )
-  }
+      </ConfirmDialog>
+    ) : null
 
   const progressBar = append.isPending ? (
     <UploadProgress
@@ -170,5 +187,16 @@ export function useBindingSourceActions(
     />
   ) : null
 
-  return { renderPrimaryActions, renderDestructiveAction, progressBar }
+  return {
+    fileInput,
+    renderExposedAction,
+    renderWideActions,
+    renderWideDestructiveAction,
+    openClearRefetchConfirm: () => setClearConfirmOpen(true),
+    triggerAppendFiles: () => input.current?.click(),
+    triggerReparse: () => reparse.mutate(binding.danmakuCount),
+    reparsing: reparse.isPending,
+    clearConfirmDialog,
+    progressBar,
+  }
 }
