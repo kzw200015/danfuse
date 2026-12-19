@@ -660,10 +660,10 @@ async function openFileForm() {
   return screen.findByLabelText('选择弹幕文件')
 }
 
-describe('维护绑定', () => {
-  /** 服务端「启程」这一集的绑定，用例改它来模拟后端的修改 */
-  const bindingsOf110 = () => all[0]!.seasons[1]!.episodes[0]!.bindings
+/** 服务端「启程」这一集的绑定，用例改它来模拟后端的修改 */
+const bindingsOf110 = () => all[0]!.seasons[1]!.episodes[0]!.bindings
 
+describe('维护绑定', () => {
   it('重新拉取：进行中显示已用秒数，成功后用 toast 显示新增条数', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const done = deferred<RefetchResult>()
@@ -847,9 +847,6 @@ describe('维护绑定', () => {
 const xml = (name: string) => new File(['<i></i>'], name, { type: 'text/xml' })
 
 describe('弹幕文件', () => {
-  /** 服务端「启程」这一集的绑定 */
-  const bindingsOf110 = () => all[0]!.seasons[1]!.episodes[0]!.bindings
-
   it('上传：选好文件就上传，成功后收起，用 toast 提示并显示新的绑定', async () => {
     vi.mocked(createFileBinding).mockImplementation(async () => {
       const created = fileBinding(9, { danmakuCount: 4321 })
@@ -1339,11 +1336,11 @@ describe('查看弹幕', () => {
     vi.mocked(listBindingDanmaku).mockImplementation(async () =>
       danmakuPage([`第 ${round} 次`], null),
     )
-    const first110 = () => all[0]!.seasons[1]!.episodes[0]!.bindings[0]!
     vi.mocked(refetchBinding).mockImplementation(async () => {
       round = 2
-      first110().contentVersion += 1
-      return { binding: first110(), added: 1 }
+      const first = bindingsOf110()[0]!
+      first.contentVersion += 1
+      return { binding: first, added: 1 }
     })
     const { queryClient } = renderRoutes('/catalog/1/11/110')
     const first = await card('弹幕源 1')
@@ -1360,7 +1357,7 @@ describe('查看弹幕', () => {
 
     // 后台的定时拉取：对话框开着，剧详情重新加载后就换成新的
     round = 3
-    first110().contentVersion += 1
+    bindingsOf110()[0]!.contentVersion += 1
     await act(() => queryClient.invalidateQueries({ queryKey: seriesKeys.list }))
 
     expect(await screen.findByText('第 3 次')).toBeInTheDocument()
@@ -1778,11 +1775,12 @@ describe('手机端季页分段 Tab、多季滚动与路由语义统一', () => 
       })
     }
     const scrolled: { el: Element; arg: unknown }[] = []
-    const spy = vi
-      .spyOn(Element.prototype, 'scrollIntoView')
-      .mockImplementation(function (this: Element, arg) {
-        scrolled.push({ el: this, arg })
-      })
+    const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+      arg,
+    ) {
+      scrolled.push({ el: this, arg })
+    })
 
     try {
       // 手机端进入第 6 季

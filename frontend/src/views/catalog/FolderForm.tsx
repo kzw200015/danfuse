@@ -145,14 +145,13 @@ function FolderFormBody({
 
   // 上传的进度（整数百分比，同一个百分比不重复渲染），上传完是"正在保存"
   const [progress, setProgress] = useState(0)
+  const onProgress = (p: number) => setProgress(Math.floor(p * 100))
   const watch = useWatchSeasonBinding()
   const save = useMutation({
-    mutationFn: (input: FolderSaveInput) => {
-      const onProgress = (p: number) => setProgress(Math.floor(p * 100))
-      return input.mode === 'edit'
+    mutationFn: (input: FolderSaveInput) =>
+      input.mode === 'edit'
         ? saveFolder(input.bindingId, input.files, input.rules, onProgress)
-        : createFolder(input.seasonId, input.files, input.rules, onProgress)
-    },
+        : createFolder(input.seasonId, input.files, input.rules, onProgress),
     onMutate: () => setProgress(0),
     onSuccess: (detail) => {
       toast.success(

@@ -243,21 +243,21 @@ describe('tmdbUrl', () => {
   })
 })
 
-describe('bindingStats', () => {
-  /** 一集，按给出的状态各带一个绑定 */
-  function episode(...statuses: BindingStatus[]): Episode {
-    return {
-      ...season(1, 1, [1]).episodes[0]!,
-      bindings: statuses.map((status, id) => ({ id, status }) as Binding),
-    }
+/** 一集，按给出的状态各带一个绑定 */
+function episodeWithStatuses(...statuses: BindingStatus[]): Episode {
+  return {
+    ...season(1, 1, [1]).episodes[0]!,
+    bindings: statuses.map((status, id) => ({ id, status }) as Binding),
   }
+}
 
+describe('bindingStats', () => {
   it.each([
     ['没有集', [], { bound: 0, dead: 0 }],
-    ['都没有绑定', [episode(), episode()], { bound: 0, dead: 0 }],
+    ['都没有绑定', [episodeWithStatuses(), episodeWithStatuses()], { bound: 0, dead: 0 }],
     [
       '一集有多个绑定只算一个已绑定集，失效按绑定计',
-      [episode('active', 'dead'), episode(), episode('dead')],
+      [episodeWithStatuses('active', 'dead'), episodeWithStatuses(), episodeWithStatuses('dead')],
       { bound: 2, dead: 2 },
     ],
   ])('%s', (_, episodes, want) => {

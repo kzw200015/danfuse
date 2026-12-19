@@ -29,19 +29,20 @@ describe('parseMappingNumber', () => {
   })
 })
 
+const candidate = (collectionKind: string): Candidate => ({
+  collectionKind,
+  title: '标题',
+  sourceUrl: 'https://example.com',
+  sourceLabel: '标签',
+  finished: false,
+  numberedByRule: false,
+  current: false,
+  items: [derived({}), derived({})],
+  removed: [],
+  summary: { create: 2, replace: 0, remove: 0, keep: 0 },
+})
+
 describe('candidateText', () => {
-  const candidate = (collectionKind: string): Candidate => ({
-    collectionKind,
-    title: '标题',
-    sourceUrl: 'https://example.com',
-    sourceLabel: '标签',
-    finished: false,
-    numberedByRule: false,
-    current: false,
-    items: [derived({}), derived({})],
-    removed: [],
-    summary: { create: 2, replace: 0, remove: 0, keep: 0 },
-  })
   it.each([
     ['multiPage', '这个稿件《标题》的 2 个分 P'],
     ['ugcSeason', '它所在的合集《标题》共 2 条'],

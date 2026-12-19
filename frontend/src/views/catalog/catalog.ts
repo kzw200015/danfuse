@@ -122,6 +122,14 @@ export function updateCatalogSearch(
   return next
 }
 
+function comparePremiere(a: SeriesSummary, b: SeriesSummary) {
+  return (
+    sortYear(b) - sortYear(a) ||
+    (b.premiereDate ?? '').localeCompare(a.premiereDate ?? '') ||
+    naturalOrder.compare(a.title, b.title)
+  )
+}
+
 /**
  * 按分类、剧名或原名、追更/无 TMDB/异常/未绑完/未绑定筛选，再按指定排序方式排序。
  * 异常涵盖单集失效绑定和季绑定合集失效/条目补建失败。
@@ -149,10 +157,6 @@ export function filterSeries(
   } = {},
 ): SeriesSummary[] {
   const k = keyword.trim().toLowerCase()
-  const comparePremiere = (a: SeriesSummary, b: SeriesSummary) =>
-    sortYear(b) - sortYear(a) ||
-    (b.premiereDate ?? '').localeCompare(a.premiereDate ?? '') ||
-    naturalOrder.compare(a.title, b.title)
 
   return list
     .filter(
