@@ -10,13 +10,11 @@ import {
   type SourceAuth,
   type SourceSettings,
 } from '@/api/settings'
-import BlockedWordsDialog from '@/components/BlockedWordsDialog'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
-import { useBlockedWords } from '@/hooks/use-blocked-words'
 import { chConvertKeys, useChConvert } from '@/hooks/use-ch-convert'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { useBelowBreakpoint } from '@/hooks/use-media-query'
@@ -30,13 +28,11 @@ import { useThemeStore } from '@/stores/theme'
 /** 目录源种类的显示名 */
 const catalogSourceKinds: Record<string, string> = { jellyfin: 'Jellyfin' }
 
-const SETTINGS_DESCRIPTION =
-  '外观、屏蔽词与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效'
+const SETTINGS_DESCRIPTION = '外观与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效'
 
 export default function SettingsView() {
   const queryClient = useQueryClient()
   const isMobile = useBelowBreakpoint('md')
-  const [managingBlockedWords, setManagingBlockedWords] = useState(false)
   const { data, error } = useSettings()
 
   useEffect(() => {
@@ -89,12 +85,6 @@ export default function SettingsView() {
                   <h2 className="text-sm font-medium">简繁转换</h2>
                   <ChConvertControl />
                 </section>
-                <Separator />
-                {/* 暂保留原有屏蔽词管理入口，后续阶段迁移至独立「屏蔽词」一级页面后移除 */}
-                <section className="grid gap-1.5">
-                  <h2 className="text-sm font-medium">屏蔽词</h2>
-                  <BlockedWordsSummary onManage={() => setManagingBlockedWords(true)} />
-                </section>
               </CardContent>
             </Card>
 
@@ -127,8 +117,6 @@ export default function SettingsView() {
           </>
         )}
       </div>
-
-      <BlockedWordsDialog open={managingBlockedWords} onOpenChange={setManagingBlockedWords} />
     </>
   )
 }
@@ -263,24 +251,6 @@ function RemoteSourceSection({ source }: { source: SourceSettings }) {
       )}
       {check.error && <ErrorNote onClose={check.reset}>{check.error.message}</ErrorNote>}
     </section>
-  )
-}
-
-/** 屏蔽词的条数和"管理"按钮 */
-function BlockedWordsSummary({ onManage }: { onManage: () => void }) {
-  const { data, error } = useBlockedWords()
-  return (
-    <div className="grid gap-1.5">
-      <div className="flex items-center gap-2 text-sm">
-        <span className="flex-1 text-muted-foreground">
-          {data ? `${data.length} 条，` : ''}弹弹 API 输出弹幕时去掉正文命中的
-        </span>
-        <Button size="sm" variant="outline" onClick={onManage}>
-          管理
-        </Button>
-      </div>
-      {error && <ErrorNote>{error.message}</ErrorNote>}
-    </div>
   )
 }
 
