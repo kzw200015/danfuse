@@ -395,6 +395,40 @@ export function mockViewport(initial: ViewportTier | number = 'desktop') {
   }
 }
 
+/** 临时覆写剪贴板（navigator.clipboard / document.execCommand），用例结束时自动还原 */
+export function mockClipboard({
+  writeText,
+  execCommand,
+}: {
+  writeText?: (text: string) => Promise<void>
+  execCommand?: (commandId: string) => boolean
+}) {
+  if (writeText !== undefined) {
+    const hadOwn = Object.prototype.hasOwnProperty.call(navigator, 'clipboard')
+    const prevDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    onTestFinished(() => {
+      if (hadOwn && prevDescriptor) {
+        Object.defineProperty(navigator, 'clipboard', prevDescriptor)
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard')
+      }
+    })
+  }
+  if (execCommand !== undefined) {
+    const hadOwn = Object.prototype.hasOwnProperty.call(document, 'execCommand')
+    const prevDescriptor = Object.getOwnPropertyDescriptor(document, 'execCommand')
+    Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true })
+    onTestFinished(() => {
+      if (hadOwn && prevDescriptor) {
+        Object.defineProperty(document, 'execCommand', prevDescriptor)
+      } else {
+        Reflect.deleteProperty(document, 'execCommand')
+      }
+    })
+  }
+}
+
 /** 一个可手动控制完成时机的 Promise */
 export function deferred<T>() {
   let resolve!: (value: T) => void

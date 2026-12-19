@@ -40,7 +40,6 @@ import {
 import type { SeriesDetail } from '@/api/series'
 import { checkSourceAuth, getSettings } from '@/api/settings'
 import { triggerSync } from '@/api/sync'
-import { useThemeStore } from '@/stores/theme'
 
 vi.mock('@/api/bindings')
 vi.mock('@/api/blocked-words')
@@ -99,8 +98,6 @@ let all: SeriesDetail[]
 
 beforeEach(() => {
   all = [makeSeries(), lighthouse()]
-  localStorage.clear()
-  useThemeStore.getState().setTheme('system')
   mockRootLayout()
   mockCatalog(() => all)
   vi.mocked(getDefaultEpisodePatterns).mockResolvedValue({ episodePatterns: defaultPatterns })

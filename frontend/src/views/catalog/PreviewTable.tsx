@@ -80,6 +80,7 @@ export function ItemTable({
   /** 提供时把对到的本地集号渲染成跳转链接 */
   episodeLink?: (episodeNumber: number) => string | undefined
 }) {
+  const rows = items.map((item) => ({ item, status: getStatus(item) }))
   return (
     <div className="@container min-w-0">
       <div className="hidden max-h-[48dvh] overflow-auto rounded-md border @md:block">
@@ -92,26 +93,23 @@ export function ItemTable({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {items.map((item, i) => {
-              const status = getStatus(item)
+            {rows.map(({ item, status }, i) => (
               // 条目名称在一组里不重复，但后端给出的顺序就是位置，按位置作 key
-              return (
-                <TableRow key={i}>
-                  <TableCell className="text-right tabular-nums">{item.number ?? '—'}</TableCell>
-                  <TableCell className="whitespace-normal">{item.label}</TableCell>
-                  <TableCell
-                    className={cn('whitespace-normal', status.className)}
-                    title={status.title}
-                  >
-                    <EpisodeStatusLink
-                      text={status.text}
-                      episodeNumber={item.episodeNumber}
-                      episodeLink={episodeLink}
-                    />
-                  </TableCell>
-                </TableRow>
-              )
-            })}
+              <TableRow key={i}>
+                <TableCell className="text-right tabular-nums">{item.number ?? '—'}</TableCell>
+                <TableCell className="whitespace-normal">{item.label}</TableCell>
+                <TableCell
+                  className={cn('whitespace-normal', status.className)}
+                  title={status.title}
+                >
+                  <EpisodeStatusLink
+                    text={status.text}
+                    episodeNumber={item.episodeNumber}
+                    episodeLink={episodeLink}
+                  />
+                </TableCell>
+              </TableRow>
+            ))}
             {removed.map((slot) => (
               <TableRow
                 key={`removed-${slot.bindingId}`}
@@ -135,26 +133,23 @@ export function ItemTable({
         className="max-h-[45dvh] divide-y overflow-y-auto rounded-md border text-xs @md:hidden"
         aria-label={`${label}（移动端列表）`}
       >
-        {items.map((item, i) => {
-          const status = getStatus(item)
-          return (
-            <li key={i} className="grid gap-1 px-2.5 py-2">
-              <div className="flex items-start gap-2">
-                <Badge variant="secondary" className="shrink-0 tabular-nums">
-                  {item.number ?? '—'}
-                </Badge>
-                <span className="min-w-0 flex-1 font-medium break-all">{item.label}</span>
-              </div>
-              <div className={cn('pl-0.5 break-words', status.className)} title={status.title}>
-                <EpisodeStatusLink
-                  text={status.text}
-                  episodeNumber={item.episodeNumber}
-                  episodeLink={episodeLink}
-                />
-              </div>
-            </li>
-          )
-        })}
+        {rows.map(({ item, status }, i) => (
+          <li key={i} className="grid gap-1 px-2.5 py-2">
+            <div className="flex items-start gap-2">
+              <Badge variant="secondary" className="shrink-0 tabular-nums">
+                {item.number ?? '—'}
+              </Badge>
+              <span className="min-w-0 flex-1 font-medium break-all">{item.label}</span>
+            </div>
+            <div className={cn('pl-0.5 break-words', status.className)} title={status.title}>
+              <EpisodeStatusLink
+                text={status.text}
+                episodeNumber={item.episodeNumber}
+                episodeLink={episodeLink}
+              />
+            </div>
+          </li>
+        ))}
         {removed.map((slot) => (
           <li
             key={`removed-${slot.bindingId}`}

@@ -1,9 +1,11 @@
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode, type Ref } from 'react'
 import {
   ArrowLeftIcon,
   ExternalLinkIcon,
   ImageOffIcon,
   InfoIcon,
+  Loader2Icon,
+  MoreHorizontalIcon,
   PanelLeftIcon,
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
@@ -11,6 +13,11 @@ import { Link, useLocation } from 'react-router'
 import { seriesPosterUrl } from '@/api/poster'
 import { Badge, badgeVariants } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Progress } from '@/components/ui/progress'
 import { formatAgo, formatDateTime } from '@/lib/time'
@@ -62,22 +69,61 @@ export function useCatalogPath() {
   return useCallback((...segments: number[]) => catalogPath(...segments) + search, [search])
 }
 
-/** 移动端单层页头唤起左侧剧列表抽屉的按钮 */
+/** 移动端页头与平板折叠边条共用的左侧剧列表抽屉开关按钮 */
 export function CatalogDrawerButton() {
   const drawerOpen = useLayoutStore((s) => s.drawerOpen)
   const setDrawerOpen = useLayoutStore((s) => s.setDrawerOpen)
+  const label = drawerOpen ? '关闭剧列表' : '打开剧列表'
   return (
     <Button
       type="button"
       variant="ghost"
       size="icon-sm"
-      aria-label="打开剧列表"
-      title="打开剧列表"
+      aria-label={label}
+      title={label}
       aria-expanded={drawerOpen}
-      onClick={() => setDrawerOpen(true)}
+      onClick={() => setDrawerOpen(!drawerOpen)}
     >
       <PanelLeftIcon />
     </Button>
+  )
+}
+
+/** 窄容器（< @md）操作栏收敛用的「更多操作」下拉菜单 */
+export function OverflowMenu({
+  label = '更多操作',
+  triggerRef,
+  loading = false,
+  contentClassName = 'w-auto min-w-44',
+  children,
+}: {
+  label?: string
+  triggerRef?: Ref<HTMLButtonElement>
+  loading?: boolean
+  contentClassName?: string
+  children: ReactNode
+}) {
+  return (
+    <div className="@md:hidden">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              ref={triggerRef}
+              variant="outline"
+              size="icon-sm"
+              aria-label={label}
+              title="更多操作"
+            />
+          }
+        >
+          {loading ? <Loader2Icon className="animate-spin" /> : <MoreHorizontalIcon />}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className={contentClassName}>
+          {children}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   )
 }
 
@@ -135,9 +181,9 @@ export function DrillHeader({
   )
 }
 
-/** 选中行的 ref：挂载时滚进可见区域，刷新页面后也能看到选中的剧或集 */
+/** 选中行或季标签的 ref：挂载时滚进可见区域，刷新页面后也能看到选中项 */
 export function scrollIntoView(el: HTMLElement | null) {
-  el?.scrollIntoView({ block: 'nearest' })
+  el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 /** 栏里的提示文字：未选中、加载中、出错 */

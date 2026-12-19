@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { listBlockedWords } from '@/api/blocked-words'
@@ -6,8 +6,14 @@ import { getChConvert, updateChConvert, type ChConvertMode } from '@/api/ch-conv
 import { listSeries } from '@/api/series'
 import { checkSourceAuth, getSettings } from '@/api/settings'
 import { getLatestSyncRun, getSyncRun, listSyncRuns, type SyncRunDetail } from '@/api/sync'
-import { useThemeStore } from '@/stores/theme'
-import { mockRootLayout, mockViewport, renderRoutes, settings, syncRun } from './utils'
+import {
+  mockClipboard,
+  mockRootLayout,
+  mockViewport,
+  renderRoutes,
+  settings,
+  syncRun,
+} from './utils'
 
 vi.mock('@/api/blocked-words')
 vi.mock('@/api/ch-convert')
@@ -16,8 +22,6 @@ vi.mock('@/api/settings')
 vi.mock('@/api/sync')
 
 beforeEach(() => {
-  localStorage.clear()
-  useThemeStore.getState().setTheme('system')
   vi.mocked(listBlockedWords).mockResolvedValue([])
   vi.mocked(getChConvert).mockResolvedValue({ mode: 'follow' })
   vi.mocked(updateChConvert).mockImplementation(async (mode) => ({ mode }))
@@ -381,10 +385,7 @@ describe('设置页', () => {
   it('弹弹 API 地址按当前页面的地址拼出，可以复制', async () => {
     vi.mocked(getSettings).mockResolvedValue(settings({ dandanplayToken: 's3cret' }))
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    onTestFinished(() => {
-      Reflect.deleteProperty(navigator, 'clipboard')
-    })
+    mockClipboard({ writeText })
     renderRoutes('/catalog')
 
     const page = await openSettings()
@@ -398,11 +399,7 @@ describe('设置页', () => {
 
   it('没有 navigator.clipboard 时经 execCommand 降级复制成功', async () => {
     const execCommand = vi.fn<(commandId: string) => boolean>().mockReturnValue(true)
-    const original = document.execCommand
-    Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true })
-    onTestFinished(() => {
-      Object.defineProperty(document, 'execCommand', { value: original, configurable: true })
-    })
+    mockClipboard({ execCommand })
     renderRoutes('/catalog')
 
     const page = await openSettings()

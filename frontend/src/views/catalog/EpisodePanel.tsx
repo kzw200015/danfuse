@@ -1,22 +1,11 @@
 import { useEffect, useState } from 'react'
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  LinkIcon,
-  MoreHorizontalIcon,
-  UploadIcon,
-} from 'lucide-react'
+import { ChevronLeftIcon, ChevronRightIcon, LinkIcon, UploadIcon } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 
 import type { Binding } from '@/api/bindings'
 import { episodeExportUrl } from '@/api/export'
 import { deleteEpisode, type Episode, type Season, type SeriesDetail } from '@/api/series'
 import { Button, buttonVariants } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
 import { formatDuration } from '@/lib/time'
 
@@ -27,7 +16,7 @@ import { hasDanmaku, isEditableTarget, seasonLabel, seasonName } from './catalog
 import DeleteButton from './DeleteButton'
 import ExportButton, { ExportMenuItems } from './ExportButton'
 import { PlatformSearchLinks, SeriesHeader } from './SeriesColumn'
-import { CatalogDrawerButton, DrillHeader, useCatalogPath } from './shared'
+import { CatalogDrawerButton, DrillHeader, OverflowMenu, useCatalogPath } from './shared'
 
 /**
  * 右栏：选中一集时的集面板。电影的唯一一集标题为"正片"，路径里不写季；电影只能整部删除，没有"删除这一集"。
@@ -61,23 +50,25 @@ export default function EpisodePanel({
     !movie && currentIdx >= 0 && currentIdx < season.episodes.length - 1
       ? season.episodes[currentIdx + 1]
       : undefined
+  const prevEpisodeId = prevEpisode?.id
+  const nextEpisodeId = nextEpisode?.id
 
   useEffect(() => {
     if (movie) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
       if (isEditableTarget(e.target)) return
-      if (e.key === 'ArrowUp' && prevEpisode) {
+      if (e.key === 'ArrowUp' && prevEpisodeId !== undefined) {
         e.preventDefault()
-        void navigate(path(series.id, season.id, prevEpisode.id))
-      } else if (e.key === 'ArrowDown' && nextEpisode) {
+        void navigate(path(series.id, season.id, prevEpisodeId))
+      } else if (e.key === 'ArrowDown' && nextEpisodeId !== undefined) {
         e.preventDefault()
-        void navigate(path(series.id, season.id, nextEpisode.id))
+        void navigate(path(series.id, season.id, nextEpisodeId))
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [movie, navigate, nextEpisode, path, prevEpisode, season.id, series.id])
+  }, [movie, navigate, nextEpisodeId, path, prevEpisodeId, season.id, series.id])
 
   const toEpisode = (episodeId: number) => path(series.id, season.id, episodeId)
   const hasEpisodeNav = !movie && Boolean(prevEpisode || nextEpisode)
@@ -185,29 +176,9 @@ export default function EpisodePanel({
                 <UploadIcon />
                 上传弹幕文件
               </Button>
-              <div className="@md:hidden">
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        variant="outline"
-                        size="icon-sm"
-                        aria-label="本集更多操作"
-                        title="更多操作"
-                      />
-                    }
-                  >
-                    <MoreHorizontalIcon />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-auto min-w-56">
-                    <ExportMenuItems
-                      label="导出弹幕"
-                      options={exportOptions}
-                      disabled={!canExport}
-                    />
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
+              <OverflowMenu label="本集更多操作" contentClassName="w-auto min-w-56">
+                <ExportMenuItems label="导出弹幕" options={exportOptions} disabled={!canExport} />
+              </OverflowMenu>
             </div>
           </div>
           {open === 'remote' && <AddLinkBindingForm episodeId={episode.id} onClose={close} />}

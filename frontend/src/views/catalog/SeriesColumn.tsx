@@ -1,6 +1,6 @@
 import { Fragment } from 'react'
 import { TriangleAlertIcon } from 'lucide-react'
-import { Link } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 
 import { deleteSeries, type Episode, type Season, type SeriesDetail } from '@/api/series'
 import { Badge } from '@/components/ui/badge'
@@ -140,22 +140,23 @@ export type MobileSeasonTab = 'episodes' | 'bindings'
 /** 中栏（>= md）或手机端季页（< md）：剧头、季选择器，以及集列表（手机端配「集列表 / 整季绑定」分段 Tab） */
 export default function SeriesColumn({
   series,
-  selection: { season, episode, missing },
+  selection: { season, episode, missing, legacySeason },
   compact,
-  mobileSeasonTab = 'episodes',
-  onMobileSeasonTabChange,
   className,
 }: {
   series: SeriesDetail
   selection: Selection
   /** < md 时为手机端单栏季页，同页提供「集列表 / 整季绑定」分段 Tab */
   compact: boolean
-  mobileSeasonTab?: MobileSeasonTab
-  onMobileSeasonTabChange?: (tab: MobileSeasonTab) => void
   className?: string
 }) {
   const path = useCatalogPath()
-  const seasonPanelOpen = !compact && !episode && !missing
+  const location = useLocation()
+  const navigate = useNavigate()
+  const stateTab = (location.state as { seasonTab?: MobileSeasonTab } | null)?.seasonTab
+  const mobileSeasonTab: MobileSeasonTab =
+    legacySeason || stateTab === 'bindings' ? 'bindings' : 'episodes'
+  const seasonPanelOpen = !episode && !missing
 
   return (
     <section className={cn('flex min-h-0 flex-col', className)}>
@@ -182,7 +183,7 @@ export default function SeriesColumn({
               return (
                 <Link
                   key={se.id}
-                  ref={selected ? scrollSeasonIntoView : undefined}
+                  ref={selected ? scrollIntoView : undefined}
                   to={path(series.id, se.id)}
                   state={
                     compact && mobileSeasonTab === 'bindings'
@@ -220,7 +221,11 @@ export default function SeriesColumn({
                 value={mobileSeasonTab}
                 onValueChange={(value) => {
                   if (value === 'episodes' || value === 'bindings') {
-                    onMobileSeasonTabChange?.(value)
+                    // 写回当前 history entry 的 state，确保手机端进单集后浏览器后退或跨断点缩放都能恢复 Tab
+                    void navigate(
+                      { pathname: location.pathname, search: location.search, hash: location.hash },
+                      { replace: true, state: { seasonTab: value } },
+                    )
                   }
                 }}
                 className="min-h-0 flex-1 gap-0"
@@ -250,8 +255,8 @@ export default function SeriesColumn({
                   title="查看整季"
                   aria-current={seasonPanelOpen ? 'true' : undefined}
                   className={cn(
-                    'flex min-h-11 items-center gap-2 border-b px-3 py-2 text-sm hover:bg-muted/60 md:min-h-0 md:border-0 md:text-xs',
-                    seasonPanelOpen && 'md:bg-muted',
+                    'flex items-center gap-2 px-3 py-2 text-xs hover:bg-muted/60',
+                    seasonPanelOpen && 'bg-muted',
                   )}
                 >
                   <span className="font-medium">{seasonName(season)}</span>
@@ -311,11 +316,6 @@ function EpisodeList({
       })}
     </ul>
   )
-}
-
-/** 选中的季标签滚入横向可见区域 */
-function scrollSeasonIntoView(el: HTMLElement | null) {
-  el?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
 }
 
 /** 集列表里一集的绑定数，有失效的绑定时标红；没有绑定时留空 */

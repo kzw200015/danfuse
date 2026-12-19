@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CopyIcon, Loader2Icon, MonitorIcon, MoonIcon, RefreshCwIcon, SunIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -17,7 +17,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { chConvertKeys, useChConvert } from '@/hooks/use-ch-convert'
 import { useElapsed } from '@/hooks/use-elapsed'
-import { useBelowBreakpoint } from '@/hooks/use-media-query'
 import { settingsKeys, useSettings } from '@/hooks/use-settings'
 import { copyText } from '@/lib/clipboard'
 import { dandanUrl } from '@/lib/dandan-url'
@@ -31,30 +30,19 @@ const catalogSourceKinds: Record<string, string> = { jellyfin: 'Jellyfin' }
 const SETTINGS_DESCRIPTION = '外观与简繁转换立即生效；其余设置来自配置，只读，修改后重启服务生效'
 
 export default function SettingsView() {
-  const queryClient = useQueryClient()
-  const isMobile = useBelowBreakpoint('md')
-  const { data, error } = useSettings()
-
-  useEffect(() => {
-    // 进入设置页时刷新一次设置，以获取运行期自动标记的源凭据健康状态
-    void queryClient.invalidateQueries({ queryKey: settingsKeys.detail })
-  }, [queryClient])
+  // 进入设置页时刷新一次设置，以获取运行期自动标记的源凭据健康状态
+  const { data, error } = useSettings({ refetchOnMount: 'always' })
 
   return (
     <>
-      {isMobile && (
-        <div className="sticky top-0 z-20 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
-          <div className="flex h-12 items-center">
-            <h1 className="text-base font-semibold">设置</h1>
-          </div>
+      <div className="sticky top-0 z-20 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80 md:static md:mx-auto md:max-w-3xl md:border-0 md:bg-transparent md:px-5 md:pt-5 md:backdrop-blur-none">
+        <div className="flex h-12 items-center md:h-auto">
+          <h1 className="text-base font-semibold md:text-lg">设置</h1>
         </div>
-      )}
+      </div>
 
-      <div className="mx-auto grid max-w-3xl gap-4 px-4 py-4 md:gap-5 md:p-5">
-        <div className="grid gap-1">
-          {!isMobile && <h1 className="text-lg font-semibold">设置</h1>}
-          <p className="text-sm text-muted-foreground">{SETTINGS_DESCRIPTION}</p>
-        </div>
+      <div className="mx-auto grid max-w-3xl gap-4 px-4 py-4 md:gap-5 md:px-5 md:pt-1 md:pb-5">
+        <p className="text-sm text-muted-foreground">{SETTINGS_DESCRIPTION}</p>
 
         <Card size="sm">
           <CardHeader>

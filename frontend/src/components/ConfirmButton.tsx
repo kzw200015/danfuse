@@ -52,6 +52,7 @@ function ConfirmDialogContent({
 export function ConfirmDialog({
   open,
   onOpenChange,
+  trigger,
   title,
   children,
   confirmLabel,
@@ -59,6 +60,7 @@ export function ConfirmDialog({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  trigger?: ReactElement
   title: string
   /** 正文：写明这个操作的后果 */
   children: ReactNode
@@ -67,6 +69,7 @@ export function ConfirmDialog({
 }) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
+      {trigger && <AlertDialogTrigger render={trigger} />}
       <ConfirmDialogContent
         title={title}
         confirmLabel={confirmLabel}
@@ -101,18 +104,15 @@ export function ConfirmButton({
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger render={trigger} />
-      <ConfirmDialogContent
-        title={title}
-        confirmLabel={confirmLabel}
-        onConfirm={() => {
-          setOpen(false)
-          onConfirm()
-        }}
-      >
-        {children}
-      </ConfirmDialogContent>
-    </AlertDialog>
+    <ConfirmDialog
+      open={open}
+      onOpenChange={setOpen}
+      trigger={trigger}
+      title={title}
+      confirmLabel={confirmLabel}
+      onConfirm={onConfirm}
+    >
+      {children}
+    </ConfirmDialog>
   )
 }

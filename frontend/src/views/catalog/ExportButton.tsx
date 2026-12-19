@@ -90,30 +90,20 @@ export function ExportMenuItems({
   return (
     <DropdownMenuGroup>
       <DropdownMenuLabel>{label}</DropdownMenuLabel>
-      {options.map((opt) => {
-        const content = (
-          <>
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-              <DownloadIcon className="size-3.5" />
-              {opt.label}
-            </span>
-            <span className="text-[11px] text-muted-foreground">{opt.description}</span>
-          </>
-        )
-        return disabled ? (
-          <DropdownMenuItem key={opt.href} disabled className="flex-col items-start gap-0.5 py-1.5">
-            {content}
-          </DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem
-            key={opt.href}
-            render={<a href={opt.href} download />}
-            className="flex-col items-start gap-0.5 py-1.5"
-          >
-            {content}
-          </DropdownMenuItem>
-        )
-      })}
+      {options.map((opt) => (
+        <DropdownMenuItem
+          key={opt.href}
+          disabled={disabled}
+          render={disabled ? undefined : <a href={opt.href} download />}
+          className="flex-col items-start gap-0.5 py-1.5"
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+            <DownloadIcon className="size-3.5" />
+            {opt.label}
+          </span>
+          <span className="text-[11px] text-muted-foreground">{opt.description}</span>
+        </DropdownMenuItem>
+      ))}
     </DropdownMenuGroup>
   )
 }

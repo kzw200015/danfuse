@@ -6,7 +6,6 @@ import {
   FilePlusIcon,
   Loader2Icon,
   LockIcon,
-  MoreHorizontalIcon,
   PencilIcon,
   RefreshCwIcon,
   Trash2Icon,
@@ -22,13 +21,7 @@ import { ConfirmDialog } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { bindingKeys } from '@/hooks/use-bindings'
 import { useReloadSeries } from '@/hooks/use-series'
@@ -42,7 +35,7 @@ import { durationMismatch, MAX_OFFSET, parseOffset } from './catalog'
 import ExportButton from './ExportButton'
 import OffsetInput from './OffsetInput'
 import { seasonBindingTag } from './season-binding'
-import { RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
+import { OverflowMenu, RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
 
 const deadBindingTip = '上次拉取时弹幕源已不存在；已保存的弹幕仍照常输出'
 
@@ -364,69 +357,54 @@ export default function BindingCard({
               </div>
             )}
           </div>
-          <div className="@md:hidden">
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button variant="outline" size="icon-sm" aria-label="更多操作" title="更多操作" />
-                }
+          <OverflowMenu>
+            {binding.kind === 'file' && !tag && (
+              <DropdownMenuItem disabled={busy} onClick={sourceActions.triggerAppendFiles}>
+                <FilePlusIcon />
+                追加文件
+              </DropdownMenuItem>
+            )}
+            {binding.kind === 'file' && (
+              <DropdownMenuItem disabled={busy} onClick={sourceActions.triggerReparse}>
+                <RefreshCwIcon />
+                重新解析
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem
+              disabled={exportDisabled}
+              render={exportDisabled ? undefined : <a href={exportUrl} download />}
+            >
+              <DownloadIcon />
+              导出 XML
+            </DropdownMenuItem>
+            {canRename && (
+              <DropdownMenuItem disabled={busy || titleDraft !== null} onClick={startRename}>
+                <PencilIcon />
+                修改标题
+              </DropdownMenuItem>
+            )}
+            {(binding.kind === 'remote' || !tag) && <DropdownMenuSeparator />}
+            {binding.kind === 'remote' && (
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={busy}
+                onClick={sourceActions.openClearRefetchConfirm}
               >
-                <MoreHorizontalIcon />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-auto min-w-44">
-                {binding.kind === 'file' && !tag && (
-                  <DropdownMenuItem disabled={busy} onClick={sourceActions.triggerAppendFiles}>
-                    <FilePlusIcon />
-                    追加文件
-                  </DropdownMenuItem>
-                )}
-                {binding.kind === 'file' && (
-                  <DropdownMenuItem disabled={busy} onClick={sourceActions.triggerReparse}>
-                    <RefreshCwIcon />
-                    重新解析
-                  </DropdownMenuItem>
-                )}
-                {exportDisabled ? (
-                  <DropdownMenuItem disabled>
-                    <DownloadIcon />
-                    导出 XML
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem render={<a href={exportUrl} download />}>
-                    <DownloadIcon />
-                    导出 XML
-                  </DropdownMenuItem>
-                )}
-                {canRename && (
-                  <DropdownMenuItem disabled={busy || titleDraft !== null} onClick={startRename}>
-                    <PencilIcon />
-                    修改标题
-                  </DropdownMenuItem>
-                )}
-                {(binding.kind === 'remote' || !tag) && <DropdownMenuSeparator />}
-                {binding.kind === 'remote' && (
-                  <DropdownMenuItem
-                    variant="destructive"
-                    disabled={busy}
-                    onClick={sourceActions.openClearRefetchConfirm}
-                  >
-                    <RefreshCwIcon />
-                    清空后重新拉取
-                  </DropdownMenuItem>
-                )}
-                {!tag && (
-                  <DropdownMenuItem
-                    variant="destructive"
-                    disabled={busy}
-                    onClick={() => setDeleteConfirmOpen(true)}
-                  >
-                    <Trash2Icon />
-                    删除
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+                <RefreshCwIcon />
+                清空后重新拉取
+              </DropdownMenuItem>
+            )}
+            {!tag && (
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={busy}
+                onClick={() => setDeleteConfirmOpen(true)}
+              >
+                <Trash2Icon />
+                删除
+              </DropdownMenuItem>
+            )}
+          </OverflowMenu>
         </div>
       </div>
       {sourceActions.clearConfirmDialog}

@@ -85,19 +85,42 @@ const WHITE = 0xffffff
 export default function BindingDanmakuDialog({
   binding,
   episodeId,
-  savingOffset = false,
+  savingOffset,
   onApplyOffset,
 }: {
   binding: Binding
   episodeId: number
-  savingOffset?: boolean
-  onApplyOffset?: (offset: number) => Promise<unknown>
+  savingOffset: boolean
+  onApplyOffset: (offset: number) => Promise<unknown>
 }) {
-  const isMobile = useBelowBreakpoint('md')
-  const isCompactList = useBelowBreakpoint('sm')
-  const [open, setOpen] = useState(false)
   const count = `弹幕 ${binding.danmakuCount.toLocaleString()} 条`
   if (binding.danmakuCount === 0) return <span>{count}</span>
+  return (
+    <BindingDanmakuDialogInner
+      binding={binding}
+      episodeId={episodeId}
+      count={count}
+      savingOffset={savingOffset}
+      onApplyOffset={onApplyOffset}
+    />
+  )
+}
+
+function BindingDanmakuDialogInner({
+  binding,
+  episodeId,
+  count,
+  savingOffset,
+  onApplyOffset,
+}: {
+  binding: Binding
+  episodeId: number
+  count: string
+  savingOffset: boolean
+  onApplyOffset: (offset: number) => Promise<unknown>
+}) {
+  const isMobile = useBelowBreakpoint('md')
+  const [open, setOpen] = useState(false)
 
   const trigger = (
     <Button variant="outline" size="xs" className="-my-1" title="查看弹幕">
@@ -147,7 +170,6 @@ export default function BindingDanmakuDialog({
             savingOffset={savingOffset}
             onApplyOffset={onApplyOffset}
             isMobile
-            isCompactList={isCompactList}
           />
         </SheetContent>
       </Sheet>
@@ -171,7 +193,6 @@ export default function BindingDanmakuDialog({
           savingOffset={savingOffset}
           onApplyOffset={onApplyOffset}
           isMobile={false}
-          isCompactList={isCompactList}
         />
       </DialogContent>
     </Dialog>
@@ -184,13 +205,11 @@ function DanmakuList({
   savingOffset,
   onApplyOffset,
   isMobile,
-  isCompactList,
 }: {
   binding: Binding
   savingOffset: boolean
-  onApplyOffset?: (offset: number) => Promise<unknown>
+  onApplyOffset: (offset: number) => Promise<unknown>
   isMobile: boolean
-  isCompactList: boolean
 }) {
   const controlsId = useId()
   const [fromMs, setFromMs] = useState<number | null>(null)
@@ -203,7 +222,7 @@ function DanmakuList({
 
   const submitOffset = useCallback(
     async (next: number, closeAlign = false) => {
-      if (!onApplyOffset || savingOffset) return
+      if (savingOffset) return
       setActionError(null)
       try {
         await onApplyOffset(next)
@@ -218,6 +237,21 @@ function DanmakuList({
   const handleSelectAlign = useCallback((item: DanmakuItem) => {
     setAlignSelection((prev) => ({ item, seq: (prev?.seq ?? 0) + 1 }))
   }, [])
+
+  const offsetControl = (
+    <DialogOffsetControl
+      key={binding.offset}
+      offset={binding.offset}
+      saving={savingOffset}
+      onSubmit={submitOffset}
+    />
+  )
+  const timeControls = (
+    <DanmakuTimeControls maxTimeMs={binding.maxTimeMs} fromMs={fromMs} onJump={setFromMs} />
+  )
+  const errorNote = actionError && (
+    <ErrorNote onClose={() => setActionError(null)}>{actionError}</ErrorNote>
+  )
 
   return (
     <div className={cn('flex min-h-0 flex-1 flex-col', isMobile ? 'gap-0' : 'gap-2')}>
@@ -248,45 +282,27 @@ function DanmakuList({
 
           {controlsOpen && (
             <div id={controlsId} className="grid gap-2 border-t pt-2">
-              {onApplyOffset && (
-                <DialogOffsetControl
-                  key={binding.offset}
-                  offset={binding.offset}
-                  saving={savingOffset}
-                  onSubmit={submitOffset}
-                />
-              )}
-              <DanmakuTimeControls
-                maxTimeMs={binding.maxTimeMs}
-                fromMs={fromMs}
-                onJump={setFromMs}
-              />
+              {offsetControl}
+              {timeControls}
             </div>
           )}
 
-          {actionError && <ErrorNote onClose={() => setActionError(null)}>{actionError}</ErrorNote>}
+          {errorNote}
         </div>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
             <DanmakuSearchInput submitted={submittedSearch} onSearchChange={setSubmittedSearch} />
-            {onApplyOffset && (
-              <DialogOffsetControl
-                key={binding.offset}
-                offset={binding.offset}
-                saving={savingOffset}
-                onSubmit={submitOffset}
-              />
-            )}
+            {offsetControl}
           </div>
 
-          {actionError && <ErrorNote onClose={() => setActionError(null)}>{actionError}</ErrorNote>}
+          {errorNote}
 
-          <DanmakuTimeControls maxTimeMs={binding.maxTimeMs} fromMs={fromMs} onJump={setFromMs} />
+          {timeControls}
         </>
       )}
 
-      {alignSelection && onApplyOffset && (
+      {alignSelection && (
         <div className={cn('shrink-0', isMobile && 'border-b bg-popover px-3 py-2')}>
           <DanmakuAlignCalculator
             key={`${alignSelection.seq}:${binding.offset}`}
@@ -300,12 +316,12 @@ function DanmakuList({
       )}
 
       <DanmakuTable
-        binding={binding}
+        bindingId={binding.id}
+        contentVersion={binding.contentVersion}
+        offsetMs={Math.round(binding.offset * 1000)}
         fromMs={fromMs}
         query={submittedSearch}
-        canAlign={Boolean(onApplyOffset)}
         isMobile={isMobile}
-        isCompactList={isCompactList}
         onActionError={setActionError}
         onSelectAlign={handleSelectAlign}
       />
@@ -398,26 +414,27 @@ function DialogOffsetControl({
 }
 
 const DanmakuTable = memo(function DanmakuTable({
-  binding,
+  bindingId,
+  contentVersion,
+  offsetMs,
   fromMs,
   query,
-  canAlign,
   isMobile,
-  isCompactList,
   onActionError,
   onSelectAlign,
 }: {
-  binding: Binding
+  bindingId: number
+  contentVersion: number
+  offsetMs: number
   fromMs: number | null
   query: string
-  canAlign: boolean
   isMobile: boolean
-  isCompactList: boolean
   onActionError: (message: string | null) => void
   onSelectAlign: (item: DanmakuItem) => void
 }) {
+  const isCompactList = useBelowBreakpoint('sm')
   const { data, error, hasNextPage, isFetchingNextPage, isPlaceholderData, fetchNextPage } =
-    useBindingDanmaku(binding.id, binding.contentVersion, fromMs, query)
+    useBindingDanmaku(bindingId, contentVersion, fromMs, query)
   const reloadBlockedWords = useReloadBlockedWords()
   const quickBlock = useMutation({
     mutationFn: (text: string) => createBlockedWord('keyword', text),
@@ -432,6 +449,19 @@ const DanmakuTable = memo(function DanmakuTable({
       onActionError(e.message)
     },
   })
+  const { mutate: mutateQuickBlock, isPending: blocking } = quickBlock
+  const handleCopy = useCallback(
+    (text: string) => {
+      void copyContent(text, onActionError)
+    },
+    [onActionError],
+  )
+  const handleBlock = useCallback(
+    (text: string) => {
+      mutateQuickBlock(text)
+    },
+    [mutateQuickBlock],
+  )
 
   const items = useMemo(() => data?.pages.flatMap((p) => p.items) ?? [], [data])
 
@@ -463,11 +493,10 @@ const DanmakuTable = memo(function DanmakuTable({
       </TableBox>
     )
   }
-  const offsetMs = Math.round(binding.offset * 1000)
   return (
     // 换了查询（跳转、搜索、内容版本变了）时滚动区域重新挂载，滚动回到顶部；改偏移时不重置滚动位置。
     <TableBox
-      key={`${binding.contentVersion}:${fromMs}:${query}`}
+      key={`${contentVersion}:${fromMs}:${query}`}
       aria-busy={isPlaceholderData}
       className={cn(
         'overflow-auto transition-opacity',
@@ -483,13 +512,10 @@ const DanmakuTable = memo(function DanmakuTable({
               key={i}
               item={d}
               offsetMs={offsetMs}
-              canAlign={canAlign}
-              blocking={quickBlock.isPending}
-              onAlign={() => onSelectAlign(d)}
-              onCopy={() => void copyContent(d.text, onActionError)}
-              onBlock={() => {
-                if (!quickBlock.isPending) quickBlock.mutate(d.text)
-              }}
+              blocking={blocking}
+              onAlign={onSelectAlign}
+              onCopy={handleCopy}
+              onBlock={handleBlock}
             />
           ))}
         </ul>
@@ -511,13 +537,10 @@ const DanmakuTable = memo(function DanmakuTable({
                 key={i}
                 item={d}
                 offsetMs={offsetMs}
-                canAlign={canAlign}
-                blocking={quickBlock.isPending}
-                onAlign={() => onSelectAlign(d)}
-                onCopy={() => void copyContent(d.text, onActionError)}
-                onBlock={() => {
-                  if (!quickBlock.isPending) quickBlock.mutate(d.text)
-                }}
+                blocking={blocking}
+                onAlign={onSelectAlign}
+                onCopy={handleCopy}
+                onBlock={handleBlock}
               />
             ))}
           </TableBody>
@@ -556,11 +579,10 @@ function TableBox({ className, ...props }: ComponentProps<'div'>) {
 interface DanmakuItemViewProps {
   item: DanmakuItem
   offsetMs: number
-  canAlign: boolean
   blocking: boolean
-  onAlign: () => void
-  onCopy: () => void
-  onBlock: () => void
+  onAlign: (item: DanmakuItem) => void
+  onCopy: (text: string) => void
+  onBlock: (text: string) => void
 }
 
 /** 计算单条弹幕在列表中的派生展示数据：十六进制颜色、本地时间、跳过标记与模式标签 */
@@ -578,19 +600,19 @@ function deriveDanmakuDisplay(item: DanmakuItem, offsetMs: number) {
 
 /** 弹幕行快捷操作：设为对轴参考、复制正文、快捷屏蔽（宽表与窄屏卡片共用） */
 function DanmakuQuickActions({
-  canAlign,
+  item,
   blocking,
   compact = false,
   onAlign,
   onCopy,
   onBlock,
 }: {
-  canAlign: boolean
+  item: DanmakuItem
   blocking: boolean
   compact?: boolean
-  onAlign: () => void
-  onCopy: () => void
-  onBlock: () => void
+  onAlign: (item: DanmakuItem) => void
+  onCopy: (text: string) => void
+  onBlock: (text: string) => void
 }) {
   const size = compact ? 'icon-sm' : 'icon-xs'
   const buttonClass = compact ? 'size-8 coarse:size-9' : undefined
@@ -603,19 +625,17 @@ function DanmakuQuickActions({
           : 'inline-flex items-center justify-end gap-0.5'
       }
     >
-      {canAlign && (
-        <Button
-          type="button"
-          variant="ghost"
-          size={size}
-          className={buttonClass}
-          aria-label="设为对轴参考"
-          title="设为对轴参考"
-          onClick={onAlign}
-        >
-          <CrosshairIcon className={iconClass} />
-        </Button>
-      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size={size}
+        className={buttonClass}
+        aria-label="设为对轴参考"
+        title="设为对轴参考"
+        onClick={() => onAlign(item)}
+      >
+        <CrosshairIcon className={iconClass} />
+      </Button>
       <Button
         type="button"
         variant="ghost"
@@ -623,7 +643,7 @@ function DanmakuQuickActions({
         className={buttonClass}
         aria-label="复制正文"
         title="复制正文"
-        onClick={onCopy}
+        onClick={() => onCopy(item.text)}
       >
         <CopyIcon className={iconClass} />
       </Button>
@@ -635,7 +655,7 @@ function DanmakuQuickActions({
         aria-label="快捷屏蔽"
         title="加入关键词屏蔽词"
         disabled={blocking}
-        onClick={onBlock}
+        onClick={() => onBlock(item.text)}
       >
         <BanIcon className={iconClass} />
       </Button>
@@ -644,10 +664,9 @@ function DanmakuQuickActions({
 }
 
 /** 窄屏（< sm）双行紧凑弹幕卡片：首行源时间/本地时间/标记与三个易点触按钮，次行完整换行正文 */
-function DanmakuCompactItem({
+const DanmakuCompactItem = memo(function DanmakuCompactItem({
   item,
   offsetMs,
-  canAlign,
   blocking,
   onAlign,
   onCopy,
@@ -685,7 +704,7 @@ function DanmakuCompactItem({
         </div>
         <DanmakuQuickActions
           compact
-          canAlign={canAlign}
+          item={item}
           blocking={blocking}
           onAlign={onAlign}
           onCopy={onCopy}
@@ -695,13 +714,12 @@ function DanmakuCompactItem({
       <p className="text-sm leading-snug break-words whitespace-normal">{item.text}</p>
     </li>
   )
-}
+})
 
 /** 一行弹幕：弹幕源时间、本地时间（< 0 弱化标注播放时跳过）、类型、颜色、内容与快捷操作 */
-function DanmakuRow({
+const DanmakuRow = memo(function DanmakuRow({
   item,
   offsetMs,
-  canAlign,
   blocking,
   onAlign,
   onCopy,
@@ -736,7 +754,7 @@ function DanmakuRow({
       <TableCell className="px-1.5 whitespace-normal break-all sm:px-2">{item.text}</TableCell>
       <TableCell className="px-1.5 text-right sm:px-2">
         <DanmakuQuickActions
-          canAlign={canAlign}
+          item={item}
           blocking={blocking}
           onAlign={onAlign}
           onCopy={onCopy}
@@ -745,4 +763,4 @@ function DanmakuRow({
       </TableCell>
     </TableRow>
   )
-}
+})

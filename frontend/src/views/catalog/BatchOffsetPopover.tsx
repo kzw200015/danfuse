@@ -22,7 +22,7 @@ import { isIntermediateOffset, MAX_OFFSET, parseOffset } from './catalog'
 export default function BatchOffsetPopover({
   binding,
   disabled,
-  open: controlledOpen,
+  open,
   onOpenChange,
   anchor,
   triggerClassName,
@@ -34,14 +34,10 @@ export default function BatchOffsetPopover({
   anchor?: RefObject<Element | null>
   triggerClassName?: string
 }) {
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
-  const open = controlledOpen ?? uncontrolledOpen
-  const setOpen = onOpenChange ?? setUncontrolledOpen
-
   return (
     <ResponsivePopover
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={onOpenChange}
       align="end"
       anchor={anchor}
       title="批量调整偏移"
@@ -60,7 +56,7 @@ export default function BatchOffsetPopover({
         </Button>
       }
     >
-      <BatchOffsetForm binding={binding} onClose={() => setOpen(false)} />
+      {({ close }) => <BatchOffsetForm binding={binding} onClose={close} />}
     </ResponsivePopover>
   )
 }

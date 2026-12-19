@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { ArrowLeftIcon, CopyIcon, Loader2Icon, TriangleAlertIcon } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
@@ -30,7 +30,6 @@ import { cn } from '@/lib/utils'
 export default function SyncView() {
   const [searchParams, setSearchParams] = useSearchParams()
   const isCompact = useBelowBreakpoint('lg')
-  const isMobile = useBelowBreakpoint('md')
   const runs = useSyncRuns()
   const latest = runs.data?.[0]
 
@@ -43,14 +42,7 @@ export default function SyncView() {
     if (runParam !== null) {
       return (
         <div>
-          <div
-            className={cn(
-              'sticky z-20 border-b bg-background/95 px-2 backdrop-blur supports-[backdrop-filter]:bg-background/80',
-              isMobile
-                ? 'top-0 pt-[env(safe-area-inset-top)]'
-                : 'top-[calc(3rem+1px+env(safe-area-inset-top))]',
-            )}
-          >
+          <div className="sticky top-0 z-20 border-b bg-background/95 px-2 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80 md:top-(--app-topbar-h) md:pt-0">
             <div className="flex h-12 items-center gap-2">
               <Link
                 to="/sync"
@@ -73,13 +65,17 @@ export default function SyncView() {
     }
 
     return (
-      <CompactSyncList
-        latest={latest}
-        isMobile={isMobile}
-        runs={runs.data}
-        runsError={runs.error}
-        onSelect={handleSelect}
-      />
+      <div>
+        <SyncHeader latest={latest} onTriggered={handleSelect} compact />
+        <div className="grid gap-4 px-4 pt-4 pb-4 md:px-5 md:pt-0 md:pb-5">
+          {runs.error && <ErrorNote>{runs.error.message}</ErrorNote>}
+          <section aria-label="同步记录">
+            {runs.data && (
+              <SyncRunList runs={runs.data} selectedId={undefined} onSelect={handleSelect} />
+            )}
+          </section>
+        </div>
+      </div>
     )
   }
 
@@ -87,7 +83,7 @@ export default function SyncView() {
   const selectedId = runParam === null ? latest?.id : parsedRunId
 
   return (
-    <div className="flex h-[calc(100dvh-3rem-1px-env(safe-area-inset-top))] flex-col overflow-hidden">
+    <div className="flex h-[calc(100dvh-var(--app-topbar-h))] flex-col overflow-hidden">
       <div className="shrink-0 border-b px-5 py-3.5">
         <SyncHeader latest={latest} onTriggered={handleSelect} />
       </div>
@@ -116,8 +112,17 @@ export default function SyncView() {
   )
 }
 
-/** 立即同步按钮与定时规则摘要的状态逻辑 */
-function useSyncHeaderState(latest: SyncRun | undefined, onTriggered: (id: number) => void) {
+/** 标题行：定时间隔、最近一次同步的开始时间、"立即同步"（中窄屏手机端自动渲染单层粘性页头） */
+function SyncHeader({
+  latest,
+  onTriggered,
+  compact = false,
+}: {
+  latest: SyncRun | undefined
+  onTriggered: (id: number) => void
+  compact?: boolean
+}) {
+  const isMobile = useBelowBreakpoint('md')
   const reloadSyncRuns = useReloadSyncRuns()
   const { data: settings } = useSettings()
   const unconfigured = settings?.catalogSource === null
@@ -156,101 +161,36 @@ function useSyncHeaderState(latest: SyncRun | undefined, onTriggered: (id: numbe
     </Button>
   )
 
-  return { scheduleSummary, syncButton, trigger }
-}
-
-/** 中窄屏（< lg）列表视图：手机端带单层粘性页头，平板端位于全局顶栏下方 */
-function CompactSyncList({
-  latest,
-  isMobile,
-  runs,
-  runsError,
-  onSelect,
-}: {
-  latest: SyncRun | undefined
-  isMobile: boolean
-  runs: SyncRun[] | undefined
-  runsError: Error | null
-  onSelect: (id: number) => void
-}) {
-  const { scheduleSummary, syncButton, trigger } = useSyncHeaderState(latest, onSelect)
-
-  return (
-    <div>
-      {isMobile && (
+  if (compact && isMobile) {
+    return (
+      <>
         <div className="sticky top-0 z-20 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
           <div className="flex h-12 items-center gap-2">
             <h1 className="text-base font-semibold">同步</h1>
             {syncButton}
           </div>
         </div>
-      )}
-      <div className="grid gap-4 p-4 md:p-5">
-        {isMobile ? (
-          <>
+        {(scheduleSummary || trigger.error) && (
+          <div className="grid gap-3 px-4 pt-4">
             {scheduleSummary}
             {trigger.error && (
               <ErrorNote onClose={trigger.reset}>{trigger.error.message}</ErrorNote>
             )}
-          </>
-        ) : (
-          <SyncHeaderBar
-            scheduleSummary={scheduleSummary}
-            syncButton={syncButton}
-            error={trigger.error}
-            onResetError={trigger.reset}
-          />
+          </div>
         )}
-        {runsError && <ErrorNote>{runsError.message}</ErrorNote>}
-        <section aria-label="同步记录">
-          {runs && <SyncRunList runs={runs} selectedId={undefined} onSelect={onSelect} />}
-        </section>
-      </div>
-    </div>
-  )
-}
+      </>
+    )
+  }
 
-/** 非手机端同步标题行（平板列表页与桌面端顶栏共用） */
-function SyncHeaderBar({
-  scheduleSummary,
-  syncButton,
-  error,
-  onResetError,
-}: {
-  scheduleSummary: ReactNode
-  syncButton: ReactNode
-  error: Error | null
-  onResetError: () => void
-}) {
   return (
-    <div className="grid gap-2">
+    <div className={cn('grid gap-2', compact && 'p-4 md:p-5')}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h1 className="text-lg font-semibold">同步</h1>
         {scheduleSummary}
         {syncButton}
       </div>
-      {error && <ErrorNote onClose={onResetError}>{error.message}</ErrorNote>}
+      {trigger.error && <ErrorNote onClose={trigger.reset}>{trigger.error.message}</ErrorNote>}
     </div>
-  )
-}
-
-/** 标题行：定时间隔、最近一次同步的开始时间、"立即同步" */
-function SyncHeader({
-  latest,
-  onTriggered,
-}: {
-  latest: SyncRun | undefined
-  onTriggered: (id: number) => void
-}) {
-  const { scheduleSummary, syncButton, trigger } = useSyncHeaderState(latest, onTriggered)
-
-  return (
-    <SyncHeaderBar
-      scheduleSummary={scheduleSummary}
-      syncButton={syncButton}
-      error={trigger.error}
-      onResetError={trigger.reset}
-    />
   )
 }
 

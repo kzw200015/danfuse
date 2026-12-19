@@ -1390,7 +1390,9 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
       'aria-expanded',
       'false',
     )
-    expect(localStorage.getItem('catalog-sidebar-open')).toBe('false')
+    expect(JSON.parse(localStorage.getItem('catalog-sidebar-open')!)).toMatchObject({
+      state: { desktopSidebarOpen: false },
+    })
 
     // 模拟刷新后偏好生效：左栏仍为折叠态
     cleanup()
@@ -1403,7 +1405,9 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
     const expandBtn = screen.getByRole('button', { name: '展开剧列表' })
     fireEvent.click(expandBtn)
     expect(screen.getByRole('complementary')).toBeInTheDocument()
-    expect(localStorage.getItem('catalog-sidebar-open')).toBe('true')
+    expect(JSON.parse(localStorage.getItem('catalog-sidebar-open')!)).toMatchObject({
+      state: { desktopSidebarOpen: true },
+    })
   })
 
   it.each(['tablet', 'laptop'] as const)(

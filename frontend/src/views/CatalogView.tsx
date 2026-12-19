@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { PanelLeftIcon, PanelLeftOpenIcon, XIcon } from 'lucide-react'
-import { useLocation, useNavigate, useParams } from 'react-router'
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { PanelLeftOpenIcon, XIcon } from 'lucide-react'
+import { useNavigate, useParams } from 'react-router'
 
 import { isApiStatus } from '@/api/request'
 import type { SeriesDetail } from '@/api/series'
@@ -32,22 +32,14 @@ export default function CatalogView() {
   const isMobile = useBelowBreakpoint('md')
   const desktopSidebarOpen = useLayoutStore((s) => s.desktopSidebarOpen)
   const toggleDesktopSidebar = useLayoutStore((s) => s.toggleDesktopSidebar)
-  const drawerOpen = useLayoutStore((s) => s.drawerOpen)
-  const setDrawerOpen = useLayoutStore((s) => s.setDrawerOpen)
-  const pendingSearchFocus = useLayoutStore((s) => s.pendingSearchFocus)
-  const openDrawerForSearch = useLayoutStore((s) => s.openDrawerForSearch)
   const inlineSearchInputRef = useRef<HTMLInputElement>(null)
   const drawerSearchInputRef = useRef<HTMLInputElement>(null)
+  const seriesListScrollTopRef = useRef(0)
+  const [pendingSearchFocus, setPendingSearchFocus] = useState(false)
+  const clearSearchFocus = useCallback(() => setPendingSearchFocus(false), [])
 
   // 剧列表是否以固定列或主区直接展示在页面内（非抽屉模式）
   const seriesListInline = isDesktopXl ? desktopSidebarOpen : seriesId === undefined
-  const showDrawer = !seriesListInline && drawerOpen
-
-  useEffect(() => {
-    if (seriesListInline && drawerOpen) {
-      setDrawerOpen(false)
-    }
-  }, [seriesListInline, drawerOpen, setDrawerOpen])
 
   useEffect(() => () => useLayoutStore.getState().setDrawerOpen(false), [])
 
@@ -58,23 +50,25 @@ export default function CatalogView() {
       e.preventDefault()
       if (seriesListInline) {
         inlineSearchInputRef.current?.focus()
-      } else if (drawerOpen) {
+      } else if (useLayoutStore.getState().drawerOpen) {
         drawerSearchInputRef.current?.focus()
       } else {
-        openDrawerForSearch()
+        setPendingSearchFocus(true)
+        useLayoutStore.getState().setDrawerOpen(true)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [seriesListInline, drawerOpen, openDrawerForSearch])
+  }, [seriesListInline])
 
   return (
     <>
-      <div className="flex min-w-0 flex-col md:h-[calc(100dvh-3rem-1px-env(safe-area-inset-top))] md:flex-row md:overflow-hidden">
+      <div className="flex min-w-0 flex-col md:h-[calc(100dvh-var(--app-topbar-h))] md:flex-row md:overflow-hidden">
         {seriesListInline ? (
           <SeriesList
             selectedId={id}
             searchInputRef={inlineSearchInputRef}
+            scrollTopRef={seriesListScrollTopRef}
             onCollapse={isDesktopXl ? toggleDesktopSidebar : undefined}
             className={cn(
               isDesktopXl
@@ -100,60 +94,105 @@ export default function CatalogView() {
                   <PanelLeftOpenIcon />
                 </Button>
               ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={drawerOpen ? '关闭剧列表' : '打开剧列表'}
-                  title={drawerOpen ? '关闭剧列表' : '打开剧列表'}
-                  aria-expanded={drawerOpen}
-                  onClick={() => setDrawerOpen(!drawerOpen)}
-                >
-                  <PanelLeftIcon />
-                </Button>
+                <CatalogDrawerButton />
               )}
             </div>
           )
         )}
         {seriesId === undefined ? (
           isDesktopXl && (
-            <MiddleColumn className="flex-1">
+            <MiddleColumn>
               <Hint>选择一部剧</Hint>
             </MiddleColumn>
           )
         ) : id === undefined ? (
-          <MiddleColumn className="flex-1">
+          <MiddleColumn>
             {isMobile && <DrillHeader leading={<CatalogDrawerButton />} title="目录" />}
             <SeriesNotFound />
           </MiddleColumn>
         ) : (
-          <SelectedSeries id={id} seasonId={seasonId} episodeId={episodeId} />
+          <SelectedSeries id={id} seasonId={seasonId} episodeId={episodeId} compact={isMobile} />
         )}
       </div>
 
-      <Sheet open={showDrawer} onOpenChange={setDrawerOpen}>
-        <SheetContent
-          side="left"
-          showCloseButton={false}
-          initialFocus={pendingSearchFocus ? drawerSearchInputRef : undefined}
-          className="w-[min(20rem,85vw)] gap-0 p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:max-w-xs"
-        >
-          <SheetHeader className="flex-row items-center justify-between border-b px-3 py-2.5">
-            <SheetTitle className="text-sm">剧列表</SheetTitle>
-            <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="关闭剧列表" />}>
-              <XIcon />
-            </SheetClose>
-          </SheetHeader>
-          <SeriesList
-            selectedId={id}
-            inDrawer
-            searchInputRef={drawerSearchInputRef}
-            onSelectSeries={() => setDrawerOpen(false)}
-            className="min-h-0 flex-1"
-          />
-        </SheetContent>
-      </Sheet>
+      <CatalogDrawer
+        selectedId={id}
+        seriesListInline={seriesListInline}
+        searchInputRef={drawerSearchInputRef}
+        scrollTopRef={seriesListScrollTopRef}
+        pendingSearchFocus={pendingSearchFocus}
+        onClearSearchFocus={clearSearchFocus}
+      />
     </>
+  )
+}
+
+/** 左侧剧列表抽屉：独立订阅 drawerOpen，避免开关抽屉连带重渲染整棵中右栏 */
+function CatalogDrawer({
+  selectedId,
+  seriesListInline,
+  searchInputRef,
+  scrollTopRef,
+  pendingSearchFocus,
+  onClearSearchFocus,
+}: {
+  selectedId?: number
+  seriesListInline: boolean
+  searchInputRef: RefObject<HTMLInputElement | null>
+  scrollTopRef: RefObject<number>
+  pendingSearchFocus: boolean
+  onClearSearchFocus: () => void
+}) {
+  const drawerOpen = useLayoutStore((s) => s.drawerOpen)
+  const setDrawerOpen = useLayoutStore((s) => s.setDrawerOpen)
+  const showDrawer = !seriesListInline && drawerOpen
+
+  useEffect(() => {
+    if (seriesListInline && drawerOpen) {
+      setDrawerOpen(false)
+      onClearSearchFocus()
+    }
+  }, [seriesListInline, drawerOpen, setDrawerOpen, onClearSearchFocus])
+
+  useEffect(() => {
+    if (!showDrawer || !pendingSearchFocus) return
+    // 抽屉打开后由 Base UI initialFocus 聚焦，补一次兜底聚焦并清掉待聚焦标记
+    const rafId = requestAnimationFrame(() => {
+      searchInputRef.current?.focus()
+      onClearSearchFocus()
+    })
+    return () => cancelAnimationFrame(rafId)
+  }, [showDrawer, pendingSearchFocus, searchInputRef, onClearSearchFocus])
+
+  const handleOpenChange = (open: boolean) => {
+    setDrawerOpen(open)
+    if (!open) onClearSearchFocus()
+  }
+
+  return (
+    <Sheet open={showDrawer} onOpenChange={handleOpenChange}>
+      <SheetContent
+        side="left"
+        showCloseButton={false}
+        initialFocus={pendingSearchFocus ? searchInputRef : undefined}
+        className="w-[min(20rem,85vw)] gap-0 p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:max-w-xs"
+      >
+        <SheetHeader className="flex-row items-center justify-between border-b px-3 py-2.5">
+          <SheetTitle className="text-sm">剧列表</SheetTitle>
+          <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="关闭剧列表" />}>
+            <XIcon />
+          </SheetClose>
+        </SheetHeader>
+        <SeriesList
+          selectedId={selectedId}
+          inDrawer
+          searchInputRef={searchInputRef}
+          scrollTopRef={scrollTopRef}
+          onSelectSeries={() => handleOpenChange(false)}
+          className="min-h-0 flex-1"
+        />
+      </SheetContent>
+    </Sheet>
   )
 }
 
@@ -162,17 +201,16 @@ function SelectedSeries({
   id,
   seasonId,
   episodeId,
+  compact,
 }: {
   id: number
   seasonId?: string
   episodeId?: string
+  /** < md（48rem）单栏季页（含分段 Tab）或单集全屏页；md 及以上中栏与右栏常驻双栏 */
+  compact: boolean
 }) {
-  // < md（48rem）单栏季页（含分段 Tab）或单集全屏页；md 及以上中栏与右栏常驻双栏
-  const compact = useBelowBreakpoint('md')
-  const location = useLocation()
   const navigate = useNavigate()
   const path = useCatalogPath()
-  const [userTab, setUserTab] = useState<{ key: string; tab: MobileSeasonTab } | null>(null)
   const { data: series, error } = useSeries(id)
   const selection = series ? resolveSelection(series, seasonId, episodeId) : undefined
   const legacySeasonId = selection?.legacySeason ? selection.season?.id : undefined
@@ -194,7 +232,7 @@ function SelectedSeries({
 
   if (isApiStatus(error, 404)) {
     return (
-      <MiddleColumn className="flex-1">
+      <MiddleColumn>
         {compact && <DrillHeader leading={<CatalogDrawerButton />} title="目录" />}
         <SeriesNotFound />
       </MiddleColumn>
@@ -202,7 +240,7 @@ function SelectedSeries({
   }
   if (!series || !selection) {
     return (
-      <MiddleColumn className="flex-1">
+      <MiddleColumn>
         {compact && <DrillHeader leading={<CatalogDrawerButton />} title="目录" />}
         <Hint error={!!error}>{error ? error.message : '加载中…'}</Hint>
       </MiddleColumn>
@@ -218,10 +256,6 @@ function SelectedSeries({
     )
   }
 
-  const stateTab = (location.state as { seasonTab?: MobileSeasonTab } | null)?.seasonTab
-  const defaultTab: MobileSeasonTab =
-    selection.legacySeason || stateTab === 'bindings' ? 'bindings' : 'episodes'
-  const mobileSeasonTab = userTab?.key === location.key ? userTab.tab : defaultTab
   // 手机端 (< md) 下，季视图同页承载「集列表 / 整季绑定」分段 Tab，仅在选中具体集或错误页时切入右栏
   const rightPanelActive = Boolean(selection.missing || selection.episode)
   return (
@@ -231,8 +265,6 @@ function SelectedSeries({
           series={series}
           selection={selection}
           compact={compact}
-          mobileSeasonTab={mobileSeasonTab}
-          onMobileSeasonTabChange={(tab) => setUserTab({ key: location.key, tab })}
           className="md:w-64 md:shrink-0 md:border-r lg:w-80"
         />
       )}
@@ -293,8 +325,8 @@ function RightPanel({
   return season ? <SeasonPanel key={season.id} series={series} season={season} /> : null
 }
 
-function MiddleColumn({ children, className }: { children: ReactNode; className?: string }) {
-  return <section className={cn('min-h-0 md:overflow-y-auto', className)}>{children}</section>
+function MiddleColumn({ children }: { children: ReactNode }) {
+  return <section className="min-h-0 flex-1 md:overflow-y-auto">{children}</section>
 }
 
 function SeriesNotFound() {

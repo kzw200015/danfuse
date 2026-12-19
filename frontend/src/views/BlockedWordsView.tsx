@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { memo, useId, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { FlaskConicalIcon, ListPlusIcon, Loader2Icon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { useSearchParams } from 'react-router'
@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { useBlockedWords, useReloadBlockedWords } from '@/hooks/use-blocked-words'
-import { useBelowBreakpoint, useMinBreakpoint } from '@/hooks/use-media-query'
+import { useMinBreakpoint } from '@/hooks/use-media-query'
 import { parseId } from '@/lib/route'
 import { formatDurationMs } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -39,7 +39,6 @@ const BLOCKED_WORDS_DESCRIPTION =
 
 /** 独立「屏蔽词」一级页面：宽屏左右双区展示列表与试测/批量导入工具区，中窄屏单栏流式布局 */
 export default function BlockedWordsView() {
-  const isMobile = useBelowBreakpoint('md')
   const isWide = useMinBreakpoint('lg')
   const [searchParams] = useSearchParams()
   const episodeParam = searchParams.get('episode')
@@ -70,31 +69,16 @@ export default function BlockedWordsView() {
 
   return (
     <>
-      {isMobile && (
-        <div className="sticky top-0 z-20 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
-          <div className="flex h-12 items-center">
-            <h1 className="text-base font-semibold">屏蔽词</h1>
-          </div>
+      <div className="sticky top-0 z-20 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80 md:static md:mx-auto md:max-w-3xl md:border-0 md:bg-transparent md:px-5 md:pt-5 md:backdrop-blur-none lg:max-w-6xl">
+        <div className="flex h-12 items-center md:h-auto">
+          <h1 className="text-base font-semibold md:text-lg">屏蔽词</h1>
         </div>
-      )}
+      </div>
 
-      <div
-        className={cn(
-          'mx-auto grid gap-4 px-4 py-4 md:gap-5 md:p-5',
-          isWide ? 'max-w-6xl' : 'max-w-3xl',
-        )}
-      >
-        <div className="grid gap-1">
-          {!isMobile && <h1 className="text-lg font-semibold">屏蔽词</h1>}
-          <p className="text-sm text-muted-foreground">{BLOCKED_WORDS_DESCRIPTION}</p>
-        </div>
+      <div className="mx-auto grid max-w-3xl gap-4 px-4 py-4 md:gap-5 md:px-5 md:pt-1 md:pb-5 lg:max-w-6xl">
+        <p className="text-sm text-muted-foreground">{BLOCKED_WORDS_DESCRIPTION}</p>
 
-        <div
-          className={cn(
-            'grid gap-4 lg:gap-5',
-            isWide && 'lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start',
-          )}
-        >
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:gap-5">
           <Card size="sm">
             <CardContent className="grid gap-4">
               <div className="grid gap-2">
@@ -175,7 +159,6 @@ export default function BlockedWordsView() {
                   <BatchImportPanel
                     bordered
                     kind={kind}
-                    kindLabel={blockedWordKindLabels[kind]}
                     onImported={() => {
                       setNarrowTool('none')
                       return reload()
@@ -186,6 +169,7 @@ export default function BlockedWordsView() {
 
                 {!isWide && narrowTool === 'test' && (
                   <DryRunTestPanel
+                    key={defaultEpisodeId ?? ''}
                     bordered
                     kind={kind}
                     pattern={pattern}
@@ -199,7 +183,10 @@ export default function BlockedWordsView() {
           </Card>
 
           {isWide && (
-            <aside aria-label="工具区" className="grid gap-4 lg:sticky lg:top-16">
+            <aside
+              aria-label="工具区"
+              className="grid gap-4 lg:sticky lg:top-[calc(var(--app-topbar-h)+1rem)]"
+            >
               <Card size="sm">
                 <CardHeader>
                   <CardTitle>按集试测</CardTitle>
@@ -209,6 +196,7 @@ export default function BlockedWordsView() {
                 </CardHeader>
                 <CardContent>
                   <DryRunTestPanel
+                    key={defaultEpisodeId ?? ''}
                     kind={kind}
                     pattern={pattern}
                     defaultEpisodeId={defaultEpisodeId}
@@ -224,11 +212,7 @@ export default function BlockedWordsView() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <BatchImportPanel
-                    kind={kind}
-                    kindLabel={blockedWordKindLabels[kind]}
-                    onImported={reload}
-                  />
+                  <BatchImportPanel kind={kind} onImported={reload} />
                 </CardContent>
               </Card>
             </aside>
@@ -239,7 +223,7 @@ export default function BlockedWordsView() {
   )
 }
 
-function BlockedWordList() {
+const BlockedWordList = memo(function BlockedWordList() {
   const { data, error } = useBlockedWords()
   const reload = useReloadBlockedWords()
   const [search, setSearch] = useState('')
@@ -326,18 +310,16 @@ function BlockedWordList() {
       )}
     </div>
   )
-}
+})
 
 /** 批量粘贴导入屏蔽词面板（自持输入与导入请求状态） */
-function BatchImportPanel({
+const BatchImportPanel = memo(function BatchImportPanel({
   kind,
-  kindLabel,
   onImported,
   onCancel,
   bordered = false,
 }: {
   kind: BlockedWordKind
-  kindLabel: string
   onImported: () => Promise<unknown> | void
   onCancel?: () => void
   bordered?: boolean
@@ -371,7 +353,7 @@ function BatchImportPanel({
           'w-full resize-y rounded-md border bg-background px-2.5 py-1.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm',
           kind === 'regex' && 'font-mono',
         )}
-        placeholder={`每行一条${kindLabel}，空行自动忽略，重复自动跳过`}
+        placeholder={`每行一条${blockedWordKindLabels[kind]}，空行自动忽略，重复自动跳过`}
         value={batchText}
         onChange={(e) => setBatchText(e.target.value)}
       />
@@ -403,7 +385,7 @@ function BatchImportPanel({
       {batch.error && <ErrorNote onClose={batch.reset}>{batch.error.message}</ErrorNote>}
     </div>
   )
-}
+})
 
 /** 按指定集试测一条屏蔽词（不入库，自持集 ID 与试测请求；类型或内容改变后自动失效旧结果） */
 function DryRunTestPanel({
@@ -421,11 +403,6 @@ function DryRunTestPanel({
   const [episodeIdText, setEpisodeIdText] = useState(
     defaultEpisodeId ? String(defaultEpisodeId) : '',
   )
-  const [prevDefaultEpisodeId, setPrevDefaultEpisodeId] = useState(defaultEpisodeId)
-  if (defaultEpisodeId !== prevDefaultEpisodeId) {
-    setPrevDefaultEpisodeId(defaultEpisodeId)
-    setEpisodeIdText(defaultEpisodeId ? String(defaultEpisodeId) : '')
-  }
 
   const parsedEpId = parseId(episodeIdText.trim())
   const currentKey = `${kind}\0${pattern}\0${parsedEpId ?? ''}`

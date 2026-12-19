@@ -6,6 +6,7 @@ import { afterEach, vi } from 'vitest'
 
 import { matchWidthQuery, VIEWPORT_WIDTHS } from '@/__tests__/media-query'
 import { initLayout } from '@/stores/layout'
+import { resetTheme } from '@/stores/theme'
 
 // 每个文件的第一个用例要现加载懒加载的页面，并行跑满时 findBy 默认的 1 秒偶尔不够
 configure({ asyncUtilTimeout: 3000 })
@@ -18,6 +19,7 @@ afterEach(() => {
   toast.dismiss()
   localStorage.clear()
   initLayout()
+  resetTheme()
   vi.useRealTimers()
   vi.resetAllMocks()
 })

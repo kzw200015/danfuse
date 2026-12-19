@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import {
   advance,
+  mockClipboard,
   mockSyncRuns,
   mockViewport,
   renderRoutes,
@@ -357,10 +358,7 @@ describe('中窄屏主从切换（< lg）', () => {
 describe('警告筛选与复制', () => {
   it('按关键词筛选警告，并一键复制当前命中的警告', async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText },
-      configurable: true,
-    })
+    mockClipboard({ writeText })
     server.runs = [
       syncRun(1, {
         warningCount: 2,
@@ -383,26 +381,18 @@ describe('警告筛选与复制', () => {
   })
 
   it('剪贴板不可用时展示降级提示且可关闭', async () => {
-    Object.defineProperty(navigator, 'clipboard', {
-      value: {
-        writeText: vi.fn<(text: string) => Promise<void>>().mockRejectedValue(new Error('denied')),
-      },
-      configurable: true,
+    mockClipboard({
+      writeText: vi.fn<(text: string) => Promise<void>>().mockRejectedValue(new Error('denied')),
+      execCommand: vi.fn<() => boolean>().mockReturnValue(false),
     })
-    const originalExecCommand = document.execCommand
-    document.execCommand = vi.fn<() => boolean>().mockReturnValue(false)
-    try {
-      server.runs = [syncRun(1, { warningCount: 1, warnings: ['剧 A：缺少集号'] })]
-      renderRoutes('/sync?run=1')
+    server.runs = [syncRun(1, { warningCount: 1, warnings: ['剧 A：缺少集号'] })]
+    renderRoutes('/sync?run=1')
 
-      fireEvent.click(await screen.findByRole('button', { name: '复制全部警告' }))
-      const alert = await screen.findByRole('alert')
-      expect(alert).toHaveTextContent('浏览器不允许写剪贴板，请手动选中复制')
+    fireEvent.click(await screen.findByRole('button', { name: '复制全部警告' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('浏览器不允许写剪贴板，请手动选中复制')
 
-      fireEvent.click(within(alert).getByRole('button', { name: '关闭' }))
-      await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
-    } finally {
-      document.execCommand = originalExecCommand
-    }
+    fireEvent.click(within(alert).getByRole('button', { name: '关闭' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 })

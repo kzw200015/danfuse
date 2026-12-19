@@ -5,6 +5,7 @@ import {
   binding,
   card,
   mockCatalog,
+  mockClipboard,
   mockRootLayout,
   mockViewport,
   renderRoutes,
@@ -135,10 +136,7 @@ describe('弹幕查看器移动端全屏与双行列表', () => {
   it('窄屏（< sm）：以双行紧凑卡片展示弹幕，支持复制正文与快捷屏蔽；>= sm 恢复 6 列表格', async () => {
     const viewport = mockViewport('mobile')
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText },
-      configurable: true,
-    })
+    mockClipboard({ writeText })
     vi.mocked(listBindingDanmaku).mockResolvedValue({
       items: [
         { timeMs: 2_000, mode: 1, color: 0xffffff, text: '前排' },

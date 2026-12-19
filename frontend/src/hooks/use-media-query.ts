@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 
 /** 与 Tailwind v4 默认断点对齐的语义化视口断点（单位 rem） */
 export const BREAKPOINTS = {
@@ -22,8 +22,8 @@ export const BELOW_BREAKPOINT_QUERY: Record<Breakpoint, string> = {
  * 订阅浏览器媒体查询。jsdom 或无 matchMedia 环境返回 defaultValue（默认 false），避免影响现有桌面端测试。
  */
 export function useMediaQuery(query: string, defaultValue = false) {
-  return useSyncExternalStore(
-    (onStoreChange) => {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
       if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
         return () => {}
       }
@@ -31,14 +31,17 @@ export function useMediaQuery(query: string, defaultValue = false) {
       mql.addEventListener('change', onStoreChange)
       return () => mql.removeEventListener('change', onStoreChange)
     },
-    () => {
-      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-        return defaultValue
-      }
-      return window.matchMedia(query).matches
-    },
-    () => defaultValue,
+    [query],
   )
+  const getSnapshot = useCallback(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return defaultValue
+    }
+    return window.matchMedia(query).matches
+  }, [query, defaultValue])
+  const getServerSnapshot = useCallback(() => defaultValue, [defaultValue])
+
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 }
 
 /** 视口宽度是否小于指定语义化断点（例如 'md' 为 < 768px） */

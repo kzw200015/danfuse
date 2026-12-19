@@ -25,12 +25,10 @@ export interface ResponsivePopoverProps {
   trigger: ReactElement
   /** 弹层标题，同时用作无障碍名称 */
   title: ReactNode
-  children: ReactNode
+  children: ReactNode | ((controls: { close: () => void }) => ReactNode)
   open?: boolean
   onOpenChange?: (open: boolean) => void
   align?: ComponentProps<typeof PopoverContent>['align']
-  side?: ComponentProps<typeof PopoverContent>['side']
-  sideOffset?: ComponentProps<typeof PopoverContent>['sideOffset']
   anchor?: ComponentProps<typeof PopoverContent>['anchor']
   popoverClassName?: string
   sheetBodyClassName?: string
@@ -47,8 +45,6 @@ export function ResponsivePopover({
   open,
   onOpenChange,
   align = 'center',
-  side = 'bottom',
-  sideOffset = 4,
   anchor,
   popoverClassName,
   sheetBodyClassName,
@@ -60,6 +56,8 @@ export function ResponsivePopover({
     if (open === undefined) setUncontrolledOpen(next)
     onOpenChange?.(next)
   }
+  const content =
+    typeof children === 'function' ? children({ close: () => handleOpenChange(false) }) : children
 
   if (isMobile) {
     return (
@@ -77,7 +75,7 @@ export function ResponsivePopover({
             </SheetClose>
           </SheetHeader>
           <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-3', sheetBodyClassName)}>
-            {children}
+            {content}
           </div>
         </SheetContent>
       </Sheet>
@@ -87,17 +85,11 @@ export function ResponsivePopover({
   return (
     <Popover open={isOpen} onOpenChange={handleOpenChange}>
       <PopoverTrigger render={trigger} />
-      <PopoverContent
-        align={align}
-        side={side}
-        sideOffset={sideOffset}
-        anchor={anchor}
-        className={popoverClassName}
-      >
+      <PopoverContent align={align} anchor={anchor} className={popoverClassName}>
         <PopoverHeader>
           <PopoverTitle>{title}</PopoverTitle>
         </PopoverHeader>
-        {children}
+        {content}
       </PopoverContent>
     </Popover>
   )

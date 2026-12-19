@@ -4,7 +4,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   Loader2Icon,
-  MoreHorizontalIcon,
   PencilIcon,
   RefreshCwIcon,
   SlidersHorizontalIcon,
@@ -26,13 +25,7 @@ import { ErrorNote } from '@/components/ErrorNote'
 import { InfoTip } from '@/components/InfoTip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { isRunning, useSeasonBinding, useWatchSeasonBinding } from '@/hooks/use-season-bindings'
@@ -47,7 +40,7 @@ import { EditCollectionForm } from './CollectionForm'
 import { EditFolderForm } from './FolderForm'
 import { EpisodeStatusLink, ItemTable, itemStatusClass } from './PreviewTable'
 import { episodeText, itemStatusText, mappingHint, seasonBindingName } from './season-binding'
-import { RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
+import { OverflowMenu, RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
 
 const deadCollectionTip =
   '上次检查时合集已不存在或已下架；已经建出的绑定不受影响，追更开着时照常检查，恢复后自动变回正常'
@@ -72,8 +65,7 @@ export default function SeasonBindingCard({
 }) {
   const [expanded, setExpanded] = useState(false)
   const [editing, setEditing] = useState(false)
-  const [batchOffsetOpen, setBatchOffsetOpen] = useState(false)
-  const [batchOffsetFromMenu, setBatchOffsetFromMenu] = useState(false)
+  const [batchOffsetAnchor, setBatchOffsetAnchor] = useState<'button' | 'menu' | null>(null)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const moreButtonRef = useRef<HTMLButtonElement>(null)
   const [error, setError] = useState<string | null>(null)
@@ -234,12 +226,9 @@ export default function SeasonBindingCard({
         <BatchOffsetPopover
           binding={view}
           disabled={busy}
-          open={batchOffsetOpen}
-          onOpenChange={(next) => {
-            setBatchOffsetOpen(next)
-            if (!next) setBatchOffsetFromMenu(false)
-          }}
-          anchor={batchOffsetFromMenu ? moreButtonRef : undefined}
+          open={batchOffsetAnchor !== null}
+          onOpenChange={(next) => setBatchOffsetAnchor(next ? 'button' : null)}
+          anchor={batchOffsetAnchor === 'menu' ? moreButtonRef : undefined}
           triggerClassName="hidden @md:inline-flex"
         />
         <Button
@@ -286,54 +275,31 @@ export default function SeasonBindingCard({
             删除
           </Button>
         </div>
-        <div className="@md:hidden">
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  ref={moreButtonRef}
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label="更多操作"
-                  title="更多操作"
-                />
-              }
-            >
-              <MoreHorizontalIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-auto min-w-44">
-              <DropdownMenuItem
-                disabled={busy}
-                onClick={() => {
-                  setBatchOffsetFromMenu(true)
-                  setBatchOffsetOpen(true)
-                }}
-              >
-                <SlidersHorizontalIcon />
-                批量调整偏移
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={editing || busy}
-                onClick={() => {
-                  clearError()
-                  setEditing(true)
-                }}
-              >
-                <PencilIcon />
-                编辑
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                disabled={busy}
-                onClick={() => setDeleteConfirmOpen(true)}
-              >
-                <Trash2Icon />
-                删除
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+        <OverflowMenu triggerRef={moreButtonRef}>
+          <DropdownMenuItem disabled={busy} onClick={() => setBatchOffsetAnchor('menu')}>
+            <SlidersHorizontalIcon />
+            批量调整偏移
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={editing || busy}
+            onClick={() => {
+              clearError()
+              setEditing(true)
+            }}
+          >
+            <PencilIcon />
+            编辑
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={busy}
+            onClick={() => setDeleteConfirmOpen(true)}
+          >
+            <Trash2Icon />
+            删除
+          </DropdownMenuItem>
+        </OverflowMenu>
       </div>
 
       <ConfirmDialog

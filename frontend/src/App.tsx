@@ -51,12 +51,7 @@ export default function App() {
       )}
 
       {/* 根容器按浏览器自然文档流滚动；移动端为固定底部 Tab Bar 与底部安全区预留留白 */}
-      <main
-        className={cn(
-          'min-w-0 flex-1',
-          isMobile && 'pb-[calc(3.5rem+env(safe-area-inset-bottom))]',
-        )}
-      >
+      <main className={cn('min-w-0 flex-1', isMobile && 'pb-(--app-bottom-nav-h)')}>
         <Outlet />
       </main>
 

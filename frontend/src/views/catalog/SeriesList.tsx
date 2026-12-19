@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import {
   ListFilterIcon,
   PanelLeftCloseIcon,
@@ -15,7 +15,6 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useSeriesList } from '@/hooks/use-series'
 import { cn } from '@/lib/utils'
-import { useLayoutStore } from '@/stores/layout'
 
 import {
   categorySearch,
@@ -39,14 +38,17 @@ import { Hint, Poster, scrollIntoView, useCatalogPath } from './shared'
 export default function SeriesList({
   selectedId,
   inDrawer = false,
-  searchInputRef: externalSearchInputRef,
+  searchInputRef,
+  scrollTopRef,
   onSelectSeries,
   onCollapse,
   className,
 }: {
   selectedId?: number
   inDrawer?: boolean
-  searchInputRef?: RefObject<HTMLInputElement | null>
+  searchInputRef: RefObject<HTMLInputElement | null>
+  /** 由目录页持有的滚动位置 ref，在固定列与抽屉切换时原地恢复且避免每帧触发重渲染 */
+  scrollTopRef: RefObject<number>
   onSelectSeries?: () => void
   /** 宽屏桌面固定左栏时提供收起按钮，放在左栏自身顶部以符合页面层级 */
   onCollapse?: () => void
@@ -54,20 +56,14 @@ export default function SeriesList({
 }) {
   const { pathname } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const searchKey = searchParams.toString()
   const { keyword, category, filters, sort } = useMemo(
-    () => parseCatalogQuery(new URLSearchParams(searchKey)),
-    [searchKey],
+    () => parseCatalogQuery(searchParams),
+    [searchParams],
   )
   const path = useCatalogPath()
   const { data, error } = useSeriesList()
-  const localSearchInputRef = useRef<HTMLInputElement>(null)
-  const searchInputRef = externalSearchInputRef ?? localSearchInputRef
   const listRef = useRef<HTMLUListElement>(null)
   const restoredScrollRef = useRef(false)
-  const pendingSearchFocus = useLayoutStore((s) => s.pendingSearchFocus)
-  const consumeSearchFocus = useLayoutStore((s) => s.consumeSearchFocus)
-  const setSeriesListScrollTop = useLayoutStore((s) => s.setSeriesListScrollTop)
   const hasData = Boolean(data)
 
   const list = useMemo(
@@ -80,11 +76,17 @@ export default function SeriesList({
     const el = listRef.current
     if (!el) return
     restoredScrollRef.current = true
-    const saved = useLayoutStore.getState().seriesListScrollTop
-    if (saved > 0) {
-      el.scrollTop = saved
+    if (scrollTopRef.current > 0) {
+      el.scrollTop = scrollTopRef.current
     }
-  }, [hasData])
+  }, [hasData, scrollTopRef])
+
+  const scrollSelectedIntoView = useCallback(
+    (el: HTMLElement | null) => {
+      if (el && scrollTopRef.current === 0) scrollIntoView(el)
+    },
+    [scrollTopRef],
+  )
 
   const updateQuery = (
     patch: Parameters<typeof updateCatalogSearch>[1],
@@ -92,18 +94,6 @@ export default function SeriesList({
   ) => {
     setSearchParams(updateCatalogSearch(searchParams, patch), { replace })
   }
-
-  useEffect(() => {
-    if (!inDrawer || !pendingSearchFocus) return
-    const input = searchInputRef.current
-    if (!input) return
-    // 抽屉打开后由 Base UI initialFocus 聚焦，补一次兜底聚焦并清掉待聚焦标记
-    const rafId = requestAnimationFrame(() => {
-      input.focus()
-      consumeSearchFocus()
-    })
-    return () => cancelAnimationFrame(rafId)
-  }, [inDrawer, pendingSearchFocus, consumeSearchFocus, searchInputRef])
 
   const activeFilterChips = seriesFilterOptions.filter((o) => filters[o.key])
   const hasActiveConstraints =
@@ -250,7 +240,9 @@ export default function SeriesList({
           )}
           <ul
             ref={listRef}
-            onScroll={(e) => setSeriesListScrollTop(e.currentTarget.scrollTop)}
+            onScroll={(e) => {
+              scrollTopRef.current = e.currentTarget.scrollTop
+            }}
             className={cn('min-h-0 flex-1', inDrawer ? 'overflow-y-auto' : 'md:overflow-y-auto')}
           >
             {list.map((s) => {
@@ -259,15 +251,7 @@ export default function SeriesList({
                 <li key={s.id}>
                   <Link
                     to={path(s.id)}
-                    ref={
-                      selected
-                        ? (el) => {
-                            if (el && useLayoutStore.getState().seriesListScrollTop === 0) {
-                              scrollIntoView(el)
-                            }
-                          }
-                        : undefined
-                    }
+                    ref={selected ? scrollSelectedIntoView : undefined}
                     aria-current={selected ? 'true' : undefined}
                     onClick={onSelectSeries}
                     className={cn(
