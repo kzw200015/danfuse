@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { XIcon } from 'lucide-react'
+import { PanelLeftIcon, PanelLeftOpenIcon, XIcon } from 'lucide-react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 
 import { isApiStatus } from '@/api/request'
@@ -31,6 +31,7 @@ export default function CatalogView() {
   const isDesktopXl = useMinBreakpoint('xl')
   const isMobile = useBelowBreakpoint('md')
   const desktopSidebarOpen = useLayoutStore((s) => s.desktopSidebarOpen)
+  const toggleDesktopSidebar = useLayoutStore((s) => s.toggleDesktopSidebar)
   const drawerOpen = useLayoutStore((s) => s.drawerOpen)
   const setDrawerOpen = useLayoutStore((s) => s.setDrawerOpen)
   const pendingSearchFocus = useLayoutStore((s) => s.pendingSearchFocus)
@@ -70,10 +71,11 @@ export default function CatalogView() {
   return (
     <>
       <div className="flex min-w-0 flex-col md:h-[calc(100dvh-3rem-1px-env(safe-area-inset-top))] md:flex-row md:overflow-hidden">
-        {seriesListInline && (
+        {seriesListInline ? (
           <SeriesList
             selectedId={id}
             searchInputRef={inlineSearchInputRef}
+            onCollapse={isDesktopXl ? toggleDesktopSidebar : undefined}
             className={cn(
               isDesktopXl
                 ? 'w-[17rem] shrink-0 border-r'
@@ -82,6 +84,36 @@ export default function CatalogView() {
                   : 'mx-auto min-h-0 w-full max-w-3xl md:border-x',
             )}
           />
+        ) : (
+          !isMobile && (
+            <div className="flex w-10 shrink-0 flex-col items-center border-r bg-muted/20 py-2">
+              {isDesktopXl ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="展开剧列表"
+                  title="展开剧列表"
+                  aria-expanded={false}
+                  onClick={toggleDesktopSidebar}
+                >
+                  <PanelLeftOpenIcon />
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={drawerOpen ? '关闭剧列表' : '打开剧列表'}
+                  title={drawerOpen ? '关闭剧列表' : '打开剧列表'}
+                  aria-expanded={drawerOpen}
+                  onClick={() => setDrawerOpen(!drawerOpen)}
+                >
+                  <PanelLeftIcon />
+                </Button>
+              )}
+            </div>
+          )
         )}
         {seriesId === undefined ? (
           isDesktopXl && (
@@ -201,7 +233,7 @@ function SelectedSeries({
           compact={compact}
           mobileSeasonTab={mobileSeasonTab}
           onMobileSeasonTabChange={(tab) => setUserTab({ key: location.key, tab })}
-          className="md:w-72 md:shrink-0 md:border-r lg:w-80"
+          className="md:w-64 md:shrink-0 md:border-r lg:w-80"
         />
       )}
       {(!compact || rightPanelActive) && (

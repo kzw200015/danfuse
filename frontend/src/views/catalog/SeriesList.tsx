@@ -1,5 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
-import { ListFilterIcon, RadioTowerIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import {
+  ListFilterIcon,
+  PanelLeftCloseIcon,
+  RadioTowerIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 
 import { ResponsivePopover } from '@/components/ResponsivePopover'
@@ -35,12 +41,15 @@ export default function SeriesList({
   inDrawer = false,
   searchInputRef: externalSearchInputRef,
   onSelectSeries,
+  onCollapse,
   className,
 }: {
   selectedId?: number
   inDrawer?: boolean
   searchInputRef?: RefObject<HTMLInputElement | null>
   onSelectSeries?: () => void
+  /** 宽屏桌面固定左栏时提供收起按钮，放在左栏自身顶部以符合页面层级 */
+  onCollapse?: () => void
   className?: string
 }) {
   const { pathname } = useLocation()
@@ -136,6 +145,19 @@ export default function SeriesList({
             onChangeFilters={(next) => updateQuery({ filters: next })}
             onChangeSort={(next) => updateQuery({ sort: next })}
           />
+          {onCollapse && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="收起剧列表"
+              title="收起剧列表"
+              aria-expanded={true}
+              onClick={onCollapse}
+            >
+              <PanelLeftCloseIcon />
+            </Button>
+          )}
         </div>
         <nav aria-label="分类" className="flex gap-1 px-2 pb-2">
           {seriesCategories.map((c) => {

@@ -1378,14 +1378,18 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
     expect(screen.getByRole('navigation', { name: '季' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /^第 1 季/ })).toBeInTheDocument()
 
-    // 顶栏按钮折叠左栏
+    // 左栏自身顶部按钮折叠左栏（不放在全局顶栏，避免切页跳动）
     const banner = screen.getByRole('banner')
-    const collapseBtn = within(banner).getByRole('button', { name: '收起剧列表' })
+    expect(within(banner).queryByRole('button', { name: /剧列表/ })).not.toBeInTheDocument()
+    const collapseBtn = within(screen.getByRole('complementary')).getByRole('button', {
+      name: '收起剧列表',
+    })
     expect(collapseBtn).toHaveAttribute('aria-expanded', 'true')
     fireEvent.click(collapseBtn)
 
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
-    expect(within(banner).getByRole('button', { name: '展开剧列表' })).toHaveAttribute(
+    expect(within(banner).queryByRole('button', { name: /剧列表/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '展开剧列表' })).toHaveAttribute(
       'aria-expanded',
       'false',
     )
@@ -1398,8 +1402,8 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
     expect(await screen.findByRole('heading', { name: '星海旅人' })).toBeInTheDocument()
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
 
-    // 重新展开左栏并持久化
-    const expandBtn = within(screen.getByRole('banner')).getByRole('button', { name: '展开剧列表' })
+    // 点击目录区左侧收起边条按钮重新展开左栏并持久化
+    const expandBtn = screen.getByRole('button', { name: '展开剧列表' })
     fireEvent.click(expandBtn)
     expect(screen.getByRole('complementary')).toBeInTheDocument()
     expect(localStorage.getItem('catalog-sidebar-open')).toBe('true')
@@ -1426,8 +1430,9 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
       expect(screen.getByRole('heading', { name: /^第 1 季/ })).toBeInTheDocument()
       expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
 
-      // 点击顶栏按钮打开左侧剧列表抽屉
-      const drawerTrigger = within(banner).getByRole('button', { name: '打开剧列表' })
+      // 点击目录区左侧边条按钮打开左侧剧列表抽屉（按钮不在全局顶栏中）
+      expect(within(banner).queryByRole('button', { name: /剧列表/ })).not.toBeInTheDocument()
+      const drawerTrigger = screen.getByRole('button', { name: '打开剧列表' })
       expect(drawerTrigger).toHaveAttribute('aria-expanded', 'false')
       fireEvent.click(drawerTrigger)
 
@@ -1440,7 +1445,7 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
       await waitFor(() =>
         expect(screen.queryByRole('dialog', { name: '剧列表' })).not.toBeInTheDocument(),
       )
-      expect(within(banner).getByRole('button', { name: '打开剧列表' })).toHaveAttribute(
+      expect(screen.getByRole('button', { name: '打开剧列表' })).toHaveAttribute(
         'aria-expanded',
         'false',
       )
@@ -1499,7 +1504,7 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
     expect(screen.queryByRole('dialog', { name: '剧列表' })).not.toBeInTheDocument()
 
     // 2. 宽屏折叠左栏：按 / 自动打开左抽屉并聚焦搜索框（不改变固定折叠偏好）
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '收起剧列表' }))
+    fireEvent.click(screen.getByRole('button', { name: '收起剧列表' }))
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
 
     fireEvent.keyDown(window, { key: '/' })
@@ -1551,7 +1556,7 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
     // 跨断点缩放到小桌面（md ~ xl）：地址栏查询参数保留，打开抽屉后筛选与滚动位置完整恢复
     viewport.set('laptop')
     expect(router.state.location.search).toBe('?type=tv&filter=issues&sort=unbound&q=%E6%98%9F')
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '打开剧列表' }))
+    fireEvent.click(screen.getByRole('button', { name: '打开剧列表' }))
     const laptopDrawer = within(await screen.findByRole('dialog', { name: '剧列表' }))
     expect(laptopDrawer.getByRole('textbox', { name: '筛选剧名或原名' })).toHaveValue('星')
     expect(laptopDrawer.getByText('有失效或异常')).toBeInTheDocument()
@@ -1596,7 +1601,7 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
     expect(screen.getByRole('region', { name: '绑定' })).toBeInTheDocument()
 
     // 宽屏折叠左栏、小桌面、平板、手机：均为单栏直接呈现剧头与正片绑定
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '收起剧列表' }))
+    fireEvent.click(screen.getByRole('button', { name: '收起剧列表' }))
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
     expect(screen.queryByText(/电影只有正片一集/)).not.toBeInTheDocument()
     expect(screen.getByText('Long Night Lighthouse')).toBeInTheDocument()

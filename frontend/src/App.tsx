@@ -1,22 +1,13 @@
-import {
-  LibraryIcon,
-  PanelLeftCloseIcon,
-  PanelLeftIcon,
-  PanelLeftOpenIcon,
-  RefreshCwIcon,
-  SettingsIcon,
-  ShieldBanIcon,
-} from 'lucide-react'
-import { NavLink, Outlet, useMatch } from 'react-router'
+import { LibraryIcon, RefreshCwIcon, SettingsIcon, ShieldBanIcon } from 'lucide-react'
+import { NavLink, Outlet } from 'react-router'
 
 import { SyncNavStatus } from '@/components/SyncStatus'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { buttonVariants } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
-import { useBelowBreakpoint, useMinBreakpoint } from '@/hooks/use-media-query'
+import { useBelowBreakpoint } from '@/hooks/use-media-query'
 import { useSettings } from '@/hooks/use-settings'
 import { useLatestSyncRun } from '@/hooks/use-sync-runs'
 import { cn } from '@/lib/utils'
-import { useLayoutStore } from '@/stores/layout'
 
 const navItems = [
   { to: '/catalog', label: '目录', icon: LibraryIcon },
@@ -33,48 +24,13 @@ export default function App() {
     settings?.sources.some((source) => source.auth?.health === 'invalid'),
   )
   const isMobile = useBelowBreakpoint('md')
-  const isDesktopXl = useMinBreakpoint('xl')
-  const isCatalog = Boolean(useMatch('/catalog/*'))
-  const hasCatalogSeries = Boolean(useMatch('/catalog/:seriesId/*'))
-  const desktopSidebarOpen = useLayoutStore((s) => s.desktopSidebarOpen)
-  const toggleDesktopSidebar = useLayoutStore((s) => s.toggleDesktopSidebar)
-  const drawerOpen = useLayoutStore((s) => s.drawerOpen)
-  const setDrawerOpen = useLayoutStore((s) => s.setDrawerOpen)
 
   return (
     <div className="flex min-h-dvh flex-col bg-background pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-foreground">
       {!isMobile && (
         <header className="sticky top-0 z-30 shrink-0 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
           <div className="flex h-12 items-center gap-4 px-4">
-            <div className="flex items-center gap-2">
-              {isCatalog && isDesktopXl && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={desktopSidebarOpen ? '收起剧列表' : '展开剧列表'}
-                  title={desktopSidebarOpen ? '收起剧列表' : '展开剧列表'}
-                  aria-expanded={desktopSidebarOpen}
-                  onClick={toggleDesktopSidebar}
-                >
-                  {desktopSidebarOpen ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
-                </Button>
-              )}
-              {isCatalog && !isDesktopXl && hasCatalogSeries && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={drawerOpen ? '关闭剧列表' : '打开剧列表'}
-                  title={drawerOpen ? '关闭剧列表' : '打开剧列表'}
-                  aria-expanded={drawerOpen}
-                  onClick={() => setDrawerOpen(!drawerOpen)}
-                >
-                  <PanelLeftIcon />
-                </Button>
-              )}
-              <span className="font-semibold">Danfuse</span>
-            </div>
+            <span className="font-semibold">Danfuse</span>
             <nav aria-label="主导航" className="flex items-center gap-1">
               {navItems.map((item) => (
                 <NavLink
