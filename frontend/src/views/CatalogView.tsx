@@ -1,6 +1,6 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { XIcon } from 'lucide-react'
-import { useParams } from 'react-router'
+import { useLocation, useNavigate, useParams } from 'react-router'
 
 import { isApiStatus } from '@/api/request'
 import type { SeriesDetail } from '@/api/series'
@@ -15,7 +15,7 @@ import { useLayoutStore } from '@/stores/layout'
 import { isEditableTarget, resolveSelection, seasonName, type Selection } from './catalog/catalog'
 import EpisodePanel from './catalog/EpisodePanel'
 import SeasonPanel from './catalog/SeasonPanel'
-import SeriesColumn from './catalog/SeriesColumn'
+import SeriesColumn, { type MobileSeasonTab } from './catalog/SeriesColumn'
 import SeriesList from './catalog/SeriesList'
 import { CatalogDrawerButton, DrillHeader, Hint, NotFound, useCatalogPath } from './catalog/shared'
 
@@ -23,7 +23,7 @@ import { CatalogDrawerButton, DrillHeader, Hint, NotFound, useCatalogPath } from
  * 目录页：剧列表 | 选中的剧 | 集面板或季面板，桌面与平板占满顶栏以下高度并分栏独立滚动。
  * 响应式策略：>= xl 可折叠三栏（左栏偏好持久化），md ~ xl 未选剧全区列表、选剧后中右常驻双栏 + 左抽屉，
  * < md 单栏工作区 + 左抽屉；电影跳过中栏直接合并呈现剧头与正片绑定。
- * 选中的剧、季、集都在地址栏里：/catalog[/:seriesId[/:seasonId[/:episodeId | /season]]]
+ * 选中的剧、季、集都在地址栏里：/catalog[/:seriesId[/:seasonId[/:episodeId]]]（兼容历史 /season 尾段）
  */
 export default function CatalogView() {
   const { seriesId, seasonId, episodeId } = useParams()
@@ -135,9 +135,30 @@ function SelectedSeries({
   seasonId?: string
   episodeId?: string
 }) {
-  // < md（48rem）单栏下钻；md 及以上中栏与右栏常驻双栏
+  // < md（48rem）单栏季页（含分段 Tab）或单集全屏页；md 及以上中栏与右栏常驻双栏
   const compact = useBelowBreakpoint('md')
+  const location = useLocation()
+  const navigate = useNavigate()
+  const path = useCatalogPath()
+  const [userTab, setUserTab] = useState<{ key: string; tab: MobileSeasonTab } | null>(null)
   const { data: series, error } = useSeries(id)
+  const selection = series ? resolveSelection(series, seasonId, episodeId) : undefined
+  const legacySeasonId = selection?.legacySeason ? selection.season?.id : undefined
+  const seriesType = series?.type
+  const resolvedSeriesId = series?.id
+
+  // 历史 /season 尾段平滑规范化为统一季路径（或电影路径），手机端保留「整季绑定」Tab 激活态
+  useEffect(() => {
+    if (resolvedSeriesId === undefined || legacySeasonId === undefined) return
+    if (seriesType === 'movie') {
+      void navigate(path(resolvedSeriesId), { replace: true })
+    } else {
+      void navigate(path(resolvedSeriesId, legacySeasonId), {
+        replace: true,
+        state: { seasonTab: 'bindings' satisfies MobileSeasonTab },
+      })
+    }
+  }, [legacySeasonId, navigate, path, resolvedSeriesId, seriesType])
 
   if (isApiStatus(error, 404)) {
     return (
@@ -147,7 +168,7 @@ function SelectedSeries({
       </MiddleColumn>
     )
   }
-  if (!series) {
+  if (!series || !selection) {
     return (
       <MiddleColumn className="flex-1">
         {compact && <DrillHeader leading={<CatalogDrawerButton />} title="目录" />}
@@ -156,7 +177,6 @@ function SelectedSeries({
     )
   }
 
-  const selection = resolveSelection(series, seasonId, episodeId)
   // 电影只有正片一集：跳过中栏，直接合并呈现剧头信息与正片绑定管理区
   if (series.type === 'movie') {
     return (
@@ -165,8 +185,13 @@ function SelectedSeries({
       </section>
     )
   }
-  // 手机端 (< md) 下，只有显式进入 /season、选中单集或错误页时才切入右栏
-  const rightPanelActive = Boolean(selection.missing || selection.episode || episodeId === 'season')
+
+  const stateTab = (location.state as { seasonTab?: MobileSeasonTab } | null)?.seasonTab
+  const defaultTab: MobileSeasonTab =
+    selection.legacySeason || stateTab === 'bindings' ? 'bindings' : 'episodes'
+  const mobileSeasonTab = userTab?.key === location.key ? userTab.tab : defaultTab
+  // 手机端 (< md) 下，季视图同页承载「集列表 / 整季绑定」分段 Tab，仅在选中具体集或错误页时切入右栏
+  const rightPanelActive = Boolean(selection.missing || selection.episode)
   return (
     <>
       {(!compact || !rightPanelActive) && (
@@ -174,6 +199,8 @@ function SelectedSeries({
           series={series}
           selection={selection}
           compact={compact}
+          mobileSeasonTab={mobileSeasonTab}
+          onMobileSeasonTabChange={(tab) => setUserTab({ key: location.key, tab })}
           className="md:w-72 md:shrink-0 md:border-r lg:w-80"
         />
       )}
@@ -231,9 +258,7 @@ function RightPanel({
       />
     )
   }
-  return season ? (
-    <SeasonPanel key={season.id} series={series} season={season} compact={compact} />
-  ) : null
+  return season ? <SeasonPanel key={season.id} series={series} season={season} /> : null
 }
 
 function MiddleColumn({ children, className }: { children: ReactNode; className?: string }) {

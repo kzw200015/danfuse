@@ -222,7 +222,7 @@ export default function BindingCard({
             variant="secondary"
             className="max-w-full sm:max-w-48"
             title={tag.title}
-            render={<Link to={tag.to} />}
+            render={<Link to={tag.to} state={{ seasonTab: 'bindings' }} />}
           >
             <LockIcon className="shrink-0" />
             <span className="truncate">{tag.text}</span>

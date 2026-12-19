@@ -186,13 +186,13 @@ export function defaultSeason(seasons: Season[]): Season | undefined {
   return seasons.find((s) => s.number === 1) ?? seasons[0]
 }
 
-/** 地址栏选中的季和集；ID 不在这部剧里时 missing 指出是哪一级 */
+/** 地址栏选中的季和集；ID 不在这部剧里时 missing 指出是哪一级，legacySeason 标记来自历史 /season 路径 */
 export type Selection =
-  | { missing: 'season'; season?: undefined; episode?: undefined }
-  | { missing: 'episode'; season: Season; episode?: undefined }
-  | { missing?: undefined; season?: Season; episode?: Episode }
+  | { missing: 'season'; season?: undefined; episode?: undefined; legacySeason?: undefined }
+  | { missing: 'episode'; season: Season; episode?: undefined; legacySeason?: undefined }
+  | { missing?: undefined; season?: Season; episode?: Episode; legacySeason?: boolean }
 
-/** 解析地址栏里的季 ID、集 ID。没给季时选默认的季；电影没给集（或误入 /season）时选中唯一那一集（电影没有季面板） */
+/** 解析地址栏里的季 ID、集 ID。没给季时选默认的季；兼容历史 /season 尾段并标记 legacySeason；电影没给集（或历史 /season）时选中唯一那一集 */
 export function resolveSelection(
   series: SeriesDetail,
   seasonId: string | undefined,
@@ -206,7 +206,11 @@ export function resolveSelection(
     return seasonId === undefined ? {} : { missing: 'season' }
   }
   if (episodeId === undefined || episodeId === 'season') {
-    return { season, episode: series.type === 'movie' ? season.episodes[0] : undefined }
+    return {
+      season,
+      episode: series.type === 'movie' ? season.episodes[0] : undefined,
+      legacySeason: episodeId === 'season',
+    }
   }
   const episode = season.episodes.find((e) => String(e.id) === episodeId)
   return episode ? { season, episode } : { missing: 'episode', season }
@@ -375,8 +379,8 @@ export function computeOffsetForTarget(sourceTimeMs: number, targetLocalTimeMs: 
   return offset === 0 ? 0 : offset
 }
 
-/** 目录页的地址：/catalog[/剧[/季[/集 | /season]]] */
-export function catalogPath(...segments: (number | 'season')[]) {
+/** 目录页的地址：/catalog[/剧[/季[/集]]] */
+export function catalogPath(...segments: number[]) {
   return ['/catalog', ...segments].join('/')
 }
 
