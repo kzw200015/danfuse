@@ -20,7 +20,7 @@ import ExportButton from './ExportButton'
 import { AddFolderForm } from './FolderForm'
 import SeasonBindingCard from './SeasonBindingCard'
 import { PlatformSearchLinks } from './SeriesColumn'
-import { DrillHeader, useCatalogPath } from './shared'
+import { CatalogDrawerButton, DrillHeader, useCatalogPath } from './shared'
 
 /**
  * 右栏：选中整季、没选集时的季面板：这一季的信息、批量重新拉取、季绑定，以及"删除这一季"。
@@ -65,12 +65,14 @@ export default function SeasonPanel({
 
   return (
     <div>
-      <DrillHeader
-        backTo={path(series.id, season.id)}
-        backLabel={series.title}
-        title={seasonName(season)}
-        className="lg:hidden"
-      />
+      {compact && (
+        <DrillHeader
+          backTo={path(series.id, season.id)}
+          backLabel={series.title}
+          title={seasonName(season)}
+          actions={<CatalogDrawerButton />}
+        />
+      )}
       <div className="mx-auto grid max-w-3xl gap-4 p-5">
         <div>
           <div className="text-xs text-muted-foreground">{series.title}</div>

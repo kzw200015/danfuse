@@ -19,7 +19,15 @@ import {
   type Selection,
 } from './catalog'
 import DeleteButton from './DeleteButton'
-import { DrillHeader, Hint, Poster, scrollIntoView, SourceLink, useCatalogPath } from './shared'
+import {
+  CatalogDrawerButton,
+  DrillHeader,
+  Hint,
+  Poster,
+  scrollIntoView,
+  SourceLink,
+  useCatalogPath,
+} from './shared'
 
 /** 平台搜索外链（B 站 / 动画疯），有不同原名时附带原名搜索链接；中栏头部与窄屏集/季面板共用 */
 export function PlatformSearchLinks({
@@ -59,14 +67,14 @@ export function PlatformSearchLinks({
   )
 }
 
-/** 剧的头部信息：海报、标题与原名、类型/年份/首播日期、无 TMDB ID 警告、外链与删除；中栏与窄屏电影集面板共用 */
+/** 剧的头部信息：海报、标题与原名、类型/年份/首播日期、无 TMDB ID 警告、外链与删除；剧集的中栏与电影合并工作区共用 */
 export function SeriesHeader({
   series,
   asHeading = true,
   className,
 }: {
   series: SeriesDetail
-  /** 中栏用 h2 标剧名；窄屏电影集面板已有「正片」h2，避免重复标题层级 */
+  /** 中栏用 h2 标剧名；电影合并面板已有「正片」h2，避免重复标题层级 */
   asHeading?: boolean
   className?: string
 }) {
@@ -112,7 +120,7 @@ export function SeriesHeader({
         </div>
         <DeleteButton
           key={series.id}
-          className="mt-2 -ml-2.5 lg:mt-1"
+          className="mt-2 -ml-2.5 md:mt-1"
           label="删除这部剧"
           name={`「${series.title}」`}
           target={series}
@@ -124,7 +132,7 @@ export function SeriesHeader({
   )
 }
 
-/** 中栏：选中的剧，以及它的季切换、季标题行和集列表。电影只有一集，不显示季切换和集列表 */
+/** 中栏：选中的剧集，以及它的季切换、季标题行和集列表（电影跳过中栏，直接进入合并面板） */
 export default function SeriesColumn({
   series,
   selection: { season, episode, missing },
@@ -133,20 +141,18 @@ export default function SeriesColumn({
 }: {
   series: SeriesDetail
   selection: Selection
-  /** < lg 时中栏与右栏互斥下钻，中栏可见时季面板一定未打开 */
+  /** < md 时中栏与右栏互斥下钻，中栏可见时季面板一定未打开 */
   compact: boolean
   className?: string
 }) {
   const path = useCatalogPath()
   const seasonPanelOpen = !compact && !episode && !missing
   return (
-    <section className={cn('flex min-h-0 flex-col lg:border-r', className)}>
-      <DrillHeader backTo={path()} backLabel="目录" title={series.title} className="md:hidden" />
+    <section className={cn('flex min-h-0 flex-col', className)}>
+      {compact && <DrillHeader leading={<CatalogDrawerButton />} title={series.title} />}
       <SeriesHeader series={series} className="border-b p-3" />
 
-      {series.type === 'movie' ? (
-        <Hint>电影只有正片一集，见右侧。</Hint>
-      ) : series.seasons.length === 0 ? (
+      {series.seasons.length === 0 ? (
         <Hint>这部剧没有季</Hint>
       ) : (
         <>
@@ -197,8 +203,8 @@ export default function SeriesColumn({
                 title="查看整季"
                 aria-current={seasonPanelOpen ? 'true' : undefined}
                 className={cn(
-                  'flex min-h-11 items-center gap-2 border-b px-3 py-2 text-sm hover:bg-muted/60 lg:min-h-0 lg:border-0 lg:text-xs',
-                  seasonPanelOpen && 'lg:bg-muted',
+                  'flex min-h-11 items-center gap-2 border-b px-3 py-2 text-sm hover:bg-muted/60 md:min-h-0 md:border-0 md:text-xs',
+                  seasonPanelOpen && 'md:bg-muted',
                 )}
               >
                 <span className="font-medium">{seasonName(season)}</span>
@@ -210,7 +216,7 @@ export default function SeriesColumn({
                 </span>
                 <span className="ml-auto shrink-0 text-muted-foreground">整季 ›</span>
               </Link>
-              <ul className="min-h-0 flex-1 overflow-y-auto">
+              <ul className="min-h-0 flex-1 md:overflow-y-auto">
                 {season.episodes.map((e) => {
                   const selected = e.id === episode?.id
                   return (
@@ -220,7 +226,7 @@ export default function SeriesColumn({
                         ref={selected ? scrollIntoView : undefined}
                         aria-current={selected ? 'true' : undefined}
                         className={cn(
-                          'flex min-h-11 items-center gap-2 px-3 py-2 text-sm hover:bg-muted/60 lg:min-h-0 lg:py-1.5',
+                          'flex min-h-11 items-center gap-2 px-3 py-2 text-sm hover:bg-muted/60 md:min-h-0 md:py-1.5',
                           selected && 'bg-muted',
                         )}
                       >

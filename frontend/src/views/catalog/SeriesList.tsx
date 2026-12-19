@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import { ListFilterIcon, RadioTowerIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 
@@ -15,12 +15,12 @@ import {
 } from '@/components/ui/popover'
 import { useSeriesList } from '@/hooks/use-series'
 import { cn } from '@/lib/utils'
+import { useLayoutStore } from '@/stores/layout'
 
 import {
   categorySearch,
   defaultSeriesFilters,
   filterSeries,
-  isEditableTarget,
   parseCatalogQuery,
   seriesCategories,
   seriesFilterOptions,
@@ -38,9 +38,15 @@ import { Hint, Poster, scrollIntoView, useCatalogPath } from './shared'
  */
 export default function SeriesList({
   selectedId,
+  inDrawer = false,
+  searchInputRef: externalSearchInputRef,
+  onSelectSeries,
   className,
 }: {
   selectedId?: number
+  inDrawer?: boolean
+  searchInputRef?: RefObject<HTMLInputElement | null>
+  onSelectSeries?: () => void
   className?: string
 }) {
   const { pathname } = useLocation()
@@ -52,12 +58,30 @@ export default function SeriesList({
   )
   const path = useCatalogPath()
   const { data, error } = useSeriesList()
-  const searchInputRef = useRef<HTMLInputElement>(null)
+  const localSearchInputRef = useRef<HTMLInputElement>(null)
+  const searchInputRef = externalSearchInputRef ?? localSearchInputRef
+  const listRef = useRef<HTMLUListElement>(null)
+  const restoredScrollRef = useRef(false)
+  const pendingSearchFocus = useLayoutStore((s) => s.pendingSearchFocus)
+  const consumeSearchFocus = useLayoutStore((s) => s.consumeSearchFocus)
+  const setSeriesListScrollTop = useLayoutStore((s) => s.setSeriesListScrollTop)
+  const hasData = Boolean(data)
 
   const list = useMemo(
     () => (data ? filterSeries(data, { keyword, category, ...filters, sort }) : []),
     [data, keyword, category, filters, sort],
   )
+
+  useLayoutEffect(() => {
+    if (!hasData || restoredScrollRef.current) return
+    const el = listRef.current
+    if (!el) return
+    restoredScrollRef.current = true
+    const saved = useLayoutStore.getState().seriesListScrollTop
+    if (saved > 0) {
+      el.scrollTop = saved
+    }
+  }, [hasData])
 
   const updateQuery = (
     patch: Parameters<typeof updateCatalogSearch>[1],
@@ -67,16 +91,16 @@ export default function SeriesList({
   }
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
-      if (isEditableTarget(e.target)) return
-      if (!searchInputRef.current || searchInputRef.current.offsetParent === null) return
-      e.preventDefault()
-      searchInputRef.current.focus()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+    if (!inDrawer || !pendingSearchFocus) return
+    const input = searchInputRef.current
+    if (!input) return
+    // 抽屉打开后由 Base UI initialFocus 聚焦，补一次兜底聚焦并清掉待聚焦标记
+    const rafId = requestAnimationFrame(() => {
+      input.focus()
+      consumeSearchFocus()
+    })
+    return () => cancelAnimationFrame(rafId)
+  }, [inDrawer, pendingSearchFocus, consumeSearchFocus, searchInputRef])
 
   const activeFilterChips = seriesFilterOptions.filter((o) => filters[o.key])
   const hasActiveConstraints =
@@ -95,42 +119,49 @@ export default function SeriesList({
   }
 
   return (
-    <aside className={cn('flex min-h-0 flex-col md:border-r', className)}>
-      <div className="flex items-center gap-1 p-2">
-        <SearchInput
-          ref={searchInputRef}
-          containerClassName="min-w-0 flex-1"
-          placeholder="筛选剧名 / 原名"
-          aria-label="筛选剧名或原名"
-          shortcut="/"
-          value={keyword}
-          onValueChange={(value) => updateQuery({ keyword: value }, { replace: true })}
-        />
-        <FiltersPopover
-          filters={filters}
-          sort={sort}
-          onChangeFilters={(next) => updateQuery({ filters: next })}
-          onChangeSort={(next) => updateQuery({ sort: next })}
-        />
+    <aside className={cn('flex min-h-0 flex-col', className)}>
+      <div
+        className={cn(
+          !inDrawer &&
+            'max-md:sticky max-md:top-0 max-md:z-20 max-md:border-b max-md:bg-background/95 max-md:pt-[env(safe-area-inset-top)] max-md:backdrop-blur',
+        )}
+      >
+        <div className="flex items-center gap-1 p-2">
+          <SearchInput
+            ref={searchInputRef}
+            containerClassName="min-w-0 flex-1"
+            placeholder="筛选剧名 / 原名"
+            aria-label="筛选剧名或原名"
+            shortcut="/"
+            value={keyword}
+            onValueChange={(value) => updateQuery({ keyword: value }, { replace: true })}
+          />
+          <FiltersPopover
+            filters={filters}
+            sort={sort}
+            onChangeFilters={(next) => updateQuery({ filters: next })}
+            onChangeSort={(next) => updateQuery({ sort: next })}
+          />
+        </div>
+        <nav aria-label="分类" className="flex gap-1 px-2 pb-2">
+          {seriesCategories.map((c) => {
+            const selected = c.value === category
+            return (
+              <Link
+                key={c.value}
+                to={{ pathname, search: categorySearch(searchParams, c.value) }}
+                aria-current={selected ? 'true' : undefined}
+                className={buttonVariants({
+                  size: 'xs',
+                  variant: selected ? 'secondary' : 'ghost',
+                })}
+              >
+                {c.label}
+              </Link>
+            )
+          })}
+        </nav>
       </div>
-      <nav aria-label="分类" className="flex gap-1 px-2 pb-2">
-        {seriesCategories.map((c) => {
-          const selected = c.value === category
-          return (
-            <Link
-              key={c.value}
-              to={{ pathname, search: categorySearch(searchParams, c.value) }}
-              aria-current={selected ? 'true' : undefined}
-              className={buttonVariants({
-                size: 'xs',
-                variant: selected ? 'secondary' : 'ghost',
-              })}
-            >
-              {c.label}
-            </Link>
-          )
-        })}
-      </nav>
       {(activeFilterChips.length > 0 || sort !== 'premiere') && (
         <div className="flex flex-wrap items-center gap-1 px-2 pb-2" aria-label="生效条件">
           {activeFilterChips.map((chip) => (
@@ -201,15 +232,28 @@ export default function SeriesList({
               )}
             </div>
           )}
-          <ul className="min-h-0 flex-1 overflow-y-auto">
+          <ul
+            ref={listRef}
+            onScroll={(e) => setSeriesListScrollTop(e.currentTarget.scrollTop)}
+            className={cn('min-h-0 flex-1', inDrawer ? 'overflow-y-auto' : 'md:overflow-y-auto')}
+          >
             {list.map((s) => {
               const selected = s.id === selectedId
               return (
                 <li key={s.id}>
                   <Link
                     to={path(s.id)}
-                    ref={selected ? scrollIntoView : undefined}
+                    ref={
+                      selected
+                        ? (el) => {
+                            if (el && useLayoutStore.getState().seriesListScrollTop === 0) {
+                              scrollIntoView(el)
+                            }
+                          }
+                        : undefined
+                    }
                     aria-current={selected ? 'true' : undefined}
+                    onClick={onSelectSeries}
                     className={cn(
                       'flex items-center gap-2.5 px-3 py-2.5 hover:bg-muted/60 md:py-1.5',
                       selected && 'bg-muted',
