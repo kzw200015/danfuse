@@ -54,6 +54,7 @@ type Season struct {
 	Year         *int32
 	Episodes     []Episode // 按集号升序
 	EpisodeCount int       // 这一季的总集数；按集号过滤时 Episodes 只有那一集，总集数不变
+	number       int       // 原始季号，供同包 Match 精确变体校验使用，不对外暴露
 }
 
 type Episode struct {
@@ -75,8 +76,7 @@ func (d *Service) Season(ctx context.Context, id int64) (Season, bool, error) {
 	if err != nil {
 		return Season{}, false, err
 	}
-	// GetSeason 的列与 SearchSeasons 相同，行可以直接转换；两边的列不一致时编译不通过
-	return seasonOf(dao.SearchSeasonsRow(row), episodes[id]), true, nil
+	return seasonOfRow(row, episodes[id]), true, nil
 }
 
 // seasonEpisodes 一季查出的集（按集号升序）与总集数。
@@ -101,8 +101,8 @@ func (d *Service) listEpisodes(ctx context.Context, seasonIDs []int64, number *i
 	return bySeason, nil
 }
 
-// seasonOf 由查出的一季（季号与所属剧的类型、剧名、原名、年份）和它的集组装一季，名称和类别按目录的规则得出。
-func seasonOf(r dao.SearchSeasonsRow, episodes seasonEpisodes) Season {
+// seasonOfRow 由查出的一季（季号与所属剧的类型、剧名、原名、年份）和它的集组装一季，名称和类别按目录的规则得出。
+func seasonOfRow(r dao.GetSeasonRow, episodes seasonEpisodes) Season {
 	typ, n := naming.SeriesType(r.Type), int(r.Number)
 	titles := []string{r.Title}
 	if r.OriginalTitle != nil {
@@ -116,5 +116,6 @@ func seasonOf(r dao.SearchSeasonsRow, episodes seasonEpisodes) Season {
 		Year:         r.Year,
 		Episodes:     episodes.list,
 		EpisodeCount: episodes.count,
+		number:       n,
 	}
 }

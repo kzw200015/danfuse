@@ -12,12 +12,12 @@
   - `dao/`：`.sql` 查询和 sqlc 生成代码，不手改生成的 `.go` 文件。
 - 领域子包统一命名为 `handler`、`service`、`dao`，跨包引用时起别名 `<领域>svc`、`<领域>handler`（如 `bindingsvc`、`bindinghandler`）；持有 service 的变量用复数或清晰语义名。
 - 领域之间只调用对方 `Service` 的方法，不引用对方的 `dao`，依赖不成环（catalog → seasonbinding → binding，dandan → binding、blockword、chconvert；export 不调用其他领域）；要查别的领域的表时在自己的 `dao` 里写查询。每张表只由一个领域写入，别的领域只读（删剧、删季时外键级联删掉的行除外）：catalog 写 `series`、`seasons`、`episodes`、`sync_runs`；seasonbinding 写 `season_bindings`、`season_binding_collections`、`season_binding_collection_items`、`season_binding_folder_entries`；binding 写 `bindings`、`binding_remotes`、`binding_file_sources`、`file_sets`、`file_set_files`、`danmaku`；blockword 写 `blocked_words`；chconvert 写 `ch_convert_settings`；dandan、export 只读；`leases` 由 `infra/database` 写。新增表时写明归属。需要同一个事务时，调用方开事务，把 `pgx.Tx` 传给对方的 `XxxInTx` 方法（如季绑定补建时的 `binding.Service.CreateRemoteSlotInTx`、创建与回收文件集时的 `CreateFileSetInTx` / `DeleteFileSetsInTx`），提交之后的收尾（如 `LogFetched`）由调用方做。
-- 适配器（如 `catalog/jellyfin`、`source/*`，仅由 `internal/app` 装配）、`catalog`/`seasonbinding`/`chconvert` 的根包（目录源接口与交换类型、集号规则与映射、简繁转换纯计算）和纯计算包（`source`、`danmaku`、`danmakufile`、`fulltext`、`naming`）只放接口、类型、纯计算与外部适配，不访问数据库，也不依赖 `httpx`。
+- 适配器（如 `catalog/jellyfin`、`source/*`，仅由 `internal/app` 装配）、`catalog`/`seasonbinding`/`chconvert` 的根包（目录源接口/交换类型/搜索文本规范化、集号规则与映射、简繁转换纯计算）和纯计算包（`source`、`danmaku`、`danmakufile`、`naming`）只放接口、类型、纯计算与外部适配，不访问数据库，也不依赖 `httpx`。
 - 基础设施都在 `internal/infra/`（`server`、`config`、`database`、`logger`、`httpx`、`background`、`testutil`），不依赖业务包；`infra/server` 只认 `[]server.Mount{Prefix, Register}` 与扁平配置 `server.Options{SkipLogPaths, PathRedactor}`（不依赖业务包或 `web`，也不硬编码 `/api`）；`apierr` 不依赖路由库；`background` 不碰 HTTP，给用户的错误由调用它的 service 转换。
 - service 返回自己定义的视图类型，不把 sqlc 生成的行类型直接交给 handler 输出：`sqlc.yaml` 不生成 JSON tag 也不开启 `emit_empty_slices`，JSON 形状不随查询列变化，空切片在视图层显式构造 `[]`。字段与行一一对应时直接用结构体类型转换（`SyncRun(row)`），dao 的字段变了会编译失败。
 - `handler/handler.go` 是领域 handler 包的入口（包文档、`Handler`、构造），`service/service.go` 只放骨架（包文档并列出各文件管什么、`Service`、构造、包内共用的错误与取/锁）；路由统一在 `internal/app/routes.go` 集中注册。其余文件都是并列的功能，文件名就是领域里的概念（不分种类的操作也起一个与其他种类并列的名字，如 `season_binding.go`、`binding.go`），不拆到十几行一个文件；handler 与 service 里同一功能的文件同名，请求结构挨着用它的接口，测试为 `<功能>_test.go`。handler 只用 service 导出的 API，需要 service 里的常量时导出它（如季绑定的种类 `KindCollection`）。只被一个测试文件用的辅助函数放在那个测试文件里，多个测试文件共用的放 `helpers_test.go`。
 - `app.New` 和各构造函数只构造对象，不做 IO、不连外部系统。`app.Run` 的关闭顺序固定为：先排空 HTTP 在途请求，再取消后台循环并等待退出，最后由调用方关闭连接池。
-- 不手改 `dao/*.go` 与 `db/schema.sql`；改表结构通过新增 goose 迁移完成，再执行 `go run ./cmd/dev generate` 同步 sqlc 代码与 `db/schema.sql`。已推到 main 的迁移文件不再修改。
+- 不手改 `dao/*.go` 与 `db/schema.sql`；改表结构通过新增 goose 迁移完成，再执行 `go run ./cmd/dev generate` 同步 sqlc 代码与 `db/schema.sql`。已推到 main 的 SQL 迁移文件不再修改；历史 Go 数据迁移在后续迁移已删除其目标列/表并移除旧计算包时，可保留同版本号占位为空操作以维持迁移序列连续。
 
 ## 数据库与并发
 

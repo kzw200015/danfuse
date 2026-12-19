@@ -173,8 +173,7 @@ func isPureDomain(relDir string) bool {
 		relDir == "chconvert" ||
 		hasPathPrefix(relDir, "naming") ||
 		hasPathPrefix(relDir, "danmaku") ||
-		hasPathPrefix(relDir, "danmakufile") ||
-		hasPathPrefix(relDir, "fulltext")
+		hasPathPrefix(relDir, "danmakufile")
 }
 
 // isPureDomainOrAdapter 纯计算领域包以及外部系统适配器（catalog/jellyfin、source/*）。

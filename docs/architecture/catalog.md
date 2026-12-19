@@ -4,7 +4,7 @@
 
 ## 同步与海报
 
-- 剧的身份见 ADR 0007：`sync_write.go` 的 `upsertSeries` 分三步，有 TMDB ID 先按（类型，TMDB ID）更新（`UpdateSeriesByTMDBID`，标题、年份、原名、首播日期都覆盖），没找到再按自然键在 `tmdb_id IS NULL` 的剧里找并补上 TMDB ID（`AdoptSeriesByNaturalKey`），都没有才 `InsertSeries`。不用一条 ON CONFLICT：同步持有租约，没有并发的写入者。表上按 `(tmdb_id, type) WHERE tmdb_id IS NOT NULL` 建部分唯一索引（兼顾按 TMDB ID 精确查找），自然键的唯一索引是 `WHERE tmdb_id IS NULL` 的部分索引（迁移 00005）。季、集仍按季号、集号 upsert（一季的集一条语句写完，标题、时长没变的集不重写；搜索列同样只写变了的）。
+- 剧的身份见 ADR 0007：`sync_write.go` 的 `upsertSeries` 分三步，有 TMDB ID 先按（类型，TMDB ID）更新（`UpdateSeriesByTMDBID`，标题、年份、原名、首播日期都覆盖），没找到再按自然键在 `tmdb_id IS NULL` 的剧里找并补上 TMDB ID（`AdoptSeriesByNaturalKey`），都没有才 `InsertSeries`。不用一条 ON CONFLICT：同步持有租约，没有并发的写入者。表上按 `(tmdb_id, type) WHERE tmdb_id IS NOT NULL` 建部分唯一索引（兼顾按 TMDB ID 精确查找），自然键的唯一索引是 `WHERE tmdb_id IS NULL` 的部分索引（迁移 00005）。季、集仍按季号、集号 upsert（一季的集一条语句写完，标题、时长没变的集不重写）。
 - Jellyfin 适配器只同步刮削过的剧和电影：列清单时带上 `Fields=ProviderIds`（Jellyfin 默认不返回），有任意一个非空的外部 id 才算刮削过；没刮削的产出 `Series` 为 nil 的 Item 和一条警告，不取季和集、不下载海报。没刮削的剧标题、年份取自文件夹名，刮削后会变，没有 TMDB ID 的剧按自然键（类型、标题、年份）对应就对不上，同步就会多出一部剧。文件夹名里的 `[tmdbid-123]` 这类 id 也会进 ProviderIds，同样算刮削过。这是 Jellyfin 适配器的规则，目录核心不知道"刮削"。
 - TMDB ID 由 `mapping.go` 的 `tmdbID` 取 ProviderIds 里键为 `Tmdb` 的值（剧和电影都是这个键，电影的 `TmdbCollection` 不算），只认正整数；不合法的（手写 NFO 写错）当作没有，并给这部剧记一条警告，剧照常同步。列里有 `CHECK (tmdb_id > 0)`，核心的 `Validate` 也拒绝非正数的 TMDB ID，都是防御，Jellyfin 适配器交出的值不会触发。
 - 目录源 ID（`series.catalog_source_id`，Jellyfin 适配器给条目 Id）不参与身份：`upsertSeries` 三步都随目录源覆盖它，同一个身份出现多次时与标题一样后写的覆盖先写的。它只用来生成剧详情里的 `sourceLink`：`catalog.Service` 持有目录源，调用 `Source.Link`（纯计算，Jellyfin 优先用配置的 `public_url`，为空时沿用 `url`，保留子路径后拼 `/web/#/details?id=<Id>`；不带 serverId，网页客户端用当前登录的服务器）；没有目录源 ID 或未配置目录源时为 null。目录源里已经删掉的剧留着旧 ID，链接打开是目录源的"找不到"，不处理。
@@ -28,16 +28,11 @@
 - 同步列表只在同步页每 2 秒轮询，选中的那次还在运行时它的详情也每 2 秒轮询。
 - 手动触发同步在同步开始后返回 202 和它的 ID（toast 提示"已开始同步 #N"）；已有同步在跑时为 409"同步正在进行"，显示在按钮下方。
 
-## 搜索列
+## 搜索文本列与名称解析
 
-- `fulltext` 包在 Go 里生成 tsvector、tsquery 的文本（NFKC + 繁体到简体字形归一 + 小写，中日韩字符串二元切分），不经过 PostgreSQL 的分词器。
-- `fulltext.SearchVector` 拼出一季的搜索列，同步写入一部剧时在同一个事务里重算它所有季的搜索列。搜索列里季号只以数字出现在最后，不挪动剧名、原名的位置。
-- 分词规则或搜索列的组成改变时，已有的搜索列靠 goose 的 Go 迁移重算，不设版本列：在 `backend/db/migrations` 下编写 Go 数据迁移（如 `00017_rebuild_search_vector.go`），通过 `migrations.GoMigrations()` 传入 `goose.WithGoMigrations`，在 `database.Migrate` 中与 SQL 迁移按版本号统一顺序执行。
-
-## 名称里的季号、集号
-
-- 搜索关键词和弹弹 API `match` 的文件名都用 `naming.Parse`（`internal/naming`）按一张按优先级排列的正则表（`namePatterns`，命名捕获组 `season`、`episode`）认出写明了的季号、集号（`S01E11`、`S01`、`第2季`、`特别篇`、`第11话`、`EP11`），按季号、集号在 SQL 里精确过滤。
-- 没有标注的数字（"剧名2"、"Mob Psycho 100"）分不出是标题的一部分还是季号，不拆，交给全文搜索。
+- `catalog` 根包的 `search_text.go`（`catalog.NormalizeSearchText` / `catalog.SearchTextWords`）负责纯文本规范化（NFKC + 日文新字体与 OpenCC `t2s` 繁转简字形归一 + 小写 + 按字符类别空格分词）。同步写入 `series` 与 `seasons` 时直接写入 `search_title` / `search_original_title`，并配合内置 `pg_trgm` 扩展在 `replace(..., ' ', '')` 上建 3 个表达式 GIN 索引（迁移 00019、回填迁移 00020）；改动规范化规则时新增 Go 数据迁移重算。
+- 搜索关键词用 `naming.Parse`（`internal/naming`）认出写明了的季号（`S01`、`Season 2`、`2nd Season`、`第2季`、`第二季`、`特别篇`/`Specials`）、集号（`S01E11`、`第11话/集`、`第十一话`、`EP11`）和括号年份（`(2019)`、`[2019]`）；弹弹 API `match` 专用的视频文件名 Token 流解析收在 `dandan/service/filename.go`。
+- 没有标注的数字（"剧名2"、"Mob Psycho 100"、"剧名 2019"）不提前拆掉，由弹弹 API 搜索层构造查询变体交给 PostgreSQL 同时匹配。
 - `dandan/service` 的 `SeasonName` 输出的名称（"剧名 第2季""剧名 特别篇"）能被 `naming.Parse` 拆回剧名和季号。
 
 ## Jellyfin 适配器的测试

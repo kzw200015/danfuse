@@ -41,7 +41,7 @@ type matchResult struct {
 // 否则由用户在候选里选。matchMode 为 hashOnly（目录里没有文件的 hash）、请求体不是 JSON 时没有匹配结果，
 // 客户端改让用户手动搜索。
 //
-// 日志记下文件名、认出的标题、季号、集号（没有 episode 字段即文件名里没认出集号，没有搜索）、候选数和是否确定，
+// 日志记下文件名、认出的标题、季号、集号（未认出集号且未指定季号时会尝试匹配电影）、候选数和是否确定，
 // 确定时另记采用的季和集。
 func (h *Handler) Match(w http.ResponseWriter, r *http.Request) error {
 	start := time.Now()
@@ -58,6 +58,7 @@ func (h *Handler) Match(w http.ResponseWriter, r *http.Request) error {
 		return serverError(w, r, err, matchResponse{responseBase: failed, Matches: []matchResult{}})
 	}
 	resp.IsMatched = result.Exact
+	resp.Matches = make([]matchResult, 0, len(result.Candidates))
 	for _, s := range result.Candidates {
 		resp.Matches = append(resp.Matches, toMatchResult(s, s.Episodes[0])) // 每个候选恰好带着认出的那一集
 	}

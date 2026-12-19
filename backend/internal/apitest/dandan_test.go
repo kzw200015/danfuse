@@ -24,7 +24,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/fulltext"
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
 	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
@@ -343,24 +342,21 @@ func TestSearchEpisodesResponse(t *testing.T) {
 	}
 }
 
-// TestSearchEpisodesTMDBAndBoundPriority 验证弹弹搜索的简繁互搜、有绑定季优先排序以及 tmdbId 精确过滤。
+// TestSearchEpisodesTMDBAndBoundPriority 验证弹弹搜索的简繁互搜、有绑定剧优先排序以及 tmdbId 精确过滤。
 func TestSearchEpisodesTMDBAndBoundPriority(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	testenv.SeedEpisodes(t, env.Pool)
 
-	vec := fulltext.SearchVector(naming.TypeTV, "進擊的巨人", "", 1, "")
-	if _, err := env.Pool.Exec(t.Context(), `UPDATE series SET title = '進擊的巨人', tmdb_id = 1429 WHERE id = 1`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.Pool.Exec(t.Context(), `UPDATE seasons SET search_vector = $1::tsvector WHERE id = 1`, vec); err != nil {
+	normTitle := catalog.SearchTextWords("進擊的巨人")
+	if _, err := env.Pool.Exec(t.Context(), `UPDATE series SET title = '進擊的巨人', search_title = $1, tmdb_id = 1429 WHERE id = 1`, normTitle); err != nil {
 		t.Fatal(err)
 	}
 	var unboundSeriesID, unboundSeasonID int64
-	if err := env.Pool.QueryRow(t.Context(), `INSERT INTO series (type, title, tmdb_id) VALUES ('tv', '進擊的巨人', 2429) RETURNING id`).Scan(&unboundSeriesID); err != nil {
+	if err := env.Pool.QueryRow(t.Context(), `INSERT INTO series (type, title, search_title, tmdb_id) VALUES ('tv', '進擊的巨人', $1, 2429) RETURNING id`, normTitle).Scan(&unboundSeriesID); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.Pool.QueryRow(t.Context(), `INSERT INTO seasons (series_id, number, search_vector) VALUES ($1, 1, $2::tsvector) RETURNING id`, unboundSeriesID, vec).Scan(&unboundSeasonID); err != nil {
+	if err := env.Pool.QueryRow(t.Context(), `INSERT INTO seasons (series_id, number) VALUES ($1, 1) RETURNING id`, unboundSeriesID).Scan(&unboundSeasonID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.Pool.Exec(t.Context(), `INSERT INTO episodes (season_id, number, title) VALUES ($1, 1, '第 1 集')`, unboundSeasonID); err != nil {
@@ -380,7 +376,7 @@ func TestSearchEpisodesTMDBAndBoundPriority(t *testing.T) {
 		t.Fatalf("有绑定的季应排在同名无绑定季前面，got = %+v", animes)
 	}
 
-	// anime + tmdbId 精确过滤
+	// anime + tmdbId 精确过滤（search/episodes 与 search/anime 共用）
 	recHit, bodyHit := pluginGet(t, srv, "/dandanplay/api/v2/search/episodes?anime=進擊&tmdbId=1429", nil)
 	if recHit.Code != http.StatusOK || !strings.Contains(string(bodyHit), "進擊的巨人") {
 		t.Fatalf("dandan search tmdbId+繁简 got %d %s", recHit.Code, bodyHit)
@@ -388,6 +384,14 @@ func TestSearchEpisodesTMDBAndBoundPriority(t *testing.T) {
 	recMiss, bodyMiss := pluginGet(t, srv, "/dandanplay/api/v2/search/episodes?tmdbId=999999", nil)
 	if recMiss.Code != http.StatusOK || strings.Contains(string(bodyMiss), "進擊的巨人") {
 		t.Fatalf("dandan search wrong tmdbId should be empty: %s", bodyMiss)
+	}
+	recAnimeHit, bodyAnimeHit := pluginGet(t, srv, "/dandanplay/api/v2/search/anime?tmdbId=1429", nil)
+	if recAnimeHit.Code != http.StatusOK || !strings.Contains(string(bodyAnimeHit), `"animeId":1`) {
+		t.Fatalf("dandan search/anime tmdbId got %d %s", recAnimeHit.Code, bodyAnimeHit)
+	}
+	recAnimeMiss, bodyAnimeMiss := pluginGet(t, srv, "/dandanplay/api/v2/search/anime?keyword=进击&tmdbId=999999", nil)
+	if recAnimeMiss.Code != http.StatusOK || strings.Contains(string(bodyAnimeMiss), "進擊的巨人") {
+		t.Fatalf("dandan search/anime wrong tmdbId should be empty: %s", bodyAnimeMiss)
 	}
 }
 
@@ -481,7 +485,10 @@ func TestSearchAnimeResponse(t *testing.T) {
 		{"电影", "?keyword=长夜灯塔", animes(searchAnimeJSON(6, "长夜灯塔", "movie", "电影 · 2020", 1))},
 		{"没有年份时省略年份", "?keyword=无名之旅", animes(searchAnimeJSON(7, "无名之旅", "tvseries", "剧集", 1))},
 		{"关键词带分号", "?keyword=Steins;Gate", animes(searchAnimeJSON(8, "Steins;Gate", "tvseries", "剧集 · 2011", 1))},
-		{"type 忽略", "?keyword=长夜灯塔&type=tvseries", animes(searchAnimeJSON(6, "长夜灯塔", "movie", "电影 · 2020", 1))},
+		{"type 按电影过滤命中", "?keyword=长夜灯塔&type=movie", animes(searchAnimeJSON(6, "长夜灯塔", "movie", "电影 · 2020", 1))},
+		{"type 按剧集过滤排除电影", "?keyword=长夜灯塔&type=tvseries", animes()},
+		{"type 按特别篇过滤", "?keyword=星海旅人&type=tvspecial", animes(searchAnimeJSON(3, "星海旅人 特别篇", "tvspecial", "特别篇 · 2019", 1))},
+		{"未知 type 忽略", "?keyword=长夜灯塔&type=unknown", animes(searchAnimeJSON(6, "长夜灯塔", "movie", "电影 · 2020", 1))},
 		// 只要有这一集的季，集数仍是总集数
 		{"写明集号", "?keyword=星海旅人 第13话", animes(searchAnimeJSON(2, "星海旅人 第2季", "tvseries", "剧集 · 2019", 2))},
 		{"搜不到", "?keyword=星海旅人 灯塔", animes()},
@@ -832,8 +839,8 @@ func TestMatch(t *testing.T) {
 		{"只有集号", request("星海旅人 第1话"), response(false, firstEpisode, matchResultJSON(5, 3, "星海旅人 特别篇", "第1话 番外", "tvspecial", "特别篇 · 2019"))},
 		{"这一季没有这一集", request("星海旅人 S02E01"), response(false)},
 		{"没有这一季", request("Night Watch S03E01"), response(false)},
-		{"认不出集号", request("长夜灯塔"), response(false)},
-		{"文件名里有搜不到的内容", request("[字幕组] 星海旅人 第01话 [1080p]"), response(false)},
+		{"电影名无集号直接匹配电影", request("长夜灯塔"), response(true, matchResultJSON(9, 6, "长夜灯塔", "第1话", "movie", "电影 · 2020"))},
+		{"字幕组标签文件名匹配", request("[LoliHouse] 星海旅人 / ほしうみの旅人 - 13 [WebRip 1080p HEVC-10bit AAC].mkv"), response(true, matchResultJSON(3, 2, "星海旅人 第2季", "第13话 新的航程", "tvseries", "剧集 · 2019"))},
 		{"只按 hash 匹配", `{"fileName": "星海旅人 S01E01", "fileHash": "658d05841b9456ccc7420b3f0bb21c3b", "matchMode": "hashOnly"}`, response(false)},
 		{"没有文件名", `{}`, response(false)},
 		{"空请求体", ``, response(false)},

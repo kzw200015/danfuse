@@ -1,26 +1,30 @@
 -- name: UpdateSeriesByTMDBID :one
--- 按身份 (type, tmdb_id) 更新一部剧：标题、年份、原名、首播日期、目录源 ID 都随目录源覆盖（见 docs/adr/0007）。没有这部剧时没有行。
+-- 按身份 (type, tmdb_id) 更新一部剧：标题、年份、原名、首播日期、目录源 ID 与规范化搜索文本都随目录源覆盖（见 docs/adr/0007）。没有这部剧时没有行。
 -- 仅带回海报比对所需的列（poster_sha256 / poster_tag），不拉取 poster_data。
 UPDATE series
-SET title             = sqlc.arg(title),
-    original_title    = sqlc.arg(original_title),
-    year              = sqlc.arg(year),
-    premiere_date     = sqlc.arg(premiere_date),
-    catalog_source_id = sqlc.arg(catalog_source_id),
-    updated_at        = sqlc.arg(updated_at)
+SET title                 = sqlc.arg(title),
+    original_title        = sqlc.arg(original_title),
+    search_title          = sqlc.arg(search_title),
+    search_original_title = sqlc.arg(search_original_title),
+    year                  = sqlc.arg(year),
+    premiere_date         = sqlc.arg(premiere_date),
+    catalog_source_id     = sqlc.arg(catalog_source_id),
+    updated_at            = sqlc.arg(updated_at)
 WHERE type = sqlc.arg(type)
   AND tmdb_id = sqlc.arg(tmdb_id)::bigint
 RETURNING id, poster_sha256, poster_tag;
 
 -- name: AdoptSeriesByNaturalKey :one
--- 按自然键 (type, title, year) 在没有 TMDB ID 的剧里找一部，覆盖原名、首播日期、目录源 ID 并补上 TMDB ID（目录源没给时仍为空）。
+-- 按自然键 (type, title, year) 在没有 TMDB ID 的剧里找一部，覆盖原名、首播日期、目录源 ID、规范化搜索文本并补上 TMDB ID（目录源没给时仍为空）。
 -- 年份都为空也算同一部剧。没有这部剧时没有行。
 UPDATE series
-SET original_title    = sqlc.arg(original_title),
-    premiere_date     = sqlc.arg(premiere_date),
-    tmdb_id           = sqlc.arg(tmdb_id),
-    catalog_source_id = sqlc.arg(catalog_source_id),
-    updated_at        = sqlc.arg(updated_at)
+SET original_title        = sqlc.arg(original_title),
+    search_title          = sqlc.arg(search_title),
+    search_original_title = sqlc.arg(search_original_title),
+    premiere_date         = sqlc.arg(premiere_date),
+    tmdb_id               = sqlc.arg(tmdb_id),
+    catalog_source_id     = sqlc.arg(catalog_source_id),
+    updated_at            = sqlc.arg(updated_at)
 WHERE type = sqlc.arg(type)
   AND title = sqlc.arg(title)
   AND year IS NOT DISTINCT FROM sqlc.narg(year)::int
@@ -28,9 +32,9 @@ WHERE type = sqlc.arg(type)
 RETURNING id, poster_sha256, poster_tag;
 
 -- name: InsertSeries :one
-INSERT INTO series (type, title, original_title, year, premiere_date, tmdb_id, catalog_source_id, created_at, updated_at)
-VALUES (sqlc.arg(type), sqlc.arg(title), sqlc.arg(original_title), sqlc.arg(year), sqlc.arg(premiere_date),
-        sqlc.arg(tmdb_id), sqlc.arg(catalog_source_id), sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz)
+INSERT INTO series (type, title, original_title, search_title, search_original_title, year, premiere_date, tmdb_id, catalog_source_id, created_at, updated_at)
+VALUES (sqlc.arg(type), sqlc.arg(title), sqlc.arg(original_title), sqlc.arg(search_title), sqlc.arg(search_original_title),
+        sqlc.arg(year), sqlc.arg(premiere_date), sqlc.arg(tmdb_id), sqlc.arg(catalog_source_id), sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz)
 RETURNING id;
 
 -- name: ListKnownPosterTags :many
@@ -59,11 +63,12 @@ WHERE id = sqlc.arg(id);
 -- name: UpsertSeason :one
 -- 按自然键 (series_id, number) 写入一季：匹配上就用目录源的数据覆盖键以外的字段，匹配不上就新增。
 -- created 表示这一行是这次新增的：新插入的行 xmax 为 0，ON CONFLICT DO UPDATE 更新过的行不为 0。
-INSERT INTO seasons (series_id, number, title, created_at, updated_at)
-VALUES (sqlc.arg(series_id), sqlc.arg(number), sqlc.arg(title), sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz)
+INSERT INTO seasons (series_id, number, title, search_title, created_at, updated_at)
+VALUES (sqlc.arg(series_id), sqlc.arg(number), sqlc.arg(title), sqlc.arg(search_title), sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz)
 ON CONFLICT (series_id, number) DO UPDATE
-SET title      = excluded.title,
-    updated_at = excluded.updated_at
+SET title        = excluded.title,
+    search_title = excluded.search_title,
+    updated_at   = excluded.updated_at
 RETURNING id, (xmax = 0)::boolean AS created;
 
 -- name: UpsertEpisodes :one
@@ -88,12 +93,3 @@ WITH written AS (
 )
 SELECT count(*) FILTER (WHERE created)::int
 FROM written;
-
--- name: SetSeasonSearchVectors :exec
--- 一条语句写入多季的搜索列，没变的不重写（列上有 GIN 索引，重写一行要重新插入它的全部词条）。
--- 搜索列是 Go 生成的 tsvector 文本（fulltext.SearchVector），直接转换，不经过 PostgreSQL 的分词器。
-UPDATE seasons se
-SET search_vector = u.vector::tsvector
-FROM (SELECT unnest(@ids::bigint[]) AS id, unnest(@vectors::text[]) AS vector) u
-WHERE se.id = u.id
-  AND se.search_vector IS DISTINCT FROM u.vector::tsvector;
