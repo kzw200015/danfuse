@@ -1,4 +1,4 @@
-import { LibraryIcon, RefreshCwIcon, SettingsIcon } from 'lucide-react'
+import { LibraryIcon, RefreshCwIcon, SettingsIcon, ShieldBanIcon } from 'lucide-react'
 import { NavLink, Outlet } from 'react-router'
 
 import { SyncNavStatus } from '@/components/SyncStatus'
@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 const navItems = [
   { to: '/catalog', label: '目录', icon: LibraryIcon },
   { to: '/sync', label: '同步', icon: RefreshCwIcon },
+  { to: '/blocked-words', label: '屏蔽词', icon: ShieldBanIcon },
   { to: '/settings', label: '设置', icon: SettingsIcon },
 ] as const
 
