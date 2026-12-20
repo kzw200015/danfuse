@@ -6,7 +6,8 @@
 //   - client.go：HTTP 客户端（移动端 UA、可选独立代理、全局令牌桶、重试退避与错误归类）；
 //   - video.go：单集与作品元数据查询（video.php）及分集集号解码；
 //   - danmu.go：弹幕拉取（danmu.php）、字段映射与原生 sn / 内容指纹去重；
-//   - collection.go：合集 ref、作品分组候选与分集列表。
+//   - collection.go：合集 ref、作品分组候选与分集列表；
+//   - search.go：Searcher 实现（作品搜索与简体转繁回退、按作品展开合集与分集、单集目标还原）。
 //
 // 测试平时只回放 testdata/ 里脱敏后的样本，不联网；实测与录制见 live_test.go。
 package bahamut
@@ -43,7 +44,7 @@ func (v ref) encode() source.Ref {
 	return b
 }
 
-// Adapter 动画疯源适配器，实现单集链接绑定与合集季绑定；无需登录凭据，不实现 AuthReporter。
+// Adapter 动画疯源适配器，实现单集链接绑定、合集季绑定与作品/分集搜索；无需登录凭据，不实现 AuthReporter。
 type Adapter struct {
 	client *client
 }
@@ -52,6 +53,7 @@ var (
 	_ source.Adapter           = (*Adapter)(nil)
 	_ source.LinkResolver      = (*Adapter)(nil)
 	_ source.CollectionAdapter = (*Adapter)(nil)
+	_ source.Searcher          = (*Adapter)(nil)
 )
 
 // New 构造动画疯适配器，不做网络 IO；同一进程只应有一个实例以共用令牌桶。

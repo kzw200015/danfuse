@@ -25,7 +25,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 )
 
-// e2e 环境里媒体库与剧的 Jellyfin Id，两个版本相同。
+// 离线样本里媒体库与剧的 Jellyfin Id，两个版本相同。
 const (
 	libShows  = "28e774baf8f2fd279e7d58da9890a7d2" // 番剧
 	libMovies = "3227ce1e069754c594af25ea66d69fc7" // 电影
@@ -121,7 +121,7 @@ func wantSamples(t *testing.T, version string) []catalog.Item {
 		}
 		return title
 	}
-	// 测试媒体库里每部剧的 NFO 写了一个虚构的 TMDB id，见 e2e/gen-media.sh
+	// 离线样本里每部剧的 NFO 写了一个虚构的 TMDB id
 	tv := func(id, title string, year int, tmdbID int64, seasons ...catalog.Season) *catalog.Series {
 		return &catalog.Series{Type: naming.TypeTV, Title: name(title, year), Year: &year, TMDBID: &tmdbID, SourceID: id, Seasons: seasons}
 	}
@@ -190,14 +190,9 @@ func wantSamples(t *testing.T, version string) []catalog.Item {
 }
 
 func TestListSamples(t *testing.T) {
-	for _, v := range versions {
-		t.Run(v.name, func(t *testing.T) {
-			var fake *fakeJellyfin
-			if *update {
-				fake = recordFake(t, v.name)
-			} else {
-				fake = replayFake(t, v.name)
-			}
+	for _, version := range versions {
+		t.Run(version, func(t *testing.T) {
+			fake := replayFake(t, version)
 
 			listing, err := fake.source("番剧", "电影", "不存在", "番剧").List(t.Context(), nil)
 			if err != nil {
@@ -211,8 +206,8 @@ func TestListSamples(t *testing.T) {
 			if !slices.Equal(listing.Warnings, wantWarnings) {
 				t.Errorf("Warnings = %q, want %q", listing.Warnings, wantWarnings)
 			}
-			got := collect(t, listing.Items) // 录制时取完才有海报的样本文件
-			assertItems(t, got, wantSamples(t, v.name))
+			got := collect(t, listing.Items)
+			assertItems(t, got, wantSamples(t, version))
 		})
 	}
 }
@@ -394,7 +389,7 @@ func message(t *testing.T, err error) string {
 	return catalogErr.Message
 }
 
-// TestMapping 用构造的响应覆盖 e2e 环境里没有的情形。媒体库"番剧"里只有一部剧 s1，一个用例一个行为。
+// TestMapping 用构造的响应覆盖离线样本里没有的情形。媒体库"番剧"里只有一部剧 s1，一个用例一个行为。
 func TestMapping(t *testing.T) {
 	const folders = `[{"Name":"番剧","ItemId":"lib","CollectionType":"tvshows"}]`
 	const defaultSeries = `{"Id":"s1","Type":"Series","Name":" 测试剧 ","OriginalTitle":" テスト ","ProductionYear":2020,"ProviderIds":{"Tmdb":"1"}}`
@@ -975,7 +970,7 @@ func TestPoster(t *testing.T) {
 				"items-s2.json": fmt.Sprintf(validChildren, "s2"),
 				"image-s2":      png,
 			}
-			fake := startFake(t, testAPIKey, func(name string, _ *http.Request) ([]byte, string) {
+			fake := startFake(t, func(name string, _ *http.Request) ([]byte, string) {
 				if name == "image-s1" && tt.image != "" {
 					return []byte(tt.image), tt.contentType
 				}
@@ -1068,7 +1063,7 @@ func TestSkipUnchangedPosterByTag(t *testing.T) {
 		"image-s1":      png,
 		"image-s2":      png,
 	}
-	fake := startFake(t, testAPIKey, func(name string, _ *http.Request) ([]byte, string) {
+	fake := startFake(t, func(name string, _ *http.Request) ([]byte, string) {
 		if body, ok := samples[name]; ok {
 			if strings.HasPrefix(name, "image-") {
 				return []byte(body), "image/png"

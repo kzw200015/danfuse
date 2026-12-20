@@ -13,7 +13,7 @@ import { SourceToggleGroup } from './shared'
 
 /**
  * 源搜索公共面板：季面板（选作品进预览）与集面板（选作品展开分集）共用。
- * - 默认预填当前剧名，剧有不同原名时提供一键切换搜索原名；
+ * - 默认预填推荐关键词（动画疯因两岸译名差异优先预填原名，其余源预填剧名），有不同原名时提供一键切换；
  * - 仅有一个可用可搜源时免选并标明来源名，多个可搜源时提供源切换。
  */
 export default function SourceSearchBox({
@@ -35,9 +35,15 @@ export default function SourceSearchBox({
   onSourceChange?: (source: SourceSettings) => void
   renderAfterWork?: (source: SourceSettings, work: SourceWork) => ReactNode
 }) {
+  const trimmedOriginal = (originalTitle ?? '').trim()
+  const trimmedTitle = seriesTitle.trim()
+  const hasOriginal = trimmedOriginal !== '' && trimmedOriginal !== trimmedTitle
+  const defaultKeywordFor = (sourceId: string) =>
+    sourceId === 'bahamut' && hasOriginal ? trimmedOriginal : trimmedTitle
+
   const [selectedSourceId, setSelectedSourceId] = useState(sources[0]?.id ?? '')
   const activeSource = sources.find((s) => s.id === selectedSourceId) ?? sources[0]
-  const [keyword, setKeyword] = useState(seriesTitle)
+  const [keyword, setKeyword] = useState(() => defaultKeywordFor(sources[0]?.id ?? ''))
   const [searched, setSearched] = useState<{
     source: SourceSettings
     items: SourceWork[]
@@ -51,9 +57,6 @@ export default function SourceSearchBox({
 
   if (!activeSource) return null
 
-  const trimmedOriginal = (originalTitle ?? '').trim()
-  const trimmedTitle = seriesTitle.trim()
-  const hasOriginal = trimmedOriginal !== '' && trimmedOriginal !== trimmedTitle
   const usingOriginal = hasOriginal && keyword.trim() === trimmedOriginal
 
   const runSearch = (q: string, source = activeSource) => {
@@ -75,6 +78,10 @@ export default function SourceSearchBox({
             onChange={(nextId) => {
               const next = sources.find((s) => s.id === nextId)
               if (!next) return
+              const trimmed = keyword.trim()
+              if (hasOriginal && (trimmed === trimmedTitle || trimmed === trimmedOriginal)) {
+                setKeyword(defaultKeywordFor(next.id))
+              }
               setSelectedSourceId(next.id)
               setSearched(null)
               search.reset()
@@ -132,7 +139,8 @@ export default function SourceSearchBox({
         <div className="grid gap-1.5" aria-label="搜索结果">
           {searched.items.length === 0 ? (
             <p className="text-xs text-muted-foreground">
-              没有找到匹配的作品，可尝试换个关键词或使用原名搜索。
+              没有找到匹配的作品，可尝试换个关键词
+              {hasOriginal ? (usingOriginal ? '或使用译名搜索' : '或使用原名搜索') : ''}。
             </p>
           ) : (
             searched.items.map((work) => {
@@ -155,7 +163,7 @@ export default function SourceSearchBox({
                 >
                   <button
                     type="button"
-                    disabled={disabled}
+                    disabled={disabled || search.isPending}
                     aria-pressed={selectedWork !== undefined ? isSelected : undefined}
                     className="grid gap-0.5 rounded-md px-3 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
                     onClick={() => onSelectWork(searched.source, work)}

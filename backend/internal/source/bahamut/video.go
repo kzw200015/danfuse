@@ -57,12 +57,18 @@ func (e *episodeLabel) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+const animeNotFound = "动画疯作品不存在或授权已到期"
+
 func (a *Adapter) fetchVideoByVideoSN(ctx context.Context, videoSN int64) (videoResponse, error) {
 	return a.fetchVideo(ctx, fmt.Sprintf("%s/anime/v1/video.php?videoSn=%d", apiBaseURL, videoSN))
 }
 
 func (a *Adapter) fetchVideoByAnimeSN(ctx context.Context, animeSN int64) (videoResponse, error) {
-	return a.fetchVideo(ctx, fmt.Sprintf("%s/anime/v1/video.php?animeSn=%d", apiBaseURL, animeSN))
+	info, err := a.fetchVideo(ctx, fmt.Sprintf("%s/anime/v1/video.php?animeSn=%d", apiBaseURL, animeSN))
+	if err != nil {
+		return videoResponse{}, source.NotFoundAs(err, animeNotFound)
+	}
+	return info, nil
 }
 
 func (a *Adapter) fetchVideo(ctx context.Context, target string) (videoResponse, error) {

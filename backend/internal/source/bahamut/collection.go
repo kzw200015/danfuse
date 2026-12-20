@@ -55,6 +55,17 @@ func categoryLabel(cat string) string {
 	return "分组 " + cat
 }
 
+func categoryGroup(cat string) source.CollectionGroup {
+	switch cat {
+	case "0":
+		return source.CollectionGroupMain
+	case "2":
+		return source.CollectionGroupSpecial
+	default:
+		return source.CollectionGroupOther
+	}
+}
+
 // DescribeCollection 生成动画疯合集的展示链接和标签。
 func (a *Adapter) DescribeCollection(r source.CollectionRef) (source.Display, error) {
 	v, err := decodeCollectionRef(r)
@@ -74,21 +85,32 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 	if err != nil {
 		return nil, err
 	}
-	var info videoResponse
+	var (
+		info             videoResponse
+		preferredVideoSN int64
+	)
 	if t.kind == targetVideo {
 		info, err = a.fetchVideoByVideoSN(ctx, t.sn)
+		if err != nil {
+			return nil, source.NotFoundAs(err, animeNotFound)
+		}
+		preferredVideoSN = t.sn
 	} else {
 		info, err = a.fetchVideoByAnimeSN(ctx, t.sn)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if err != nil {
-		return nil, source.NotFoundAs(err, "动画疯作品不存在或授权已到期")
-	}
+	return buildCollectionCandidates(info, preferredVideoSN)
+}
+
+func buildCollectionCandidates(info videoResponse, preferredVideoSN int64) ([]source.CollectionCandidate, error) {
 	animeSN := info.Anime.AnimeSN
 	if animeSN <= 0 {
 		animeSN = info.Video.AnimeSN
 	}
 	if animeSN <= 0 {
-		return nil, sourceError(source.Upstream, fmt.Errorf("bahamut: missing animeSn for sn=%d", t.sn))
+		return nil, sourceError(source.Upstream, fmt.Errorf("bahamut: missing animeSn in video response"))
 	}
 
 	cats := sortedCategories(info.Anime.Episodes)
@@ -96,22 +118,33 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 		// 上游返回 200 但未携带分集时归为 Upstream，避免因结构异常误标失效
 		return nil, sourceError(source.Upstream, fmt.Errorf("bahamut: anime %d has no episodes", animeSN))
 	}
-	if t.kind == targetVideo {
-		preferred := findCategoryForVideo(cats, info.Anime.Episodes, t.sn, strconv.Itoa(info.Video.Type))
-		if idx := slices.Index(cats, preferred); idx > 0 {
-			copy(cats[1:idx+1], cats[:idx])
-			cats[0] = preferred
+	preferredMatched := false
+	if preferredVideoSN > 0 {
+		fallback := ""
+		if info.Video.VideoSN > 0 {
+			fallback = strconv.Itoa(info.Video.Type)
+		}
+		preferred := findCategoryForVideo(cats, info.Anime.Episodes, preferredVideoSN, fallback)
+		if idx := slices.Index(cats, preferred); idx >= 0 {
+			preferredMatched = true
+			if idx > 0 {
+				copy(cats[1:idx+1], cats[:idx])
+				cats[0] = preferred
+			}
 		}
 	}
 
-	now := time.Now()
+	title := cleanAnimeTitle(info)
+	finished := isSeasonFinished(info.Anime.SeasonEnd, time.Now())
 	out := make([]source.CollectionCandidate, len(cats))
 	for i, cat := range cats {
 		cRef := collectionRef{AnimeSN: animeSN, Category: cat}
-		col := buildCollection(info, info.Anime.Episodes[cat], now)
+		col := buildCollection(title, finished, info.Anime.Episodes[cat])
 		out[i] = source.CollectionCandidate{
 			Kind:       cRef.candidateKind(),
 			Ref:        cRef.encode(),
+			Group:      categoryGroup(cat),
+			Preferred:  preferredMatched && i == 0,
 			Collection: &col,
 		}
 	}
@@ -126,18 +159,18 @@ func (a *Adapter) ListCollection(ctx context.Context, r source.CollectionRef) (s
 	}
 	info, err := a.fetchVideoByAnimeSN(ctx, v.AnimeSN)
 	if err != nil {
-		return source.Collection{}, source.NotFoundAs(err, "动画疯作品不存在或授权已到期")
+		return source.Collection{}, err
 	}
-	eps, ok := info.Anime.Episodes[v.Category]
-	if !ok || len(eps) == 0 {
-		// 仅元数据接口明确报告无此动画或授权到期时才返回 NotFound；缺少目标分组归为 Upstream 防误标失效
+	eps := info.Anime.Episodes[v.Category]
+	col := buildCollection(cleanAnimeTitle(info), isSeasonFinished(info.Anime.SeasonEnd, time.Now()), eps)
+	if len(col.Items) == 0 {
+		// 仅元数据接口明确报告无此动画或授权到期时才返回 NotFound；缺少目标分组或无有效分集归为 Upstream 防误标失效
 		return source.Collection{}, sourceError(source.Upstream, fmt.Errorf("bahamut: anime %d category %q empty", v.AnimeSN, v.Category))
 	}
-	return buildCollection(info, eps, time.Now()), nil
+	return col, nil
 }
 
-func buildCollection(info videoResponse, eps []episodeRecord, now time.Time) source.Collection {
-	title := cleanAnimeTitle(info)
+func buildCollection(title string, finished bool, eps []episodeRecord) source.Collection {
 	items := make([]source.CollectionItem, 0, len(eps))
 	for _, ep := range eps {
 		if ep.VideoSN <= 0 {
@@ -146,7 +179,7 @@ func buildCollection(info videoResponse, eps []episodeRecord, now time.Time) sou
 		epStr := strings.TrimSpace(string(ep.Episode))
 		item := source.CollectionItem{
 			Ref:   ref{VideoSN: ep.VideoSN}.encode(),
-			Label: fmt.Sprintf("%s%s[%s]", title, source.LabelSeparator, epStr),
+			Label: title + source.LabelSeparator + "[" + epStr + "]",
 		}
 		if n, ok := parsePositiveEpisodeInt(epStr); ok {
 			item.Number = n
@@ -157,7 +190,7 @@ func buildCollection(info videoResponse, eps []episodeRecord, now time.Time) sou
 	}
 	return source.Collection{
 		Title:          title,
-		Finished:       isSeasonFinished(info.Anime.SeasonEnd, now),
+		Finished:       finished,
 		NumberedByRule: false,
 		Items:          items,
 	}
@@ -176,7 +209,10 @@ func isSeasonFinished(seasonEnd string, now time.Time) bool {
 func sortedCategories(episodes map[string][]episodeRecord) []string {
 	cats := make([]string, 0, len(episodes))
 	for k, eps := range episodes {
-		if len(eps) > 0 {
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
+		if slices.ContainsFunc(eps, func(ep episodeRecord) bool { return ep.VideoSN > 0 }) {
 			cats = append(cats, k)
 		}
 	}
@@ -210,13 +246,15 @@ func cleanAnimeTitle(info videoResponse) string {
 		title = strings.TrimSpace(info.Video.Title)
 	}
 	title = strings.TrimSuffix(title, " [中文配音]")
-	for _, eps := range info.Anime.Episodes {
-		for _, ep := range eps {
-			if ep.VideoSN == info.Video.VideoSN {
-				if epStr := strings.TrimSpace(string(ep.Episode)); epStr != "" {
-					title = strings.TrimSuffix(title, " ["+epStr+"]")
+	if info.Video.VideoSN > 0 {
+		for _, eps := range info.Anime.Episodes {
+			for _, ep := range eps {
+				if ep.VideoSN == info.Video.VideoSN {
+					if epStr := strings.TrimSpace(string(ep.Episode)); epStr != "" {
+						title = strings.TrimSuffix(title, " ["+epStr+"]")
+					}
+					return strings.TrimSpace(title)
 				}
-				return strings.TrimSpace(title)
 			}
 		}
 	}

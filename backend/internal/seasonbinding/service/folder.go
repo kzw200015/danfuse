@@ -234,7 +234,7 @@ func (s *Service) PreviewFolderEdit(ctx context.Context, id int64, p *PickedFold
 // folderPreview 文件夹的预览只有一组，没有合集的字段；文件夹的条目都按集号规则编号。current 为编辑时，标出这一组是保存的。
 func folderPreview(title string, r Result, overrides []Override, current bool) Preview {
 	c := newCandidate(r, overrides)
-	c.Title, c.NumberedByRule, c.Current = title, true, current
+	c.Title, c.NumberedByRule, c.Current, c.DefaultSelected = title, true, current, true
 	return Preview{Candidates: []Candidate{c}}
 }
 

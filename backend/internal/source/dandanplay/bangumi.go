@@ -184,6 +184,7 @@ func buildCandidates(b bangumiDetail) ([]source.CollectionCandidate, error) {
 		out = append(out, source.CollectionCandidate{
 			Kind:       collectionTypeMain,
 			Ref:        collectionRef{AnimeID: b.AnimeID, Type: collectionTypeMain}.encode(),
+			Group:      source.CollectionGroupMain,
 			Collection: &col,
 		})
 	}
@@ -192,6 +193,7 @@ func buildCandidates(b bangumiDetail) ([]source.CollectionCandidate, error) {
 		out = append(out, source.CollectionCandidate{
 			Kind:       collectionTypeSpecial,
 			Ref:        collectionRef{AnimeID: b.AnimeID, Type: collectionTypeSpecial}.encode(),
+			Group:      source.CollectionGroupSpecial,
 			Collection: &col,
 		})
 	}

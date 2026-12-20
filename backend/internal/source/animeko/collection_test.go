@@ -41,11 +41,13 @@ func TestParseCollectionLinkSubjectAndEpisodeOrdering(t *testing.T) {
 		if len(cands) != 2 {
 			t.Fatalf("len(cands) = %d, want 2", len(cands))
 		}
-		if cands[0].Kind != "MAIN" || source.CanonicalRef(source.Ref(cands[0].Ref)) != `{"subjectId":400602,"type":"MAIN"}` {
-			t.Errorf("cands[0] = {%q %s}", cands[0].Kind, cands[0].Ref)
+		if cands[0].Kind != "MAIN" || cands[0].Group != source.CollectionGroupMain || cands[0].Preferred ||
+			source.CanonicalRef(source.Ref(cands[0].Ref)) != `{"subjectId":400602,"type":"MAIN"}` {
+			t.Errorf("cands[0] = {%q %q %v %s}", cands[0].Kind, cands[0].Group, cands[0].Preferred, cands[0].Ref)
 		}
-		if cands[1].Kind != "SPECIAL" || source.CanonicalRef(source.Ref(cands[1].Ref)) != `{"subjectId":400602,"type":"SPECIAL"}` {
-			t.Errorf("cands[1] = {%q %s}", cands[1].Kind, cands[1].Ref)
+		if cands[1].Kind != "SPECIAL" || cands[1].Group != source.CollectionGroupSpecial || cands[1].Preferred ||
+			source.CanonicalRef(source.Ref(cands[1].Ref)) != `{"subjectId":400602,"type":"SPECIAL"}` {
+			t.Errorf("cands[1] = {%q %q %v %s}", cands[1].Kind, cands[1].Group, cands[1].Preferred, cands[1].Ref)
 		}
 
 		wantMain := &source.Collection{
@@ -112,8 +114,8 @@ func TestParseCollectionLinkSubjectAndEpisodeOrdering(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseCollectionLink error = %v", err)
 		}
-		if len(cands) != 2 || cands[0].Kind != "SPECIAL" || cands[1].Kind != "MAIN" {
-			t.Fatalf("cands order = %+v, want [SPECIAL, MAIN]", cands)
+		if len(cands) != 2 || cands[0].Kind != "SPECIAL" || !cands[0].Preferred || cands[1].Kind != "MAIN" || cands[1].Preferred {
+			t.Fatalf("cands = %+v, want [SPECIAL(Preferred), MAIN]", cands)
 		}
 	})
 
@@ -127,8 +129,23 @@ func TestParseCollectionLinkSubjectAndEpisodeOrdering(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseCollectionLink error = %v", err)
 		}
-		if len(cands) != 2 || cands[0].Kind != "MAIN" || cands[1].Kind != "SPECIAL" {
-			t.Fatalf("cands order = %+v, want [MAIN, SPECIAL]", cands)
+		if len(cands) != 2 || cands[0].Kind != "MAIN" || !cands[0].Preferred || cands[1].Kind != "SPECIAL" || cands[1].Preferred {
+			t.Fatalf("cands = %+v, want [MAIN(Preferred), SPECIAL]", cands)
+		}
+	})
+
+	t.Run("贴被过滤类型（OP）单集链接时均不标 Preferred", func(t *testing.T) {
+		t.Parallel()
+		ft := newFakeTransport(t, map[string][]fakeResponse{
+			"/v2/episodes/1284023": {jsonResp([]byte(`{"episodeId":1284023,"subjectId":400602,"type":"OP","sort":"1"}`))},
+			"/v2/subjects/400602":  {jsonResp(subBody)},
+		})
+		cands, err := ft.adapter().ParseCollectionLink(t.Context(), "https://bgm.tv/ep/1284023")
+		if err != nil {
+			t.Fatalf("ParseCollectionLink error = %v", err)
+		}
+		if len(cands) != 2 || cands[0].Preferred || cands[1].Preferred {
+			t.Fatalf("cands = %+v, want neither Preferred", cands)
 		}
 	})
 }
@@ -219,8 +236,8 @@ func TestCollectionFixtureReplay(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseCollectionLink error = %v", err)
 		}
-		if len(cands) != 2 || cands[0].Kind != "SPECIAL" || cands[1].Kind != "MAIN" {
-			t.Fatalf("cands order = %+v, want [SPECIAL, MAIN]", cands)
+		if len(cands) != 2 || cands[0].Kind != "SPECIAL" || !cands[0].Preferred || cands[1].Kind != "MAIN" || cands[1].Preferred {
+			t.Fatalf("cands = %+v, want [SPECIAL(Preferred), MAIN]", cands)
 		}
 		if len(cands[0].Collection.Items) != 3 || len(cands[1].Collection.Items) != 4 {
 			t.Errorf("items count = (%d, %d), want (3, 4)", len(cands[0].Collection.Items), len(cands[1].Collection.Items))

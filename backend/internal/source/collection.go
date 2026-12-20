@@ -32,10 +32,27 @@ type CollectionLinkMatcher interface {
 // 与弹幕源的 Ref 分开，编译期不会混用；适配器之外的代码不解析它。
 type CollectionRef []byte
 
-// CollectionCandidate 链接识别出的一个候选合集。
+// CollectionGroup 候选合集的作品内语义分组，供季绑定预览在多分组候选间自动决定默认选中项；
+// 留空（CollectionGroupNone）表示非分组类多候选（如 B 站稿件的多 P 与投稿合集），不自动默认选中。
+type CollectionGroup string
+
+const (
+	CollectionGroupNone    CollectionGroup = ""        // 非分组候选，不自动默认选中
+	CollectionGroupMain    CollectionGroup = "main"    // 本篇
+	CollectionGroupSpecial CollectionGroup = "special" // 特别篇
+	CollectionGroupOther   CollectionGroup = "other"   // 其他分组（如电影、中文配音等）
+)
+
+// CollectionCandidate 链接或作品识别出的一个候选合集。
 type CollectionCandidate struct {
 	Kind string // 适配器自己定义的种类标识，例如 B 站的番剧、投稿合集、多 P 投稿；创建季绑定时用它选候选
 	Ref  CollectionRef
+	// Group 可选：作品内多分组的语义归类（本篇/特别篇/其他），由 seasonbinding 结合季号计算默认选中项；
+	// 留空表示非分组候选，多候选时不自动选中。
+	Group CollectionGroup
+	// Preferred 可选：用户通过单集链接明确定位到该候选所属分组时由适配器置 true，
+	// 预览时优先默认选中该候选，压过季号默认偏好。
+	Preferred bool
 	// Collection 可选：当 ParseCollectionLink 在解析候选时已经拿到完整的合集条目（如动画疯多分组、B 站多 P / ep）时直接附带，
 	// 供预览与保存复用，避免立刻重复请求同一远端接口。
 	Collection *Collection

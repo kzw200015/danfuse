@@ -31,6 +31,7 @@ function makePreview(title: string): Preview {
         finished: false,
         numberedByRule: true,
         current: false,
+        defaultSelected: true,
         items: [],
         removed: [],
         overrides: [],

@@ -253,7 +253,6 @@ export default function SeasonPanel({
           <AddCollectionForm
             key={open.seq}
             seasonId={season.id}
-            seasonNumber={season.number}
             episodes={season.episodes}
             seriesTitle={series.title}
             originalTitle={series.originalTitle}

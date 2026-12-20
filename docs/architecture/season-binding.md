@@ -198,7 +198,7 @@ DELETE /api/season-bindings/:id
 - 种类不符时返回 400，例如对合集的季绑定调用 `/folder`（`getKind`）。
 - 剧详情里的 `seasonBindings[]` 是 `View`：两种都有的字段（含 `overrides`），加上合集的（`adapter`、`link`（可空）、`sourceUrl`（可空）、`sourceLabel`、`numberedByRule`、`finished`、`follow`、`status`、`lastError`、`lastCheckedAt`、`running`、`failedItemCount`、`pendingItemCount`）或文件夹的（`entryCount`）。
 - 详情是 `View` 加 `items`（按补建的语义派生，不删除；每条带 `entryKey`、`matchSource`）和 `emptySlots`；合集的条目带 `lastError`、`lastErrorAt`，文件夹的恒为 null。详情不请求平台。
-- 预览是 `{candidates, adapters?, fromSavedItems}`，链接命中多个可用源且未指定 `adapter` 时返回 `adapters` 清单与空 `candidates`；单源或无链接预览省略 `adapters`，每组带 `items`、`removed`（保存后删除的槽位）、`overrides`（本组当前生效的覆盖）、`summary`；合集的 `sourceUrl` 同样可空（适配器返回空串时输出 `null`）。
+- 预览是 `{candidates, adapters?, fromSavedItems}`，链接命中多个可用源且未指定 `adapter` 时返回 `adapters` 清单与空 `candidates`；单源或无链接预览省略 `adapters`，每组带 `defaultSelected`（最多一个为 `true`：单候选直接选中、编辑优先 `current`、带分组语义的多候选按单集 `Preferred` > 季号偏好 `0→special/其余→main` > 首位，无分组语义的多候选全为 `false`）、`items`、`removed`（保存后删除的槽位）、`overrides`（本组当前生效的覆盖）、`summary`；合集的 `sourceUrl` 同样可空（适配器返回空串时输出 `null`）。
 
 ## 建出的绑定
 
@@ -209,7 +209,7 @@ DELETE /api/season-bindings/:id
 
 - 季面板（`SeasonPanel`）右上角按 `hasSourceCapability(settings, 'collectionLink') || usableSearchSources(settings).length > 0` 控制"绑定合集"入口（加载期间默认保留以免闪烁），并与"上传弹幕文件夹"一起在卡片列表上方展开添加的表单；有 `bangumiSubjectId` 时，若 Animeko 与弹弹play 同时可用，点击「从 Bangumi 绑定」弹出二选一菜单，否则保持单步直达。
 - 两种表单各一个文件：`CollectionForm.tsx`（`AddCollectionForm`、`EditCollectionForm`）、`FolderForm.tsx`（`AddFolderForm`、`EditFolderForm`）。
-  - 存在可用可搜源时，合集表单顶部展示「粘贴链接 / 搜索源」切换（默认预填剧名、支持一键切换原名搜索，点选作品直接进入合集预览）；粘贴共享链接返回 `adapters` 时在链接框下方呈现来源切换按钮，切源时通过 `previewKey` 立即清空旧源预览避免残留。
+  - 存在可用可搜源时，合集表单顶部展示「粘贴链接 / 搜索源」切换（动画疯有原名时优先预填原名、其余源默认预填剧名，均支持一键在译名/原名间切换，点选作品直接进入合集预览）；粘贴共享链接返回 `adapters` 时在链接框下方呈现来源切换按钮，切源时通过 `previewKey` 立即清空旧源预览避免残留。
   - 编辑在卡片里内联展开，带链接季绑定预填保存的链接与原 `adapter`；无链接季绑定（`link === null`）顶部展示已选作品摘要、`刷新合集`与`更换作品`按钮（不展示空链接输入框），打开即基于已保存条目离线本地预览。合集的编辑默认选中 `current` 的候选。
   - 文件夹选好后由 `groupFolderFiles(files, extensions)`（扩展名取自 `settings.danmakuFile.extensions`）分组（条目名称不带文件夹名，文件夹名单独返回），`hashEntries` 算出各份文件的 SHA-256 发给预览。没有 `crypto.subtle`（用 http://局域网 IP 打开）时用 `@noble/hashes` 兜底。
 - 共用的部分在 `SeasonBindingFormParts.tsx`，只接收预览结果和保存：

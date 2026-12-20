@@ -43,6 +43,7 @@ const candidate = (collectionKind: string): Candidate => ({
   finished: false,
   numberedByRule: false,
   current: false,
+  defaultSelected: true,
   items: [derived({}), derived({})],
   removed: [],
   overrides: [],

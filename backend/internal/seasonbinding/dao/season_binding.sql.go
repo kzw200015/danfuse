@@ -23,6 +23,7 @@ func (q *Queries) DeleteSeasonBinding(ctx context.Context, id int64) error {
 
 const getSeasonBinding = `-- name: GetSeasonBinding :one
 SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created_at, sb.episode_patterns, sb.kind, sb.default_offset_ms,
+       se.number AS season_number,
        sbc.adapter,
        sbc.ref,
        sbc.link,
@@ -33,12 +34,14 @@ SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created
        sbc.last_error,
        sbc.last_checked_at
 FROM season_bindings sb
+JOIN seasons se ON se.id = sb.season_id
 LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
 WHERE sb.id = $1
 `
 
 type GetSeasonBindingRow struct {
 	SeasonBinding  SeasonBinding
+	SeasonNumber   int32
 	Adapter        *string
 	Ref            []byte
 	Link           *string
@@ -50,7 +53,7 @@ type GetSeasonBindingRow struct {
 	LastCheckedAt  *time.Time
 }
 
-// 季绑定连同合集子表信息（LEFT JOIN）。不存在时没有行。
+// 季绑定连同所属季号与合集子表信息（LEFT JOIN）。不存在时没有行。
 func (q *Queries) GetSeasonBinding(ctx context.Context, id int64) (GetSeasonBindingRow, error) {
 	row := q.db.QueryRow(ctx, getSeasonBinding, id)
 	var i GetSeasonBindingRow
@@ -64,6 +67,7 @@ func (q *Queries) GetSeasonBinding(ctx context.Context, id int64) (GetSeasonBind
 		&i.SeasonBinding.EpisodePatterns,
 		&i.SeasonBinding.Kind,
 		&i.SeasonBinding.DefaultOffsetMs,
+		&i.SeasonNumber,
 		&i.Adapter,
 		&i.Ref,
 		&i.Link,
@@ -185,6 +189,20 @@ func (q *Queries) GetSeasonBindingSummary(ctx context.Context, arg GetSeasonBind
 		&i.Running,
 	)
 	return i, err
+}
+
+const getSeasonNumber = `-- name: GetSeasonNumber :one
+SELECT number
+FROM seasons
+WHERE id = $1
+`
+
+// 预览合集时确认这一季存在并读取季号（用于计算多分组候选的默认选中项）。不存在时没有行。
+func (q *Queries) GetSeasonNumber(ctx context.Context, id int64) (int32, error) {
+	row := q.db.QueryRow(ctx, getSeasonNumber, id)
+	var number int32
+	err := row.Scan(&number)
+	return number, err
 }
 
 const listFolderEntryFileSetIDs = `-- name: ListFolderEntryFileSetIDs :many
@@ -319,7 +337,7 @@ const seasonExists = `-- name: SeasonExists :one
 SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1)
 `
 
-// 预览、创建季绑定前或持结构锁后确认这一季存在。
+// 预览文件夹、创建季绑定前或持结构锁后确认这一季存在。
 func (q *Queries) SeasonExists(ctx context.Context, id int64) (bool, error) {
 	row := q.db.QueryRow(ctx, seasonExists, id)
 	var exists bool

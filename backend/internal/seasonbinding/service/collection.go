@@ -349,6 +349,7 @@ func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, id int64, f C
 
 type collectionPreviewTarget struct {
 	seasonID        int64
+	seasonNumber    int
 	seasonBindingID *int64
 	savedAdapter    string
 	savedRef        source.CollectionRef
@@ -366,10 +367,14 @@ func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f Co
 	if err != nil {
 		return Preview{}, err
 	}
-	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
-		return Preview{}, err
+	seasonNumber, err := s.q.GetSeasonNumber(ctx, seasonID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Preview{}, errSeasonNotFound
 	}
-	target := collectionPreviewTarget{seasonID: seasonID}
+	if err != nil {
+		return Preview{}, fmt.Errorf("get season %d: %w", seasonID, err)
+	}
+	target := collectionPreviewTarget{seasonID: seasonID, seasonNumber: int(seasonNumber)}
 	if !f.Refresh {
 		if adapter, listed, cached := s.getPreviewCache(loc.cacheKey()); cached {
 			return s.renderCollectionPreview(ctx, target, f, adapter, listed)
@@ -398,6 +403,7 @@ func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f Collect
 	}
 	target := collectionPreviewTarget{
 		seasonID:        sb.SeasonBinding.SeasonID,
+		seasonNumber:    int(sb.SeasonNumber),
 		seasonBindingID: &sb.SeasonBinding.ID,
 		savedAdapter:    emptyIfNull(sb.Adapter),
 		savedRef:        sb.Ref,
@@ -445,6 +451,7 @@ func (s *Service) previewCollectionLocal(ctx context.Context, sb dao.GetSeasonBi
 	entries := collectionEntries(col, f.Rule)
 	c := newCandidate(Derive(entries, f.Mapping, episodes, overridesToMap(f.Overrides)), filterOverrides(f.Overrides, entries))
 	fillCandidateMeta(&c, col, d, true)
+	c.DefaultSelected = true
 	return Preview{Candidates: []Candidate{c}, FromSavedItems: true}, true, nil
 }
 
@@ -491,7 +498,7 @@ func (s *Service) renderCollectionPreview(
 	if target.savedAdapter == adapter.ID() {
 		current = target.savedRef
 	}
-	return collectionPreview(adapter, listed, f, episodes, current)
+	return collectionPreview(adapter, listed, f, episodes, current, target.seasonNumber)
 }
 
 // listedCandidate 链接或作品识别出的一个候选合集，连同这次列出的内容。
@@ -562,8 +569,8 @@ func fillCandidateMeta(c *Candidate, col source.Collection, d source.Display, cu
 }
 
 // collectionPreview 每个候选按 f 的集号规则编号、按 f 的集号对应和 episodes 派生，填上候选的信息；
-// current 不为 nil 时标出 ref 与它相同的候选（编辑时保存的合集）。
-func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidate, f CollectionForm, episodes map[int]Episode, current source.CollectionRef) (Preview, error) {
+// current 不为 nil 时标出 ref 与它相同的候选（编辑时保存的合集），并按 seasonNumber 与候选分组语义标出默认选中项。
+func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidate, f CollectionForm, episodes map[int]Episode, current source.CollectionRef, seasonNumber int) (Preview, error) {
 	var currentCanonical string
 	if current != nil {
 		currentCanonical = source.CanonicalRef(source.Ref(current))
@@ -584,7 +591,41 @@ func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidat
 		fillCandidateMeta(&c, l.col, d, isCurrent)
 		p.Candidates[i] = c
 	}
+	if idx := defaultSelectedIndex(listed, p.Candidates, seasonNumber); idx >= 0 {
+		p.Candidates[idx].DefaultSelected = true
+	}
 	return p, nil
+}
+
+// defaultSelectedIndex 计算预览候选列表的默认选中索引（-1 表示保持未选中，等待用户手选）：
+//   - 单候选直接选首位；
+//   - 多候选时优先已保存候选（current）；
+//   - 其余情况仅对带分组语义（Group != None）的多候选自动选中：先尊重单集链接定位（Preferred），
+//     否则第 0 季优先特别篇、正片季优先本篇，均未命中兜底首位；无分组语义的多候选保持未选中。
+func defaultSelectedIndex(listed []listedCandidate, candidates []Candidate, seasonNumber int) int {
+	if len(candidates) == 0 {
+		return -1
+	}
+	if len(candidates) == 1 {
+		return 0
+	}
+	if idx := slices.IndexFunc(candidates, func(c Candidate) bool { return c.Current }); idx >= 0 {
+		return idx
+	}
+	if !slices.ContainsFunc(listed, func(l listedCandidate) bool { return l.Group != source.CollectionGroupNone }) {
+		return -1
+	}
+	if idx := slices.IndexFunc(listed, func(l listedCandidate) bool { return l.Preferred }); idx >= 0 {
+		return idx
+	}
+	preferredGroup := source.CollectionGroupMain
+	if seasonNumber == 0 {
+		preferredGroup = source.CollectionGroupSpecial
+	}
+	if idx := slices.IndexFunc(listed, func(l listedCandidate) bool { return l.Group == preferredGroup }); idx >= 0 {
+		return idx
+	}
+	return 0
 }
 
 // resolved 按定位方式和种类选定、列出的合集。

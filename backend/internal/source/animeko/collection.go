@@ -115,10 +115,16 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 		if len(eps) == 0 {
 			continue
 		}
+		group := source.CollectionGroupMain
+		if typ == collectionTypeSpecial {
+			group = source.CollectionGroupSpecial
+		}
 		col := buildCollection(sub, subjectID, eps)
 		out = append(out, source.CollectionCandidate{
 			Kind:       typ,
 			Ref:        collectionRef{SubjectID: subjectID, Type: typ}.encode(),
+			Group:      group,
+			Preferred:  t.kind == targetEpisode && typ == preferredType,
 			Collection: &col,
 		})
 	}

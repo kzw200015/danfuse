@@ -160,6 +160,8 @@ export interface Candidate {
   numberedByRule: boolean
   /** 编辑时标出现在保存的候选 */
   current: boolean
+  /** 预览默认选中的候选（最多一个为 true；无分组多候选全为 false） */
+  defaultSelected: boolean
   items: Item[]
   /** 保存后删除的槽位 */
   removed: SlotView[]
