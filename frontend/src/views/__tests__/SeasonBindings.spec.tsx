@@ -706,7 +706,7 @@ describe('绑定合集', () => {
         mappingTo: 1,
       }),
     )
-    choices = within(form.getByRole('radiogroup', { name: '选择要绑定的合集' }))
+    choices = within(await form.findByRole('radiogroup', { name: '选择要绑定的合集' }))
     expect(choices.getByRole('radio', { name: /Animeko 本篇/ })).toHaveAttribute(
       'aria-checked',
       'true',

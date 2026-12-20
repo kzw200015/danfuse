@@ -492,64 +492,73 @@ func fetchCandidateCollection(ctx context.Context, adapter source.CollectionAdap
 	return col, nil
 }
 
+type locatedCandidates struct {
+	adapter    source.CollectionAdapter
+	candidates []source.CollectionCandidate
+	adapters   []AdapterOption
+}
+
+// locateCandidates 按定位方式解析出适配器与候选合集；链接命中多源且未指定 adapter 时返回非空 adapters。
+func (s *Service) locateCandidates(ctx context.Context, loc collectionLocator) (locatedCandidates, error) {
+	switch loc.kind {
+	case locateByLink:
+		res, err := s.sources.ResolveCollectionLink(ctx, loc.link, loc.adapter)
+		if err != nil {
+			return locatedCandidates{}, mapCollectionSourceError(err)
+		}
+		if len(res.Adapters) > 0 {
+			return locatedCandidates{adapters: toAdapterOptions(res.Adapters)}, nil
+		}
+		return locatedCandidates{adapter: res.Adapter, candidates: res.Candidates}, nil
+
+	case locateByWork:
+		searcher, err := s.sources.GetSearcher(loc.adapter)
+		if err != nil {
+			return locatedCandidates{}, mapCollectionSourceError(err)
+		}
+		colAdapter, err := s.sources.GetCollection(loc.adapter)
+		if err != nil {
+			return locatedCandidates{}, mapCollectionSourceError(err)
+		}
+		cands, err := searcher.ResolveCollectionByWork(ctx, loc.workID)
+		if err != nil {
+			return locatedCandidates{}, mapCollectionSourceError(err)
+		}
+		return locatedCandidates{adapter: colAdapter, candidates: cands}, nil
+
+	case locateBySavedRef:
+		colAdapter, err := s.sources.GetCollection(loc.adapter)
+		if err != nil {
+			return locatedCandidates{}, mapCollectionSourceError(err)
+		}
+		return locatedCandidates{
+			adapter:    colAdapter,
+			candidates: []source.CollectionCandidate{{Ref: loc.ref}},
+		}, nil
+
+	default:
+		return locatedCandidates{}, fmt.Errorf("unknown collection locator kind %d", loc.kind)
+	}
+}
+
 // listCandidates 按定位方式识别或展开候选合集并列出每个候选内容，识别与列出共用 source.FetchTimeout。
 // 链接命中多源且未指定 adapter 时返回非空 Adapters，不发上游请求。
 func (s *Service) listCandidates(ctx context.Context, loc collectionLocator) (source.CollectionAdapter, []listedCandidate, []AdapterOption, error) {
 	netCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
 	defer cancel()
 
-	switch loc.kind {
-	case locateByLink:
-		res, err := s.sources.ResolveCollectionLink(netCtx, loc.link, loc.adapter)
-		if err != nil {
-			return nil, nil, nil, mapCollectionSourceError(err)
-		}
-		if len(res.Adapters) > 0 {
-			return nil, nil, toAdapterOptions(res.Adapters), nil
-		}
-		listed, err := listAllCandidates(netCtx, res.Adapter, res.Candidates)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		return res.Adapter, listed, nil, nil
-
-	case locateByWork:
-		searcher, err := s.sources.GetSearcher(loc.adapter)
-		if err != nil {
-			return nil, nil, nil, mapCollectionSourceError(err)
-		}
-		colAdapter, err := s.sources.GetCollection(loc.adapter)
-		if err != nil {
-			return nil, nil, nil, mapCollectionSourceError(err)
-		}
-		cands, err := searcher.ResolveCollectionByWork(netCtx, loc.workID)
-		if err != nil {
-			return nil, nil, nil, mapCollectionSourceError(err)
-		}
-		listed, err := listAllCandidates(netCtx, colAdapter, cands)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		return colAdapter, listed, nil, nil
-
-	case locateBySavedRef:
-		colAdapter, err := s.sources.GetCollection(loc.adapter)
-		if err != nil {
-			return nil, nil, nil, mapCollectionSourceError(err)
-		}
-		col, err := colAdapter.ListCollection(netCtx, loc.ref)
-		if err != nil {
-			return nil, nil, nil, mapCollectionSourceError(err)
-		}
-		cand := source.CollectionCandidate{Ref: loc.ref}
-		return colAdapter, []listedCandidate{{
-			CollectionCandidate: cand,
-			col:                 col,
-		}}, nil, nil
-
-	default:
-		return nil, nil, nil, fmt.Errorf("unknown collection locator kind %d", loc.kind)
+	located, err := s.locateCandidates(netCtx, loc)
+	if err != nil {
+		return nil, nil, nil, err
 	}
+	if len(located.adapters) > 0 {
+		return nil, nil, located.adapters, nil
+	}
+	listed, err := listAllCandidates(netCtx, located.adapter, located.candidates)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return located.adapter, listed, nil, nil
 }
 
 func listAllCandidates(ctx context.Context, adapter source.CollectionAdapter, candidates []source.CollectionCandidate) ([]listedCandidate, error) {
@@ -620,66 +629,32 @@ func (s *Service) resolve(ctx context.Context, loc collectionLocator, kind, save
 	netCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
 	defer cancel()
 
-	var (
-		adapter    source.CollectionAdapter
-		candidates []source.CollectionCandidate
-	)
-	switch loc.kind {
-	case locateByLink:
-		res, err := s.sources.ResolveCollectionLink(netCtx, loc.link, loc.adapter)
-		if err != nil {
-			return resolved{}, mapCollectionSourceError(err)
-		}
-		if len(res.Adapters) > 0 {
-			return resolved{}, errAdapterRequired
-		}
-		adapter = res.Adapter
-		candidates = res.Candidates
-
-	case locateByWork:
-		searcher, err := s.sources.GetSearcher(loc.adapter)
-		if err != nil {
-			return resolved{}, mapCollectionSourceError(err)
-		}
-		colAdapter, err := s.sources.GetCollection(loc.adapter)
-		if err != nil {
-			return resolved{}, mapCollectionSourceError(err)
-		}
-		cands, err := searcher.ResolveCollectionByWork(netCtx, loc.workID)
-		if err != nil {
-			return resolved{}, mapCollectionSourceError(err)
-		}
-		adapter = colAdapter
-		candidates = cands
-
-	case locateBySavedRef:
-		colAdapter, err := s.sources.GetCollection(loc.adapter)
-		if err != nil {
-			return resolved{}, mapCollectionSourceError(err)
-		}
-		col, err := colAdapter.ListCollection(netCtx, loc.ref)
-		if err != nil {
-			return resolved{}, mapCollectionSourceError(err)
-		}
-		return resolved{adapter: colAdapter, ref: loc.ref, col: col}, nil
-
-	default:
-		return resolved{}, fmt.Errorf("unknown collection locator kind %d", loc.kind)
-	}
-
-	var current source.CollectionRef
-	if savedAdapter == adapter.ID() {
-		current = savedRef
-	}
-	chosen, err := chooseCandidate(candidates, kind, current)
+	located, err := s.locateCandidates(netCtx, loc)
 	if err != nil {
 		return resolved{}, err
 	}
-	col, err := fetchCandidateCollection(netCtx, adapter, chosen)
+	if len(located.adapters) > 0 {
+		return resolved{}, errAdapterRequired
+	}
+
+	var chosen source.CollectionCandidate
+	if loc.kind == locateBySavedRef {
+		chosen = located.candidates[0]
+	} else {
+		var current source.CollectionRef
+		if savedAdapter == located.adapter.ID() {
+			current = savedRef
+		}
+		chosen, err = chooseCandidate(located.candidates, kind, current)
+		if err != nil {
+			return resolved{}, err
+		}
+	}
+	col, err := fetchCandidateCollection(netCtx, located.adapter, chosen)
 	if err != nil {
 		return resolved{}, err
 	}
-	return resolved{adapter: adapter, ref: chosen.Ref, col: col}, nil
+	return resolved{adapter: located.adapter, ref: chosen.Ref, col: col}, nil
 }
 
 // chooseCandidate 按 kind 选候选：只有一个候选时 kind 可以为空；有多个候选且 kind 为空时，

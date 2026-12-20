@@ -337,6 +337,132 @@ describe('季面板：搜索源无链接绑定与编辑更换作品', () => {
       }),
     )
   })
+
+  it('预览后切到搜索源或点击更换作品时，不发多余请求且旧候选区立即清空', async () => {
+    vi.mocked(previewNewCollection).mockResolvedValue({
+      fromSavedItems: false,
+      candidates: [makeCandidate({ title: '已预览合集', sourceLabel: 'Animeko 本篇' })],
+    })
+    vi.mocked(searchSourceWorks).mockResolvedValue({
+      items: [{ workId: '17617', title: '搜索作品A', type: 'TV动画', episodeCount: 12 }],
+    })
+
+    renderRoutes('/catalog/1/11')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定合集' }))
+    const form = within(await screen.findByRole('region', { name: '绑定合集' }))
+
+    // 先在粘贴链接模式预览出候选
+    fireEvent.change(await form.findByRole('textbox', { name: '合集的链接' }), {
+      target: { value: 'https://bgm.tv/subject/400602' },
+    })
+    fireEvent.click(form.getByRole('button', { name: '预览' }))
+    expect(await form.findByText('已预览合集')).toBeInTheDocument()
+    expect(previewNewCollection).toHaveBeenCalledTimes(1)
+
+    // 切到「搜索源」：input 为 null，旧候选立即清空且不再发预览请求
+    fireEvent.click(form.getByRole('tab', { name: '搜索源' }))
+    expect(form.queryByText('已预览合集')).not.toBeInTheDocument()
+    expect(form.queryByRole('region', { name: '预览' })).not.toBeInTheDocument()
+    expect(previewNewCollection).toHaveBeenCalledTimes(1)
+
+    // 搜索并选作品，预览后再点「更换作品」：旧候选立即清空且不再发多余预览请求
+    fireEvent.click(form.getByRole('button', { name: '搜索' }))
+    fireEvent.click(await form.findByRole('button', { name: /搜索作品A/ }))
+    expect(await form.findByText('已预览合集')).toBeInTheDocument()
+    expect(previewNewCollection).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(form.getByRole('button', { name: '更换作品' }))
+    expect(form.queryByText('已预览合集')).not.toBeInTheDocument()
+    expect(form.queryByRole('region', { name: '预览' })).not.toBeInTheDocument()
+    expect(previewNewCollection).toHaveBeenCalledTimes(2)
+  })
+
+  it('编辑无链接季绑定选新作品后点「保持原作品」，完整恢复原有的条目覆盖', async () => {
+    const savedOverride = {
+      entryKey: '{"animeId":17617,"episodeId":176170001}',
+      action: 'ignore' as const,
+    }
+    all[0]!.seasons[0]!.seasonBindings = [
+      seasonBinding(1, {
+        adapter: 'dandanplay',
+        link: null,
+        sourceUrl: null,
+        sourceLabel: '弹弹play 本篇',
+        title: '旧作品',
+        overrides: [savedOverride],
+      }),
+    ]
+    vi.mocked(previewCollectionEdit).mockImplementation(async (_id, form) => ({
+      fromSavedItems: !form.workId,
+      candidates: [
+        makeCandidate({
+          title: form.workId === '18000' ? '新作品' : '旧作品',
+          current: !form.workId,
+          overrides: form.overrides ?? [],
+        }),
+      ],
+    }))
+    vi.mocked(searchSourceWorks).mockResolvedValue({
+      items: [{ workId: '18000', title: '新作品', type: 'TV动画', episodeCount: 12 }],
+    })
+    vi.mocked(saveCollection).mockResolvedValue(makeDetail({ title: '旧作品' }))
+
+    renderRoutes('/catalog/1/11')
+    const sb = await card('旧作品')
+    fireEvent.click(sb.getByRole('button', { name: '编辑' }))
+    const form = within(sb.getByRole('region', { name: '编辑季绑定' }))
+
+    await waitFor(() =>
+      expect(previewCollectionEdit).toHaveBeenCalledWith(1, {
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        overrides: [savedOverride],
+        refresh: false,
+      }),
+    )
+
+    // 更换作品并选中新作品（会清空 overrides）
+    fireEvent.click(form.getByRole('button', { name: '更换作品' }))
+    expect(form.queryByRole('region', { name: '预览' })).not.toBeInTheDocument()
+    expect(previewCollectionEdit).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(form.getByRole('button', { name: '搜索' }))
+    fireEvent.click(await form.findByRole('button', { name: /新作品/ }))
+    await waitFor(() =>
+      expect(previewCollectionEdit).toHaveBeenLastCalledWith(1, {
+        adapter: 'dandanplay',
+        workId: '18000',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        refresh: false,
+      }),
+    )
+
+    // 点「保持原作品」：恢复原有的 savedOverride 并重新预览、保存时带上它
+    fireEvent.click(form.getByRole('button', { name: '保持原作品' }))
+    await waitFor(() =>
+      expect(previewCollectionEdit).toHaveBeenLastCalledWith(1, {
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        overrides: [savedOverride],
+        refresh: false,
+      }),
+    )
+
+    fireEvent.click(await form.findByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(saveCollection).toHaveBeenCalledWith(1, {
+        collectionKind: 'MAIN',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        overrides: [savedOverride],
+      }),
+    )
+  })
 })
 
 describe('季面板：Bangumi 多源消歧与快捷菜单', () => {
@@ -384,14 +510,31 @@ describe('季面板：Bangumi 多源消歧与快捷菜单', () => {
     const chooser = within(await form.findByRole('radiogroup', { name: '选择弹幕源' }))
     expect(form.getByRole('button', { name: '创建' })).toBeDisabled()
 
-    // 选 Animeko
+    // 选 Animeko：仅发 1 次带 adapter 的预览请求，绝不携带旧空 adapter 多发请求
+    expect(previewNewCollection).toHaveBeenCalledTimes(1)
     fireEvent.click(chooser.getByRole('radio', { name: 'Animeko' }))
     expect(await form.findByText('Animeko 芙莉莲')).toBeInTheDocument()
+    expect(previewNewCollection).toHaveBeenCalledTimes(2)
+    expect(previewNewCollection).toHaveBeenNthCalledWith(2, 11, {
+      link: 'https://bgm.tv/subject/400602',
+      adapter: 'animeko',
+      episodePatterns: defaultPatterns,
+      mappingFrom: 1,
+      mappingTo: 1,
+    })
 
-    // 切到弹弹play：新预览返回前不得残留 Animeko 的旧候选
+    // 切到弹弹play：新预览返回前不得残留 Animeko 的旧候选，且只发 1 次带 dandanplay 的请求
     fireEvent.click(chooser.getByRole('radio', { name: '弹弹play' }))
     expect(form.queryByText('Animeko 芙莉莲')).not.toBeInTheDocument()
     expect(form.getByRole('button', { name: '创建' })).toBeDisabled()
+    expect(previewNewCollection).toHaveBeenCalledTimes(3)
+    expect(previewNewCollection).toHaveBeenNthCalledWith(3, 11, {
+      link: 'https://bgm.tv/subject/400602',
+      adapter: 'dandanplay',
+      episodePatterns: defaultPatterns,
+      mappingFrom: 1,
+      mappingTo: 1,
+    })
 
     // 弹弹play 预览返回后展示并可创建
     dandanDeferred.resolve({
@@ -513,5 +656,59 @@ describe('集面板：搜索源展开分集点选绑定与单集 Bangumi 不受�
     expect(form.getByRole('textbox', { name: '弹幕源链接' })).toHaveValue(
       'https://bgm.tv/ep/1227087',
     )
+  })
+
+  it('多可搜源返回相同 workId 时，切换搜索源会清空已展开分集与错误态', async () => {
+    vi.mocked(getSettings).mockResolvedValue(
+      settings({ sources: [animekoSource, dandanConfigured, extraSearchSource] }),
+    )
+    vi.mocked(searchSourceWorks).mockImplementation(async (sourceId) => ({
+      items: [
+        {
+          workId: '100',
+          title: sourceId === 'dandanplay' ? '弹弹源作品' : '扩展源作品',
+          type: 'TV动画',
+          episodeCount: 12,
+        },
+      ],
+    }))
+    vi.mocked(listSourceWorkEpisodes).mockImplementation(async (sourceId) => ({
+      items: [
+        {
+          group: 'MAIN',
+          groupLabel: '本篇',
+          episodeNumber: '1',
+          title: sourceId === 'dandanplay' ? '弹弹分集1' : '扩展分集1',
+          target: `${sourceId}:1`,
+        },
+      ],
+    }))
+    vi.mocked(createTargetBinding).mockRejectedValueOnce(
+      new ApiError('这一集已经绑定过这个弹幕源', 1, 409),
+    )
+
+    renderRoutes('/catalog/1/11/110')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定链接' }))
+    const form = within(await screen.findByRole('region', { name: '绑定链接' }))
+    fireEvent.click(form.getByRole('tab', { name: '搜索源' }))
+
+    // 在弹弹play 中搜索并展开 workId=100，触发一次绑定错误
+    fireEvent.click(form.getByRole('button', { name: '搜索' }))
+    fireEvent.click(await form.findByRole('button', { name: /弹弹源作品/ }))
+    fireEvent.click(await form.findByRole('button', { name: /1.*弹弹分集1/ }))
+    expect(await form.findByRole('alert')).toHaveTextContent('这一集已经绑定过这个弹幕源')
+    expect(listSourceWorkEpisodes).toHaveBeenCalledTimes(1)
+
+    // 切换到「测试可搜源」：清空错误态与展开态，重新搜索出相同 workId=100 时不得自动展开
+    const group = within(form.getByRole('radiogroup', { name: '选择搜索源' }))
+    fireEvent.click(group.getByRole('radio', { name: '测试可搜源' }))
+    expect(form.queryByRole('alert')).not.toBeInTheDocument()
+
+    fireEvent.click(form.getByRole('button', { name: '搜索' }))
+    const extraWorkBtn = await form.findByRole('button', { name: /扩展源作品/ })
+    expect(extraWorkBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(form.queryByText('弹弹分集1')).not.toBeInTheDocument()
+    expect(form.queryByText('扩展分集1')).not.toBeInTheDocument()
+    expect(listSourceWorkEpisodes).toHaveBeenCalledTimes(1)
   })
 })

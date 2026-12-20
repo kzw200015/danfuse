@@ -19,16 +19,18 @@ export default function SourceSearchBox({
   seriesTitle,
   originalTitle,
   disabled = false,
-  selectedWorkId,
+  selectedWork,
   onSelectWork,
+  onSourceChange,
   renderAfterWork,
 }: {
   sources: SourceSettings[]
   seriesTitle: string
   originalTitle?: string | null
   disabled?: boolean
-  selectedWorkId?: string | null
+  selectedWork?: { adapter: string; workId: string } | null
   onSelectWork: (source: SourceSettings, work: SourceWork) => void
+  onSourceChange?: (source: SourceSettings) => void
   renderAfterWork?: (source: SourceSettings, work: SourceWork) => ReactNode
 }) {
   const [selectedSourceId, setSelectedSourceId] = useState(sources[0]?.id ?? '')
@@ -79,10 +81,12 @@ export default function SourceSearchBox({
                 size="xs"
                 disabled={disabled || search.isPending}
                 onClick={() => {
+                  if (s.id === activeSource.id) return
                   setSelectedSourceId(s.id)
                   setResults(null)
                   setSearchedSource(null)
                   search.reset()
+                  onSourceChange?.(s)
                 }}
               >
                 {s.name}
@@ -144,7 +148,10 @@ export default function SourceSearchBox({
             </p>
           ) : (
             results.map((work) => {
-              const isSelected = selectedWorkId === work.workId
+              const isSelected =
+                selectedWork != null &&
+                selectedWork.adapter === searchedSource.id &&
+                selectedWork.workId === work.workId
               const meta = [
                 work.type,
                 work.episodeCount && work.episodeCount > 0 ? `${work.episodeCount} 集` : null,
@@ -161,7 +168,7 @@ export default function SourceSearchBox({
                   <button
                     type="button"
                     disabled={disabled}
-                    aria-pressed={selectedWorkId !== undefined ? isSelected : undefined}
+                    aria-pressed={selectedWork !== undefined ? isSelected : undefined}
                     className="grid gap-0.5 rounded-md px-3 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
                     onClick={() => onSelectWork(searchedSource, work)}
                   >

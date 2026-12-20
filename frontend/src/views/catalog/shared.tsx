@@ -5,9 +5,11 @@ import {
   ExternalLinkIcon,
   ImageOffIcon,
   InfoIcon,
+  LinkIcon,
   Loader2Icon,
   MoreHorizontalIcon,
   PanelLeftIcon,
+  SearchIcon,
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 
@@ -269,6 +271,48 @@ export function FormFrame({ label, children }: { label: string; children: ReactN
       <div className="text-sm font-medium">{label}</div>
       {children}
     </section>
+  )
+}
+
+export type SourceInputMode = 'link' | 'search'
+
+/** 季面板与集面板共用的「粘贴链接 / 搜索源」切换栏 */
+export function SourceModeTabs({
+  mode,
+  disabled = false,
+  onChange,
+}: {
+  mode: SourceInputMode
+  disabled?: boolean
+  onChange: (next: SourceInputMode) => void
+}) {
+  return (
+    <div role="tablist" aria-label="绑定方式" className="flex items-center gap-1">
+      <Button
+        type="button"
+        role="tab"
+        aria-selected={mode === 'link'}
+        variant={mode === 'link' ? 'secondary' : 'ghost'}
+        size="xs"
+        disabled={disabled}
+        onClick={() => onChange('link')}
+      >
+        <LinkIcon />
+        粘贴链接
+      </Button>
+      <Button
+        type="button"
+        role="tab"
+        aria-selected={mode === 'search'}
+        variant={mode === 'search' ? 'secondary' : 'ghost'}
+        size="xs"
+        disabled={disabled}
+        onClick={() => onChange('search')}
+      >
+        <SearchIcon />
+        搜索源
+      </Button>
+    </div>
   )
 }
 

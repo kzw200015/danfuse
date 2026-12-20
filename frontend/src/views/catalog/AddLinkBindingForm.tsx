@@ -1,18 +1,19 @@
 import { useMemo, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { LinkIcon, Loader2Icon, SearchIcon } from 'lucide-react'
+import { useMutation } from '@tanstack/react-query'
+import { LinkIcon, Loader2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { createBinding, createTargetBinding } from '@/api/bindings'
-import { listSourceWorkEpisodes, type SourceWorkEpisode } from '@/api/sources'
+import type { SourceWorkEpisode } from '@/api/sources'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { useReloadSeries } from '@/hooks/use-series'
 import { hasSourceCapability, usableSearchSources, useSettings } from '@/hooks/use-settings'
+import { useSourceWorkEpisodes } from '@/hooks/use-sources'
 
-import { FormFrame } from './shared'
+import { FormFrame, SourceModeTabs, type SourceInputMode } from './shared'
 import SourceSearchBox from './SourceSearchBox'
 
 type CreateInput =
@@ -40,7 +41,7 @@ export default function AddLinkBindingForm({
   const { data: settings } = useSettings()
   const canLink = hasSourceCapability(settings, 'link')
   const searchSources = usableSearchSources(settings)
-  const [mode, setMode] = useState<'link' | 'search'>(initialLink || canLink ? 'link' : 'search')
+  const [mode, setMode] = useState<SourceInputMode>(initialLink || canLink ? 'link' : 'search')
   const activeMode = searchSources.length === 0 ? 'link' : !canLink ? 'search' : mode
 
   const [link, setLink] = useState(initialLink ?? '')
@@ -70,12 +71,7 @@ export default function AddLinkBindingForm({
   })
   const elapsed = useElapsed(create.isPending)
 
-  const episodesQuery = useQuery({
-    queryKey: ['source-work-episodes', expandedWork?.adapter, expandedWork?.workId],
-    queryFn: () => listSourceWorkEpisodes(expandedWork!.adapter, expandedWork!.workId),
-    enabled: activeMode === 'search' && expandedWork !== null,
-    gcTime: 0,
-  })
+  const episodesQuery = useSourceWorkEpisodes(expandedWork, activeMode === 'search')
 
   const episodeGroups = useMemo(() => {
     const items = episodesQuery.data?.items ?? []
@@ -94,38 +90,14 @@ export default function AddLinkBindingForm({
   return (
     <FormFrame label="绑定链接">
       {canLink && searchSources.length > 0 && (
-        <div role="tablist" aria-label="绑定方式" className="flex items-center gap-1">
-          <Button
-            type="button"
-            role="tab"
-            aria-selected={activeMode === 'link'}
-            variant={activeMode === 'link' ? 'secondary' : 'ghost'}
-            size="xs"
-            disabled={create.isPending}
-            onClick={() => {
-              create.reset()
-              setMode('link')
-            }}
-          >
-            <LinkIcon />
-            粘贴链接
-          </Button>
-          <Button
-            type="button"
-            role="tab"
-            aria-selected={activeMode === 'search'}
-            variant={activeMode === 'search' ? 'secondary' : 'ghost'}
-            size="xs"
-            disabled={create.isPending}
-            onClick={() => {
-              create.reset()
-              setMode('search')
-            }}
-          >
-            <SearchIcon />
-            搜索源
-          </Button>
-        </div>
+        <SourceModeTabs
+          mode={activeMode}
+          disabled={create.isPending}
+          onChange={(nextMode) => {
+            create.reset()
+            setMode(nextMode)
+          }}
+        />
       )}
 
       {activeMode === 'link' ? (
@@ -169,7 +141,11 @@ export default function AddLinkBindingForm({
             seriesTitle={seriesTitle}
             originalTitle={originalTitle}
             disabled={create.isPending}
-            selectedWorkId={expandedWork?.workId ?? null}
+            selectedWork={expandedWork}
+            onSourceChange={() => {
+              create.reset()
+              setExpandedWork(null)
+            }}
             onSelectWork={(source, work) => {
               create.reset()
               setExpandedWork((prev) =>

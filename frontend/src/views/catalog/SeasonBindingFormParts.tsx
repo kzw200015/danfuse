@@ -94,7 +94,7 @@ export function useRuleDraft(initial: EpisodeRuleForm) {
     setIgnore: (entryKey: string) =>
       setOverrides((prev) => upsertOverride(prev, { entryKey, action: 'ignore' })),
     clearOverride: (entryKey: string) => setOverrides((prev) => removeOverride(prev, entryKey)),
-    resetOverrides: () => setOverrides([]),
+    resetOverrides: (next: EntryOverride[] = []) => setOverrides(next),
     form,
   }
 }

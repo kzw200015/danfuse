@@ -1,5 +1,7 @@
-// Package handler 只读的设置（GET /api/settings）：从运行中的配置里挑出管理界面要用的部分。
-// 没有业务逻辑，直接读配置，不设 service。
+// Package handler 提供只读设置（GET /api/settings）以及面向远端弹幕源的辅助接口：
+// 凭据检测（POST /api/sources/{id}/auth-check）与只读的源作品搜索/分集展开
+// （GET /api/sources/{id}/search、GET /api/sources/{id}/search/{workId}/episodes）。
+// 这些接口只访问配置与源注册表，不读写数据库，不设 service。
 package handler
 
 import (

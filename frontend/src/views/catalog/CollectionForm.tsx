@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { LinkIcon, RefreshCwIcon, SearchIcon } from 'lucide-react'
+import { RefreshCwIcon, SearchIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import {
@@ -43,7 +43,7 @@ import {
   useCandidateOverrides,
   useRuleDraft,
 } from './SeasonBindingFormParts'
-import { FormFrame, SourceLink } from './shared'
+import { FormFrame, SourceLink, SourceModeTabs, type SourceInputMode } from './shared'
 import SourceSearchBox from './SourceSearchBox'
 
 /** 合集预览里正在等的提示：后端要识别链接、请求平台列出合集 */
@@ -182,7 +182,7 @@ function CollectionFormBody({
   const [replacingLinkless, setReplacingLinkless] = useState(false)
   const keepingLinkless = isLinklessSaved && !replacingLinkless
 
-  const [sourceMode, setSourceMode] = useState<'link' | 'search'>(
+  const [sourceMode, setSourceMode] = useState<SourceInputMode>(
     savedLink || canCollectionLink ? 'link' : 'search',
   )
   const activeSourceMode =
@@ -307,7 +307,7 @@ function CollectionFormBody({
         ? `默认偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间的秒数`
         : null))
 
-  const switchMode = (nextMode: 'link' | 'search') => {
+  const switchMode = (nextMode: SourceInputMode) => {
     if (nextMode === activeSourceMode) return
     setSourceMode(nextMode)
     setKind(null)
@@ -360,32 +360,11 @@ function CollectionFormBody({
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             {canCollectionLink && searchSources.length > 0 ? (
-              <div role="tablist" aria-label="绑定方式" className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeSourceMode === 'link'}
-                  variant={activeSourceMode === 'link' ? 'secondary' : 'ghost'}
-                  size="xs"
-                  disabled={save.isPending}
-                  onClick={() => switchMode('link')}
-                >
-                  <LinkIcon />
-                  粘贴链接
-                </Button>
-                <Button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeSourceMode === 'search'}
-                  variant={activeSourceMode === 'search' ? 'secondary' : 'ghost'}
-                  size="xs"
-                  disabled={save.isPending}
-                  onClick={() => switchMode('search')}
-                >
-                  <SearchIcon />
-                  搜索源
-                </Button>
-              </div>
+              <SourceModeTabs
+                mode={activeSourceMode}
+                disabled={save.isPending}
+                onChange={switchMode}
+              />
             ) : (
               <div />
             )}
@@ -398,7 +377,12 @@ function CollectionFormBody({
                 onClick={() => {
                   setReplacingLinkless(false)
                   setPickedWork(null)
+                  setLink('')
+                  setSubmittedLink('')
+                  setSelectedAdapter(null)
+                  setDisambiguation(null)
                   setKind(null)
+                  rules.resetOverrides(initialRules.overrides ?? [])
                 }}
               >
                 保持原作品
