@@ -243,7 +243,9 @@ export default function SeasonPanel({
             ? '把合集绑到这一季上，按集号对应在后台为各集建出绑定，开着追更时自动补建新出的集；手上有整季的弹幕存档时上传弹幕文件夹。季绑定建出的绑定只能在这里改。'
             : '手上有整季的弹幕存档时上传弹幕文件夹，按集号对应当场为各集建出绑定。季绑定建出的绑定只能在这里改。'}
         </p>
-        {open === 'collection' && <AddCollectionForm seasonId={season.id} onClose={close} />}
+        {open === 'collection' && (
+          <AddCollectionForm seasonId={season.id} seasonNumber={season.number} onClose={close} />
+        )}
         {open === 'folder' && <AddFolderForm seasonId={season.id} onClose={close} />}
         {season.seasonBindings.map((sb) => (
           <SeasonBindingCard
