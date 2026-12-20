@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   hashKey,
   queryOptions,
@@ -108,9 +108,10 @@ export const previewDebounce = 600
 /**
  * 季绑定表单的预览，随表单自动刷新：同一 keyPrefix 下连续修改 input 时防抖 0.6 秒后再请求；
  * 首次挂载或 keyPrefix 变化（切换来源、模式、作品）时立即同步为当前 input，不把旧 keyPrefix 的防抖值带到新 keyPrefix，
- * 新 keyPrefix 下的首次非空 input 立即请求并清空旧来源的预览缓存；input 为 null 时立即禁用查询，不发请求且不让早先在途请求污染结果。
- * 调用 forceRefresh 可跳过防抖并以 { force: true } 立即重新请求。
- * 预览不缓存（离开后即丢弃）；同一 keyPrefix 下重新预览进行中或失败时仍保留上一次成功的 preview，便于对照修改规则。
+ * 新 keyPrefix 下的首次非空 input 立即请求并清空旧来源的预览；input 为 null 时立即禁用查询，不发请求且不让早先在途请求污染结果。
+ * 调用 forceRefresh 可跳过防抖并以 { force: true } 立即重新请求，使当前 keyPrefix 的旧表单缓存失效。
+ * 预览缓存在当前表单挂载期间按 (scopeId, keyPrefix, input) 复用，使同一表单内来回切源或恢复参数时零闪烁；表单卸载时自动清空。
+ * 同一 keyPrefix 下重新预览进行中或失败时仍保留上一次成功的 preview，便于对照修改规则。
  * current 表示 preview 是按当前的 input 算出的：防抖中、请求中、失败或 input 为 null 时都为 false，此时不能保存。
  */
 export function useSeasonBindingPreview<T>(
@@ -118,6 +119,8 @@ export function useSeasonBindingPreview<T>(
   preview: (input: T, options?: { force?: boolean }) => Promise<Preview>,
   input: T | null,
 ) {
+  const queryClient = useQueryClient()
+  const scopeId = useId()
   const prefixKey = hashKey(keyPrefix)
   const inputKey = hashKey([input])
   const latestRef = useRef(input)
@@ -125,11 +128,21 @@ export function useSeasonBindingPreview<T>(
     latestRef.current = input
   })
 
+  // 表单卸载时清理本次打开表单期间的预览缓存，避免下次打开复用过期的槽位派生结果
+  useEffect(() => {
+    return () => {
+      queryClient.removeQueries({ queryKey: [scopeId] })
+    }
+  }, [queryClient, scopeId])
+
+  // 按 prefixKey 记录手动刷新版本号：点击刷新只递增当前前缀版本，切走切回天然命中最新缓存
+  const [versions, setVersions] = useState<Record<string, number>>({})
+  const version = versions[prefixKey] ?? 0
+
   const [debounced, setDebounced] = useState(() => ({
     prefix: prefixKey,
     key: inputKey,
     value: input,
-    forceSeq: 0,
     force: false,
   }))
 
@@ -137,7 +150,7 @@ export function useSeasonBindingPreview<T>(
   const prefixChanged = debounced.prefix !== prefixKey
   const syncImmediately = prefixChanged || (input === null && debounced.value !== null)
   const active = syncImmediately
-    ? { prefix: prefixKey, key: inputKey, value: input, forceSeq: 0, force: false }
+    ? { prefix: prefixKey, key: inputKey, value: input, force: false }
     : debounced
 
   if (syncImmediately) {
@@ -148,13 +161,12 @@ export function useSeasonBindingPreview<T>(
     if (debounced.prefix !== prefixKey || debounced.key === inputKey) return
     const timer = setTimeout(
       () =>
-        setDebounced((prev) => ({
+        setDebounced({
           prefix: prefixKey,
           key: inputKey,
           value: latestRef.current,
-          forceSeq: prev.forceSeq,
           force: false,
-        })),
+        }),
       previewDebounce,
     )
     return () => clearTimeout(timer)
@@ -162,13 +174,13 @@ export function useSeasonBindingPreview<T>(
 
   const forceRefresh = useCallback(() => {
     if (latestRef.current === null) return
-    setDebounced((prev) => ({
+    setVersions((prev) => ({ ...prev, [prefixKey]: (prev[prefixKey] ?? 0) + 1 }))
+    setDebounced({
       prefix: prefixKey,
       key: inputKey,
       value: latestRef.current,
-      forceSeq: prev.forceSeq + 1,
       force: true,
-    }))
+    })
   }, [prefixKey, inputKey])
 
   const [lastState, setLastState] = useState<{ prefix: string; data: Preview | undefined }>({
@@ -179,13 +191,11 @@ export function useSeasonBindingPreview<T>(
 
   const enabled = active.value !== null
   const query = useQuery({
-    queryKey: active.force
-      ? [...keyPrefix, active.value, { force: active.forceSeq }]
-      : [...keyPrefix, active.value],
+    queryKey: [scopeId, ...keyPrefix, version, active.value],
     queryFn: () =>
       active.force ? preview(active.value!, { force: true }) : preview(active.value!),
     enabled,
-    gcTime: 0,
+    gcTime: Infinity,
     staleTime: Infinity,
   })
 

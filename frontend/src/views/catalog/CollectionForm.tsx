@@ -48,7 +48,7 @@ import {
   FormFrame,
   SourceLink,
   SourceModeTabs,
-  SourceRadioGroup,
+  SourceToggleGroup,
   useSourceInputMode,
 } from './shared'
 import SourceSearchBox from './SourceSearchBox'
@@ -313,6 +313,37 @@ function CollectionFormBody({
         : null))
 
   const showModeTabs = canCollectionLink && searchSources.length > 0
+  const hasResultSection = Boolean(activeAdapters) || candidates.length > 0
+
+  const handleAdapterChange = (nextAdapter: string) => {
+    if (!activeAdapters) return
+    setSavedAdapters({ link: submittedLink, adapters: activeAdapters })
+    rules.resetOverrides()
+    setSelectedAdapter(nextAdapter)
+    resetChoice()
+  }
+
+  const keepOriginalButton = isLinklessSaved ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="xs"
+      className="ml-auto shrink-0"
+      disabled={save.isPending}
+      onClick={() => {
+        setReplacingLinkless(false)
+        setPickedWork(null)
+        setLink('')
+        setSubmittedLink('')
+        setSelectedAdapter(null)
+        setSavedAdapters(null)
+        resetChoice()
+        rules.resetOverrides(initialRules.overrides ?? [])
+      }}
+    >
+      保持原作品
+    </Button>
+  ) : null
 
   return (
     <>
@@ -348,104 +379,63 @@ function CollectionFormBody({
           }
         />
       ) : (
-        <>
-          {(showModeTabs || isLinklessSaved) && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {showModeTabs && (
-                <SourceModeTabs
-                  mode={activeSourceMode}
-                  disabled={save.isPending}
-                  onChange={(nextMode) => {
-                    if (nextMode === activeSourceMode) return
-                    setSourceMode(nextMode)
-                    resetChoice()
-                  }}
-                />
-              )}
-              {isLinklessSaved && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  className="ml-auto"
-                  disabled={save.isPending}
-                  onClick={() => {
-                    setReplacingLinkless(false)
-                    setPickedWork(null)
-                    setLink('')
-                    setSubmittedLink('')
-                    setSelectedAdapter(null)
-                    setSavedAdapters(null)
-                    resetChoice()
-                    rules.resetOverrides(initialRules.overrides ?? [])
-                  }}
-                >
-                  保持原作品
-                </Button>
-              )}
-            </div>
+        <div className="grid gap-2.5">
+          {showModeTabs ? (
+            <SourceModeTabs
+              mode={activeSourceMode}
+              disabled={save.isPending}
+              trailing={keepOriginalButton}
+              onChange={(nextMode) => {
+                if (nextMode === activeSourceMode) return
+                setSourceMode(nextMode)
+                resetChoice()
+              }}
+            />
+          ) : (
+            keepOriginalButton && <div className="flex justify-end">{keepOriginalButton}</div>
           )}
 
           {activeSourceMode === 'link' ? (
-            <>
-              <form
-                className="flex flex-col gap-2 sm:flex-row sm:items-center"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  const nextLink = link.trim()
-                  if (!nextLink) return
-                  if (nextLink !== submittedLink) {
-                    rules.resetOverrides()
-                    setSelectedAdapter(
-                      target.kind === 'edit' && nextLink === savedLink
-                        ? target.binding.adapter
-                        : null,
-                    )
-                    setSavedAdapters(null)
-                  }
-                  resetChoice()
-                  setSubmittedLink(nextLink)
-                }}
-              >
-                <Input
-                  autoFocus={target.kind === 'add'}
-                  aria-label="合集的链接"
-                  placeholder="粘贴合集、番剧链接或分享文本"
-                  value={link}
-                  disabled={save.isPending}
-                  onChange={(e) => setLink(e.target.value)}
-                />
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button type="submit" variant="outline" disabled={save.isPending || !link.trim()}>
-                    <SearchIcon />
-                    预览
-                  </Button>
-                  {target.kind === 'edit' && savedLink && !linkDirty && (
-                    <RefreshCollectionButton
-                      disabled={save.isPending}
-                      onClick={result.forceRefresh}
-                    />
-                  )}
-                </div>
-              </form>
-
-              {activeAdapters && (
-                <SourceRadioGroup
-                  label="选择弹幕源"
-                  prompt={selectedAdapter ? '切换来源：' : '该链接支持多个弹幕源，请选择来源：'}
-                  options={activeAdapters}
-                  value={selectedAdapter}
-                  disabled={save.isPending}
-                  className="gap-2 rounded-md border bg-background/70 px-3 py-2"
-                  onChange={(nextAdapter) => {
-                    setSavedAdapters({ link: submittedLink, adapters: activeAdapters })
-                    rules.resetOverrides()
-                    setSelectedAdapter(nextAdapter)
-                    resetChoice()
-                  }}
-                />
-              )}
-            </>
+            <form
+              className="flex flex-col gap-2 sm:flex-row sm:items-center"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const nextLink = link.trim()
+                if (!nextLink) return
+                if (nextLink !== submittedLink) {
+                  rules.resetOverrides()
+                  setSelectedAdapter(
+                    target.kind === 'edit' && nextLink === savedLink
+                      ? target.binding.adapter
+                      : null,
+                  )
+                  setSavedAdapters(null)
+                }
+                resetChoice()
+                setSubmittedLink(nextLink)
+              }}
+            >
+              <Input
+                autoFocus={target.kind === 'add'}
+                aria-label="合集的链接"
+                placeholder="粘贴合集、番剧链接或分享文本"
+                value={link}
+                disabled={save.isPending}
+                onChange={(e) => setLink(e.target.value)}
+              />
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button type="submit" variant="outline" disabled={save.isPending || !link.trim()}>
+                  <SearchIcon />
+                  预览
+                </Button>
+                {target.kind === 'edit' && savedLink && !linkDirty && (
+                  <RefreshCollectionButton
+                    disabled={save.isPending}
+                    onClick={result.forceRefresh}
+                  />
+                )}
+              </div>
+            </form>
           ) : pickedWork ? (
             <SelectedWorkCard
               label="已选搜索作品"
@@ -484,106 +474,122 @@ function CollectionFormBody({
               }}
             />
           )}
-        </>
-      )}
-
-      {candidates.length > 1 && (
-        <div role="radiogroup" aria-label="选择要绑定的合集" className="grid gap-1.5">
-          <p className="text-xs text-muted-foreground">这个作品对应多个合集，选一个：</p>
-          {candidates.map((c) => (
-            <button
-              key={c.collectionKind}
-              type="button"
-              role="radio"
-              aria-checked={c === selected}
-              disabled={save.isPending}
-              className={cn(
-                'rounded-md border px-3 py-2 text-left text-sm hover:bg-muted',
-                c === selected && 'border-primary bg-muted',
-              )}
-              onClick={() => setChoice({ kind: c.collectionKind, follow: null })}
-            >
-              {candidateText(c)}
-              <span className="block text-xs text-muted-foreground">
-                {c.sourceLabel}
-                {c.finished && ' · 已完结'}
-                {c.current && ' · 现在保存的'}
-              </span>
-            </button>
-          ))}
         </div>
       )}
 
-      {selected && (
-        <div>
-          {selected.sourceUrl ? (
-            <SourceLink href={selected.sourceUrl}>{selected.title}</SourceLink>
-          ) : (
-            <span className="font-medium break-all">{selected.title}</span>
-          )}
-          <div className="text-xs text-muted-foreground">
-            {selected.sourceLabel} · 共 {selected.items.length} 条{selected.finished && ' · 已完结'}
-            {isFromSavedItems && ' · 基于已保存条目本地预览'}
-          </div>
-          {target.kind === 'edit' && selected.finished && target.binding.follow && (
-            <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-              已完结，全集补齐后会自动关闭追更，也可手动关闭。
-            </p>
-          )}
-        </div>
-      )}
-
-      {candidates.length > 0 && (
-        <RuleFields
-          draft={rules}
-          // 番剧的集号由平台给出，只有按规则编号的合集要集号规则
-          showPatterns={selected?.numberedByRule ?? false}
-          prefix="合集"
-          disabled={save.isPending}
-        />
-      )}
-
-      {target.kind === 'add' && selected && (
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md border bg-background/60 px-3 py-2 text-xs">
-          <div className="flex items-center gap-1.5">
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <Switch
-                size="sm"
-                checked={effectiveFollow}
-                disabled={save.isPending}
-                onCheckedChange={(on) => setChoice((prev) => ({ ...prev, follow: on }))}
-              />
-              开启追更
-            </label>
-            {settings && (
-              <InfoTip
-                label="追更说明"
-                content={`开着时${followRuleText(settings.follow)}。已完结且目录无缺集时默认关闭，也可以按需开启；全集补齐后会自动关闭。`}
-              />
-            )}
-            {selected.finished && !hasMissingEpisode && !effectiveFollow && (
-              <span className="text-muted-foreground">（已完结，默认关闭）</span>
-            )}
-            {selected.finished && hasMissingEpisode && effectiveFollow && (
-              <span className="text-muted-foreground">（已完结但目录缺集，默认开启）</span>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <label htmlFor={defaultOffsetId} className="text-muted-foreground">
-              默认偏移
-            </label>
-            <Input
-              id={defaultOffsetId}
-              aria-label="默认偏移（秒）"
-              className="h-8 w-20 text-right tabular-nums md:h-7"
-              inputMode="decimal"
-              aria-invalid={parsedDefaultOffset === null && !isIntermediateOffset(offsetText)}
-              value={offsetText}
+      {hasResultSection && (
+        <div className="grid gap-3 border-t pt-3">
+          {activeAdapters && (
+            <SourceToggleGroup
+              label="选择弹幕源"
+              prompt={selectedAdapter ? '弹幕源' : '该链接支持多个弹幕源，请选择来源：'}
+              options={activeAdapters}
+              value={selectedAdapter}
               disabled={save.isPending}
-              onChange={(e) => setOffsetText(e.target.value)}
+              onChange={handleAdapterChange}
             />
-            <span className="text-muted-foreground">秒</span>
-          </div>
+          )}
+
+          {candidates.length > 1 && (
+            <div role="radiogroup" aria-label="选择要绑定的合集" className="grid gap-1.5">
+              <p className="text-xs text-muted-foreground">这个作品对应多个合集，选一个：</p>
+              {candidates.map((c) => (
+                <button
+                  key={c.collectionKind}
+                  type="button"
+                  role="radio"
+                  aria-checked={c === selected}
+                  disabled={save.isPending}
+                  className={cn(
+                    'rounded-md border px-3 py-2 text-left text-sm hover:bg-muted',
+                    c === selected && 'border-primary bg-muted',
+                  )}
+                  onClick={() => setChoice({ kind: c.collectionKind, follow: null })}
+                >
+                  {candidateText(c)}
+                  <span className="block text-xs text-muted-foreground">
+                    {c.sourceLabel}
+                    {c.finished && ' · 已完结'}
+                    {c.current && ' · 现在保存的'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {selected && (
+            <div>
+              {selected.sourceUrl ? (
+                <SourceLink href={selected.sourceUrl}>{selected.title}</SourceLink>
+              ) : (
+                <span className="font-medium break-all">{selected.title}</span>
+              )}
+              <div className="text-xs text-muted-foreground">
+                {selected.sourceLabel} · 共 {selected.items.length} 条
+                {selected.finished && ' · 已完结'}
+                {isFromSavedItems && ' · 基于已保存条目本地预览'}
+              </div>
+              {target.kind === 'edit' && selected.finished && target.binding.follow && (
+                <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                  已完结，全集补齐后会自动关闭追更，也可手动关闭。
+                </p>
+              )}
+            </div>
+          )}
+
+          {candidates.length > 0 && (
+            <RuleFields
+              draft={rules}
+              // 番剧的集号由平台给出，只有按规则编号的合集要集号规则
+              showPatterns={selected?.numberedByRule ?? false}
+              prefix="合集"
+              disabled={save.isPending}
+            />
+          )}
+
+          {target.kind === 'add' && selected && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md border bg-background/60 px-3 py-2 text-xs">
+              <div className="flex items-center gap-1.5">
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <Switch
+                    size="sm"
+                    checked={effectiveFollow}
+                    disabled={save.isPending}
+                    onCheckedChange={(on) => setChoice((prev) => ({ ...prev, follow: on }))}
+                  />
+                  开启追更
+                </label>
+                {settings && (
+                  <InfoTip
+                    label="追更说明"
+                    content={`开着时${followRuleText(settings.follow)}。已完结且目录无缺集时默认关闭，也可以按需开启；全集补齐后会自动关闭。`}
+                  />
+                )}
+                {selected.finished && !hasMissingEpisode && !effectiveFollow && (
+                  <span className="text-muted-foreground">（已完结，默认关闭）</span>
+                )}
+                {selected.finished && hasMissingEpisode && effectiveFollow && (
+                  <span className="text-muted-foreground">（已完结但目录缺集，默认开启）</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <label htmlFor={defaultOffsetId} className="text-muted-foreground">
+                  默认偏移
+                </label>
+                <Input
+                  id={defaultOffsetId}
+                  aria-label="默认偏移（秒）"
+                  className="h-8 w-20 text-right tabular-nums md:h-7"
+                  inputMode="decimal"
+                  aria-invalid={parsedDefaultOffset === null && !isIntermediateOffset(offsetText)}
+                  value={offsetText}
+                  disabled={save.isPending}
+                  onChange={(e) => setOffsetText(e.target.value)}
+                />
+                <span className="text-muted-foreground">秒</span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

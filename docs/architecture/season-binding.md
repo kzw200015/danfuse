@@ -216,7 +216,7 @@ DELETE /api/season-bindings/:id
   - `RuleFields` 是集号规则与集号对应的输入框，`useRuleDraft` 同时管理集号规则、集号对应与条目覆盖（`overrides`）及同层手动指定撞车检测（`pinConflictEpisodes`），编辑态从 `binding.overrides` 回填；
   - `PreviewSection` 是汇总标签（`summaryTags`）、`PreviewTable`（展示匹配来源徽标「Bangumi 匹配」「手动指定」与「已忽略」状态，行内提供「指定集号（含本季已有集快捷选择与非负整数输入） / 忽略 / 恢复默认」控件，同层手动指定撞车行标红并禁用保存；要删的槽位接在表尾）和带确认的保存。
 - `useSeasonBindingPreview`（`use-season-bindings.ts`）让预览随表单自动刷新：
-  - 查询键是防抖（`previewDebounce`，600ms）后的输入，不缓存，重新预览时保留上一次的结果。
+  - 查询键按当前表单实例隔离并经防抖（`previewDebounce`，600ms）后请求；在当前表单挂载期间复用同来源与参数的预览缓存（避免来回切源或恢复原作品时闪烁），点「刷新合集」时清除当前前缀缓存，表单卸载时自动清理；同一前缀下重新预览时保留上一次的结果。
   - `current` 为 false（还没防抖完、正在预览、预览失败）时不能保存；保存不比较表单改没改。
   - 有删除或替换时，保存前用确认框逐条列出要删的绑定，并说明替换的集偏移归零。
 - 季绑定卡片（`SeasonBindingCard`）两种共用：

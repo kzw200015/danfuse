@@ -5,7 +5,6 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { deleteSeries, type Episode, type Season, type SeriesDetail } from '@/api/series'
 import { Tip } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
-import { buttonVariants } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatDuration } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -180,7 +179,7 @@ export default function SeriesColumn({
         <>
           <nav
             aria-label="季"
-            className="flex flex-nowrap gap-1 overflow-x-auto border-b p-2 [scrollbar-width:thin]"
+            className="flex flex-nowrap gap-1 overflow-x-auto border-b px-2 [scrollbar-width:thin]"
           >
             {series.seasons.map((se) => {
               const selected = se.id === season?.id
@@ -202,11 +201,12 @@ export default function SeriesColumn({
                         : undefined
                     }
                     aria-current={selected ? 'true' : undefined}
-                    className={buttonVariants({
-                      size: 'xs',
-                      variant: selected ? 'secondary' : 'ghost',
-                      className: 'shrink-0 gap-1',
-                    })}
+                    className={cn(
+                      'relative inline-flex h-8 shrink-0 items-center gap-1 px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset coarse:h-10',
+                      selected
+                        ? 'text-foreground after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
                   >
                     {seasonLabel(se)}
                     {status.failureCount > 0 && (

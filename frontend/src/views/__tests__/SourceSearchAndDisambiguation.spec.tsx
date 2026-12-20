@@ -268,8 +268,8 @@ describe('季面板：搜索源无链接绑定与编辑更换作品', () => {
     const form = within(await screen.findByRole('region', { name: '绑定合集' }))
     fireEvent.click(await form.findByRole('tab', { name: '搜索源' }))
 
-    const group = within(form.getByRole('radiogroup', { name: '选择搜索源' }))
-    fireEvent.click(group.getByRole('radio', { name: '测试可搜源' }))
+    const group = within(form.getByRole('group', { name: '选择搜索源' }))
+    fireEvent.click(group.getByRole('button', { name: '测试可搜源' }))
     fireEvent.click(form.getByRole('button', { name: '搜索' }))
 
     await waitFor(() =>
@@ -440,17 +440,10 @@ describe('季面板：搜索源无链接绑定与编辑更换作品', () => {
       }),
     )
 
-    // 点「保持原作品」：恢复原有的 savedOverride 并重新预览、保存时带上它
+    // 点「保持原作品」：恢复原有的 savedOverride，复用本表单原作品预览缓存（不重复请求），保存时带上它
     fireEvent.click(form.getByRole('button', { name: '保持原作品' }))
-    await waitFor(() =>
-      expect(previewCollectionEdit).toHaveBeenLastCalledWith(1, {
-        episodePatterns: defaultPatterns,
-        mappingFrom: 1,
-        mappingTo: 1,
-        overrides: [savedOverride],
-        refresh: false,
-      }),
-    )
+    expect(await form.findByText(/基于已保存条目本地预览/)).toBeInTheDocument()
+    expect(previewCollectionEdit).toHaveBeenCalledTimes(2)
 
     fireEvent.click(await form.findByRole('button', { name: '保存' }))
     await waitFor(() =>
@@ -507,12 +500,12 @@ describe('季面板：Bangumi 多源消歧与快捷菜单', () => {
     fireEvent.click(form.getByRole('button', { name: '预览' }))
 
     // 后端返回 adapters：展示来源选择器，创建按钮禁用
-    const chooser = within(await form.findByRole('radiogroup', { name: '选择弹幕源' }))
+    const chooser = within(await form.findByRole('group', { name: '选择弹幕源' }))
     expect(form.getByRole('button', { name: '创建' })).toBeDisabled()
 
     // 选 Animeko：仅发 1 次带 adapter 的预览请求，绝不携带旧空 adapter 多发请求
     expect(previewNewCollection).toHaveBeenCalledTimes(1)
-    fireEvent.click(chooser.getByRole('radio', { name: 'Animeko' }))
+    fireEvent.click(chooser.getByRole('button', { name: 'Animeko' }))
     expect(await form.findByText('Animeko 芙莉莲')).toBeInTheDocument()
     expect(previewNewCollection).toHaveBeenCalledTimes(2)
     expect(previewNewCollection).toHaveBeenNthCalledWith(2, 11, {
@@ -524,7 +517,7 @@ describe('季面板：Bangumi 多源消歧与快捷菜单', () => {
     })
 
     // 切到弹弹play：新预览返回前不得残留 Animeko 的旧候选，且只发 1 次带 dandanplay 的请求
-    fireEvent.click(chooser.getByRole('radio', { name: '弹弹play' }))
+    fireEvent.click(chooser.getByRole('button', { name: '弹弹play' }))
     expect(form.queryByText('Animeko 芙莉莲')).not.toBeInTheDocument()
     expect(form.getByRole('button', { name: '创建' })).toBeDisabled()
     expect(previewNewCollection).toHaveBeenCalledTimes(3)
@@ -700,8 +693,8 @@ describe('集面板：搜索源展开分集点选绑定与单集 Bangumi 不受�
     expect(listSourceWorkEpisodes).toHaveBeenCalledTimes(1)
 
     // 切换到「测试可搜源」：清空错误态与展开态，重新搜索出相同 workId=100 时不得自动展开
-    const group = within(form.getByRole('radiogroup', { name: '选择搜索源' }))
-    fireEvent.click(group.getByRole('radio', { name: '测试可搜源' }))
+    const group = within(form.getByRole('group', { name: '选择搜索源' }))
+    fireEvent.click(group.getByRole('button', { name: '测试可搜源' }))
     expect(form.queryByRole('alert')).not.toBeInTheDocument()
 
     fireEvent.click(form.getByRole('button', { name: '搜索' }))

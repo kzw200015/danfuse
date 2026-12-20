@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
-import { SourceRadioGroup } from './shared'
+import { SourceToggleGroup } from './shared'
 
 /**
  * 源搜索公共面板：季面板（选作品进预览）与集面板（选作品展开分集）共用。
@@ -66,13 +66,12 @@ export default function SourceSearchBox({
     <div className="grid gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         {sources.length > 1 ? (
-          <SourceRadioGroup
+          <SourceToggleGroup
             label="选择搜索源"
             prompt="搜索源："
             options={sources}
             value={activeSource.id}
             disabled={disabled || search.isPending}
-            className="gap-1"
             onChange={(nextId) => {
               const next = sources.find((s) => s.id === nextId)
               if (!next) return

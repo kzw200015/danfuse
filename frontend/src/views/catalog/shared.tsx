@@ -27,6 +27,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Progress } from '@/components/ui/progress'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { formatAgo, formatDateTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useLayoutStore } from '@/stores/layout'
@@ -281,15 +282,14 @@ export function useSourceInputMode(canLink: boolean, hasSearch: boolean, preferL
   return [activeMode, setMode] as const
 }
 
-/** 季面板与集面板共用的来源单选按钮组（搜索源切换、共享链接多源消歧） */
-export function SourceRadioGroup({
+/** 季面板与集面板共用的来源单选切换组（搜索源切换、共享链接多源消歧） */
+export function SourceToggleGroup({
   label,
   prompt,
   options,
   value,
   disabled = false,
   onChange,
-  className,
 }: {
   label: string
   prompt: string
@@ -297,44 +297,48 @@ export function SourceRadioGroup({
   value: string | null
   disabled?: boolean
   onChange: (id: string) => void
-  className?: string
 }) {
   return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className={cn('flex flex-wrap items-center gap-1.5 text-xs', className)}
-    >
+    <div className="flex flex-wrap items-center gap-2 text-xs">
       <span className="text-muted-foreground">{prompt}</span>
-      {options.map((opt) => (
-        <Button
-          key={opt.id}
-          type="button"
-          role="radio"
-          aria-checked={value === opt.id}
-          variant={value === opt.id ? 'secondary' : 'outline'}
-          size="xs"
-          disabled={disabled}
-          onClick={() => {
-            if (value !== opt.id) onChange(opt.id)
-          }}
-        >
-          {opt.name}
-        </Button>
-      ))}
+      <ToggleGroup
+        aria-label={label}
+        variant="outline"
+        size="sm"
+        spacing={0}
+        disabled={disabled}
+        value={value ? [value] : []}
+        onValueChange={(next) => {
+          const picked = next[0]
+          if (picked && picked !== value) onChange(picked)
+        }}
+      >
+        {options.map((opt) => (
+          <ToggleGroupItem
+            key={opt.id}
+            value={opt.id}
+            className="h-6 px-2.5 text-xs text-muted-foreground aria-pressed:text-foreground coarse:h-8"
+          >
+            {opt.name}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
     </div>
   )
 }
 
-/** 季面板与集面板共用的「粘贴链接 / 搜索源」切换栏 */
+/** 季面板与集面板共用的「粘贴链接 / 搜索源」切换栏：底线 Tab，与下方输入区形成明确上下层级 */
 export function SourceModeTabs({
   mode,
   disabled = false,
   onChange,
+  trailing,
 }: {
   mode: SourceInputMode
   disabled?: boolean
   onChange: (next: SourceInputMode) => void
+  /** 可选：贴在底线 Tab 右侧的次要操作（如编辑无链接季绑定时的「保持原作品」） */
+  trailing?: ReactNode
 }) {
   return (
     <Tabs
@@ -342,17 +346,33 @@ export function SourceModeTabs({
       onValueChange={(v) => {
         if (v === 'link' || v === 'search') onChange(v)
       }}
+      className="gap-0"
     >
-      <TabsList aria-label="绑定方式" className="group-data-horizontal/tabs:h-7">
-        <TabsTrigger value="link" disabled={disabled} className="gap-1 px-2 text-xs">
-          <LinkIcon className="size-3.5" />
-          粘贴链接
-        </TabsTrigger>
-        <TabsTrigger value="search" disabled={disabled} className="gap-1 px-2 text-xs">
-          <SearchIcon className="size-3.5" />
-          搜索源
-        </TabsTrigger>
-      </TabsList>
+      <div className="flex items-center justify-between gap-2 border-b">
+        <TabsList
+          variant="line"
+          aria-label="绑定方式"
+          className="gap-4 rounded-none p-0 group-data-horizontal/tabs:h-auto"
+        >
+          <TabsTrigger
+            value="link"
+            disabled={disabled}
+            className="flex-none gap-1.5 rounded-none px-0.5 py-1.5 text-xs after:bottom-[-1px]"
+          >
+            <LinkIcon className="size-3.5" />
+            粘贴链接
+          </TabsTrigger>
+          <TabsTrigger
+            value="search"
+            disabled={disabled}
+            className="flex-none gap-1.5 rounded-none px-0.5 py-1.5 text-xs after:bottom-[-1px]"
+          >
+            <SearchIcon className="size-3.5" />
+            搜索源
+          </TabsTrigger>
+        </TabsList>
+        {trailing}
+      </div>
     </Tabs>
   )
 }
