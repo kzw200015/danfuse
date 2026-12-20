@@ -4,19 +4,20 @@
 
 ## 文件
 
-下表是 `service/` 里的文件；`handler/` 里是入口 `routes.go`（`Handler`、`Register`）和同名的 `season_binding.go`、`collection.go`、`folder.go`。
+下表是 `service/` 里的文件；`handler/` 里是入口 `handler.go`（`Handler`、`NewHandler`）和同名的 `season_binding.go`、`collection.go`、`folder.go`；`dao/` 与业务功能同名分文件（含 `override.sql`）。
 
 | 文件 | 内容 |
 | --- | --- |
-| `derive.go` | 派生函数 `Derive` |
+| `derive.go` | 三层匹配派生函数 `Derive`（条目覆盖 > 外部 ID 精确匹配 > 自动集号对应） |
 | `derive_input.go` | 派生的输入从哪里来：`collectionEntries`、`storedCollection`、`folderEntries`、`episodeSlots`、`episodeSlotsBatch` |
-| `collection.go` | 合集的预览、创建、保存：`listCandidates`、`resolve`、`chooseCandidate`、`saveItems`、`saveListed` |
+| `override.go` | 条目覆盖类型、格式/撞车校验 `ValidateOverrides`、保存过滤与读写（`loadOverrides`、`replaceOverrides`） |
+| `collection.go` | 合集的预览、创建、保存：`listCandidates`、`resolve`、`chooseCandidate`、`saveItems` |
 | `backfill.go` | 合集的后台循环、租约、追更的扫描、一轮补建 |
 | `folder.go` | 文件夹的预览与事务写入（`applyFolder`、`writeEntries`、`writeFolderSlots`） |
 | `folder_upload.go` | 上传文件夹的纯内存路径分组（`groupFolder`）、解析、条目比对与多文件合并 |
-| `service.go` | `Service`、构造、错误与共用的取、锁 |
-| `season_binding.go` | 不分种类的操作：详情 `Get`、剧详情里的列表 `ListBySeries`、开关追更 `SetFollow`、按种类分派的立即补建 `Backfill`、删除 `Delete` |
-| `view.go` | JSON：`View`（公共字段加 `*CollectionView` / `*FolderView`）、`Detail`、`ItemView`、`SlotView`、`Preview`、`Candidate`、`Summary` |
+| `service.go` | `Service`、构造、错误、预览缓存与共用的取、锁 |
+| `season_binding.go` | 不分种类的操作：详情 `Get`、剧详情里的列表 `ListBySeries`、开关追更 `SetFollow`、按种类分派的立即补建 `Backfill`、批量改偏移 `UpdateOffset`、删除 `Delete` |
+| `view.go` | JSON：`View`（公共字段含 `overrides`，加 `*CollectionView` / `*FolderView`）、`Detail`、`ItemView`、`OverrideView`、`SlotView`、`Preview`、`Candidate`、`Summary` |
 
 ## 数据
 
@@ -24,7 +25,8 @@
   - `season_bindings` 只保留两种共用的表单列：`season_id`、`kind`（`collection` / `folder`）、标题（`title`）、集号规则（`episode_patterns`）、集号对应（`mapping_from`/`mapping_to`）、默认偏移（`default_offset_ms`，整数毫秒，新建或替换槽位绑定时继承，亦可通过 `PATCH /api/season-bindings/{id}/offset` 批量设定或叠加）、`created_at`，并建立 `(id, kind)` 唯一约束供子表复合外键引用。
   - 没有按季、合集的唯一约束：同一个合集可以在一季绑定多次（ADR 0011），同一个文件夹也可以在一季上传多次。`season_id` 上是普通索引。
   - 合集子表 `season_binding_collections`（主键 `season_binding_id`，复合外键 `(season_binding_id, kind)` 指向 `season_bindings` 级联删除，`CHECK (kind = 'collection')`）：保存 `adapter`、`ref`、可空的 `link`（贴的链接原样保存只用来编辑时预填，空串规整为 `NULL` 以兼容未来无链接合集，合集以 `ref` 为准）、`numbered_by_rule`、`finished`（平台完结标志）、`follow`、`status`、`last_error`、`last_checked_at`、`retry_after`（补建遇限流时的 20 分钟短退避截止时间）。
-- `season_binding_collection_items` 是合集上次列出的结果，不是表单。外键指向 `season_binding_collections (season_binding_id) ON DELETE CASCADE`，主键 `(season_binding_id, ref)`。`saveItems` 每次列出成功后按规范化的 ref 去重、增改，删掉不在了的。`number` 只存平台给的集号，按规则编号的合集为空，读取时再按季绑定现在的集号规则编号。`last_error`、`last_error_at` 是条目上次补建失败的原因，补建成功、或撞上同源约束跳过后清掉。条目的状态读取时现算，不存储。
+- `season_binding_collection_items` 是合集上次列出的结果，不是表单。外键指向 `season_binding_collections (season_binding_id) ON DELETE CASCADE`，主键 `(season_binding_id, ref)`。`saveItems` 每次列出成功后按规范化的 ref 去重、增改，删掉不在了的。`number` 只存平台给的集号，按规则编号的合集为空，读取时再按季绑定现在的集号规则编号；`bangumi_episode_id`（可空正整数，`CHECK (bangumi_episode_id > 0)`）与目录表 `episodes.bangumi_episode_id` 对称存储，用于详情与编辑态本地离线预览还原精确匹配。`last_error`、`last_error_at` 是条目上次补建失败的原因，补建成功、或撞上同源约束跳过后清掉。条目的状态读取时现算，不存储。
+- 条目覆盖子表 `season_binding_overrides`（ADR 0015）：归入季绑定表单，外键 `season_binding_id` 指向 `season_bindings (id) ON DELETE CASCADE`，主键 `(season_binding_id, entry_key)`，联合 `CHECK` 守住 `entry_key <> ''` 且 `action = 'pin'` 必带 `episode_number >= 0`、`action = 'ignore'` 必为 `episode_number IS NULL`，并建立部分唯一索引 `UNIQUE (season_binding_id, episode_number) WHERE action = 'pin'` 防止同一季绑定内两个手动指定指向同一本地集号。`entry_key` 为稳定条目身份（合集为规范化 `ref`，文件夹为不含文件夹前缀的条目名称），目标保存为本地集号而非内部集 ID。仅在创建或保存表单时自动清理已不在当前有效条目中的过期覆盖（先删后插避免交换目标集号时撞唯一索引）；后台补建与追更只读不删，防止上游临时抖动丢失手工配置。
 - 文件夹的表单是 `season_binding_folder_entries`（复合外键 `(season_binding_id, kind)` 指向 `season_bindings` 级联删除，`CHECK (kind = 'folder')`）与统一文件集 `file_sets` / `file_set_files`：
   - 条目名称 `label` 不带文件夹名（子目录名，或去掉扩展名的文件名），唯一约束 `(season_binding_id, label)`。
   - 每个条目独占一个 `file_set`（`file_set_id` 非空且 `UNIQUE`，外键指向 `file_sets` 默认 `RESTRICT`），原始文件由 `binding.Service.CreateFileSetInTx(ctx, tx, files, nil)` 写入 `file_sets` / `file_set_files`（文件按 `(file_set_id, sha256)` 去重，没有加入时间，`uploaded_at` 为 `NULL`）。
@@ -34,26 +36,39 @@
   - 文件槽位绑定彻底取消 `entry_id`，在 `binding_file_sources` 中直接引用对应文件夹条目的 `file_set_id`（外键 `ON DELETE RESTRICT`），标题是条目名称。文件列表、重新解析、卡片上的份数全部由 `binding` 领域经 `file_sets` / `file_set_files` 统一读取（不再跨表读取 `season_binding_folder_entries`）。
 - 约束表达不了的跨表规则（远端绑定只由合集的季绑定建出、文件绑定只由文件夹的季绑定建出且 `file_set_id` 属于同一季绑定的某个条目等）由事务代码保证、`testenv.AssertInvariants` 检查（见 [`testing.md`](testing.md)）。
 
-## 派生
+## 派生（三层匹配，ADR 0015）
 
-`Derive(entries, mapping, episodes)` 是纯函数，只管集号对应和槽位。编号、认不出集号、集号重复、按 ref 去重都由 `seasonbinding.NumberItems` / `NumberLabels` 事先做好，所以对到同一集的条目至多一个。
+`Derive(entries, mapping, episodes, overrides)` 是纯函数，全平台合集与文件夹上传共用同一套三层优先级派生。`seasonbinding.ParseItems` / `ParseLabels` 只做去重规范化与基础集号解析、不提前判重，把第 3 层自动集号判重留到 `Derive` 中仅对前两层未消费的条目执行。
 
 - 输入：
+  - `Entry.Key` 是用于匹配条目覆盖的稳定条目身份：合集为 `source.CanonicalRef(ref)`；文件夹为不含文件夹前缀的条目名称 `label`。
   - `Entry.Source` 是弹幕源的身份：合集为 `source.CanonicalRef(ref)`；文件夹为 `strconv.FormatInt(fileSetID, 10)`（换文件夹时未对上保存条目的新条目用临时身份 `"new:" + label`，不会与任何槽位相同）。
+  - `Entry.BangumiEpisodeID`（可选正整数）与 `Episode.BangumiEpisodeID`（可选正整数）用于第 2 层外部 ID 精确匹配。
   - `Episode.Slot` 是这个季绑定在那一集建出的绑定（`Slot.Source` 对远端绑定为 `source.CanonicalRef(ref)`，对文件绑定为 `file_set_id`）。
   - `Episode.Occupied` 是那一集上别的绑定占用的、这个适配器的弹幕源；只对合集，文件夹为 nil。
-- 每个条目依次判断：对不上（`unmatched`，原因原样输出）→ 序号在起点之前（`beforeStart`）→ 目录里没有对到的集（`noEpisode`）。对到了集时再看：
-  - `Occupied` 里有它的弹幕源：已有同源绑定（`alreadyBound`），槽位不动，也不算空；
-  - 槽位为空：新建（`create`）；
-  - 槽位里是同一个弹幕源：保留（`keep`）；
-  - 槽位里是别的弹幕源：替换（`replace`），`Item.Replaces` 是原来的槽位。
+  - `overrides` 按 `Entry.Key` 索引，值为 `pin`（指定目标本地集号 `>= 0`）或 `ignore`（显式忽略）；不在当前 `entries` 中的过期覆盖不参与判重也不占用集。
+- 三层优先级与让位：
+  1. **第 1 层 — 条目覆盖（最高，`matchSource = "override"`）**：
+     - `ignore`：直接输出专属状态 `ignored`，不占集、不建绑定；
+     - `pin`：同层若有两个及以上不同条目指定同一本地集号，全部撞车条目均标 `unmatched`（原因 `"手动指定的集号重复"`）并置 `HasPinConflict = true`（预览用于标红并禁用保存，创建/保存由请求校验直接返 400）；否则锁定目标本地集号 `N`。
+  2. **第 2 层 — 外部 ID 精确匹配（中，`matchSource = "bangumiId"`）**：
+     - 仅处理未被第 1 层决定且 `Entry.BangumiEpisodeID > 0` 的条目。
+     - 若本季没有任何集带有该 `BangumiEpisodeID`，自然流转至第 3 层（兼容部分集刮削、部分集未刮削的场景）；
+     - 若本季目录中有多集拥有同一 `BangumiEpisodeID`，标 `unmatched`（`"目录中有多集使用相同的 Bangumi ID"`），不回退第 3 层；
+     - 若合集内有多个未覆盖条目拥有同一 `BangumiEpisodeID`，标 `unmatched`（`"Bangumi ID 重复"`），不回退第 3 层；
+     - 若命中唯一本地集号 `N` 但已被第 1 层占用，标 `unmatched`（`"第 N 集已被手动指定"`）；否则锁定 `N`。
+  3. **第 3 层 — 自动集号对应（兜底，`matchSource = "auto"`）**：
+     - 仅处理前两层未决定的条目（已被第 1 层忽略/手动指定或第 2 层精确匹配消费的条目不再与剩余条目互判自动集号重复）；
+     - 无有效整数集号 → `unmatched`（原因原样输出）；剩余条目同序号重复 → `unmatched`（`"集号重复"`）；序号在起点之前 → `beforeStart`；
+     - 按 `Mapping` 算出本地集号 `N` 后，若已被第 1 层或第 2 层占用，标 `unmatched`（`"第 N 集已被手动指定"` / `"第 N 集已被精确匹配"`）；否则锁定 `N`。
+  4. **统一槽位比对**：所有锁定目标本地集号 `N` 的条目统一判断：目录里没有该集 → `noEpisode`；`Occupied` 含该弹幕源 → `alreadyBound`（槽位不动，不算空）；槽位空 → `create`；同源 → `keep`；不同源 → `replace`（`Item.Replaces` 为原槽位）。
 - `Result.Empty` 是没有条目对到的槽位，按集号排列：保存表单时删除，补建时留着。
 - 汇总（新建、替换、删除、保留各几个）由 `newCandidate` 从 `Items` 和 `Empty` 数出。
 - 进入派生的 ref 都经过 `source.CanonicalRef`（键排序、紧凑、数字原样）：适配器列出的条目、`season_binding_collection_items.ref`、`binding_remotes.ref`。否则从 jsonb 读出的文本带空格、键会重排，所有槽位都会被判成替换。规范化的 ref 是合法的 JSON，补建时原样交给适配器的 `Fetch`。
 - 输入从哪里来（`derive_input.go`）：
-  - 合集的预览、保存、补建用这次列出的合集 `seasonbinding.NumberItems(col, 规则)`；详情用 `storedCollection` 把 `season_binding_collection_items` 拼回 `source.Collection` 再编号，番剧条目的 `number` 为空时原因写"平台没有给出整数集号"。
-  - 文件夹的条目按"季绑定标题 / 条目名称"（`source.LabelSeparator`，和多 P 投稿的"稿件标题 / 分 P 标题"一致）用 `seasonbinding.NumberLabels` 认集号（`folderEntries`）。API 里文件夹条目的 `label` 也是拼好的名称；库里只存条目名称。新建、换文件夹时标题取这次的文件夹名。
-  - `episodeSlots` / `episodeSlotsBatch` 单条查询读出一季（或多季）的全部集及其绑定（`ListSeasonEpisodeBindings` / `ListSeasonEpisodeBindingsBySeasons`），在同一次 MVCC 快照内同时装配当前季绑定槽位与同适配器其他绑定的占用源。预览和详情在读取时查，保存和补建在写入事务里查。
+  - 合集的预览、保存、补建用这次列出的合集 `seasonbinding.ParseItems(col, 规则)`；详情与本地编辑预览用 `storedCollection` 把 `season_binding_collection_items`（含 `bangumi_episode_id`）拼回 `source.Collection` 再解析，番剧条目的 `number` 为空时原因写"平台没有给出整数集号"。
+  - 文件夹的条目按"季绑定标题 / 条目名称"（`source.LabelSeparator`，和多 P 投稿的"稿件标题 / 分 P 标题"一致）用 `seasonbinding.ParseLabels` 认集号（`folderEntries`），`Entry.Key` 保留不含文件夹前缀的条目名称。API 里文件夹条目的 `label` 也是拼好的名称；库里只存条目名称。新建、换文件夹时标题取这次的文件夹名。
+  - `episodeSlots` / `episodeSlotsBatch` 单条查询读出一季（或多季）的全部集（含 `episodes.bangumi_episode_id`）及其绑定（`ListSeasonEpisodeBindings` / `ListSeasonEpisodeBindingsBySeasons`），在同一次 MVCC 快照内同时装配当前季绑定槽位与同适配器其他绑定的占用源。预览和详情在读取时查，保存和补建在写入事务里查。
 
 ## 写入
 
@@ -84,11 +99,11 @@
   2. 事务里拿结构共享锁并确认季仍存在，插入季绑定（支持显式指定 `follow` 与 `defaultOffset`），保存这次列出的结果与 `finished` 状态。
   3. 触发后台补建，返回 201 和详情。补建完成且合集已完结（`finished=true`）、无错误、无限流、非失效且无本地缺集（`noEpisode=0`）时自动关闭追更（`follow=false`）。
 - **保存表单**（`SaveCollection`）：
-  1. 拿这个季绑定的补建租约（`tryBackfillLease`），拿不到返回 409"正在补建或保存，稍后再试"。持有到写入提交，期间用租约的 ctx。
+  1. 校验条目覆盖（拒绝格式非法与同层 `pin` 撞车，400）；拿这个季绑定的补建租约（`tryBackfillLease`），拿不到返回 409"正在补建或保存，稍后再试"。持有到写入提交，期间用租约的 ctx。
   2. 由 `resolve` 重新识别链接、选候选、列出合集。删除以这次列出的结果为准，不和预览核对。
   3. 事务（`saveCollectionTx`）：
      - 拿结构排他锁与季绑定锁（`lockSeasonBindingExclusive`）；
-     - `SaveCollectionForm` 一步更新表单（标题、集号对应、集号规则、适配器、ref、链接、是否按规则编号，恢复正常状态；换成另一个合集时清掉上次检查时间），`saveItems` 写条目表；
+     - `SaveCollectionForm` 一步更新表单（标题、集号对应、集号规则、适配器、ref、链接、是否按规则编号，恢复正常状态；换成另一个合集时清掉上次检查时间），`saveItems` 写条目表（含 `bangumi_episode_id`），`replaceOverrides` 仅保留当前合集中有效条目的覆盖（自动清理过期覆盖）；
      - 派生，用 `DeleteSlotsInTx` 删掉 `Empty`。
   4. 释放租约，记一条 `season binding saved`（带删掉的槽位数），触发后台补建，返回详情。
 
@@ -122,7 +137,8 @@
   4. 正常结束或因错误、限流结束时，`FinishSeasonBindingCheck` 把上次检查时间写为这一轮的开始时间：补建期间同步进来的集仍算上次检查之后才有的。被关闭服务或丢失租约打断时不写，下一次扫描接着做。结束时记一条 `backfill finished`，记下了错误时为 warn 级别。
 - 补建只建出绑定，不重新拉取已经建出的绑定：之后的重新拉取是定时拉取（[`scheduled-fetch.md`](scheduled-fetch.md)），与追更开关、季绑定的租约都无关。
 - 追更的扫描（`scan`）由同一个循环每隔 `follow.scan_interval`（默认 1 分钟）在后台开始一次，一次补建一个，不等上一次扫描做完（同一个季绑定靠它的租约不会重复补建）。
-  - 到期的判定见 `ListDueSeasonBindings`：联合 `season_binding_collections` 查询 `WHERE sbc.follow`（天然跳过文件夹的季绑定），满足从没检查过、满一个检查周期 `follow.check_interval`（默认 12 小时）、或季里有晚于上次检查建出的集。
+  - 到期的判定见 `ListDueSeasonBindings`：联合 `season_binding_collections` 查询 `WHERE sbc.follow`（天然跳过文件夹的季绑定），满足从没检查过、满一个检查周期 `follow.check_interval`（默认 12 小时）、季里有晚于上次检查建出的集、或限流短退避已到期。不因旧集更新 `bangumi_episode_id` 触发追更；修改旧集 Bangumi ID 并同步后，可在季面板点击「立即补建」即时生效并替换对应槽位。
+  - 补建只读取 `season_binding_overrides`，绝不删除覆盖行；被忽略（`ignored`）的条目直接跳过且不影响完结自动关追更。
   - 拿到租约之后用同一条查询按 ID 再确认一次（`scanOne`），列出之后才被检查过的跳过。
   - 文件夹的季绑定没有 `season_binding_collections` 行，扫描不会碰到它。
 - 追更时间规则是配置项（`config.Follow`，经 `seasonbinding.NewService` 传入，设置接口也返回它，前端的追更说明由 `lib/follow.ts` 按它写出）。与追更比较的时间（上次检查）和建出的绑定的建出时间都取自应用的时钟（`time.Now()`），不用数据库的 `now()`，测试才能用假时间推进；集的建出时间仍是数据库写入的。
@@ -162,25 +178,26 @@
 
 ```
 GET    /api/episode-rules/default
-POST   /api/seasons/:id/season-bindings/collection/preview  {link, episodePatterns, mappingFrom, mappingTo} → 预览
-POST   /api/seasons/:id/season-bindings/collection          {link, collectionKind, episodePatterns, mappingFrom, mappingTo} → 201 详情
-POST   /api/seasons/:id/season-bindings/folder/preview      {folder, entries, episodePatterns, mappingFrom, mappingTo} → 预览
+POST   /api/seasons/:id/season-bindings/collection/preview  {link, episodePatterns, mappingFrom, mappingTo, overrides?} → 预览
+POST   /api/seasons/:id/season-bindings/collection          {link, collectionKind, episodePatterns, mappingFrom, mappingTo, overrides?, follow?, defaultOffset?} → 201 详情
+POST   /api/seasons/:id/season-bindings/folder/preview      {folder, entries, episodePatterns, mappingFrom, mappingTo, overrides?} → 预览
 POST   /api/seasons/:id/season-bindings/folder              multipart：files + form → 201 详情
 GET    /api/season-bindings/:id                             详情
-POST   /api/season-bindings/:id/collection/preview          同新建 → 预览
+POST   /api/season-bindings/:id/collection/preview          同新建（另支持 refresh） → 预览
 PUT    /api/season-bindings/:id/collection                  同新建 → 详情
-POST   /api/season-bindings/:id/folder/preview              {folder?, entries?, ...} → 预览
+POST   /api/season-bindings/:id/folder/preview              {folder?, entries?, ..., overrides?} → 预览
 PUT    /api/season-bindings/:id/folder                      multipart：files（可省）+ form → 详情
 PATCH  /api/season-bindings/:id                             {follow} → 详情
+PATCH  /api/season-bindings/:id/offset                      {mode, value, updateDefault?, applyToSlots?} → 详情
 POST   /api/season-bindings/:id/backfill                    合集 202、文件夹 200，都带详情
 DELETE /api/season-bindings/:id
 ```
 
-- multipart 里 `files` 的文件名是以文件夹名开头的相对路径，`form` 是 JSON `{episodePatterns, mappingFrom, mappingTo}`（`parseFolderForm`）。集号规则和集号对应由各请求嵌入的 `ruleForm` 在 `Validate` 里解析。
+- multipart 里 `files` 的文件名是以文件夹名开头的相对路径，`form` 是 JSON `{episodePatterns, mappingFrom, mappingTo, overrides?}`（`parseFolderForm`）。集号规则、集号对应与条目覆盖格式由各请求嵌入的 `ruleForm` 在 `Validate` 里解析校验；预览允许同层 `pin` 撞车并标出冲突，创建/保存直接返回 400。
 - 种类不符时返回 400，例如对合集的季绑定调用 `/folder`（`getKind`）。
-- 剧详情里的 `seasonBindings[]` 是 `View`：两种都有的字段，加上合集的（`adapter`、`link`（可空）、`sourceUrl`（可空）、`sourceLabel`、`numberedByRule`、`follow`、`status`、`lastError`、`lastCheckedAt`、`running`）或文件夹的（`entryCount`）。
-- 详情是 `View` 加 `items`（按补建的语义派生，不删除）和 `emptySlots`；合集的条目带 `lastError`、`lastErrorAt`，文件夹的恒为 null。详情不请求平台。
-- 预览是 `{candidates}`，每组带 `items`、`removed`（保存后删除的槽位）、`summary`；合集的 `sourceUrl` 同样可空（适配器返回空串时输出 `null`）。
+- 剧详情里的 `seasonBindings[]` 是 `View`：两种都有的字段（含 `overrides`），加上合集的（`adapter`、`link`（可空）、`sourceUrl`（可空）、`sourceLabel`、`numberedByRule`、`finished`、`follow`、`status`、`lastError`、`lastCheckedAt`、`running`、`failedItemCount`、`pendingItemCount`）或文件夹的（`entryCount`）。
+- 详情是 `View` 加 `items`（按补建的语义派生，不删除；每条带 `entryKey`、`matchSource`）和 `emptySlots`；合集的条目带 `lastError`、`lastErrorAt`，文件夹的恒为 null。详情不请求平台。
+- 预览是 `{candidates, fromSavedItems}`，每组带 `items`、`removed`（保存后删除的槽位）、`overrides`（本组当前生效的覆盖）、`summary`；合集的 `sourceUrl` 同样可空（适配器返回空串时输出 `null`）。
 
 ## 建出的绑定
 
@@ -195,8 +212,8 @@ DELETE /api/season-bindings/:id
   - 编辑在卡片里内联展开，预填保存的表单（`EditCollectionForm` 对可空的 `link` 用 `binding.link ?? ''` 兜底），打开就预览。合集的编辑默认选中 `current` 的候选。
   - 文件夹选好后由 `groupFolderFiles(files, extensions)`（扩展名取自 `settings.danmakuFile.extensions`）分组（条目名称不带文件夹名，文件夹名单独返回），`hashEntries` 算出各份文件的 SHA-256 发给预览。没有 `crypto.subtle`（用 http://局域网 IP 打开）时用 `@noble/hashes` 兜底。
 - 共用的部分在 `SeasonBindingFormParts.tsx`，只接收预览结果和保存：
-  - `RuleFields` 是集号规则与集号对应的输入框，`useRuleDraft` 管它们的状态；
-  - `PreviewSection` 是汇总标签（`summaryTags`）、`PreviewTable`（要删的槽位接在表尾）和带确认的保存。
+  - `RuleFields` 是集号规则与集号对应的输入框，`useRuleDraft` 同时管理集号规则、集号对应与条目覆盖（`overrides`）及同层手动指定撞车检测（`pinConflictEpisodes`），编辑态从 `binding.overrides` 回填；
+  - `PreviewSection` 是汇总标签（`summaryTags`）、`PreviewTable`（展示匹配来源徽标「ID 精确匹配」「手动指定」与「已忽略」状态，行内提供「指定集号（含本季已有集快捷选择与非负整数输入） / 忽略 / 恢复默认」控件，同层手动指定撞车行标红并禁用保存；要删的槽位接在表尾）和带确认的保存。
 - `useSeasonBindingPreview`（`use-season-bindings.ts`）让预览随表单自动刷新：
   - 查询键是防抖（`previewDebounce`，600ms）后的输入，不缓存，重新预览时保留上一次的结果。
   - `current` 为 false（还没防抖完、正在预览、预览失败）时不能保存；保存不比较表单改没改。
