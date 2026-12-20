@@ -18,9 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
-	"sync"
-	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -52,13 +51,7 @@ func (v ref) encode() source.Ref {
 type Adapter struct {
 	client      *client
 	withRelated bool
-
-	// 内存态凭据健康状态（不入库，遵守 ADR 0013）
-	authMu          sync.RWMutex
-	authHealth      source.AuthHealth
-	authDetail      string
-	authCheckedAt   *time.Time
-	authObservedSeq uint64
+	auth        *source.AuthTracker
 }
 
 var (
@@ -72,12 +65,12 @@ var (
 
 // New 构造弹弹play 适配器，不做网络 IO；同一进程只应有一个实例以共用全局限流器。
 func New(cfg config.DandanplaySource, logger *slog.Logger) *Adapter {
-	a := &Adapter{
-		client:      newClient(cfg, logger),
+	auth := &source.AuthTracker{}
+	return &Adapter{
+		client:      newClient(cfg, logger, auth),
 		withRelated: cfg.WithRelated,
+		auth:        auth,
 	}
-	a.client.onAuthRequired = a.markAuthSuspectInvalid
-	return a
 }
 
 // ID 存入 binding_remotes.adapter、season_binding_collections.adapter 与 danmaku.platform，一经发布不能再改。
@@ -88,33 +81,7 @@ func (a *Adapter) Name() string { return "弹弹play" }
 
 // AuthStatus 上报弹弹play AppId/AppSecret 配置及内存态健康状态。
 func (a *Adapter) AuthStatus() *source.AuthStatus {
-	if !a.client.configured() {
-		return &source.AuthStatus{
-			Configured: false,
-			Detail:     "需要配置 AppId 和 AppSecret",
-		}
-	}
-	a.authMu.RLock()
-	health, detail, checkedAt := a.authHealth, a.authDetail, a.authCheckedAt
-	a.authMu.RUnlock()
-	var checkedCopy *time.Time
-	if checkedAt != nil {
-		t := *checkedAt
-		checkedCopy = &t
-	}
-	return &source.AuthStatus{
-		Configured: true,
-		Detail:     detail,
-		Health:     health,
-		CheckedAt:  checkedCopy,
-	}
-}
-
-func (a *Adapter) markAuthSuspectInvalid(seq uint64) {
-	if !a.client.configured() {
-		return
-	}
-	a.updateAuthHealth(seq, source.AuthHealthInvalid, "最近请求返回鉴权失败，请检测 AppId、AppSecret 或系统时间")
+	return a.auth.Status(a.client.configured(), "需要配置 AppId 和 AppSecret")
 }
 
 // CheckAuth 请求 GET /api/v2/search/adv/config 校验签名凭据：
@@ -123,44 +90,18 @@ func (a *Adapter) CheckAuth(ctx context.Context) (*source.AuthStatus, error) {
 	if !a.client.configured() {
 		return a.AuthStatus(), nil
 	}
-	seq := a.client.nextAuthSeq()
+	seq := a.auth.NextSeq()
 	var env apiEnvelope
 	if err := a.client.getJSONDirect(ctx, "/api/v2/search/adv/config", nil, &env); err != nil {
 		if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired {
-			return a.updateAuthHealth(seq, source.AuthHealthInvalid, "凭据无效或已过期，请检查 AppId、AppSecret 或系统时间"), nil
+			return a.auth.Update(seq, source.AuthHealthInvalid, "凭据无效或已过期，请检查 AppId、AppSecret 或系统时间"), nil
 		}
 		return nil, err
 	}
 	if !env.Success {
 		return nil, sourceError(source.Upstream, fmt.Errorf("GET /api/v2/search/adv/config: errorCode=%d %s", env.ErrorCode, env.ErrorMessage))
 	}
-	return a.updateAuthHealth(seq, source.AuthHealthValid, "凭据有效"), nil
-}
-
-func (a *Adapter) updateAuthHealth(seq uint64, health source.AuthHealth, detail string) *source.AuthStatus {
-	checkedAt := time.Now().UTC()
-	a.authMu.Lock()
-	if seq > a.authObservedSeq {
-		stored := checkedAt
-		a.authHealth = health
-		a.authDetail = detail
-		a.authObservedSeq = seq
-		a.authCheckedAt = &stored
-	}
-	curHealth, curDetail, curChecked := a.authHealth, a.authDetail, a.authCheckedAt
-	a.authMu.Unlock()
-
-	var checkedCopy *time.Time
-	if curChecked != nil {
-		t := *curChecked
-		checkedCopy = &t
-	}
-	return &source.AuthStatus{
-		Configured: true,
-		Detail:     curDetail,
-		Health:     curHealth,
-		CheckedAt:  checkedCopy,
-	}
+	return a.auth.Update(seq, source.AuthHealthValid, "凭据有效"), nil
 }
 
 // Describe 生成弹弹play 单集的纯文本展示标签；弹弹play 无播放网页，URL 留空（见 ADR 0016）。
@@ -185,10 +126,11 @@ func (a *Adapter) Fetch(ctx context.Context, r source.Ref) (source.Fetched, erro
 	if err != nil {
 		return source.Fetched{}, source.NotFoundAs(err, "弹弹play 剧集不存在")
 	}
-	ep, ok := findEpisode(b.Episodes, v.EpisodeID)
-	if !ok {
+	idx := slices.IndexFunc(b.Episodes, func(ep bangumiEpisode) bool { return ep.EpisodeID == v.EpisodeID })
+	if idx < 0 {
 		return source.Fetched{}, sourceError(source.NotFound, fmt.Errorf("dandanplay: episode %d not found in anime %d", v.EpisodeID, v.AnimeID))
 	}
+	ep := b.Episodes[idx]
 	items, nativeCount, fpCount, err := a.fetchDanmaku(ctx, v.EpisodeID)
 	if err != nil {
 		return source.Fetched{}, err

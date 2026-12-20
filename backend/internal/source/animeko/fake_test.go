@@ -1,78 +1,25 @@
 package animeko
 
 import (
-	"bytes"
-	"io"
-	"net/http"
-	"os"
-	"path/filepath"
-	"sync"
 	"testing"
+
+	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 )
 
-type fakeResponse struct {
-	status int
-	body   []byte
-}
+type fakeResponse = testutil.FakeResponse
 
 type fakeTransport struct {
-	t         *testing.T
-	mu        sync.Mutex
-	responses map[string][]fakeResponse
-	calls     map[string]int
+	*testutil.FakeTransport
+	t *testing.T
 }
-
-var _ http.RoundTripper = (*fakeTransport)(nil)
 
 func newFakeTransport(t *testing.T, responses map[string][]fakeResponse) *fakeTransport {
 	t.Helper()
-	return &fakeTransport{
-		t:         t,
-		responses: responses,
-		calls:     make(map[string]int),
-	}
+	return &fakeTransport{FakeTransport: testutil.NewFakeTransport(t, responses), t: t}
 }
 
-func (f *fakeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	key := req.URL.RequestURI()
-	f.mu.Lock()
-	f.calls[key]++
-	queue := f.responses[key]
-	var r fakeResponse
-	switch len(queue) {
-	case 0:
-		f.mu.Unlock()
-		f.t.Fatalf("unexpected request: %s %s", req.Method, req.URL.String())
-	case 1:
-		r = queue[0]
-	default:
-		r = queue[0]
-		f.responses[key] = queue[1:]
-	}
-	f.mu.Unlock()
-
-	status := r.status
-	if status == 0 {
-		status = http.StatusOK
-	}
-	return &http.Response{
-		StatusCode: status,
-		Status:     http.StatusText(status),
-		Header:     http.Header{"Content-Type": []string{"application/json; charset=utf-8"}},
-		Body:       io.NopCloser(bytes.NewReader(r.body)),
-		Request:    req,
-	}, nil
-}
-
-func (f *fakeTransport) count(uri string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.calls[uri]
-}
-
-func (f *fakeTransport) adapter() *Adapter {
-	return f.adapterWithBaseURL("")
-}
+func (f *fakeTransport) count(uri string) int { return f.Count(uri) }
+func (f *fakeTransport) adapter() *Adapter    { return f.adapterWithBaseURL("") }
 
 func (f *fakeTransport) adapterWithBaseURL(baseURL string) *Adapter {
 	a := testAdapter(f.t, baseURL)
@@ -82,13 +29,7 @@ func (f *fakeTransport) adapterWithBaseURL(baseURL string) *Adapter {
 
 func loadFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatalf("read fixture %s: %v", name, err)
-	}
-	return b
+	return testutil.LoadFixture(t, name)
 }
 
-func jsonResp(body []byte) fakeResponse {
-	return fakeResponse{status: http.StatusOK, body: body}
-}
+func jsonResp(body []byte) fakeResponse { return testutil.JSONResponse(body) }

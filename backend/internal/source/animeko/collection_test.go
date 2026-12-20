@@ -175,7 +175,7 @@ func TestParseCollectionLinkAndListCollectionEdgeCases(t *testing.T) {
 	t.Run("作品 404 返回 NotFound", func(t *testing.T) {
 		t.Parallel()
 		ft := newFakeTransport(t, map[string][]fakeResponse{
-			"/v2/subjects/999": {{status: http.StatusNotFound, body: []byte("Subject with id 999 not found")}},
+			"/v2/subjects/999": {{Status: http.StatusNotFound, Body: []byte("Subject with id 999 not found")}},
 		})
 		_, err := ft.adapter().ParseCollectionLink(t.Context(), "https://bgm.tv/subject/999")
 		assertSourceErr(t, err, source.NotFound, "")

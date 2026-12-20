@@ -489,25 +489,23 @@ func (c *Config) validateSources() error {
 	if err := validateProxyURL("sources.bahamut.proxy", c.Sources.Bahamut.Proxy); err != nil {
 		return err
 	}
-	if err := validateHTTPURL("sources.animeko.base_url", c.Sources.Animeko.BaseURL); err != nil {
+	if err := validateSourceEndpoint("sources.animeko", c.Sources.Animeko.BaseURL, c.Sources.Animeko.RateLimit, c.Sources.Animeko.Proxy); err != nil {
 		return err
 	}
-	if c.Sources.Animeko.RateLimit <= 0 {
-		return errors.New("config: sources.animeko.rate_limit must be positive")
-	}
-	if err := validateProxyURL("sources.animeko.proxy", c.Sources.Animeko.Proxy); err != nil {
-		return err
-	}
-	if err := validateHTTPURL("sources.dandanplay.base_url", c.Sources.Dandanplay.BaseURL); err != nil {
-		return err
-	}
-	if c.Sources.Dandanplay.RateLimit <= 0 {
-		return errors.New("config: sources.dandanplay.rate_limit must be positive")
-	}
-	if err := validateProxyURL("sources.dandanplay.proxy", c.Sources.Dandanplay.Proxy); err != nil {
+	if err := validateSourceEndpoint("sources.dandanplay", c.Sources.Dandanplay.BaseURL, c.Sources.Dandanplay.RateLimit, c.Sources.Dandanplay.Proxy); err != nil {
 		return err
 	}
 	return nil
+}
+
+func validateSourceEndpoint(prefix, baseURL string, rateLimit time.Duration, proxy string) error {
+	if err := validateHTTPURL(prefix+".base_url", baseURL); err != nil {
+		return err
+	}
+	if rateLimit <= 0 {
+		return fmt.Errorf("config: %s.rate_limit must be positive", prefix)
+	}
+	return validateProxyURL(prefix+".proxy", proxy)
 }
 
 func validateSourceRateLimit(prefix string, rps float64, burst int, timeout time.Duration) error {

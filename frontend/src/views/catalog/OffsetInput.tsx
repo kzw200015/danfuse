@@ -53,9 +53,7 @@ export default function OffsetInput({
   return (
     <div className="grid gap-1 text-xs text-muted-foreground">
       <div className="flex flex-wrap items-center gap-1.5">
-        <Tip content="正数表示弹幕延后，负数表示提前；可用 ↑↓ 键微调">
-          <label htmlFor={inputId}>偏移</label>
-        </Tip>
+        <label htmlFor={inputId}>偏移</label>
         <Tip content="切换正负号">
           <Button
             type="button"

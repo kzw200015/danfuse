@@ -26,12 +26,24 @@ type collectionForm struct {
 }
 
 // Validate 校验并整理编辑/通用表单：校验定位互斥、默认偏移、集号规则与集号对应。
-func (f *collectionForm) Validate() error {
+func (f *collectionForm) Validate() error { return f.validate(false) }
+
+// newCollectionForm 新建合集季绑定表单：除通用校验外，link 与 workId 不能同时为空。
+type newCollectionForm struct {
+	collectionForm
+}
+
+func (f *newCollectionForm) Validate() error { return f.validate(true) }
+
+func (f *collectionForm) validate(requireTarget bool) error {
 	f.Link = strings.TrimSpace(f.Link)
 	f.Adapter = strings.TrimSpace(f.Adapter)
 	f.WorkID = strings.TrimSpace(f.WorkID)
 	f.CollectionKind = strings.TrimSpace(f.CollectionKind)
 
+	if requireTarget && f.Link == "" && f.WorkID == "" {
+		return request.InvalidParam("请粘贴合集的链接")
+	}
 	if f.Link != "" && f.WorkID != "" {
 		return request.InvalidParam("不能同时提供链接和作品标识")
 	}
@@ -46,21 +58,6 @@ func (f *collectionForm) Validate() error {
 		f.defaultOffsetMs = ms
 	}
 	return f.parse()
-}
-
-// newCollectionForm 新建合集季绑定表单：除通用校验外，link 与 workId 不能同时为空。
-type newCollectionForm struct {
-	collectionForm
-}
-
-func (f *newCollectionForm) Validate() error {
-	f.Link = strings.TrimSpace(f.Link)
-	f.Adapter = strings.TrimSpace(f.Adapter)
-	f.WorkID = strings.TrimSpace(f.WorkID)
-	if f.Link == "" && f.WorkID == "" {
-		return request.InvalidParam("请粘贴合集的链接")
-	}
-	return f.collectionForm.Validate()
 }
 
 // form 交给 service 的表单，Validate 之后调用。

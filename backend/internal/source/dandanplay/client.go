@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -39,19 +38,18 @@ func sourceError(kind source.Kind, err error) *source.Error {
 
 // client 封装弹弹play Open API HTTP 请求：签名模式鉴权、全局限流、独立代理、退避重试与 403 凭据失效感知。
 type client struct {
-	baseURL        string
-	appID          string
-	appSecret      string
-	http           *http.Client
-	limiter        *rate.Limiter
-	retryDelay     time.Duration
-	logger         *slog.Logger
-	now            func() time.Time
-	authSeq        atomic.Uint64
-	onAuthRequired func(seq uint64)
+	baseURL    string
+	appID      string
+	appSecret  string
+	http       *http.Client
+	limiter    *rate.Limiter
+	retryDelay time.Duration
+	logger     *slog.Logger
+	now        func() time.Time
+	auth       *source.AuthTracker
 }
 
-func newClient(cfg config.DandanplaySource, logger *slog.Logger) *client {
+func newClient(cfg config.DandanplaySource, logger *slog.Logger, auth *source.AuthTracker) *client {
 	return &client{
 		baseURL:   strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"),
 		appID:     strings.TrimSpace(cfg.AppID),
@@ -64,15 +62,12 @@ func newClient(cfg config.DandanplaySource, logger *slog.Logger) *client {
 		retryDelay: source.DefaultRetryDelay,
 		logger:     logger,
 		now:        time.Now,
+		auth:       auth,
 	}
 }
 
 func (c *client) configured() bool {
 	return c.appID != "" && c.appSecret != ""
-}
-
-func (c *client) nextAuthSeq() uint64 {
-	return c.authSeq.Add(1)
 }
 
 // sign 按弹弹play 开放平台签名模式计算 X-Timestamp 与 X-Signature：
@@ -84,12 +79,12 @@ func (c *client) sign(apiPath string) (timestamp, signature string) {
 	return timestamp, signature
 }
 
-// getJSON 请求业务 JSON 接口：遇 403 时通过 onAuthRequired 自动标记内存态凭据疑似失效。
+// getJSON 请求业务 JSON 接口：遇 403 时通过 auth 自动标记内存态凭据疑似失效。
 func (c *client) getJSON(ctx context.Context, apiPath string, query url.Values, out any) error {
 	return c.fetchJSON(ctx, apiPath, query, out, true)
 }
 
-// getJSONDirect 请求 JSON 接口但不触发运行期 onAuthRequired 回调，供 CheckAuth 主动探活使用。
+// getJSONDirect 请求 JSON 接口但不触发运行期凭据失效标记，供 CheckAuth 主动探活使用。
 func (c *client) getJSONDirect(ctx context.Context, apiPath string, query url.Values, out any) error {
 	return c.fetchJSON(ctx, apiPath, query, out, false)
 }
@@ -104,8 +99,8 @@ func (c *client) fetchJSON(ctx context.Context, apiPath string, query url.Values
 	}
 
 	var seq uint64
-	if notifyAuth && c.onAuthRequired != nil {
-		seq = c.nextAuthSeq()
+	if notifyAuth && c.auth != nil {
+		seq = c.auth.NextSeq()
 	}
 
 	err := source.Retry(ctx, c.logger, "dandanplay request failed", c.retryDelay, func() error {
@@ -120,7 +115,7 @@ func (c *client) fetchJSON(ctx context.Context, apiPath string, query url.Values
 	})
 	if seq != 0 {
 		if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired {
-			c.onAuthRequired(seq)
+			c.auth.Update(seq, source.AuthHealthInvalid, "最近请求返回鉴权失败，请检测 AppId、AppSecret 或系统时间")
 		}
 	}
 	return err

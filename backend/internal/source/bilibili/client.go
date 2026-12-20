@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -61,21 +60,16 @@ func codeKind(code int) source.Kind {
 // client 对 B 站的所有请求都经过这里：带浏览器 UA 和 Referer，先过全局令牌桶；
 // rate_limited 与 upstream 指数退避后重试，最终把 HTTP 状态码和业务 code 归类成 *source.Error。
 type client struct {
-	http           *http.Client  // 测试里换掉它的 Transport，把请求转给假的 B 站
-	sessdata       string        // 可选的登录凭据，只作为 Cookie 发送，不写日志
-	limiter        *rate.Limiter // 全局令牌桶，所有绑定共用
-	retryDelay     time.Duration // 第一次重试前的等待，之后每次翻倍
-	logger         *slog.Logger
-	authSeq        atomic.Uint64    // 单调递增的请求逻辑序号，用于拦截 SESSDATA 健康态的乱序回调
-	onAuthRequired func(seq uint64) // 收到 AuthRequired 时的通知回调（标记内存态凭据疑似失效）
-}
-
-func (c *client) nextAuthSeq() uint64 {
-	return c.authSeq.Add(1)
+	http       *http.Client  // 测试里换掉它的 Transport，把请求转给假的 B 站
+	sessdata   string        // 可选的登录凭据，只作为 Cookie 发送，不写日志
+	limiter    *rate.Limiter // 全局令牌桶，所有绑定共用
+	retryDelay time.Duration // 第一次重试前的等待，之后每次翻倍
+	logger     *slog.Logger
+	auth       *source.AuthTracker // 凭据健康态追踪器（收到 AuthRequired 时标记内存态疑似失效）
 }
 
 // newClient 按 cfg 建出 HTTP 客户端与全局令牌桶；整次拉取的总时限由调用方的 ctx 决定。
-func newClient(cfg config.Bilibili, logger *slog.Logger) *client {
+func newClient(cfg config.Bilibili, logger *slog.Logger, auth *source.AuthTracker) *client {
 	return &client{
 		http: &http.Client{
 			Timeout: cfg.RequestTimeout,
@@ -86,6 +80,7 @@ func newClient(cfg config.Bilibili, logger *slog.Logger) *client {
 		limiter:    rate.NewLimiter(rate.Limit(cfg.RequestsPerSecond), cfg.Burst),
 		retryDelay: source.DefaultRetryDelay,
 		logger:     logger,
+		auth:       auth,
 	}
 }
 
@@ -181,7 +176,7 @@ func (c *client) getJSON(ctx context.Context, target string, out any) error {
 	return c.fetchJSON(ctx, target, out, true)
 }
 
-// getJSONDirect 请求 JSON 接口但不触发运行期 onAuthRequired 回调，供 CheckAuth 主动探活使用。
+// getJSONDirect 请求 JSON 接口但不触发运行期凭据失效标记，供 CheckAuth 主动探活使用。
 func (c *client) getJSONDirect(ctx context.Context, target string, out any) error {
 	return c.fetchJSON(ctx, target, out, false)
 }
@@ -262,13 +257,13 @@ func binaryError(target string, body []byte) error {
 
 func (c *client) retry(ctx context.Context, notifyAuth bool, attempt func() error) error {
 	var seq uint64
-	if notifyAuth && c.onAuthRequired != nil {
-		seq = c.nextAuthSeq()
+	if notifyAuth && c.auth != nil && c.sessdata != "" {
+		seq = c.auth.NextSeq()
 	}
 	err := source.Retry(ctx, c.logger, "bilibili request failed", c.retryDelay, attempt)
 	if seq != 0 {
 		if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired {
-			c.onAuthRequired(seq)
+			c.auth.Update(seq, source.AuthHealthInvalid, "最近拉取提示登录失效，请检测或更换 SESSDATA")
 		}
 	}
 	return err

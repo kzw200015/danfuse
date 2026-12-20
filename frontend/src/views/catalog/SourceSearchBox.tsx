@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
+import { SourceRadioGroup } from './shared'
+
 /**
  * 源搜索公共面板：季面板（选作品进预览）与集面板（选作品展开分集）共用。
  * - 默认预填当前剧名，剧有不同原名时提供一键切换搜索原名；
@@ -36,16 +38,15 @@ export default function SourceSearchBox({
   const [selectedSourceId, setSelectedSourceId] = useState(sources[0]?.id ?? '')
   const activeSource = sources.find((s) => s.id === selectedSourceId) ?? sources[0]
   const [keyword, setKeyword] = useState(seriesTitle)
-  const [searchedSource, setSearchedSource] = useState<SourceSettings | null>(null)
-  const [results, setResults] = useState<SourceWork[] | null>(null)
+  const [searched, setSearched] = useState<{
+    source: SourceSettings
+    items: SourceWork[]
+  } | null>(null)
 
   const search = useMutation({
     mutationFn: ({ source, q }: { source: SourceSettings; q: string }) =>
       searchSourceWorks(source.id, q).then((res) => ({ source, items: res.items })),
-    onSuccess: ({ source, items }) => {
-      setSearchedSource(source)
-      setResults(items)
-    },
+    onSuccess: setSearched,
   })
 
   if (!activeSource) return null
@@ -65,34 +66,22 @@ export default function SourceSearchBox({
     <div className="grid gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         {sources.length > 1 ? (
-          <div
-            role="radiogroup"
-            aria-label="选择搜索源"
-            className="flex flex-wrap items-center gap-1"
-          >
-            <span>搜索源：</span>
-            {sources.map((s) => (
-              <Button
-                key={s.id}
-                type="button"
-                role="radio"
-                aria-checked={s.id === activeSource.id}
-                variant={s.id === activeSource.id ? 'secondary' : 'outline'}
-                size="xs"
-                disabled={disabled || search.isPending}
-                onClick={() => {
-                  if (s.id === activeSource.id) return
-                  setSelectedSourceId(s.id)
-                  setResults(null)
-                  setSearchedSource(null)
-                  search.reset()
-                  onSourceChange?.(s)
-                }}
-              >
-                {s.name}
-              </Button>
-            ))}
-          </div>
+          <SourceRadioGroup
+            label="选择搜索源"
+            prompt="搜索源："
+            options={sources}
+            value={activeSource.id}
+            disabled={disabled || search.isPending}
+            className="gap-1"
+            onChange={(nextId) => {
+              const next = sources.find((s) => s.id === nextId)
+              if (!next) return
+              setSelectedSourceId(next.id)
+              setSearched(null)
+              search.reset()
+              onSourceChange?.(next)
+            }}
+          />
         ) : (
           <span>搜索源：{activeSource.name}</span>
         )}
@@ -140,17 +129,17 @@ export default function SourceSearchBox({
 
       {search.error && <ErrorNote onClose={search.reset}>{search.error.message}</ErrorNote>}
 
-      {results !== null && searchedSource && (
+      {searched && (
         <div className="grid gap-1.5" aria-label="搜索结果">
-          {results.length === 0 ? (
+          {searched.items.length === 0 ? (
             <p className="text-xs text-muted-foreground">
               没有找到匹配的作品，可尝试换个关键词或使用原名搜索。
             </p>
           ) : (
-            results.map((work) => {
+            searched.items.map((work) => {
               const isSelected =
                 selectedWork != null &&
-                selectedWork.adapter === searchedSource.id &&
+                selectedWork.adapter === searched.source.id &&
                 selectedWork.workId === work.workId
               const meta = [
                 work.type,
@@ -170,14 +159,14 @@ export default function SourceSearchBox({
                     disabled={disabled}
                     aria-pressed={selectedWork !== undefined ? isSelected : undefined}
                     className="grid gap-0.5 rounded-md px-3 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
-                    onClick={() => onSelectWork(searchedSource, work)}
+                    onClick={() => onSelectWork(searched.source, work)}
                   >
                     <span className="font-medium break-words">{work.title}</span>
                     {meta.length > 0 && (
                       <span className="text-xs text-muted-foreground">{meta.join(' · ')}</span>
                     )}
                   </button>
-                  {isSelected && renderAfterWork?.(searchedSource, work)}
+                  {isSelected && renderAfterWork?.(searched.source, work)}
                 </div>
               )
             })

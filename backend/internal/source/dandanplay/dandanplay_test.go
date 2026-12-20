@@ -122,11 +122,11 @@ func TestCheckAuthAndRuntime403HealthTracking(t *testing.T) {
 		tr := newFakeTransport(t, map[string][]fakeResponse{
 			"/api/v2/search/adv/config": {
 				jsonResp(loadFixture(t, "adv-config.json")),
-				{status: http.StatusInternalServerError},
-				{status: http.StatusInternalServerError},
-				{status: http.StatusInternalServerError},
-				{status: http.StatusInternalServerError},
-				{status: http.StatusForbidden},
+				{Status: http.StatusInternalServerError},
+				{Status: http.StatusInternalServerError},
+				{Status: http.StatusInternalServerError},
+				{Status: http.StatusInternalServerError},
+				{Status: http.StatusForbidden},
 			},
 		})
 		a := tr.adapter()
@@ -157,7 +157,7 @@ func TestCheckAuthAndRuntime403HealthTracking(t *testing.T) {
 	t.Run("运行期 403 不重试并自动标记疑似失效，随后 CheckAuth 恢复有效", func(t *testing.T) {
 		t.Parallel()
 		tr := newFakeTransport(t, map[string][]fakeResponse{
-			"/api/v2/bangumi/17617":     {{status: http.StatusForbidden}},
+			"/api/v2/bangumi/17617":     {{Status: http.StatusForbidden}},
 			"/api/v2/search/adv/config": {jsonResp(loadFixture(t, "adv-config.json"))},
 		})
 		a := tr.adapter()
@@ -366,14 +366,14 @@ func TestFetchErrorClassificationAndRetry(t *testing.T) {
 		t.Parallel()
 		tr := newFakeTransport(t, map[string][]fakeResponse{
 			"/api/v2/bangumi/17617": {
-				{status: http.StatusTooManyRequests},
+				{Status: http.StatusTooManyRequests},
 				jsonResp(loadFixture(t, "bangumi-17617.json")),
 			},
 			"/api/v2/comment/176170001?chConvert=0&withRelated=true": {
-				{status: http.StatusTooManyRequests},
-				{status: http.StatusTooManyRequests},
-				{status: http.StatusTooManyRequests},
-				{status: http.StatusTooManyRequests},
+				{Status: http.StatusTooManyRequests},
+				{Status: http.StatusTooManyRequests},
+				{Status: http.StatusTooManyRequests},
+				{Status: http.StatusTooManyRequests},
 			},
 		})
 		a := tr.adapter()
@@ -391,7 +391,7 @@ func TestFetchErrorClassificationAndRetry(t *testing.T) {
 	t.Run("网络错误与非法 JSON 归为 Upstream", func(t *testing.T) {
 		t.Parallel()
 		tr := newFakeTransport(t, map[string][]fakeResponse{
-			"/api/v2/bangumi/1": {{err: errors.New("connection reset")}},
+			"/api/v2/bangumi/1": {{Err: errors.New("connection reset")}},
 			"/api/v2/bangumi/2": {jsonResp([]byte("{bad-json"))},
 		})
 		a := tr.adapter()

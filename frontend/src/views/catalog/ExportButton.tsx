@@ -48,13 +48,11 @@ export default function ExportButton({
   if (options && options.length > 0) {
     return (
       <Popover>
-        <Tip content={title}>
-          <PopoverTrigger render={<Button variant="outline" size="sm" />}>
-            <DownloadIcon />
-            {label}
-            <ChevronDownIcon className="size-3.5 opacity-60" />
-          </PopoverTrigger>
-        </Tip>
+        <PopoverTrigger render={<Button variant="outline" size="sm" />}>
+          <DownloadIcon />
+          {label}
+          <ChevronDownIcon className="size-3.5 opacity-60" />
+        </PopoverTrigger>
         <PopoverContent align="end" className="grid w-64 gap-1 p-1.5">
           {options.map((opt) => (
             <a

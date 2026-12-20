@@ -9,10 +9,9 @@ import {
 import { NavLink, Outlet } from 'react-router'
 
 import { SyncNavStatus } from '@/components/SyncStatus'
-import { Tip } from '@/components/Tip'
+import { Tip, TipProvider } from '@/components/Tip'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
-import { TooltipProvider } from '@/components/ui/tooltip'
 import { useBelowBreakpoint } from '@/hooks/use-media-query'
 import { useSettings } from '@/hooks/use-settings'
 import { useLatestSyncRun } from '@/hooks/use-sync-runs'
@@ -36,7 +35,7 @@ export default function App() {
   const isMobile = useBelowBreakpoint('md')
 
   return (
-    <TooltipProvider delay={200}>
+    <TipProvider>
       <div className="flex min-h-dvh flex-col bg-background pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-foreground">
         {!isMobile && (
           <header className="sticky top-0 z-30 shrink-0 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
@@ -103,7 +102,7 @@ export default function App() {
 
         <Toaster richColors />
       </div>
-    </TooltipProvider>
+    </TipProvider>
   )
 }
 

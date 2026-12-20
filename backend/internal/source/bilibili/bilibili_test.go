@@ -701,8 +701,10 @@ func TestAdapterMetadataAndAuthStatus(t *testing.T) {
 		}
 
 		// 先恢复有效，再模拟业务请求遇 -101 自动标记疑似失效
-		staleSeq := a.client.nextAuthSeq()
-		a.updateAuthHealth(a.client.nextAuthSeq(), source.AuthHealthValid, "登录态有效")
+		navCalls = 0
+		if st, err := a.CheckAuth(t.Context()); err != nil || st.Health != source.AuthHealthValid {
+			t.Fatalf("CheckAuth recovery = (%+v, %v)", st, err)
+		}
 		_, fetchErr := a.Fetch(t.Context(), ref{Kind: kindVideo, Aid: 170001, Page: 1}.encode())
 		if fetchErr == nil {
 			t.Fatalf("expected Fetch AuthRequired error")
@@ -710,18 +712,44 @@ func TestAdapterMetadataAndAuthStatus(t *testing.T) {
 		if cur := a.AuthStatus(); cur.Health != source.AuthHealthInvalid {
 			t.Errorf("AuthStatus().Health = %q after AuthRequired, want invalid", cur.Health)
 		}
+	})
 
-		// 早于最近一次已采纳请求的滞后检测结果不得将 invalid 覆盖回 valid
-		got := a.updateAuthHealth(staleSeq, source.AuthHealthValid, "登录态有效")
-		if got.Health != source.AuthHealthInvalid || a.AuthStatus().Health != source.AuthHealthInvalid {
-			t.Errorf("滞后检测覆盖了较新的 invalid 状态：got=%q cur=%q", got.Health, a.AuthStatus().Health)
+	t.Run("乱序慢请求 -101 不会覆写较新 CheckAuth 的有效状态", func(t *testing.T) {
+		fetchStarted := make(chan struct{})
+		releaseFetch := make(chan struct{})
+		fake := startFake(t, func(_ string, r *http.Request) (response, bool) {
+			switch r.URL.Path {
+			case "/x/web-interface/view":
+				close(fetchStarted)
+				<-releaseFetch
+				return jsonResponse(`{"code":-101,"message":"账号未登录"}`), true
+			case "/x/web-interface/nav":
+				return dataResponse(t, map[string]any{"isLogin": true}), true
+			}
+			return response{}, false
+		})
+		fake.sessdata = "valid-cookie"
+		a := fake.adapter()
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := a.Fetch(t.Context(), ref{Kind: kindVideo, Aid: 170001, Page: 1}.encode())
+			done <- err
+		}()
+		<-fetchStarted
+
+		// 较晚发起的 CheckAuth 先完成并标记 valid
+		if st, err := a.CheckAuth(t.Context()); err != nil || st.Health != source.AuthHealthValid {
+			t.Fatalf("CheckAuth = (%+v, %v), want valid", st, err)
 		}
 
-		// 反方向：恢复 valid 后，更早发起的滞后拉取失败不得把 valid 覆写回 invalid
-		a.updateAuthHealth(a.client.nextAuthSeq(), source.AuthHealthValid, "登录态有效")
-		a.markAuthSuspectInvalid(staleSeq)
+		// 较早发起的 Fetch 后返回 -101，不应覆写 valid
+		close(releaseFetch)
+		if err := <-done; err == nil {
+			t.Fatalf("expected Fetch AuthRequired error")
+		}
 		if cur := a.AuthStatus(); cur.Health != source.AuthHealthValid {
-			t.Errorf("滞后拉取失败覆盖了较新的 valid 状态：cur=%q", cur.Health)
+			t.Errorf("AuthStatus().Health = %q after out-of-order -101, want valid", cur.Health)
 		}
 	})
 }

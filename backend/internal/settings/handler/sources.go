@@ -57,15 +57,9 @@ func (h *Handler) SearchSources(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return mapSourceError(err)
 	}
-	items := make([]searchWorkItem, 0, len(works))
-	for _, wk := range works {
-		items = append(items, searchWorkItem{
-			WorkID:       wk.WorkID,
-			Title:        wk.Title,
-			Type:         wk.Type,
-			EpisodeCount: wk.EpisodeCount,
-			StartDate:    wk.StartDate,
-		})
+	items := make([]searchWorkItem, len(works))
+	for i, wk := range works {
+		items[i] = searchWorkItem(wk)
 	}
 	return response.OK(w, searchWorksResponse{Items: items})
 }
@@ -91,15 +85,9 @@ func (h *Handler) ListSourceWorkEpisodes(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return mapSourceError(err)
 	}
-	items := make([]searchWorkEpisodeItem, 0, len(eps))
-	for _, ep := range eps {
-		items = append(items, searchWorkEpisodeItem{
-			Group:         ep.Group,
-			GroupLabel:    ep.GroupLabel,
-			EpisodeNumber: ep.EpisodeNumber,
-			Title:         ep.Title,
-			Target:        ep.Target,
-		})
+	items := make([]searchWorkEpisodeItem, len(eps))
+	for i, ep := range eps {
+		items[i] = searchWorkEpisodeItem(ep)
 	}
 	return response.OK(w, searchWorkEpisodesResponse{Items: items})
 }

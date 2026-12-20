@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -96,22 +95,7 @@ func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindings
 	}
 }
 
-func previewLinkCacheKey(adapter, link string) string {
-	return "link:" + adapter + ":" + strings.TrimSpace(link)
-}
-
-func previewWorkCacheKey(adapter, workID string) string {
-	return "work:" + adapter + ":" + strings.TrimSpace(workID)
-}
-
-func previewRefCacheKey(adapter string, ref source.CollectionRef) string {
-	return "ref:" + adapter + ":" + source.CanonicalRef(source.Ref(ref))
-}
-
 func (s *Service) getPreviewCache(key string) (source.CollectionAdapter, []listedCandidate, bool) {
-	if key == "" {
-		return nil, nil, false
-	}
 	now := time.Now()
 	s.previewMu.Lock()
 	entry, ok := s.previewCache[key]
@@ -127,9 +111,6 @@ func (s *Service) getPreviewCache(key string) (source.CollectionAdapter, []liste
 }
 
 func (s *Service) putPreviewCache(key string, adapter source.CollectionAdapter, listed []listedCandidate) {
-	if key == "" {
-		return
-	}
 	now := time.Now()
 	s.previewMu.Lock()
 	defer s.previewMu.Unlock()
@@ -157,9 +138,7 @@ func (s *Service) putPreviewCache(key string, adapter source.CollectionAdapter, 
 func (s *Service) deletePreviewCache(keys ...string) {
 	s.previewMu.Lock()
 	for _, key := range keys {
-		if key != "" {
-			delete(s.previewCache, key)
-		}
+		delete(s.previewCache, key)
 	}
 	s.previewMu.Unlock()
 }

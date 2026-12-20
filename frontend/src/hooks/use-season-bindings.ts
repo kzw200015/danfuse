@@ -177,7 +177,7 @@ export function useSeasonBindingPreview<T>(
   })
   const lastPreview = lastState.prefix === prefixKey ? lastState.data : undefined
 
-  const enabled = input !== null && active.value !== null
+  const enabled = active.value !== null
   const query = useQuery({
     queryKey: active.force
       ? [...keyPrefix, active.value, { force: active.forceSeq }]
@@ -199,7 +199,7 @@ export function useSeasonBindingPreview<T>(
     setLastState({ prefix: prefixKey, data: nextLastData })
   }
 
-  const settled = input !== null && active.prefix === prefixKey && active.key === inputKey
+  const settled = input !== null && active.key === inputKey
   return {
     preview: (enabled ? query.data : undefined) ?? lastPreview,
     current: settled && query.isSuccess,

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { RefreshCwIcon, SearchIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -44,7 +44,13 @@ import {
   useCandidateOverrides,
   useRuleDraft,
 } from './SeasonBindingFormParts'
-import { FormFrame, SourceLink, SourceModeTabs, type SourceInputMode } from './shared'
+import {
+  FormFrame,
+  SourceLink,
+  SourceModeTabs,
+  SourceRadioGroup,
+  useSourceInputMode,
+} from './shared'
 import SourceSearchBox from './SourceSearchBox'
 
 /** 合集预览里正在等的提示：后端要识别链接、请求平台列出合集 */
@@ -183,29 +189,28 @@ function CollectionFormBody({
   const [replacingLinkless, setReplacingLinkless] = useState(false)
   const keepingLinkless = isLinklessSaved && !replacingLinkless
 
-  const [sourceMode, setSourceMode] = useState<SourceInputMode>(
-    savedLink || canCollectionLink ? 'link' : 'search',
+  const [activeSourceMode, setSourceMode] = useSourceInputMode(
+    canCollectionLink,
+    searchSources.length > 0,
+    Boolean(savedLink),
   )
-  const activeSourceMode =
-    searchSources.length === 0 ? 'link' : !canCollectionLink ? 'search' : sourceMode
 
   const [link, setLink] = useState(savedLink)
   const [submittedLink, setSubmittedLink] = useState(savedLink)
   const [selectedAdapter, setSelectedAdapter] = useState<string | null>(initialAdapter)
-  const [disambiguation, setDisambiguation] = useState<{
+  // 用户在多源消歧后选中某一源时记住该链接对应的候选源，防止带 adapter 重发预览后切换条消失
+  const [savedAdapters, setSavedAdapters] = useState<{
     link: string
     adapters: AdapterOption[]
-  } | null>(() =>
-    target.kind === 'add' && target.initialAdapter && savedLink && bangumiSources.length > 1
-      ? { link: savedLink, adapters: bangumiSources.map((s) => ({ id: s.id, name: s.name })) }
-      : null,
-  )
+  } | null>(null)
   const [pickedWork, setPickedWork] = useState<PickedWork | null>(null)
 
-  // 选中的候选；没选时用保存的候选（编辑），只有一个候选时就是它
-  const [kind, setKind] = useState<string | null>(null)
-  // 新建态追更开关（null 表示未手动改过，随所选候选的 finished 自动取默认）
-  const [followChoice, setFollowChoice] = useState<boolean | null>(null)
+  // 手选的候选与新建态追更开关（null 表示自动取默认）；切换来源/模式/作品时经 resetChoice 同步清空
+  const [choice, setChoice] = useState<{ kind: string | null; follow: boolean | null }>({
+    kind: null,
+    follow: null,
+  })
+  const resetChoice = () => setChoice({ kind: null, follow: null })
   // 新建态默认偏移输入
   const [offsetText, setOffsetText] = useState('0')
   const parsedDefaultOffset = parseOffset(offsetText)
@@ -213,21 +218,17 @@ function CollectionFormBody({
   const rules = useRuleDraft(initialRules)
   const linkDirty = !keepingLinkless && activeSourceMode === 'link' && link.trim() !== submittedLink
 
-  const input: CollectionPreviewForm | null = !rules.form
-    ? null
-    : keepingLinkless
-      ? { ...rules.form }
-      : activeSourceMode === 'search'
-        ? pickedWork
-          ? { adapter: pickedWork.adapter, workId: pickedWork.workId, ...rules.form }
-          : null
-        : submittedLink
-          ? {
-              link: submittedLink,
-              ...(selectedAdapter ? { adapter: selectedAdapter } : {}),
-              ...rules.form,
-            }
-          : null
+  const location: Pick<CollectionForm, 'link' | 'adapter' | 'workId'> | null = keepingLinkless
+    ? {}
+    : activeSourceMode === 'search'
+      ? pickedWork
+        ? { adapter: pickedWork.adapter, workId: pickedWork.workId }
+        : null
+      : submittedLink
+        ? { link: submittedLink, ...(selectedAdapter ? { adapter: selectedAdapter } : {}) }
+        : null
+  const input: CollectionPreviewForm | null =
+    location && rules.form ? { ...location, ...rules.form } : null
 
   // 把来源定位纳入 previewKey，切源、换作品、切模式时立刻清空上一次成功的预览缓存，避免残留旧源候选
   const sourceIdentity = keepingLinkless
@@ -237,6 +238,8 @@ function CollectionFormBody({
         ? `work:${pickedWork.adapter}:${pickedWork.workId}`
         : 'search-empty'
       : `link:${selectedAdapter ?? ''}:${submittedLink}`
+
+  const { kind, follow: followChoice } = choice
 
   const previewKey = [
     ...(target.kind === 'edit'
@@ -254,19 +257,18 @@ function CollectionFormBody({
   )
 
   const returnedAdapters = result.preview?.adapters
-  if (
-    activeSourceMode === 'link' &&
-    submittedLink &&
-    returnedAdapters &&
-    returnedAdapters.length > 1 &&
-    (disambiguation?.link !== submittedLink ||
-      disambiguation.adapters.length !== returnedAdapters.length)
-  ) {
-    setDisambiguation({ link: submittedLink, adapters: returnedAdapters })
-  }
+  const initialBangumiAdapters =
+    target.kind === 'add' &&
+    target.initialAdapter &&
+    submittedLink === savedLink &&
+    bangumiSources.length > 1
+      ? bangumiSources.map((s) => ({ id: s.id, name: s.name }))
+      : null
   const activeAdapters =
-    !keepingLinkless && activeSourceMode === 'link' && disambiguation?.link === submittedLink
-      ? disambiguation.adapters
+    !keepingLinkless && activeSourceMode === 'link' && submittedLink
+      ? ((returnedAdapters && returnedAdapters.length > 1 ? returnedAdapters : null) ??
+        (savedAdapters?.link === submittedLink ? savedAdapters.adapters : null) ??
+        initialBangumiAdapters)
       : null
 
   const isFromSavedItems = Boolean(result.preview?.fromSavedItems)
@@ -308,89 +310,79 @@ function CollectionFormBody({
         ? `默认偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间的秒数`
         : null))
 
-  const switchMode = (nextMode: SourceInputMode) => {
-    if (nextMode === activeSourceMode) return
-    setSourceMode(nextMode)
-    setKind(null)
-    setFollowChoice(null)
-  }
+  const showModeTabs = canCollectionLink && searchSources.length > 0
 
   return (
     <>
       {keepingLinkless ? (
-        <div
-          aria-label="当前无链接合集"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/70 px-3 py-2"
-        >
-          <div className="min-w-0 flex-1">
-            <div className="font-medium break-all">{target.binding.title || '未命名合集'}</div>
-            <div className="text-xs text-muted-foreground">{target.binding.sourceLabel}</div>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-            <Tip content="重新请求远端平台获取最新分集列表">
-              <Button
-                type="button"
-                variant="outline"
+        <SelectedWorkCard
+          label="当前无链接合集"
+          title={target.binding.title || '未命名合集'}
+          subtitle={target.binding.sourceLabel}
+          actions={
+            <>
+              <RefreshCollectionButton
                 size="sm"
                 disabled={save.isPending}
-                onClick={() => result.forceRefresh()}
-              >
-                <RefreshCwIcon />
-                刷新合集
-              </Button>
-            </Tip>
-            {(searchSources.length > 0 || canCollectionLink) && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={save.isPending}
-                onClick={() => {
-                  setReplacingLinkless(true)
-                  setPickedWork(null)
-                  setSourceMode(searchSources.length > 0 ? 'search' : 'link')
-                  setKind(null)
-                  setFollowChoice(null)
-                }}
-              >
-                更换作品
-              </Button>
-            )}
-          </div>
-        </div>
+                onClick={result.forceRefresh}
+              />
+              {(searchSources.length > 0 || canCollectionLink) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={save.isPending}
+                  onClick={() => {
+                    setReplacingLinkless(true)
+                    setPickedWork(null)
+                    setSourceMode(searchSources.length > 0 ? 'search' : 'link')
+                    resetChoice()
+                  }}
+                >
+                  更换作品
+                </Button>
+              )}
+            </>
+          }
+        />
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {canCollectionLink && searchSources.length > 0 ? (
-              <SourceModeTabs
-                mode={activeSourceMode}
-                disabled={save.isPending}
-                onChange={switchMode}
-              />
-            ) : (
-              <div />
-            )}
-            {isLinklessSaved && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                disabled={save.isPending}
-                onClick={() => {
-                  setReplacingLinkless(false)
-                  setPickedWork(null)
-                  setLink('')
-                  setSubmittedLink('')
-                  setSelectedAdapter(null)
-                  setDisambiguation(null)
-                  setKind(null)
-                  rules.resetOverrides(initialRules.overrides ?? [])
-                }}
-              >
-                保持原作品
-              </Button>
-            )}
-          </div>
+          {(showModeTabs || isLinklessSaved) && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {showModeTabs && (
+                <SourceModeTabs
+                  mode={activeSourceMode}
+                  disabled={save.isPending}
+                  onChange={(nextMode) => {
+                    if (nextMode === activeSourceMode) return
+                    setSourceMode(nextMode)
+                    resetChoice()
+                  }}
+                />
+              )}
+              {isLinklessSaved && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="ml-auto"
+                  disabled={save.isPending}
+                  onClick={() => {
+                    setReplacingLinkless(false)
+                    setPickedWork(null)
+                    setLink('')
+                    setSubmittedLink('')
+                    setSelectedAdapter(null)
+                    setSavedAdapters(null)
+                    resetChoice()
+                    rules.resetOverrides(initialRules.overrides ?? [])
+                  }}
+                >
+                  保持原作品
+                </Button>
+              )}
+            </div>
+          )}
 
           {activeSourceMode === 'link' ? (
             <>
@@ -407,10 +399,9 @@ function CollectionFormBody({
                         ? target.binding.adapter
                         : null,
                     )
-                    setDisambiguation(null)
+                    setSavedAdapters(null)
                   }
-                  setKind(null)
-                  setFollowChoice(null)
+                  resetChoice()
                   setSubmittedLink(nextLink)
                 }}
               >
@@ -428,65 +419,37 @@ function CollectionFormBody({
                     预览
                   </Button>
                   {target.kind === 'edit' && savedLink && !linkDirty && (
-                    <Tip content="重新请求远端平台获取最新分集列表">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={save.isPending}
-                        onClick={() => result.forceRefresh()}
-                      >
-                        <RefreshCwIcon />
-                        刷新合集
-                      </Button>
-                    </Tip>
+                    <RefreshCollectionButton
+                      disabled={save.isPending}
+                      onClick={result.forceRefresh}
+                    />
                   )}
                 </div>
               </form>
 
               {activeAdapters && (
-                <div
-                  role="radiogroup"
-                  aria-label="选择弹幕源"
-                  className="flex flex-wrap items-center gap-2 rounded-md border bg-background/70 px-3 py-2 text-xs"
-                >
-                  <span className="text-muted-foreground">
-                    {selectedAdapter ? '切换来源：' : '该链接支持多个弹幕源，请选择来源：'}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {activeAdapters.map((opt) => (
-                      <Button
-                        key={opt.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={selectedAdapter === opt.id}
-                        variant={selectedAdapter === opt.id ? 'secondary' : 'outline'}
-                        size="xs"
-                        disabled={save.isPending}
-                        onClick={() => {
-                          if (selectedAdapter === opt.id) return
-                          rules.resetOverrides()
-                          setSelectedAdapter(opt.id)
-                          setKind(null)
-                          setFollowChoice(null)
-                        }}
-                      >
-                        {opt.name}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
+                <SourceRadioGroup
+                  label="选择弹幕源"
+                  prompt={selectedAdapter ? '切换来源：' : '该链接支持多个弹幕源，请选择来源：'}
+                  options={activeAdapters}
+                  value={selectedAdapter}
+                  disabled={save.isPending}
+                  className="gap-2 rounded-md border bg-background/70 px-3 py-2"
+                  onChange={(nextAdapter) => {
+                    setSavedAdapters({ link: submittedLink, adapters: activeAdapters })
+                    rules.resetOverrides()
+                    setSelectedAdapter(nextAdapter)
+                    resetChoice()
+                  }}
+                />
               )}
             </>
           ) : pickedWork ? (
-            <div
-              aria-label="已选搜索作品"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/70 px-3 py-2"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="font-medium break-all">{pickedWork.title}</div>
-                <div className="text-xs text-muted-foreground">{pickedWork.adapterName}</div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+            <SelectedWorkCard
+              label="已选搜索作品"
+              title={pickedWork.title}
+              subtitle={pickedWork.adapterName}
+              actions={
                 <Button
                   type="button"
                   variant="outline"
@@ -494,14 +457,13 @@ function CollectionFormBody({
                   disabled={save.isPending}
                   onClick={() => {
                     setPickedWork(null)
-                    setKind(null)
-                    setFollowChoice(null)
+                    resetChoice()
                   }}
                 >
                   更换作品
                 </Button>
-              </div>
-            </div>
+              }
+            />
           ) : (
             <SourceSearchBox
               sources={searchSources}
@@ -510,8 +472,7 @@ function CollectionFormBody({
               disabled={save.isPending}
               onSelectWork={(source, work) => {
                 rules.resetOverrides()
-                setKind(null)
-                setFollowChoice(null)
+                resetChoice()
                 setPickedWork({
                   adapter: source.id,
                   adapterName: source.name,
@@ -538,10 +499,7 @@ function CollectionFormBody({
                 'rounded-md border px-3 py-2 text-left text-sm hover:bg-muted',
                 c === selected && 'border-primary bg-muted',
               )}
-              onClick={() => {
-                setKind(c.collectionKind)
-                setFollowChoice(null)
-              }}
+              onClick={() => setChoice({ kind: c.collectionKind, follow: null })}
             >
               {candidateText(c)}
               <span className="block text-xs text-muted-foreground">
@@ -591,7 +549,7 @@ function CollectionFormBody({
                 size="sm"
                 checked={effectiveFollow}
                 disabled={save.isPending}
-                onCheckedChange={(on) => setFollowChoice(on)}
+                onCheckedChange={(on) => setChoice((prev) => ({ ...prev, follow: on }))}
               />
               开启追更
             </label>
@@ -636,18 +594,7 @@ function CollectionFormBody({
         saveError={save.error}
         saveDisabledReason={saveDisabledReason}
         onSave={() => {
-          if (!candidateOverrides.form || !selected || linkDirty) return
-          const location: Pick<CollectionForm, 'link' | 'adapter' | 'workId'> = keepingLinkless
-            ? {}
-            : activeSourceMode === 'search'
-              ? pickedWork
-                ? { adapter: pickedWork.adapter, workId: pickedWork.workId }
-                : {}
-              : {
-                  link: submittedLink,
-                  ...(selectedAdapter ? { adapter: selectedAdapter } : {}),
-                }
-          if (!keepingLinkless && !location.link && !location.workId) return
+          if (!location || !candidateOverrides.form || !selected || linkDirty) return
           save.mutate({
             ...location,
             ...candidateOverrides.form,
@@ -664,6 +611,50 @@ function CollectionFormBody({
         onCancel={onClose}
       />
     </>
+  )
+}
+
+function SelectedWorkCard({
+  label,
+  title,
+  subtitle,
+  actions,
+}: {
+  label: string
+  title: string
+  subtitle: ReactNode
+  actions: ReactNode
+}) {
+  return (
+    <div
+      aria-label={label}
+      className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/70 px-3 py-2"
+    >
+      <div className="min-w-0 flex-1">
+        <div className="font-medium break-all">{title}</div>
+        <div className="text-xs text-muted-foreground">{subtitle}</div>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5">{actions}</div>
+    </div>
+  )
+}
+
+function RefreshCollectionButton({
+  size,
+  disabled,
+  onClick,
+}: {
+  size?: 'sm'
+  disabled: boolean
+  onClick: () => void
+}) {
+  return (
+    <Tip content="重新请求远端平台获取最新分集列表">
+      <Button type="button" variant="outline" size={size} disabled={disabled} onClick={onClick}>
+        <RefreshCwIcon />
+        刷新合集
+      </Button>
+    </Tip>
   )
 }
 

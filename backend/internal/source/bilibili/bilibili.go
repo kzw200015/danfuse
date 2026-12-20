@@ -21,8 +21,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
-	"sync"
-	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -68,13 +66,7 @@ func (v ref) encode() source.Ref {
 type Adapter struct {
 	client           *client
 	fetchConcurrency int // 拉取一个弹幕源时同时进行的请求数：分段与 XML 一起算
-
-	// 内存态 SESSDATA 健康状态（不入库，遵守 ADR 0013）
-	authMu          sync.RWMutex
-	authHealth      source.AuthHealth
-	authDetail      string
-	authCheckedAt   *time.Time // 对外展示的最近一次变更完成时刻
-	authObservedSeq uint64     // 触发当前状态的请求逻辑序号，单调比较以拦截乱序回调
+	auth             *source.AuthTracker
 }
 
 var (
@@ -87,12 +79,12 @@ var (
 
 // New 不连 B 站。同一个进程里只应有一个 Adapter：令牌桶在它里面，所有绑定共用。
 func New(cfg config.Bilibili, logger *slog.Logger) *Adapter {
-	a := &Adapter{
-		client:           newClient(cfg, logger),
+	auth := &source.AuthTracker{}
+	return &Adapter{
+		client:           newClient(cfg, logger, auth),
 		fetchConcurrency: cfg.FetchConcurrency,
+		auth:             auth,
 	}
-	a.client.onAuthRequired = a.markAuthSuspectInvalid
-	return a
 }
 
 // ID 存入 binding_remotes.adapter，一经发布不能再改。
@@ -103,34 +95,7 @@ func (a *Adapter) Name() string { return "B 站" }
 
 // AuthStatus 上报 SESSDATA 凭据是否配置及内存态健康状态；未配置时适配器仍正常工作，只是弹幕可能不全。
 func (a *Adapter) AuthStatus() *source.AuthStatus {
-	if a.client.sessdata == "" {
-		return &source.AuthStatus{
-			Configured: false,
-			Detail:     "以未登录的身份拉取，弹幕可能不全",
-		}
-	}
-	a.authMu.RLock()
-	health, detail, checkedAt := a.authHealth, a.authDetail, a.authCheckedAt
-	a.authMu.RUnlock()
-	var checkedCopy *time.Time
-	if checkedAt != nil {
-		t := *checkedAt
-		checkedCopy = &t
-	}
-	return &source.AuthStatus{
-		Configured: true,
-		Detail:     detail,
-		Health:     health,
-		CheckedAt:  checkedCopy,
-	}
-}
-
-// markAuthSuspectInvalid 在运行中收到 AuthRequired 且已配置 SESSDATA 时自动标记凭据疑似失效。
-func (a *Adapter) markAuthSuspectInvalid(seq uint64) {
-	if a.client.sessdata == "" {
-		return
-	}
-	a.updateAuthHealth(seq, source.AuthHealthInvalid, "最近拉取提示登录失效，请检测或更换 SESSDATA")
+	return a.auth.Status(a.client.sessdata != "", "以未登录的身份拉取，弹幕可能不全")
 }
 
 // CheckAuth 按需请求 B 站导航接口校验当前 SESSDATA 是否有效，更新内存态健康状态并返回最新结果。
@@ -138,49 +103,21 @@ func (a *Adapter) CheckAuth(ctx context.Context) (*source.AuthStatus, error) {
 	if a.client.sessdata == "" {
 		return a.AuthStatus(), nil
 	}
-	seq := a.client.nextAuthSeq()
+	seq := a.auth.NextSeq()
 	var nav struct {
 		IsLogin bool `json:"isLogin"`
 	}
 	err := a.client.getJSONDirect(ctx, apiURL+"/x/web-interface/nav", &nav)
 	if err != nil {
 		if srcErr, ok := errors.AsType[*source.Error](err); ok && srcErr.Kind == source.AuthRequired {
-			return a.updateAuthHealth(seq, source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA"), nil
+			return a.auth.Update(seq, source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA"), nil
 		}
 		return nil, err
 	}
 	if nav.IsLogin {
-		return a.updateAuthHealth(seq, source.AuthHealthValid, "登录态有效"), nil
+		return a.auth.Update(seq, source.AuthHealthValid, "登录态有效"), nil
 	}
-	return a.updateAuthHealth(seq, source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA"), nil
-}
-
-// updateAuthHealth 唯一的 SESSDATA 健康态写入入口：按请求发起序号单调比较，
-// 跳过早于最近一次已采纳请求的乱序回调（无论是滞后的拉取还是滞后的 CheckAuth），始终返回更新后的内存态快照。
-func (a *Adapter) updateAuthHealth(seq uint64, health source.AuthHealth, detail string) *source.AuthStatus {
-	checkedAt := time.Now().UTC()
-	a.authMu.Lock()
-	if seq > a.authObservedSeq {
-		stored := checkedAt
-		a.authHealth = health
-		a.authDetail = detail
-		a.authObservedSeq = seq
-		a.authCheckedAt = &stored
-	}
-	curHealth, curDetail, curChecked := a.authHealth, a.authDetail, a.authCheckedAt
-	a.authMu.Unlock()
-
-	var checkedCopy *time.Time
-	if curChecked != nil {
-		t := *curChecked
-		checkedCopy = &t
-	}
-	return &source.AuthStatus{
-		Configured: true,
-		Detail:     curDetail,
-		Health:     curHealth,
-		CheckedAt:  checkedCopy,
-	}
+	return a.auth.Update(seq, source.AuthHealthInvalid, "登录态已失效，请更换 SESSDATA"), nil
 }
 
 // Describe 投稿显示由 aid 算出的 BV 号，分 P 不是第 1 个时加上 P 几；番剧显示 ep 号。

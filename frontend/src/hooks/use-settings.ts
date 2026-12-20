@@ -24,7 +24,7 @@ export function useSettings(options?: { refetchOnMount?: boolean | 'always' }) {
 }
 
 /** 远端源当前是否可用（无需凭据，或已配置凭据） */
-export function isSourceAvailable(source: SourceSettings): boolean {
+function isSourceAvailable(source: SourceSettings): boolean {
   return source.auth === null || source.auth.configured
 }
 

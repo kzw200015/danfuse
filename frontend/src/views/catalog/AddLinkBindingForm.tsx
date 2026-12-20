@@ -13,7 +13,7 @@ import { useReloadSeries } from '@/hooks/use-series'
 import { hasSourceCapability, usableSearchSources, useSettings } from '@/hooks/use-settings'
 import { useSourceWorkEpisodes } from '@/hooks/use-sources'
 
-import { FormFrame, SourceModeTabs, type SourceInputMode } from './shared'
+import { FormFrame, SourceModeTabs, useSourceInputMode } from './shared'
 import SourceSearchBox from './SourceSearchBox'
 
 type CreateInput =
@@ -41,32 +41,28 @@ export default function AddLinkBindingForm({
   const { data: settings } = useSettings()
   const canLink = hasSourceCapability(settings, 'link')
   const searchSources = usableSearchSources(settings)
-  const [mode, setMode] = useState<SourceInputMode>(initialLink || canLink ? 'link' : 'search')
-  const activeMode = searchSources.length === 0 ? 'link' : !canLink ? 'search' : mode
+  const [activeMode, setMode] = useSourceInputMode(
+    canLink,
+    searchSources.length > 0,
+    Boolean(initialLink),
+  )
 
   const [link, setLink] = useState(initialLink ?? '')
   const [expandedWork, setExpandedWork] = useState<{
     adapter: string
     workId: string
   } | null>(null)
-  const [pendingTarget, setPendingTarget] = useState<string | null>(null)
 
   const create = useMutation({
     mutationFn: (input: CreateInput) =>
       input.kind === 'link'
         ? createBinding(episodeId, input.url)
         : createTargetBinding(episodeId, input.adapter, input.target),
-    onMutate: (input) => {
-      setPendingTarget(input.kind === 'target' ? input.target : null)
-    },
     onSuccess: (binding) => {
       toast.success(`已绑定，拉取到 ${binding.danmakuCount.toLocaleString()} 条弹幕`)
       onClose()
       // 集面板显示新的绑定
       return reload()
-    },
-    onSettled: () => {
-      setPendingTarget(null)
     },
   })
   const elapsed = useElapsed(create.isPending)
@@ -95,6 +91,7 @@ export default function AddLinkBindingForm({
           disabled={create.isPending}
           onChange={(nextMode) => {
             create.reset()
+            setExpandedWork(null)
             setMode(nextMode)
           }}
         />
@@ -173,7 +170,10 @@ export default function AddLinkBindingForm({
                       </div>
                       <div className="grid gap-1 sm:grid-cols-2">
                         {grp.items.map((ep) => {
-                          const isPulling = create.isPending && pendingTarget === ep.target
+                          const isPulling =
+                            create.isPending &&
+                            create.variables?.kind === 'target' &&
+                            create.variables.target === ep.target
                           return (
                             <Button
                               key={ep.target}

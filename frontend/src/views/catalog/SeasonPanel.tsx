@@ -7,7 +7,6 @@ import { refetchSeason, type SeasonRefetchScope } from '@/api/bindings'
 import { seasonExportUrl } from '@/api/export'
 import { deleteSeason, type Season, type SeriesDetail } from '@/api/series'
 import { ErrorNote } from '@/components/ErrorNote'
-import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenuGroup,
@@ -157,20 +156,18 @@ export default function SeasonPanel({
             <div className="hidden items-center gap-1 @md:flex">
               {refetchOptions.length > 0 && (
                 <Popover open={refetchMenuOpen} onOpenChange={setRefetchMenuOpen}>
-                  <Tip content="在后台顺序重新拉取本季远端绑定">
-                    <PopoverTrigger
-                      render={
-                        <Button variant="outline" size="sm" disabled={batchRefetch.isPending} />
-                      }
-                    >
-                      {batchRefetch.isPending ? (
-                        <Loader2Icon className="animate-spin" />
-                      ) : (
-                        <RefreshCwIcon />
-                      )}
-                      批量重新拉取
-                    </PopoverTrigger>
-                  </Tip>
+                  <PopoverTrigger
+                    render={
+                      <Button variant="outline" size="sm" disabled={batchRefetch.isPending} />
+                    }
+                  >
+                    {batchRefetch.isPending ? (
+                      <Loader2Icon className="animate-spin" />
+                    ) : (
+                      <RefreshCwIcon />
+                    )}
+                    批量重新拉取
+                  </PopoverTrigger>
                   <PopoverContent align="end" className="grid w-56 gap-1 p-1.5">
                     {refetchOptions.map((opt) => (
                       <button

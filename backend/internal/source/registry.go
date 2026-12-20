@@ -127,7 +127,7 @@ func (r *Registry) GetSearcher(id string) (Searcher, error) {
 // 原文都不认识时，尝试从分享文本提取首个 HTTP(S) URL 再询问一次。
 // 适配器返回 ErrUnrecognized 以外的错误时直接返回；都不认识时返回 Kind 为 InvalidLink 的 *Error（"无法识别的链接"）。
 func (r *Registry) ParseLink(ctx context.Context, link string) (LinkResolver, Ref, error) {
-	return firstRecognized(r.adapters, link, func(a LinkResolver, target string) (Ref, error) {
+	return firstRecognized(r.adapters, link, "", false, func(a LinkResolver, target string) (Ref, error) {
 		return a.ParseLink(ctx, target)
 	})
 }
@@ -136,7 +136,7 @@ func (r *Registry) ParseLink(ctx context.Context, link string) (LinkResolver, Re
 // 原文都不认识时，尝试从分享文本提取首个 HTTP(S) URL 再询问一次。
 // 适配器返回 ErrUnrecognized 以外的错误时直接返回；都不认识时返回 Kind 为 InvalidLink 的 *Error（"无法识别的链接"）。
 func (r *Registry) ParseCollectionLink(ctx context.Context, link string) (CollectionAdapter, []CollectionCandidate, error) {
-	return firstRecognized(r.adapters, link, func(a CollectionAdapter, target string) ([]CollectionCandidate, error) {
+	return firstRecognized(r.adapters, link, "", false, func(a CollectionAdapter, target string) ([]CollectionCandidate, error) {
 		return a.ParseCollectionLink(ctx, target)
 	})
 }
@@ -172,13 +172,16 @@ func (r *Registry) ResolveCollectionLink(ctx context.Context, link, adapterID st
 	if res, matched, err := r.resolveMatchedCollection(ctx, link); matched {
 		return res, err
 	}
-	if extracted, ok := extractURL(link); ok {
+	extracted, hasExtracted := extractURL(link)
+	if hasExtracted {
 		if res, matched, err := r.resolveMatchedCollection(ctx, extracted); matched {
 			return res, err
 		}
 	}
 
-	adapter, cands, err := r.ParseCollectionLink(ctx, link)
+	adapter, cands, err := firstRecognized(r.adapters, link, extracted, true, func(a CollectionAdapter, target string) ([]CollectionCandidate, error) {
+		return a.ParseCollectionLink(ctx, target)
+	})
 	if err != nil {
 		return CollectionLinkResult{}, err
 	}
@@ -293,7 +296,8 @@ func (r *Registry) Descriptors() []Descriptor {
 
 // firstRecognized 依次用 parse 询问实现 A 的适配器，返回第一个认识链接的适配器和它的结果；
 // 若所有适配器均返回 ErrUnrecognized，则尝试从分享文本中提取首个 URL 再询问一次。
-func firstRecognized[A Adapter, T any](adapters []Adapter, link string, parse func(A, string) (T, error)) (A, T, error) {
+// extractedKnown 为 true 时直接复用调用方已计算好的 extracted（空串表示无可提取 URL），避免重复跑正则。
+func firstRecognized[A Adapter, T any](adapters []Adapter, link, extracted string, extractedKnown bool, parse func(A, string) (T, error)) (A, T, error) {
 	var zeroA A
 	var zeroT T
 	tryOnce := func(target string) (A, T, bool, error) {
@@ -315,7 +319,10 @@ func firstRecognized[A Adapter, T any](adapters []Adapter, link string, parse fu
 	}
 	a, v, unrecognized, err := tryOnce(link)
 	if unrecognized {
-		if extracted, ok := extractURL(link); ok {
+		if !extractedKnown {
+			extracted, _ = extractURL(link)
+		}
+		if extracted != "" {
 			a, v, _, err = tryOnce(extracted)
 		}
 	}

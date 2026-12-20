@@ -56,7 +56,6 @@ func parseRule(t *testing.T, patterns ...string) seasonbinding.EpisodeRule {
 type seasonEnv struct {
 	t        *testing.T
 	pool     *pgxpool.Pool
-	src      source.Adapter
 	adapters []source.Adapter
 	svc      *service.Service
 	// bindingSvc 与 svc 共用的 binding.Service，查看建出的绑定、写入文件夹的槽位用
@@ -83,11 +82,7 @@ func newSeasonEnvWithAdapters(t *testing.T, pool *pgxpool.Pool, adapters []sourc
 	if err != nil {
 		t.Fatal(err)
 	}
-	var first source.Adapter
-	if len(adapters) > 0 {
-		first = adapters[0]
-	}
-	e := &seasonEnv{t: t, pool: pool, src: first, adapters: adapters}
+	e := &seasonEnv{t: t, pool: pool, adapters: adapters}
 	for _, n := range episodes {
 		e.addEpisode(n)
 	}
@@ -97,11 +92,7 @@ func newSeasonEnvWithAdapters(t *testing.T, pool *pgxpool.Pool, adapters []sourc
 
 // start 构造新的 seasonbinding.Service 并在后台运行，像重启了服务。
 func (e *seasonEnv) start() {
-	adapters := e.adapters
-	if len(adapters) == 0 && e.src != nil {
-		adapters = []source.Adapter{e.src}
-	}
-	sources := source.NewRegistry(adapters...)
+	sources := source.NewRegistry(e.adapters...)
 	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
 	e.bindingSvc = bindingsvc.NewService(e.pool, sources, logger)
 	e.svc = service.NewService(e.pool, sources, e.bindingSvc, testFollow, logger)

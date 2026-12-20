@@ -64,25 +64,15 @@ func (a *Adapter) fetchBangumiAt(ctx context.Context, apiPath string) (bangumiDe
 	if !resp.Success {
 		return bangumiDetail{}, sourceError(source.Upstream, fmt.Errorf("GET %s: errorCode=%d %s", apiPath, resp.ErrorCode, resp.ErrorMessage))
 	}
-	if resp.Bangumi == nil || resp.Bangumi.AnimeID <= 0 {
+	if resp.Bangumi.AnimeID <= 0 {
 		return bangumiDetail{}, sourceError(source.Upstream, fmt.Errorf("GET %s: missing bangumi detail", apiPath))
 	}
 	return *resp.Bangumi, nil
 }
 
-func findEpisode(eps []bangumiEpisode, episodeID int64) (bangumiEpisode, bool) {
-	for _, ep := range eps {
-		if ep.EpisodeID == episodeID {
-			return ep, true
-		}
-	}
-	return bangumiEpisode{}, false
-}
-
 // classifiedEpisode 归类并解析集号后的分集。
 type classifiedEpisode struct {
 	ep        bangumiEpisode
-	group     string // collectionTypeMain | collectionTypeSpecial
 	number    int
 	unmatched string
 }
@@ -98,7 +88,7 @@ func classifyEpisodes(eps []bangumiEpisode) (mainEps, specialEps []classifiedEpi
 		if !keep {
 			continue
 		}
-		ce := classifiedEpisode{ep: ep, group: group, number: num, unmatched: unmatched}
+		ce := classifiedEpisode{ep: ep, number: num, unmatched: unmatched}
 		if group == collectionTypeMain {
 			mainEps = append(mainEps, ce)
 		} else {

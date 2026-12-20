@@ -258,25 +258,23 @@ export default function SeriesColumn({
             ) : (
               <>
                 {/* 季标题行：打开季面板 */}
-                <Tip content="查看整季">
-                  <Link
-                    to={path(series.id, season.id)}
-                    aria-current={seasonPanelOpen ? 'true' : undefined}
-                    className={cn(
-                      'flex items-center gap-2 px-3 py-2 text-xs hover:bg-muted/60',
-                      seasonPanelOpen && 'bg-muted',
-                    )}
-                  >
-                    <span className="font-medium">{seasonName(season)}</span>
-                    {season.title && (
-                      <span className="truncate text-muted-foreground">{season.title}</span>
-                    )}
-                    <span className="shrink-0 text-muted-foreground">
-                      · {season.episodes.length} 集
-                    </span>
-                    <span className="ml-auto shrink-0 text-muted-foreground">整季 ›</span>
-                  </Link>
-                </Tip>
+                <Link
+                  to={path(series.id, season.id)}
+                  aria-current={seasonPanelOpen ? 'true' : undefined}
+                  className={cn(
+                    'flex items-center gap-2 px-3 py-2 text-xs hover:bg-muted/60',
+                    seasonPanelOpen && 'bg-muted',
+                  )}
+                >
+                  <span className="font-medium">{seasonName(season)}</span>
+                  {season.title && (
+                    <span className="truncate text-muted-foreground">{season.title}</span>
+                  )}
+                  <span className="shrink-0 text-muted-foreground">
+                    · {season.episodes.length} 集
+                  </span>
+                  <span className="ml-auto shrink-0 text-muted-foreground">整季 ›</span>
+                </Link>
                 <EpisodeList seriesId={series.id} season={season} selectedEpisodeId={episode?.id} />
               </>
             ))}

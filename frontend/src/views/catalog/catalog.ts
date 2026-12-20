@@ -287,7 +287,7 @@ export function bindingStats(episodes: Episode[]) {
 
 /** 一季的状态摘要（用于多季标签的紧凑状态指示与提示） */
 export function seasonStatusSummary(season: Season) {
-  const stats = bindingStats(season.episodes)
+  const bound = season.episodes.filter((e) => e.bindings.length > 0).length
   const total = season.episodes.length
   const failureCount = season.seasonBindings.reduce(
     (sum, sb) =>
@@ -300,9 +300,8 @@ export function seasonStatusSummary(season: Season) {
   )
   const following = season.seasonBindings.some((sb) => sb.kind === 'collection' && sb.follow)
   return {
-    bound: stats.bound,
+    bound,
     total,
-    dead: stats.dead,
     failureCount,
     following,
   }

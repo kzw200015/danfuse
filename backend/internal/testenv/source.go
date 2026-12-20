@@ -307,8 +307,6 @@ type FakeSearcher struct {
 }
 
 var (
-	_ source.Adapter               = (*FakeSearcher)(nil)
-	_ source.CollectionAdapter     = (*FakeSearcher)(nil)
 	_ source.CollectionLinkMatcher = (*FakeSearcher)(nil)
 	_ source.Searcher              = (*FakeSearcher)(nil)
 	_ source.AuthReporter          = (*FakeSearcher)(nil)
@@ -380,12 +378,7 @@ func (s *FakeSearcher) Fetch(_ context.Context, ref source.Ref) (source.Fetched,
 }
 
 func (s *FakeSearcher) MatchCollectionLink(link string) bool {
-	for _, p := range s.SharedPrefixes {
-		if strings.HasPrefix(link, p) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.SharedPrefixes, func(p string) bool { return strings.HasPrefix(link, p) })
 }
 
 func (s *FakeSearcher) ParseCollectionLink(_ context.Context, link string) ([]source.CollectionCandidate, error) {

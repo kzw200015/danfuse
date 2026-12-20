@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Progress } from '@/components/ui/progress'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatAgo, formatDateTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useLayoutStore } from '@/stores/layout'
@@ -50,15 +51,13 @@ export function Poster({
   const src = posterHash === null ? null : seriesPosterUrl(seriesId, posterHash)
   if (src === null || src === failedSrc) {
     return (
-      <Tip content="没有海报">
-        <div
-          role="img"
-          aria-label="没有海报"
-          className={cn(base, 'flex items-center justify-center text-muted-foreground', className)}
-        >
-          <ImageOffIcon className="size-1/3" />
-        </div>
-      </Tip>
+      <div
+        role="img"
+        aria-label="没有海报"
+        className={cn(base, 'flex items-center justify-center text-muted-foreground', className)}
+      >
+        <ImageOffIcon className="size-1/3" />
+      </div>
     )
   }
   return (
@@ -213,7 +212,7 @@ export function NotFound({
   )
 }
 
-/** 绑定、季绑定卡片上的状态：正常保留绿色，失效为中性灰，点击或悬停均可查看失效说明 */
+/** 绑定、季绑定卡片上的状态：正常保留绿色，失效为中性灰，点击可查看失效说明 */
 export function StatusBadge({ dead, deadTitle }: { dead: boolean; deadTitle: string }) {
   if (!dead) {
     return (
@@ -227,22 +226,20 @@ export function StatusBadge({ dead, deadTitle }: { dead: boolean; deadTitle: str
   }
   return (
     <Popover>
-      <Tip content={deadTitle}>
-        <PopoverTrigger
-          render={
-            <button
-              type="button"
-              className={cn(
-                badgeVariants({ variant: 'secondary' }),
-                'cursor-pointer text-muted-foreground hover:bg-muted',
-              )}
-            />
-          }
-        >
-          失效
-          <InfoIcon data-icon="inline-end" aria-hidden="true" />
-        </PopoverTrigger>
-      </Tip>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            className={cn(
+              badgeVariants({ variant: 'secondary' }),
+              'cursor-pointer text-muted-foreground hover:bg-muted',
+            )}
+          />
+        }
+      >
+        失效
+        <InfoIcon data-icon="inline-end" aria-hidden="true" />
+      </PopoverTrigger>
       <PopoverContent className="w-64 p-2.5 text-xs leading-relaxed">{deadTitle}</PopoverContent>
     </Popover>
   )
@@ -277,6 +274,58 @@ export function FormFrame({ label, children }: { label: string; children: ReactN
 
 export type SourceInputMode = 'link' | 'search'
 
+/** 季面板与集面板共用的「粘贴链接 / 搜索源」模式状态：仅保留当前可用能力对应的模式 */
+export function useSourceInputMode(canLink: boolean, hasSearch: boolean, preferLink: boolean) {
+  const [mode, setMode] = useState<SourceInputMode>(preferLink || canLink ? 'link' : 'search')
+  const activeMode: SourceInputMode = !hasSearch ? 'link' : !canLink ? 'search' : mode
+  return [activeMode, setMode] as const
+}
+
+/** 季面板与集面板共用的来源单选按钮组（搜索源切换、共享链接多源消歧） */
+export function SourceRadioGroup({
+  label,
+  prompt,
+  options,
+  value,
+  disabled = false,
+  onChange,
+  className,
+}: {
+  label: string
+  prompt: string
+  options: readonly { id: string; name: string }[]
+  value: string | null
+  disabled?: boolean
+  onChange: (id: string) => void
+  className?: string
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className={cn('flex flex-wrap items-center gap-1.5 text-xs', className)}
+    >
+      <span className="text-muted-foreground">{prompt}</span>
+      {options.map((opt) => (
+        <Button
+          key={opt.id}
+          type="button"
+          role="radio"
+          aria-checked={value === opt.id}
+          variant={value === opt.id ? 'secondary' : 'outline'}
+          size="xs"
+          disabled={disabled}
+          onClick={() => {
+            if (value !== opt.id) onChange(opt.id)
+          }}
+        >
+          {opt.name}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
 /** 季面板与集面板共用的「粘贴链接 / 搜索源」切换栏 */
 export function SourceModeTabs({
   mode,
@@ -288,32 +337,23 @@ export function SourceModeTabs({
   onChange: (next: SourceInputMode) => void
 }) {
   return (
-    <div role="tablist" aria-label="绑定方式" className="flex items-center gap-1">
-      <Button
-        type="button"
-        role="tab"
-        aria-selected={mode === 'link'}
-        variant={mode === 'link' ? 'secondary' : 'ghost'}
-        size="xs"
-        disabled={disabled}
-        onClick={() => onChange('link')}
-      >
-        <LinkIcon />
-        粘贴链接
-      </Button>
-      <Button
-        type="button"
-        role="tab"
-        aria-selected={mode === 'search'}
-        variant={mode === 'search' ? 'secondary' : 'ghost'}
-        size="xs"
-        disabled={disabled}
-        onClick={() => onChange('search')}
-      >
-        <SearchIcon />
-        搜索源
-      </Button>
-    </div>
+    <Tabs
+      value={mode}
+      onValueChange={(v) => {
+        if (v === 'link' || v === 'search') onChange(v)
+      }}
+    >
+      <TabsList aria-label="绑定方式" className="group-data-horizontal/tabs:h-7">
+        <TabsTrigger value="link" disabled={disabled} className="gap-1 px-2 text-xs">
+          <LinkIcon className="size-3.5" />
+          粘贴链接
+        </TabsTrigger>
+        <TabsTrigger value="search" disabled={disabled} className="gap-1 px-2 text-xs">
+          <SearchIcon className="size-3.5" />
+          搜索源
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
   )
 }
 
@@ -414,12 +454,7 @@ export function BangumiQuickLink({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={() => onBind(href, sources?.[0]?.id)}
-          >
+          <Button type="button" variant="outline" size="xs" onClick={() => onBind(href)}>
             {bindIcon}
             从 Bangumi 绑定
           </Button>

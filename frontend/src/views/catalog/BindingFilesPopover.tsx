@@ -22,7 +22,6 @@ export default function BindingFilesPopover({ binding }: { binding: FileBinding 
     <ResponsivePopover
       align="start"
       title="弹幕文件"
-      triggerTip="查看弹幕文件"
       popoverClassName="w-[min(24rem,calc(100vw-2rem))] gap-2"
       trigger={
         <button type="button" className="inline-flex items-center hover:underline coarse:min-h-8">

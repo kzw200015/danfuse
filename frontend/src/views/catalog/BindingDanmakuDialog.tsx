@@ -27,7 +27,7 @@ import type { Binding, DanmakuItem, DanmakuMode } from '@/api/bindings'
 import { createBlockedWord } from '@/api/blocked-words'
 import { ErrorNote } from '@/components/ErrorNote'
 import { SearchInput } from '@/components/SearchInput'
-import { Tip } from '@/components/Tip'
+import { Tip, TipScope } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import {
@@ -154,26 +154,28 @@ function BindingDanmakuDialogInner({
           showCloseButton={false}
           className="gap-0 p-0 data-[side=bottom]:inset-0 data-[side=bottom]:h-dvh data-[side=bottom]:border-0"
         >
-          <SheetHeader className="shrink-0 gap-1 border-b px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                <SheetTitle className="leading-tight">弹幕</SheetTitle>
-                <SheetDescription className="truncate text-xs">{summary}</SheetDescription>
+          <TipScope>
+            <SheetHeader className="shrink-0 gap-1 border-b px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <SheetTitle className="leading-tight">弹幕</SheetTitle>
+                  <SheetDescription className="truncate text-xs">{summary}</SheetDescription>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {blockedWordsTestLink}
+                  <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="关闭" />}>
+                    <XIcon />
+                  </SheetClose>
+                </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {blockedWordsTestLink}
-                <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="关闭" />}>
-                  <XIcon />
-                </SheetClose>
-              </div>
-            </div>
-          </SheetHeader>
-          <DanmakuList
-            binding={binding}
-            savingOffset={savingOffset}
-            onApplyOffset={onApplyOffset}
-            isMobile
-          />
+            </SheetHeader>
+            <DanmakuList
+              binding={binding}
+              savingOffset={savingOffset}
+              onApplyOffset={onApplyOffset}
+              isMobile
+            />
+          </TipScope>
         </SheetContent>
       </Sheet>
     )
@@ -181,24 +183,24 @@ function BindingDanmakuDialogInner({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <Tip content="查看弹幕">
-        <DialogTrigger render={trigger} />
-      </Tip>
+      <DialogTrigger render={trigger} />
       {/* 贴顶显示：弹幕区域高度随内容伸缩；按 dvh 限高 */}
       <DialogContent className="top-[8vh] flex max-h-[84dvh] translate-y-0 flex-col md:max-w-2xl">
-        <DialogHeader className="pr-8">
-          <div className="flex items-center justify-between gap-2">
-            <DialogTitle>弹幕</DialogTitle>
-            {blockedWordsTestLink}
-          </div>
-          <DialogDescription className="break-all">{summary}</DialogDescription>
-        </DialogHeader>
-        <DanmakuList
-          binding={binding}
-          savingOffset={savingOffset}
-          onApplyOffset={onApplyOffset}
-          isMobile={false}
-        />
+        <TipScope>
+          <DialogHeader className="pr-8">
+            <div className="flex items-center justify-between gap-2">
+              <DialogTitle>弹幕</DialogTitle>
+              {blockedWordsTestLink}
+            </div>
+            <DialogDescription className="break-all">{summary}</DialogDescription>
+          </DialogHeader>
+          <DanmakuList
+            binding={binding}
+            savingOffset={savingOffset}
+            onApplyOffset={onApplyOffset}
+            isMobile={false}
+          />
+        </TipScope>
       </DialogContent>
     </Dialog>
   )

@@ -1,5 +1,4 @@
 import { InfoTip } from '@/components/InfoTip'
-import { Tip } from '@/components/Tip'
 import { Input } from '@/components/ui/input'
 
 import { mappingHint } from './season-binding'
@@ -32,9 +31,7 @@ export default function MappingInputs({
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1.5 text-xs text-muted-foreground">
       <span className="inline-flex items-center gap-1">
-        <Tip content={hint}>
-          <span>{prefix}第</span>
-        </Tip>
+        <span>{prefix}第</span>
         <Input
           aria-label={`${prefix}第几集`}
           className={input}

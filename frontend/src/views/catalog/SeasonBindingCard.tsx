@@ -39,7 +39,7 @@ import BatchOffsetPopover from './BatchOffsetPopover'
 import { EditCollectionForm } from './CollectionForm'
 import { EditFolderForm } from './FolderForm'
 import { EpisodeStatusLink, ItemTable, itemStatusClass } from './PreviewTable'
-import { episodeText, itemStatusText, mappingHint, seasonBindingName } from './season-binding'
+import { episodeText, itemStatusText, seasonBindingName } from './season-binding'
 import { OverflowMenu, RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
 
 const deadCollectionTip =
@@ -195,11 +195,9 @@ export default function SeasonBindingCard({
       </div>
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <Tip content={mappingHint(collection ? '合集' : '')}>
-          <span>
-            {collection ? '合集' : ''}第 {view.mappingFrom} 集 = 本地第 {view.mappingTo} 集
-          </span>
-        </Tip>
+        <span>
+          {collection ? '合集' : ''}第 {view.mappingFrom} 集 = 本地第 {view.mappingTo} 集
+        </span>
         <span>建出 {n} 个绑定</span>
         {view.defaultOffset !== 0 && (
           <span className="tabular-nums">默认偏移 {view.defaultOffset} 秒</span>
@@ -239,27 +237,19 @@ export default function SeasonBindingCard({
           anchor={batchOffsetAnchor === 'menu' ? moreButtonRef : undefined}
           triggerClassName="hidden @md:inline-flex"
         />
-        <Tip
-          content={
-            collection
-              ? '换合集、改集号规则和集号对应，先预览再保存'
-              : '换文件夹、改集号规则和集号对应，先预览再保存'
-          }
+        <Button
+          variant="outline"
+          size="sm"
+          className="hidden @md:inline-flex"
+          disabled={editing || busy}
+          onClick={() => {
+            clearError()
+            setEditing(true)
+          }}
         >
-          <Button
-            variant="outline"
-            size="sm"
-            className="hidden @md:inline-flex"
-            disabled={editing || busy}
-            onClick={() => {
-              clearError()
-              setEditing(true)
-            }}
-          >
-            <PencilIcon />
-            编辑
-          </Button>
-        </Tip>
+          <PencilIcon />
+          编辑
+        </Button>
         <Tip
           content={
             collection

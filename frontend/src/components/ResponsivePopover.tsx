@@ -1,7 +1,7 @@
 import { useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 import { XIcon } from 'lucide-react'
 
-import { Tip } from '@/components/Tip'
+import { Tip, TipScope } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import {
   Popover,
@@ -72,15 +72,17 @@ export function ResponsivePopover({
           showCloseButton={false}
           className="max-h-[85dvh] gap-0 rounded-t-xl p-0 pb-[env(safe-area-inset-bottom)]"
         >
-          <SheetHeader className="shrink-0 flex-row items-center justify-between gap-2 border-b px-4 py-3">
-            <SheetTitle>{title}</SheetTitle>
-            <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="关闭" />}>
-              <XIcon />
-            </SheetClose>
-          </SheetHeader>
-          <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-3', sheetBodyClassName)}>
-            {content}
-          </div>
+          <TipScope>
+            <SheetHeader className="shrink-0 flex-row items-center justify-between gap-2 border-b px-4 py-3">
+              <SheetTitle>{title}</SheetTitle>
+              <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="关闭" />}>
+                <XIcon />
+              </SheetClose>
+            </SheetHeader>
+            <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-3', sheetBodyClassName)}>
+              {content}
+            </div>
+          </TipScope>
         </SheetContent>
       </Sheet>
     )
@@ -92,10 +94,12 @@ export function ResponsivePopover({
         <PopoverTrigger render={trigger} />
       </Tip>
       <PopoverContent align={align} anchor={anchor} className={popoverClassName}>
-        <PopoverHeader>
-          <PopoverTitle>{title}</PopoverTitle>
-        </PopoverHeader>
-        {content}
+        <TipScope>
+          <PopoverHeader>
+            <PopoverTitle>{title}</PopoverTitle>
+          </PopoverHeader>
+          {content}
+        </TipScope>
       </PopoverContent>
     </Popover>
   )
