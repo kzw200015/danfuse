@@ -425,8 +425,9 @@ describe('绑定合集', () => {
       'https://www.bilibili.com/bangumi/play/ss36429',
     )
     expect(form.getByText('B 站番剧 ss36429 · 共 3 条 · 已完结')).toBeInTheDocument()
-    // 已完结默认关闭追更
-    expect(form.getByRole('switch', { name: '开启追更' })).not.toBeChecked()
+    // 已完结但当前预览存在目录缺集（noEpisode）：默认开启追更，与后端自动关追更条件对齐
+    expect(form.getByRole('switch', { name: '开启追更' })).toBeChecked()
+    expect(form.getByText('（已完结但目录缺集，默认开启）')).toBeInTheDocument()
     // 番剧的集号由平台给出，没有集号规则
     expect(form.queryByRole('group', { name: '集号规则' })).not.toBeInTheDocument()
     expect(tags(form)).toEqual(['新建 0', '替换 0', '删除 0', '保留 0'])
@@ -460,6 +461,9 @@ describe('绑定合集', () => {
       ]),
     )
     expect(tags(form)).toEqual(['新建 1', '替换 0', '删除 0', '保留 0'])
+    // 调整集号对应后目录不再缺集，已完结默认切回关闭追更
+    expect(form.getByRole('switch', { name: '开启追更' })).not.toBeChecked()
+    expect(form.getByText('（已完结，默认关闭）')).toBeInTheDocument()
 
     // 集号对应不合法：不预览，不能创建
     fireEvent.change(form.getByRole('textbox', { name: '本地第几集' }), {
@@ -590,6 +594,87 @@ describe('绑定合集', () => {
         mappingFrom: 1,
         mappingTo: 1,
         follow: true,
+        defaultOffset: 0,
+      }),
+    )
+  })
+
+  it('已完结合集但目录缺集时默认开启追更并提交 follow=true', async () => {
+    vi.mocked(previewNewCollection).mockResolvedValue({
+      fromSavedItems: false,
+      candidates: [
+        candidate({
+          collectionKind: 'bangumi',
+          title: '完结但缺集番',
+          sourceLabel: 'B 站番剧 ss999',
+          finished: true,
+          items: [
+            item('第1话', 1, { episodeNumber: 1, status: 'create' }),
+            item('第2话', 2, { episodeNumber: 2, status: 'noEpisode' }),
+          ],
+          summary: { create: 1, replace: 0, remove: 0, keep: 0 },
+        }),
+      ],
+    })
+    vi.mocked(createCollection).mockReturnValue(new Promise(() => {}))
+
+    const form = await openCollectionForm('ss999')
+    await form.findByRole('region', { name: '预览' })
+
+    expect(form.getByRole('switch', { name: '开启追更' })).toBeChecked()
+    expect(form.getByText('（已完结但目录缺集，默认开启）')).toBeInTheDocument()
+
+    fireEvent.click(form.getByRole('button', { name: '创建' }))
+    await waitFor(() =>
+      expect(createCollection).toHaveBeenCalledWith(11, {
+        link: 'ss999',
+        collectionKind: 'bangumi',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        follow: true,
+        defaultOffset: 0,
+      }),
+    )
+  })
+
+  it('已完结合集且目录缺集时，手动关闭追更不展示默认提示并提交 follow=false', async () => {
+    vi.mocked(previewNewCollection).mockResolvedValue({
+      fromSavedItems: false,
+      candidates: [
+        candidate({
+          collectionKind: 'bangumi',
+          title: '完结但缺集番',
+          sourceLabel: 'B 站番剧 ss999',
+          finished: true,
+          items: [
+            item('第1话', 1, { episodeNumber: 1, status: 'create' }),
+            item('第2话', 2, { episodeNumber: 2, status: 'noEpisode' }),
+          ],
+          summary: { create: 1, replace: 0, remove: 0, keep: 0 },
+        }),
+      ],
+    })
+    vi.mocked(createCollection).mockReturnValue(new Promise(() => {}))
+
+    const form = await openCollectionForm('ss999')
+    await form.findByRole('region', { name: '预览' })
+
+    const followSwitch = form.getByRole('switch', { name: '开启追更' })
+    fireEvent.click(followSwitch)
+    expect(followSwitch).not.toBeChecked()
+    expect(form.queryByText('（已完结但目录缺集，默认开启）')).not.toBeInTheDocument()
+    expect(form.queryByText('（已完结，默认关闭）')).not.toBeInTheDocument()
+
+    fireEvent.click(form.getByRole('button', { name: '创建' }))
+    await waitFor(() =>
+      expect(createCollection).toHaveBeenCalledWith(11, {
+        link: 'ss999',
+        collectionKind: 'bangumi',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        follow: false,
         defaultOffset: 0,
       }),
     )
