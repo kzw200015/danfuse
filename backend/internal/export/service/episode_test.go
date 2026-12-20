@@ -186,3 +186,62 @@ func TestExportEpisodeMergedChConvertOverride(t *testing.T) {
 		t.Errorf("policy=simplified 显式 chConvert=0 应保留原文，got %s", got)
 	}
 }
+
+// TestExportEpisodeMergedCrossSourceDedup 合并导出复用最新跨源去重策略（来源优先级、简繁比较键、位置分组、1 对 1 消重），
+// 且默认原始导出保持按绑定拆分、不做跨源去重。
+func TestExportEpisodeMergedCrossSourceDedup(t *testing.T) {
+	t.Parallel()
+	svc, pool := newService(t)
+
+	// Binding 1：聚合平台弹弹play（先创建且时间轴略早）
+	insertBinding(t, pool, 1, "弹弹play", 0,
+		danmaku.Danmaku{Platform: danmaku.PlatformDandanplay, SourceID: "1", TimeMs: 950, Mode: danmaku.ModeScroll, Text: "这波操作"},
+		danmaku.Danmaku{Platform: danmaku.PlatformDandanplay, SourceID: "2", TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "OP: 光"},
+		danmaku.Danmaku{Platform: danmaku.PlatformDandanplay, SourceID: "3", TimeMs: 8100, Mode: danmaku.ModeScroll, Text: "神回"},
+		danmaku.Danmaku{Platform: danmaku.PlatformDandanplay, SourceID: "4", TimeMs: 8200, Mode: danmaku.ModeScroll, Text: "神回"},
+		danmaku.Danmaku{Platform: danmaku.PlatformDandanplay, SourceID: "5", TimeMs: 8300, Mode: danmaku.ModeScroll, Text: "神回"},
+	)
+	// Binding 2：原生动画疯（后创建）
+	insertBinding(t, pool, 1, "动画疯", 0,
+		danmaku.Danmaku{Platform: danmaku.PlatformBahamut, SourceID: "11", TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "這波操作"},
+		danmaku.Danmaku{Platform: danmaku.PlatformBahamut, SourceID: "12", TimeMs: 1100, Mode: danmaku.ModeTop, Text: "OP: 光"},
+		danmaku.Danmaku{Platform: danmaku.PlatformBahamut, SourceID: "13", TimeMs: 8000, Mode: danmaku.ModeScroll, Text: "神回"},
+	)
+
+	// 1. 合并导出（不转换）：
+	//    - 「這波操作」(动画疯) 压过先建且更早的「这波操作」(弹弹play)，保留繁体原字形；
+	//    - 「OP: 光」滚动与顶部互不去重；
+	//    - 「神回」原生 1 条只抵消聚合第 1 条(8100ms)，保留 3 条。
+	_, rawMerged := capture(t, func(open service.Open) error {
+		return svc.ExportEpisode(t.Context(), 1, service.Options{Merged: true, ChConvert: new(chconvert.ModeNone)}, open)
+	})
+	assertStrings(t, "合并导出（原文）", decodeXML(t, rawMerged), []string{
+		"1000 1 000000 2 OP: 光",
+		"1000 1 000000 11 這波操作",
+		"1100 5 000000 12 OP: 光",
+		"8000 1 000000 13 神回",
+		"8200 1 000000 4 神回",
+		"8300 1 000000 5 神回",
+	})
+
+	// 2. 合并导出（转简体）：条数一致，不再出现简繁重影
+	_, simpMerged := capture(t, func(open service.Open) error {
+		return svc.ExportEpisode(t.Context(), 1, service.Options{Merged: true, ChConvert: new(chconvert.ModeSimplified)}, open)
+	})
+	assertStrings(t, "合并导出（转简体）", decodeXML(t, simpMerged), []string{
+		"1000 1 000000 2 OP: 光",
+		"1000 1 000000 11 这波操作",
+		"1100 5 000000 12 OP: 光",
+		"8000 1 000000 13 神回",
+		"8200 1 000000 4 神回",
+		"8300 1 000000 5 神回",
+	})
+
+	// 3. 默认原始导出不受影响：仍按绑定拆分保留各自全部弹幕
+	rawZip := exportEpisode(t, svc, 1)
+	assertStrings(t, "原始导出文件列表", rawZip.Paths, []string{"弹弹play.xml", "动画疯.xml"})
+	if len(rawZip.Danmaku["弹弹play.xml"]) != 5 || len(rawZip.Danmaku["动画疯.xml"]) != 3 {
+		t.Errorf("原始导出不应去重：弹弹play=%d 条，动画疯=%d 条",
+			len(rawZip.Danmaku["弹弹play.xml"]), len(rawZip.Danmaku["动画疯.xml"]))
+	}
+}
