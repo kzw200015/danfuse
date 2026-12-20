@@ -294,6 +294,7 @@ func checkRequest(t *testing.T, r *http.Request, apiKey string) {
 			want["Fields"] = []string{"OriginalTitle", "ProviderIds"}
 		case "Season,Episode": // 按剧取季和集
 			want.Set("IncludeItemTypes", "Season,Episode")
+			want["Fields"] = []string{"ProviderIds"}
 		}
 		if query.Get("ParentId") == "" || query.Encode() != want.Encode() {
 			t.Errorf("/Items 的参数 = %s, want %s", query.Encode(), want.Encode())

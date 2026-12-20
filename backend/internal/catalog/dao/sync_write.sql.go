@@ -241,18 +241,21 @@ func (q *Queries) UpdateSeriesByTMDBID(ctx context.Context, arg UpdateSeriesByTM
 
 const upsertEpisodes = `-- name: UpsertEpisodes :one
 WITH written AS (
-    INSERT INTO episodes (season_id, number, title, duration, created_at, updated_at)
+    INSERT INTO episodes (season_id, number, title, duration, bangumi_episode_id, created_at, updated_at)
     SELECT $1::bigint,
            unnest($2::int[]),
            nullif(unnest($3::text[]), ''),
            nullif(unnest($4::int[]), -1),
-           $5::timestamptz,
-           $5::timestamptz
+           nullif(unnest($5::bigint[]), -1),
+           $6::timestamptz,
+           $6::timestamptz
     ON CONFLICT (season_id, number) DO UPDATE
-    SET title      = excluded.title,
-        duration   = excluded.duration,
-        updated_at = excluded.updated_at
-    WHERE (episodes.title, episodes.duration) IS DISTINCT FROM (excluded.title, excluded.duration)
+    SET title              = excluded.title,
+        duration           = excluded.duration,
+        bangumi_episode_id = excluded.bangumi_episode_id,
+        updated_at         = excluded.updated_at
+    WHERE (episodes.title, episodes.duration, episodes.bangumi_episode_id)
+        IS DISTINCT FROM (excluded.title, excluded.duration, excluded.bangumi_episode_id)
     RETURNING xmax = 0 AS created
 )
 SELECT count(*) FILTER (WHERE created)::int
@@ -260,16 +263,17 @@ FROM written
 `
 
 type UpsertEpisodesParams struct {
-	SeasonID  int64
-	Numbers   []int32
-	Titles    []string
-	Durations []int32
-	Now       time.Time
+	SeasonID          int64
+	Numbers           []int32
+	Titles            []string
+	Durations         []int32
+	BangumiEpisodeIds []int64
+	Now               time.Time
 }
 
-// 一条语句写入一季的集，按自然键 (season_id, number) 匹配：匹配上且标题或时长变了就覆盖，没变的不重写；匹配不上就新增。
+// 一条语句写入一季的集，按自然键 (season_id, number) 匹配：匹配上且标题、时长或 Bangumi ID 变了就覆盖，没变的不重写；匹配不上就新增。
 // created_at 与 updated_at 均由应用传入，避免与追更的 last_checked_at 混用数据库与应用两套时钟。
-// 返回新增的集数（新插入的行 xmax 为 0）。标题空串、时长 -1 存为 null。
+// 返回新增的集数（新插入的行 xmax 为 0）。标题空串、时长 -1、Bangumi ID -1 存为 null。
 // 同一批里集号不能重复（ON CONFLICT DO UPDATE 不能在一条语句里改同一行两次），调用方先去重。
 func (q *Queries) UpsertEpisodes(ctx context.Context, arg UpsertEpisodesParams) (int32, error) {
 	row := q.db.QueryRow(ctx, upsertEpisodes,
@@ -277,6 +281,7 @@ func (q *Queries) UpsertEpisodes(ctx context.Context, arg UpsertEpisodesParams) 
 		arg.Numbers,
 		arg.Titles,
 		arg.Durations,
+		arg.BangumiEpisodeIds,
 		arg.Now,
 	)
 	var column_1 int32
@@ -285,21 +290,23 @@ func (q *Queries) UpsertEpisodes(ctx context.Context, arg UpsertEpisodesParams) 
 }
 
 const upsertSeason = `-- name: UpsertSeason :one
-INSERT INTO seasons (series_id, number, title, search_title, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5::timestamptz, $5::timestamptz)
+INSERT INTO seasons (series_id, number, title, search_title, bangumi_subject_id, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $6::timestamptz)
 ON CONFLICT (series_id, number) DO UPDATE
-SET title        = excluded.title,
-    search_title = excluded.search_title,
-    updated_at   = excluded.updated_at
+SET title              = excluded.title,
+    search_title       = excluded.search_title,
+    bangumi_subject_id = excluded.bangumi_subject_id,
+    updated_at         = excluded.updated_at
 RETURNING id, (xmax = 0)::boolean AS created
 `
 
 type UpsertSeasonParams struct {
-	SeriesID    int64
-	Number      int32
-	Title       *string
-	SearchTitle string
-	Now         time.Time
+	SeriesID         int64
+	Number           int32
+	Title            *string
+	SearchTitle      string
+	BangumiSubjectID *int64
+	Now              time.Time
 }
 
 type UpsertSeasonRow struct {
@@ -315,6 +322,7 @@ func (q *Queries) UpsertSeason(ctx context.Context, arg UpsertSeasonParams) (Ups
 		arg.Number,
 		arg.Title,
 		arg.SearchTitle,
+		arg.BangumiSubjectID,
 		arg.Now,
 	)
 	var i UpsertSeasonRow

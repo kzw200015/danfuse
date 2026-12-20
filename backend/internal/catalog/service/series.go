@@ -98,19 +98,21 @@ type SourceLink struct {
 }
 
 type SeasonDetail struct {
-	ID             int64                   `json:"id"`
-	Number         int32                   `json:"number"`
-	Title          *string                 `json:"title"`
-	SeasonBindings []seasonbindingsvc.View `json:"seasonBindings"` // 按创建顺序，不含条目表
-	Episodes       []EpisodeDetail         `json:"episodes"`
+	ID               int64                   `json:"id"`
+	Number           int32                   `json:"number"`
+	Title            *string                 `json:"title"`
+	BangumiSubjectID *int64                  `json:"bangumiSubjectId"` // 没有 Bangumi Subject ID 时为 null
+	SeasonBindings   []seasonbindingsvc.View `json:"seasonBindings"`   // 按创建顺序，不含条目表
+	Episodes         []EpisodeDetail         `json:"episodes"`
 }
 
 type EpisodeDetail struct {
-	ID       int64             `json:"id"`
-	Number   int32             `json:"number"`
-	Title    *string           `json:"title"`
-	Duration *int32            `json:"duration"` // 秒
-	Bindings []bindingsvc.View `json:"bindings"` // 按创建顺序
+	ID               int64             `json:"id"`
+	Number           int32             `json:"number"`
+	Title            *string           `json:"title"`
+	Duration         *int32            `json:"duration"`         // 秒
+	BangumiEpisodeID *int64            `json:"bangumiEpisodeId"` // 没有 Bangumi Episode ID 时为 null
+	Bindings         []bindingsvc.View `json:"bindings"`         // 按创建顺序
 }
 
 // GetSeries 一部剧的完整子树：季 → 季绑定、集 → 绑定。剧、季、季绑定、集、绑定分开查询，在 Go 里组装；剧不存在时返回 404。
@@ -161,11 +163,12 @@ func (s *Service) GetSeries(ctx context.Context, id int64) (SeriesDetail, error)
 	seasonIndex := make(map[int64]int, len(seasons)) // 季 ID → 在 detail.Seasons 里的下标
 	for i, se := range seasons {
 		detail.Seasons[i] = SeasonDetail{
-			ID:             se.ID,
-			Number:         se.Number,
-			Title:          se.Title,
-			SeasonBindings: nonNil(seasonBindings[se.ID]), // 没有季绑定时输出 []
-			Episodes:       []EpisodeDetail{},
+			ID:               se.ID,
+			Number:           se.Number,
+			Title:            se.Title,
+			BangumiSubjectID: se.BangumiSubjectID,
+			SeasonBindings:   nonNil(seasonBindings[se.ID]), // 没有季绑定时输出 []
+			Episodes:         []EpisodeDetail{},
 		}
 		seasonIndex[se.ID] = i
 	}
@@ -175,11 +178,12 @@ func (s *Service) GetSeries(ctx context.Context, id int64) (SeriesDetail, error)
 			continue
 		}
 		detail.Seasons[i].Episodes = append(detail.Seasons[i].Episodes, EpisodeDetail{
-			ID:       e.ID,
-			Number:   e.Number,
-			Title:    e.Title,
-			Duration: e.Duration,
-			Bindings: nonNil(bindings[e.ID]), // 没有绑定时输出 []
+			ID:               e.ID,
+			Number:           e.Number,
+			Title:            e.Title,
+			Duration:         e.Duration,
+			BangumiEpisodeID: e.BangumiEpisodeID,
+			Bindings:         nonNil(bindings[e.ID]), // 没有绑定时输出 []
 		})
 	}
 	return detail, nil
