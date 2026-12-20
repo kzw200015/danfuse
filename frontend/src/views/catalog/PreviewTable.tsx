@@ -380,6 +380,9 @@ export default function PreviewTable({
   )
   const hasKeep = candidate.items.length > changedItems.length
   const visibleItems = changesOnly ? changedItems : candidate.items
+  const isRowPinConflict = (item: Item, ov?: EntryOverride) =>
+    isPinConflictItem(item) ||
+    (ov?.action === 'pin' && Boolean(overrideControls?.pinConflictEpisodes.has(ov.episode)))
 
   return (
     <div className="grid gap-1.5">
@@ -413,11 +416,7 @@ export default function PreviewTable({
           items={visibleItems}
           statusHead="保存后"
           getStatus={(item) => {
-            const ov = overrideByKey.get(item.entryKey)
-            const conflict =
-              isPinConflictItem(item) ||
-              (ov?.action === 'pin' &&
-                Boolean(overrideControls?.pinConflictEpisodes.has(ov.episode)))
+            const conflict = isRowPinConflict(item, overrideByKey.get(item.entryKey))
             return {
               text: previewStatusText(item),
               className: conflict ? 'text-destructive' : itemStatusClass[item.status],
@@ -429,15 +428,12 @@ export default function PreviewTable({
             overrideControls
               ? (item) => {
                   const ov = overrideByKey.get(item.entryKey)
-                  const conflict =
-                    isPinConflictItem(item) ||
-                    (ov?.action === 'pin' && overrideControls.pinConflictEpisodes.has(ov.episode))
                   return (
                     <OverrideActionCell
                       item={item}
                       override={ov}
                       episodes={overrideControls.episodes}
-                      pinConflict={conflict}
+                      pinConflict={isRowPinConflict(item, ov)}
                       disabled={overrideControls.disabled}
                       onPin={overrideControls.onPin}
                       onIgnore={overrideControls.onIgnore}

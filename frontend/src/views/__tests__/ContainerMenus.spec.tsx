@@ -396,6 +396,7 @@ describe('季绑定卡片收敛菜单与确认闭环', () => {
           items: [],
           removed: [],
           overrides: [],
+          hasPinConflict: false,
           summary: { create: 0, replace: 0, remove: 0, keep: 0 },
         },
       ],

@@ -26,11 +26,10 @@ type Override struct {
 	Episode  *int // pin 时非空且 >= 0；ignore 时为 nil
 }
 
-// ValidateOverrides 校验条目覆盖列表的格式合法性；allowPinConflict 为 false（创建/保存）时同时拒绝不同条目 pin 到同一本地集号。
+// ValidateOverrides 校验条目覆盖列表的格式合法性；allowPinConflict 为 false 时同时拒绝不同条目 pin 到同一本地集号。
 // 校验失败返回 400。
 func ValidateOverrides(overrides []Override, allowPinConflict bool) error {
 	seenKeys := make(map[string]bool, len(overrides))
-	seenPinEpisodes := make(map[int]bool, len(overrides))
 	for _, ov := range overrides {
 		if strings.TrimSpace(ov.EntryKey) == "" {
 			return apierr.ErrBadRequest.WithMessage("条目覆盖的 entryKey 不能为空")
@@ -45,10 +44,6 @@ func ValidateOverrides(overrides []Override, allowPinConflict bool) error {
 			if ov.Episode == nil || *ov.Episode < 0 {
 				return apierr.ErrBadRequest.WithMessage("手动指定的本地集号必须是不小于 0 的整数")
 			}
-			if !allowPinConflict && seenPinEpisodes[*ov.Episode] {
-				return apierr.ErrBadRequest.WithMessage("手动指定的集号重复")
-			}
-			seenPinEpisodes[*ov.Episode] = true
 		case OverrideIgnore:
 			if ov.Episode != nil {
 				return apierr.ErrBadRequest.WithMessage("忽略条目不能指定本地集号")
@@ -56,6 +51,24 @@ func ValidateOverrides(overrides []Override, allowPinConflict bool) error {
 		default:
 			return apierr.ErrBadRequest.WithMessage("条目覆盖的 action 只能为 pin 或 ignore")
 		}
+	}
+	if !allowPinConflict {
+		return validatePinConflicts(overrides)
+	}
+	return nil
+}
+
+// validatePinConflicts 校验覆盖列表中不存在两条及以上条目 pin 到同一本地集号；冲突返回 400。
+func validatePinConflicts(overrides []Override) error {
+	seenPinEpisodes := make(map[int]bool, len(overrides))
+	for _, ov := range overrides {
+		if ov.Action != OverridePin || ov.Episode == nil {
+			continue
+		}
+		if seenPinEpisodes[*ov.Episode] {
+			return apierr.ErrBadRequest.WithMessage("手动指定的集号重复")
+		}
+		seenPinEpisodes[*ov.Episode] = true
 	}
 	return nil
 }

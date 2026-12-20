@@ -117,7 +117,8 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 // 派生之后删掉没有条目的槽位，替换、新建槽位。每次保存都走这一套，不比较表单改没改。
 // 不存在时 404（保存前季或季绑定被删除也是），合集的季绑定 400；文件夹的结构不对为 400，有一份文件解析失败为 422。
 func (s *Service) SaveFolder(ctx context.Context, id int64, files []danmakufile.File, f FolderForm) (Detail, error) {
-	if err := ValidateOverrides(f.Overrides, false); err != nil {
+	// 编辑保存可能带入旧文件夹留下的过期覆盖：入口先校验格式与重复 entryKey，事务内过滤掉过期项后再判同层 pin 冲突。
+	if err := ValidateOverrides(f.Overrides, true); err != nil {
 		return Detail{}, err
 	}
 	if _, err := s.getFolder(ctx, id); err != nil {
@@ -278,6 +279,9 @@ func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBindi
 	var overrides []Override
 	if newOverrides != nil {
 		overrides = filterOverrides(*newOverrides, entryKeySet(fEntries))
+		if err := validatePinConflicts(overrides); err != nil {
+			return folderResult{}, err
+		}
 		if err := replaceOverrides(ctx, q, sb.ID, overrides); err != nil {
 			return folderResult{}, err
 		}

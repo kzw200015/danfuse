@@ -4,7 +4,7 @@
 
 ## 源适配器
 
-- 绑定存的是适配器 ID 加适配器自己的 ref（jsonb），ref 只交给适配器解析：绑定 JSON 里的 `sourceUrl`/`sourceLabel` 一律经适配器的 `Describe` 生成（`binding.Service` 的 `describe`），原始 ref 不对外输出。
+- 绑定存的是适配器 ID 加适配器自己的 ref（jsonb），ref 只交给适配器解析：绑定 JSON 里的 `sourceUrl`/`sourceLabel` 一律经适配器的 `Describe` 生成（`binding.Service` 的 `describe`），原始 ref 不对外输出（例外：季绑定条目覆盖中的 `entryKey` 作为不透明表单键对外透出，仅用于前端回传覆盖关系，前端不得解析其内部结构）。
 - 源适配器拆分为最小核心接口与按需实现的可选能力接口（`internal/source`），所有能力探测与链接分发都收口在 `source.Registry`，业务代码不做裸类型断言：
   - 核心接口 `source.Adapter`（4 个必选方法）：`ID()`、`Name()`、`Describe(ref)`（`Display.URL` 允许为空串，此时接口输出 `sourceUrl: null`）、`Fetch(ctx, ref)`（`Fetched.Duration` 为 `*int`，`nil` 表示无视频时长；每条 `danmaku.Danmaku` 自带 `Platform` 与字符串 `SourceID`）。没有 `Adapter.Platform()`。
   - 可选能力接口（均嵌入 `Adapter`）：

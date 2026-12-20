@@ -151,6 +151,16 @@ export function removeOverride(overrides: EntryOverride[], entryKey: string): En
   return overrides.filter((o) => o.entryKey !== entryKey)
 }
 
+/** 只保留 entryKey 存在于当前预览候选条目中的覆盖，隔离已消失的过期条目与其他候选 */
+export function filterActiveOverrides(
+  overrides: EntryOverride[],
+  candidate: Pick<Candidate, 'items'> | undefined,
+): EntryOverride[] {
+  if (!candidate || overrides.length === 0) return []
+  const validKeys = new Set(candidate.items.map((it) => it.entryKey))
+  return overrides.filter((ov) => validKeys.has(ov.entryKey))
+}
+
 /** 找出被两个及以上不同条目手动指定（pin）的本地集号集合，用于标红冲突并禁用保存 */
 export function findPinConflictEpisodes(overrides: EntryOverride[]): Set<number> {
   const counts = new Map<number, number>()

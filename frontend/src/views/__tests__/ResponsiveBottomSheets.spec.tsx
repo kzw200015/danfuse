@@ -236,6 +236,7 @@ describe('移动端底部抽屉与响应式弹层', () => {
           ],
           removed: [],
           overrides: [],
+          hasPinConflict: false,
           summary: { create: 0, replace: 0, remove: 0, keep: 1 },
         },
       ],

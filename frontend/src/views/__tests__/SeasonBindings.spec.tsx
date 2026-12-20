@@ -160,6 +160,7 @@ function candidate(patch: Partial<Candidate> = {}): Candidate {
     items: [],
     removed: [],
     overrides: [],
+    hasPinConflict: false,
     summary: { create: 0, replace: 0, remove: 0, keep: 0 },
     ...patch,
   }
@@ -1056,6 +1057,7 @@ describe('三层匹配与行内条目覆盖', () => {
         }
         return item(label, num, { entryKey, ...fallback })
       }
+      const hasPinConflict = [...pinCounts.values()].some((n) => n > 1)
       return {
         fromSavedItems: false,
         candidates: [
@@ -1065,6 +1067,7 @@ describe('三层匹配与行内条目覆盖', () => {
             title: '三层匹配番',
             finished: false,
             overrides: form.overrides ?? [],
+            hasPinConflict,
             items: [
               makeRow('k-bgm', '第1话', 1, {
                 episodeNumber: 1,
@@ -1288,6 +1291,138 @@ describe('三层匹配与行内条目覆盖', () => {
     expect(within(rows[0]!).getByText('ID 精确匹配')).toBeInTheDocument()
     expect(within(rows[1]!).getByText('手动指定')).toBeInTheDocument()
     expect(within(rows[2]!).getByText('已忽略')).toBeInTheDocument()
+  })
+
+  it('编辑态存在已消失条目的过期 pin:N 时，将当前有效条目 pin:N 不误报冲突且仅提交有效覆盖', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    Object.assign(serverBinding(1), {
+      overrides: [{ entryKey: 'k-stale', action: 'pin', episode: 2 }],
+    })
+    vi.mocked(previewCollectionEdit).mockImplementation(async (_, form) => {
+      const activeOverrides = (form.overrides ?? []).filter((o) => o.entryKey === 'k-live')
+      const pin = activeOverrides.find((o) => o.action === 'pin')
+      return {
+        fromSavedItems: true,
+        candidates: [
+          candidate({
+            current: true,
+            overrides: activeOverrides,
+            hasPinConflict: false,
+            items: [
+              item('现存条目', null, {
+                entryKey: 'k-live',
+                episodeNumber: pin?.action === 'pin' ? pin.episode : null,
+                status: pin ? 'create' : 'unmatched',
+                matchSource: pin ? 'override' : '',
+                reason: pin ? null : '认不出集号',
+              }),
+            ],
+            summary: { create: pin ? 1 : 0, replace: 0, remove: 0, keep: 0 },
+          }),
+        ],
+      }
+    })
+    vi.mocked(saveCollection).mockImplementation(async (id) => collectionDetail(id))
+
+    renderRoutes('/catalog/1/11')
+    const sb = await card('星海旅人 第一季')
+    fireEvent.click(sb.getByRole('button', { name: '编辑' }))
+    const form = within(sb.getByRole('region', { name: '编辑季绑定' }))
+
+    const table = within(await form.findByRole('table', { name: '预览表' }))
+    const row = within(table.getAllByRole('row')[1]!)
+    fireEvent.click(row.getByRole('button', { name: /指定集号/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '第 2 集' }))
+    await advance(600)
+
+    expect(form.queryByText('存在手动指定的集号重复，请调整后再保存')).not.toBeInTheDocument()
+    await waitFor(() => expect(form.getByRole('button', { name: '保存' })).toBeEnabled())
+
+    fireEvent.click(form.getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(saveCollection).toHaveBeenCalledWith(1, {
+        link: 'https://b23.tv/ss41410',
+        collectionKind: 'bangumi',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        overrides: [{ entryKey: 'k-live', action: 'pin', episode: 2 }],
+      }),
+    )
+  })
+
+  it('多候选切换后把不同候选的条目 pin 到同一本地集号不产生假冲突，且创建只提交当前候选覆盖', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.mocked(previewNewCollection).mockImplementation(async (_, form) => {
+      const ovByKey = new Map((form.overrides ?? []).map((o) => [o.entryKey, o]))
+      const buildCand = (
+        collectionKind: string,
+        sourceLabel: string,
+        entryKey: string,
+        label: string,
+      ) => {
+        const ov = ovByKey.get(entryKey)
+        const active = ov ? [ov] : []
+        return candidate({
+          collectionKind,
+          sourceLabel,
+          title: '多候选番',
+          finished: false,
+          overrides: active,
+          hasPinConflict: false,
+          items: [
+            item(label, null, {
+              entryKey,
+              episodeNumber: ov?.action === 'pin' ? ov.episode : null,
+              status: ov?.action === 'pin' ? 'create' : 'unmatched',
+              matchSource: ov ? 'override' : '',
+              reason: ov ? null : '认不出集号',
+            }),
+          ],
+          summary: { create: ov?.action === 'pin' ? 1 : 0, replace: 0, remove: 0, keep: 0 },
+        })
+      }
+      return {
+        fromSavedItems: false,
+        candidates: [
+          buildCand('MAIN', 'Animeko 本篇', 'k-main', '本篇条目'),
+          buildCand('SPECIAL', 'Animeko 特别篇', 'k-sp', '特别篇条目'),
+        ],
+      }
+    })
+    vi.mocked(createCollection).mockImplementation(async () => collectionDetail(1))
+
+    const form = await openCollectionForm('https://bgm.tv/subject/400602')
+    // 1. 先在本篇候选把 k-main pin 到第 1 集
+    let table = within(await form.findByRole('table', { name: '预览表' }))
+    fireEvent.click(within(table.getAllByRole('row')[1]!).getByRole('button', { name: /指定集号/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^第 1 集/ }))
+    await advance(600)
+
+    // 2. 切换到特别篇候选，把 k-sp 也 pin 到第 1 集 -> 不应与本篇候选的 k-main 产生假冲突
+    const choices = within(form.getByRole('radiogroup', { name: '选择要绑定的合集' }))
+    fireEvent.click(choices.getByRole('radio', { name: /Animeko 特别篇/ }))
+    table = within(form.getByRole('table', { name: '预览表' }))
+    fireEvent.click(within(table.getAllByRole('row')[1]!).getByRole('button', { name: /指定集号/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^第 1 集/ }))
+    await advance(600)
+
+    expect(form.queryByText('存在手动指定的集号重复，请调整后再保存')).not.toBeInTheDocument()
+    await waitFor(() => expect(form.getByRole('button', { name: '创建' })).toBeEnabled())
+
+    fireEvent.click(form.getByRole('button', { name: '创建' }))
+    await waitFor(() =>
+      expect(createCollection).toHaveBeenCalledWith(11, {
+        link: 'https://bgm.tv/subject/400602',
+        collectionKind: 'SPECIAL',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        overrides: [{ entryKey: 'k-sp', action: 'pin', episode: 1 }],
+        follow: true,
+        defaultOffset: 0,
+      }),
+    )
   })
 })
 

@@ -250,7 +250,7 @@ func TestBangumiExactMatchPersistenceAndManualBackfill(t *testing.T) {
 	})
 }
 
-// TestOverrideValidationPreviewVsSave 预览允许同层 pin 撞车并标冲突，创建/保存直接返回 400。
+// TestOverrideValidationPreviewVsSave 预览允许同层 pin 撞车并透出 HasPinConflict=true，创建/保存直接返回 400。
 func TestOverrideValidationPreviewVsSave(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -272,6 +272,9 @@ func TestOverrideValidationPreviewVsSave(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PreviewNewCollection 应允许同层 pin 撞车以便前端展示: %v", err)
 		}
+		if !p.Candidates[0].HasPinConflict {
+			t.Error("PreviewNewCollection 同层 pin 撞车时 HasPinConflict = false, want true")
+		}
 		assertStrings(t, "预览撞车条目", candidateStates(p.Candidates[0]), []string{
 			"a unmatched - 手动指定的集号重复",
 			"b unmatched - 手动指定的集号重复",
@@ -279,5 +282,93 @@ func TestOverrideValidationPreviewVsSave(t *testing.T) {
 
 		_, err = env.svc.CreateCollection(t.Context(), 1, conflictForm)
 		testutil.AssertAppError(t, err, http.StatusBadRequest, "手动指定的集号重复")
+	})
+}
+
+// TestSaveOverridesWithStalePinConflict 编辑保存时若原有过期覆盖占了 pin:N、同时把当前有效条目 pin:N，
+// 应先过滤掉过期覆盖再判同层 pin 冲突：合集与文件夹均可正常保存并清理过期覆盖，而两条有效条目 pin:N 仍返回 400。
+func TestSaveOverridesWithStalePinConflict(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		refA := `{"name":"a"}`
+		refB := `{"name":"b"}`
+		refGone := `{"name":"gone"}`
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{"s": {Title: "合集", Items: []source.CollectionItem{
+				entry("a", 1), entry("b", 2), entry("gone", 3),
+			}}},
+			Videos: testenv.FakeVideos("a", "b", "gone"),
+		}
+		env := newSeasonEnv(t, pool, src, 1, 2)
+
+		// 1. 合集：先给 gone 设 pin:2，随后上游删掉 gone；编辑保存带入旧 gone->pin:2 与有效 a->pin:2
+		createCol := collectionForm("list/s")
+		createCol.Overrides = []service.Override{pinOverride(refGone, 2)}
+		colID := env.createWith(createCol).ID
+
+		src.Collections["s"] = source.Collection{Title: "合集", Items: []source.CollectionItem{
+			entry("a", 1), entry("b", 2),
+		}}
+
+		preview, err := env.svc.PreviewCollectionEdit(t.Context(), colID, service.CollectionForm{
+			Link:      "list/s",
+			Mapping:   seasonbinding.Mapping{From: 1, To: 1},
+			Rule:      seasonbinding.DefaultEpisodeRule(),
+			Refresh:   true,
+			Overrides: []service.Override{pinOverride(refGone, 2), pinOverride(refA, 2)},
+		})
+		if err != nil {
+			t.Fatalf("PreviewCollectionEdit: %v", err)
+		}
+		if preview.Candidates[0].HasPinConflict {
+			t.Error("过期 pin 与有效 pin 撞号时预览 HasPinConflict = true, want false")
+		}
+
+		saveCol := collectionForm("list/s")
+		saveCol.Overrides = []service.Override{pinOverride(refGone, 2), pinOverride(refA, 2)}
+		savedCol, err := env.svc.SaveCollection(t.Context(), colID, saveCol)
+		if err != nil {
+			t.Fatalf("SaveCollection(stale + active pin:2): %v", err)
+		}
+		synctest.Wait()
+		if diff := cmp.Diff([]service.OverrideView{{EntryKey: refA, Action: service.OverridePin, Episode: new(2)}}, savedCol.Overrides); diff != "" {
+			t.Errorf("SaveCollection 保存后覆盖应清理过期项 (-want +got):\n%s", diff)
+		}
+		assertStrings(t, "合集保存后绑定", env.bindings(), []string{"2 a 1"})
+
+		// 合集两条有效条目 pin:2 仍返回 400
+		conflictCol := collectionForm("list/s")
+		conflictCol.Overrides = []service.Override{pinOverride(refA, 2), pinOverride(refB, 2)}
+		_, err = env.svc.SaveCollection(t.Context(), colID, conflictCol)
+		testutil.AssertAppError(t, err, http.StatusBadRequest, "手动指定的集号重复")
+
+		// 2. 文件夹：创建时给 gone 设 pin:2，换文件夹去掉 gone 后，把有效条目 01 pin:2，同时带入旧 gone->pin:2
+		folderID := env.createFolder(
+			testenv.Snapshot1("星海旅人/01.xml"),
+			testenv.Snapshot2("星海旅人/02.xml"),
+			testenv.Snapshot1("星海旅人/gone.xml"),
+		).ID
+		saveFolderFiles := []danmakufile.File{
+			testenv.Snapshot1("星海旅人 v2/01.xml"),
+			testenv.Snapshot2("星海旅人 v2/02.xml"),
+		}
+		saveFolderForm := folderForm()
+		saveFolderForm.Overrides = []service.Override{pinOverride("gone", 2), pinOverride("01", 2)}
+		savedFolder, err := env.svc.SaveFolder(t.Context(), folderID, saveFolderFiles, saveFolderForm)
+		if err != nil {
+			t.Fatalf("SaveFolder(stale + active pin:2): %v", err)
+		}
+		if diff := cmp.Diff([]service.OverrideView{{EntryKey: "01", Action: service.OverridePin, Episode: new(2)}}, savedFolder.Overrides); diff != "" {
+			t.Errorf("SaveFolder 保存后覆盖应清理过期项 (-want +got):\n%s", diff)
+		}
+
+		// 文件夹两条有效条目 pin:2 仍返回 400 且回滚不破坏原覆盖
+		conflictFolder := folderForm()
+		conflictFolder.Overrides = []service.Override{pinOverride("01", 2), pinOverride("02", 2)}
+		_, err = env.svc.SaveFolder(t.Context(), folderID, nil, conflictFolder)
+		testutil.AssertAppError(t, err, http.StatusBadRequest, "手动指定的集号重复")
+		if diff := cmp.Diff([]service.OverrideView{{EntryKey: "01", Action: service.OverridePin, Episode: new(2)}}, env.get(folderID).Overrides); diff != "" {
+			t.Errorf("SaveFolder 冲突回滚后覆盖应保持不变 (-want +got):\n%s", diff)
+		}
 	})
 }

@@ -111,10 +111,11 @@ type Candidate struct {
 	NumberedByRule bool    `json:"numberedByRule"`
 	Current        bool    `json:"current"` // 编辑时标出保存的候选
 
-	Items     []ItemView     `json:"items"`
-	Removed   []SlotView     `json:"removed"`   // 保存后删除的槽位
-	Overrides []OverrideView `json:"overrides"` // 本组当前生效的条目覆盖
-	Summary   Summary        `json:"summary"`
+	Items          []ItemView     `json:"items"`
+	Removed        []SlotView     `json:"removed"`        // 保存后删除的槽位
+	Overrides      []OverrideView `json:"overrides"`      // 本组当前生效的条目覆盖
+	HasPinConflict bool           `json:"hasPinConflict"` // 是否存在第 1 层同层手动指定集号冲突
+	Summary        Summary        `json:"summary"`
 }
 
 // Summary 保存后各有几个：新建、替换、删除（没有条目的槽位）、保留。
@@ -130,7 +131,12 @@ func newCandidate(r Result, overrides []OverrideView) Candidate {
 	if overrides == nil {
 		overrides = []OverrideView{}
 	}
-	c := Candidate{Items: itemViews(r.Items), Removed: slotViews(r.Empty), Overrides: overrides}
+	c := Candidate{
+		Items:          itemViews(r.Items),
+		Removed:        slotViews(r.Empty),
+		Overrides:      overrides,
+		HasPinConflict: r.HasPinConflict,
+	}
 	for _, it := range r.Items {
 		switch it.Status {
 		case StatusCreate:

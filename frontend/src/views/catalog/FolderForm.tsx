@@ -28,7 +28,13 @@ import { cn } from '@/lib/utils'
 
 import { defaultRules, savedRules } from './season-binding'
 import { groupFolderFiles, hashEntries, type UploadEntry } from './season-upload'
-import { AddFormFrame, PreviewSection, RuleFields, useRuleDraft } from './SeasonBindingFormParts'
+import {
+  AddFormFrame,
+  PreviewSection,
+  RuleFields,
+  useCandidateOverrides,
+  useRuleDraft,
+} from './SeasonBindingFormParts'
 import { FormFrame, takeFiles, UploadProgress } from './shared'
 
 /**
@@ -204,24 +210,28 @@ function FolderFormBody({
     }
   }
 
+  const busy = hashing || save.isPending
+  const candidate = result.preview?.candidates[0]
+  const candidateOverrides = useCandidateOverrides(rules, candidate, episodes, save.isPending)
+
   function handleSave() {
-    if (!rules.form) return
+    if (!candidateOverrides.form) return
     const files = picked && picked.entries.flatMap((e) => e.files)
     if (target.kind === 'edit') {
-      save.mutate({ mode: 'edit', bindingId: target.binding.id, files, rules: rules.form })
+      save.mutate({
+        mode: 'edit',
+        bindingId: target.binding.id,
+        files,
+        rules: candidateOverrides.form,
+      })
     } else if (files) {
-      save.mutate({ mode: 'add', seasonId: target.seasonId, files, rules: rules.form })
+      save.mutate({ mode: 'add', seasonId: target.seasonId, files, rules: candidateOverrides.form })
     }
   }
 
-  const busy = hashing || save.isPending
-  const candidate = result.preview?.candidates[0]
-  const hasOverrideConflict =
-    rules.hasPinConflict ||
-    Boolean(
-      candidate?.items.some((it) => it.matchSource === 'override' && it.status === 'unmatched'),
-    )
-  const saveDisabledReason = hasOverrideConflict ? '存在手动指定的集号重复，请调整后再保存' : null
+  const saveDisabledReason = candidateOverrides.hasPinConflict
+    ? '存在手动指定的集号重复，请调整后再保存'
+    : null
   return (
     <>
       <div className="grid gap-1">
@@ -274,15 +284,7 @@ function FolderFormBody({
 
       <PreviewSection
         candidate={candidate}
-        overrideControls={{
-          episodes,
-          overrides: rules.overrides,
-          pinConflictEpisodes: rules.pinConflictEpisodes,
-          disabled: save.isPending,
-          onPin: rules.setPin,
-          onIgnore: rules.setIgnore,
-          onClear: rules.clearOverride,
-        }}
+        overrideControls={candidateOverrides.overrideControls}
         ready={previewInput !== null}
         current={result.current}
         previewError={result.error}

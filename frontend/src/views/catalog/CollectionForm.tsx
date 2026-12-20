@@ -30,7 +30,13 @@ import { cn } from '@/lib/utils'
 
 import { isIntermediateOffset, MAX_OFFSET, parseOffset } from './catalog'
 import { candidateText, defaultRules, savedRules } from './season-binding'
-import { AddFormFrame, PreviewSection, RuleFields, useRuleDraft } from './SeasonBindingFormParts'
+import {
+  AddFormFrame,
+  PreviewSection,
+  RuleFields,
+  useCandidateOverrides,
+  useRuleDraft,
+} from './SeasonBindingFormParts'
 import { FormFrame, SourceLink } from './shared'
 
 /** 合集预览里正在等的提示：后端要识别链接、请求平台列出合集 */
@@ -168,15 +174,11 @@ function CollectionFormBody({
     },
   })
 
-  const hasOverrideConflict =
-    rules.hasPinConflict ||
-    Boolean(
-      selected?.items.some((it) => it.matchSource === 'override' && it.status === 'unmatched'),
-    )
+  const candidateOverrides = useCandidateOverrides(rules, selected, episodes, save.isPending)
 
   const saveDisabledReason = linkDirty
     ? '链接已修改，请先点击「预览」确认新合集后再保存'
-    : hasOverrideConflict
+    : candidateOverrides.hasPinConflict
       ? '存在手动指定的集号重复，请调整后再保存'
       : target.kind === 'add' && parsedDefaultOffset === null
         ? `默认偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间的秒数`
@@ -326,15 +328,7 @@ function CollectionFormBody({
 
       <PreviewSection
         candidate={selected}
-        overrideControls={{
-          episodes,
-          overrides: rules.overrides,
-          pinConflictEpisodes: rules.pinConflictEpisodes,
-          disabled: save.isPending,
-          onPin: rules.setPin,
-          onIgnore: rules.setIgnore,
-          onClear: rules.clearOverride,
-        }}
+        overrideControls={candidateOverrides.overrideControls}
         ready={input !== null}
         current={result.current}
         previewError={result.error}
@@ -344,9 +338,10 @@ function CollectionFormBody({
         saveError={save.error}
         saveDisabledReason={saveDisabledReason}
         onSave={() => {
-          if (!input || !selected || linkDirty) return
+          if (!submitted || !candidateOverrides.form || !selected || linkDirty) return
           save.mutate({
-            ...input,
+            link: submitted,
+            ...candidateOverrides.form,
             collectionKind: selected.collectionKind ?? undefined,
             ...(target.kind === 'add'
               ? {
@@ -368,7 +363,7 @@ const EPISODE_LINK_RE =
   /(?:^|\/\/)(?:www\.)?(?:(?:bgm\.tv|bangumi\.tv|chii\.in)\/ep\/\d+|ani\.gamer\.com\.tw\/animevideo\.php\b)/i
 
 function isSpecialCandidate(c: Candidate) {
-  return c.collectionKind === 'SPECIAL' || (c.sourceLabel?.includes('特别篇') ?? false)
+  return c.collectionKind === 'SPECIAL'
 }
 
 function isGroupedPlatformCandidates(candidates: Candidate[]) {

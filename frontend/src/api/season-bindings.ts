@@ -167,6 +167,8 @@ export interface Candidate {
   removed: SlotView[]
   /** 本组当前生效的条目覆盖 */
   overrides: EntryOverride[]
+  /** 是否存在第 1 层同层手动指定集号冲突 */
+  hasPinConflict: boolean
   summary: Summary
 }
 

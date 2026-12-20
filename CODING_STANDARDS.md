@@ -5,7 +5,7 @@
 ## Go 结构
 
 - 实现接口的类型（包括测试里的假实现）在类型定义旁边写编译期断言 `var _ catalog.Source = (*Source)(nil)`；避免为断言引入跨层包依赖。只嵌入接口、不实现方法的假类型（如 `platformAdapter`）不写。
-- 业务代码只依赖领域包的接口，不对适配器做类型断言；绑定、合集的 ref 只交给适配器解析，原始 ref 不出现在 JSON 输出里。
+- 业务代码只依赖领域包的接口，不对适配器做类型断言；绑定、合集的 ref 只交给适配器解析，原始 ref 不出现在 JSON 输出里（例外：季绑定条目覆盖中的 `entryKey` 作为不透明表单键对外透出，仅用于前端回传覆盖关系，前端不得解析其内部结构）。
 - 业务按领域分包（`catalog`、`binding`、`seasonbinding`、`dandan`、`blockword`、`chconvert`、`export`，以及 `health`、`settings`、`logs`），领域内分 `handler/`、`service/`、`dao/` 三个子包：
   - `handler/`：只绑定与校验参数、调用本领域的 `Service`、输出响应；HTTP 中间件写成 `Handler` 的方法放在同包 `middleware.go`。
   - `service/`：业务规则、事务、后台循环与读写数据库（经本领域 `dao`）；不碰 HTTP（不依赖 `net/http`、`chi`、`httpx/request`、`httpx/response`），业务错误返回 `apierr`（`dandan` 除外，按弹弹play 协议输出错误，不依赖 `apierr`）。

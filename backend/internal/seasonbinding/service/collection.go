@@ -114,7 +114,8 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 //
 // 不存在为 404（保存前季或季绑定被删除也是），文件夹的季绑定为 400。
 func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm) (Detail, error) {
-	if err := ValidateOverrides(f.Overrides, false); err != nil {
+	// 编辑保存可能带入库中已有的过期覆盖：入口先校验格式与重复 entryKey，待拉取合集并过滤掉过期项后再判同层 pin 冲突。
+	if err := ValidateOverrides(f.Overrides, true); err != nil {
 		return Detail{}, err
 	}
 	sb, err := s.getCollection(ctx, id)
@@ -135,10 +136,15 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 	if err != nil {
 		return Detail{}, err
 	}
+	entries := collectionEntries(r.col, f.Rule)
+	cleaned := filterOverrides(f.Overrides, entryKeySet(entries))
+	if err := validatePinConflicts(cleaned); err != nil {
+		return Detail{}, err
+	}
 	var removed int
 	err = lease.InTx(leaseCtx, func(tx pgx.Tx) error {
 		var err error
-		removed, err = s.saveCollectionTx(leaseCtx, tx, id, f, r)
+		removed, err = s.saveCollectionTx(leaseCtx, tx, id, f, r, entries, cleaned)
 		return err
 	})
 	if err != nil {
@@ -154,7 +160,7 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 }
 
 // saveCollectionTx SaveCollection 的写入事务，返回删掉的槽位数。
-func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, id int64, f CollectionForm, r resolved) (int, error) {
+func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, id int64, f CollectionForm, r resolved, entries []Entry, cleaned []Override) (int, error) {
 	q := s.q.WithTx(tx)
 	locked, err := lockSeasonBindingExclusive(ctx, tx, q, id)
 	if err != nil {
@@ -177,8 +183,6 @@ func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, id int64, f C
 	if err := saveItems(ctx, q, id, r.col); err != nil {
 		return 0, err
 	}
-	entries := collectionEntries(r.col, f.Rule)
-	cleaned := filterOverrides(f.Overrides, entryKeySet(entries))
 	if err := replaceOverrides(ctx, q, id, cleaned); err != nil {
 		return 0, err
 	}

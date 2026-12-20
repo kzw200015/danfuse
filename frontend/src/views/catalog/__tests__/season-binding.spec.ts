@@ -6,6 +6,7 @@ import type { Candidate, Item } from '@/api/season-bindings'
 import { catalogPath } from '../catalog'
 import {
   candidateText,
+  filterActiveOverrides,
   findPinConflictEpisodes,
   itemStatusText,
   matchSourceLabel,
@@ -45,6 +46,7 @@ const candidate = (collectionKind: string): Candidate => ({
   items: [derived({}), derived({})],
   removed: [],
   overrides: [],
+  hasPinConflict: false,
   summary: { create: 2, replace: 0, remove: 0, keep: 0 },
 })
 
@@ -193,6 +195,19 @@ describe('overrides helpers', () => {
       { entryKey: 'd', action: 'ignore' },
     ])
     expect([...conflicts]).toEqual([1])
+  })
+
+  it('filterActiveOverrides 仅保留存在于当前候选条目中的覆盖', () => {
+    const c = { items: [derived({ entryKey: 'a' }), derived({ entryKey: 'b' })] }
+    const overrides = [
+      { entryKey: 'stale', action: 'pin' as const, episode: 1 },
+      { entryKey: 'a', action: 'pin' as const, episode: 1 },
+      { entryKey: 'other-cand', action: 'ignore' as const },
+    ]
+    expect(filterActiveOverrides(overrides, c)).toEqual([
+      { entryKey: 'a', action: 'pin', episode: 1 },
+    ])
+    expect(filterActiveOverrides(overrides, undefined)).toEqual([])
   })
 
   it('savedRules 回填已保存的 overrides', () => {
