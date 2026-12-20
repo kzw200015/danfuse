@@ -69,6 +69,7 @@ function starVoyager(): SeriesDetail {
         id: 11,
         number: 1,
         title: null,
+        bangumiSubjectId: null,
         seasonBindings: [seasonBinding(1)],
         episodes: [
           {
@@ -76,9 +77,10 @@ function starVoyager(): SeriesDetail {
             number: 1,
             title: '启程',
             duration: 1420,
+            bangumiEpisodeId: null,
             bindings: [binding(1, { seasonBindingId: 1 })],
           },
-          { id: 111, number: 2, title: null, duration: 1420, bindings: [] },
+          { id: 111, number: 2, title: null, duration: 1420, bangumiEpisodeId: null, bindings: [] },
         ],
       },
     ],
@@ -225,6 +227,7 @@ describe('季面板', () => {
         id: 12,
         number: 2,
         title: null,
+        bangumiSubjectId: null,
         seasonBindings: [],
         episodes: [
           {
@@ -232,12 +235,20 @@ describe('季面板', () => {
             number: 1,
             title: null,
             duration: 1420,
+            bangumiEpisodeId: null,
             bindings: [binding(2, { danmakuCount: 0 })],
           },
-          { id: 121, number: 2, title: null, duration: 1420, bindings: [] },
+          { id: 121, number: 2, title: null, duration: 1420, bangumiEpisodeId: null, bindings: [] },
         ],
       },
-      { id: 13, number: 3, title: null, seasonBindings: [], episodes: [] },
+      {
+        id: 13,
+        number: 3,
+        title: null,
+        bangumiSubjectId: null,
+        seasonBindings: [],
+        episodes: [],
+      },
     )
     const { router } = renderRoutes('/catalog/1/11')
 
@@ -264,6 +275,7 @@ describe('季面板', () => {
   })
 
   it('无源支持 collectionLink 能力时隐藏"绑定合集"入口，保留"上传弹幕文件夹"', async () => {
+    season().bangumiSubjectId = 400101
     vi.mocked(getSettings).mockResolvedValue(
       settings({
         sources: [
@@ -282,7 +294,64 @@ describe('季面板', () => {
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: '绑定合集' })).not.toBeInTheDocument(),
     )
+    expect(screen.getByRole('link', { name: 'Bangumi #400101' })).toHaveAttribute(
+      'href',
+      'https://bgm.tv/subject/400101',
+    )
+    expect(screen.queryByRole('button', { name: '从 Bangumi 绑定' })).not.toBeInTheDocument()
     expect(screen.getByText(/手上有整季的弹幕存档时上传弹幕文件夹/)).toBeInTheDocument()
+  })
+
+  it('季有 Bangumi Subject ID 时展示直达外链，点"从 Bangumi 绑定"展开合集表单预填并立即预览', async () => {
+    season().bangumiSubjectId = 400101
+    vi.mocked(previewNewCollection).mockResolvedValue({
+      fromSavedItems: false,
+      candidates: [
+        candidate({
+          collectionKind: 'MAIN',
+          sourceUrl: 'https://bgm.tv/subject/400101',
+          sourceLabel: 'Animeko 本篇',
+          title: '星海旅人',
+          items: [item('第 1 话', 1)],
+          summary: { create: 1, replace: 0, remove: 0, keep: 0 },
+        }),
+      ],
+    })
+    renderRoutes('/catalog/1/11')
+
+    const bgmLink = await screen.findByRole('link', { name: 'Bangumi #400101' })
+    expect(bgmLink).toHaveAttribute('href', 'https://bgm.tv/subject/400101')
+
+    fireEvent.click(screen.getByRole('button', { name: '从 Bangumi 绑定' }))
+
+    const form = within(await screen.findByRole('region', { name: '绑定合集' }))
+    expect(await form.findByRole('textbox', { name: '合集的链接' })).toHaveValue(
+      'https://bgm.tv/subject/400101',
+    )
+    await waitFor(() =>
+      expect(previewNewCollection).toHaveBeenCalledWith(11, {
+        link: 'https://bgm.tv/subject/400101',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+      }),
+    )
+    // 仍由用户审核后手动创建，不会自动提交创建请求
+    expect(createCollection).not.toHaveBeenCalled()
+    expect(await form.findByRole('button', { name: '创建' })).toBeEnabled()
+
+    // 关闭后再点普通"绑定合集"，输入框应为空
+    fireEvent.click(form.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: '绑定合集' }))
+    const emptyForm = within(await screen.findByRole('region', { name: '绑定合集' }))
+    expect(await emptyForm.findByRole('textbox', { name: '合集的链接' })).toHaveValue('')
+  })
+
+  it('季没有 Bangumi Subject ID 时不展示外链和快捷按钮', async () => {
+    renderRoutes('/catalog/1/11')
+    expect(await screen.findByRole('heading', { name: '季绑定（1）' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Bangumi #/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '从 Bangumi 绑定' })).not.toBeInTheDocument()
   })
 
   it('设置加载中默认显示"绑定合集"入口', async () => {
@@ -555,8 +624,18 @@ describe('绑定合集', () => {
       id: 10,
       number: 0,
       title: 'Specials',
+      bangumiSubjectId: null,
       seasonBindings: [],
-      episodes: [{ id: 100, number: 1, title: '特别篇 1', duration: 1800, bindings: [] }],
+      episodes: [
+        {
+          id: 100,
+          number: 1,
+          title: '特别篇 1',
+          duration: 1800,
+          bangumiEpisodeId: null,
+          bindings: [],
+        },
+      ],
     })
     const mainCand = candidate({
       collectionKind: 'MAIN',

@@ -59,16 +59,16 @@ func seedCatalog(t *testing.T, pool *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	_, err = pool.Exec(t.Context(), `
-		INSERT INTO seasons (series_id, number, title) VALUES
-			(1, 1, '第 1 季'), -- 季 1
-			(1, 0, NULL),      -- 季 2：特别篇
-			(1, 2, '第 2 季'), -- 季 3：没有集
-			(2, 1, NULL);      -- 季 4
-		INSERT INTO episodes (season_id, number, title, duration) VALUES
-			(1, 2, '归航', 1440), -- 集 1
-			(1, 1, '启程', 1420), -- 集 2
-			(2, 1, NULL, NULL),   -- 集 3
-			(4, 1, NULL, 5400);   -- 集 4
+		INSERT INTO seasons (series_id, number, title, bangumi_subject_id) VALUES
+			(1, 1, '第 1 季', 400101), -- 季 1
+			(1, 0, NULL, NULL),       -- 季 2：特别篇
+			(1, 2, '第 2 季', 400102), -- 季 3：没有集
+			(2, 1, NULL, 400201);     -- 季 4
+		INSERT INTO episodes (season_id, number, title, duration, bangumi_episode_id) VALUES
+			(1, 2, '归航', 1440, 800102), -- 集 1
+			(1, 1, '启程', 1420, 800101), -- 集 2
+			(2, 1, NULL, NULL, NULL),     -- 集 3
+			(4, 1, NULL, 5400, NULL);     -- 集 4
 		-- 集 1 有两个绑定（一个失效），集 3 的绑定失效，集 2 没有绑定
 		INSERT INTO bindings (episode_id, kind, title, offset_ms, danmaku_count, max_time_ms) VALUES
 			(1, 'remote', '弹幕源 a', 1500, 2, 1500),  -- 绑定 1
@@ -133,16 +133,16 @@ func TestGetSeries(t *testing.T) {
 			"id": 1, "type": "tv", "title": "星海旅人", "originalTitle": "Star Voyager", "year": 2019, "premiereDate": "2019-04-06", "tmdbId": 60735, "posterHash": %q,
 			"sourceLink": {"url": "https://catalog.test/jf-1", "label": "假目录源"},
 			"seasons": [
-				{"id": 2, "number": 0, "title": null, "seasonBindings": [], "episodes": [
-					{"id": 3, "number": 1, "title": null, "duration": null, "bindings": [
+				{"id": 2, "number": 0, "title": null, "bangumiSubjectId": null, "seasonBindings": [], "episodes": [
+					{"id": 3, "number": 1, "title": null, "duration": null, "bangumiEpisodeId": null, "bindings": [
 						{"id": 3, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/c", "sourceLabel": "假弹幕源 c",
 						 "title": "弹幕源 c", "duration": 600, "offset": 0, "status": "dead", "contentVersion": 0, "danmakuCount": 0, "maxTimeMs": 0, "seasonBindingId": null,
 						 "lastFetchedAt": "2026-01-01T00:00:00Z", "fetchAttemptedAt": "2026-01-01T00:00:00Z", "lastError": null}
 					]}
 				]},
-				{"id": 1, "number": 1, "title": "第 1 季", "seasonBindings": [], "episodes": [
-					{"id": 2, "number": 1, "title": "启程", "duration": 1420, "bindings": []},
-					{"id": 1, "number": 2, "title": "归航", "duration": 1440, "bindings": [
+				{"id": 1, "number": 1, "title": "第 1 季", "bangumiSubjectId": 400101, "seasonBindings": [], "episodes": [
+					{"id": 2, "number": 1, "title": "启程", "duration": 1420, "bangumiEpisodeId": 800101, "bindings": []},
+					{"id": 1, "number": 2, "title": "归航", "duration": 1440, "bangumiEpisodeId": 800102, "bindings": [
 						{"id": 1, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/a", "sourceLabel": "假弹幕源 a",
 						 "title": "弹幕源 a", "duration": 1440, "offset": 1.5, "status": "active", "contentVersion": 0, "danmakuCount": 2, "maxTimeMs": 1500, "seasonBindingId": null,
 						 "lastFetchedAt": "2026-01-01T00:00:00Z", "fetchAttemptedAt": "2026-01-01T00:00:00Z", "lastError": null},
@@ -151,15 +151,15 @@ func TestGetSeries(t *testing.T) {
 						 "lastFetchedAt": "2026-01-01T00:00:00Z", "fetchAttemptedAt": "2026-01-01T00:00:00Z", "lastError": null}
 					]}
 				]},
-				{"id": 3, "number": 2, "title": "第 2 季", "seasonBindings": [], "episodes": []}
+				{"id": 3, "number": 2, "title": "第 2 季", "bangumiSubjectId": 400102, "seasonBindings": [], "episodes": []}
 			]
 		}`, posterPNGHash)},
 		{"/api/series/2", `{
 			"id": 2, "type": "movie", "title": "长夜灯塔", "originalTitle": null, "year": 2020, "premiereDate": null, "tmdbId": null, "posterHash": null,
 			"sourceLink": null,
 			"seasons": [
-				{"id": 4, "number": 1, "title": null, "seasonBindings": [], "episodes": [
-					{"id": 4, "number": 1, "title": null, "duration": 5400, "bindings": [
+				{"id": 4, "number": 1, "title": null, "bangumiSubjectId": 400201, "seasonBindings": [], "episodes": [
+					{"id": 4, "number": 1, "title": null, "duration": 5400, "bangumiEpisodeId": null, "bindings": [
 						{"id": 4, "kind": "remote", "adapter": "fake", "sourceUrl": "https://fake.test/d", "sourceLabel": "假弹幕源 d",
 						 "title": "弹幕源 d", "duration": 5400, "offset": -2, "status": "active", "contentVersion": 0, "danmakuCount": 0, "maxTimeMs": 0, "seasonBindingId": null,
 						 "lastFetchedAt": "2026-01-01T00:00:00Z", "fetchAttemptedAt": "2026-01-01T00:00:00Z", "lastError": null}

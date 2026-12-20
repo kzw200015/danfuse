@@ -18,13 +18,15 @@ import { FormFrame } from './shared'
  */
 export default function AddLinkBindingForm({
   episodeId,
+  initialLink,
   onClose,
 }: {
   episodeId: number
+  initialLink?: string
   onClose: () => void
 }) {
   const reload = useReloadSeries()
-  const [link, setLink] = useState('')
+  const [link, setLink] = useState(initialLink ?? '')
 
   const create = useMutation({
     mutationFn: (url: string) => createBinding(episodeId, url),

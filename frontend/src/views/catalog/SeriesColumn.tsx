@@ -11,6 +11,8 @@ import { cn } from '@/lib/utils'
 
 import {
   bahamutSearchUrl,
+  bangumiSearchUrl,
+  bangumiSubjectUrl,
   bilibiliSearchUrl,
   seasonLabel,
   seasonName,
@@ -31,7 +33,7 @@ import {
   useCatalogPath,
 } from './shared'
 
-/** 平台搜索外链（B 站 / 动画疯），有不同原名时附带原名搜索链接；中栏头部与窄屏集/季面板共用 */
+/** 平台搜索外链（B 站 / 动画疯 / Bangumi），有不同原名时附带原名搜索链接；中栏头部与窄屏集/季面板共用 */
 export function PlatformSearchLinks({
   title,
   originalTitle,
@@ -45,10 +47,12 @@ export function PlatformSearchLinks({
   const items = [
     { href: bilibiliSearchUrl(title), label: 'B 站' },
     { href: bahamutSearchUrl(title), label: '动画疯' },
+    { href: bangumiSearchUrl(title), label: 'Bangumi' },
     ...(hasOriginal
       ? [
           { href: bilibiliSearchUrl(originalTitle!), label: '原名搜 B 站' },
           { href: bahamutSearchUrl(originalTitle!), label: '原名搜动画疯' },
+          { href: bangumiSearchUrl(originalTitle!), label: '原名搜 Bangumi' },
         ]
       : []),
   ]
@@ -82,9 +86,16 @@ export function SeriesHeader({
 }) {
   const path = useCatalogPath()
   const tmdb = tmdbUrl(series)
+  const movieBangumiSubjectId =
+    series.type === 'movie' ? (series.seasons[0]?.bangumiSubjectId ?? null) : null
   const metaLinks = [
     // 核对 Jellyfin 识别得对不对；同步按 TMDB ID 对应这部剧
     tmdb && { href: tmdb, label: 'TMDB' },
+    // 电影没有单独的季面板，直接在剧头展示同步到的 Bangumi 条目外链
+    movieBangumiSubjectId !== null && {
+      href: bangumiSubjectUrl(movieBangumiSubjectId),
+      label: `Bangumi #${movieBangumiSubjectId}`,
+    },
     // 回到目录源里这部剧的页面
     series.sourceLink && { href: series.sourceLink.url, label: series.sourceLink.label },
   ].filter((link) => !!link)

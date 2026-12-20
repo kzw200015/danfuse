@@ -43,6 +43,7 @@ function makeSeries(): SeriesDetail {
         id: 11,
         number: 1,
         title: '第一季',
+        bangumiSubjectId: null,
         seasonBindings: [seasonBinding(1, { defaultOffset: 1.5 })],
         episodes: [
           {
@@ -50,9 +51,17 @@ function makeSeries(): SeriesDetail {
             number: 1,
             title: '启程',
             duration: 1420,
+            bangumiEpisodeId: null,
             bindings: [binding(1, { status: 'dead' }), fileBinding(2, { title: '手传弹幕' })],
           },
-          { id: 111, number: 2, title: '重逢', duration: 1420, bindings: [] },
+          {
+            id: 111,
+            number: 2,
+            title: '重逢',
+            duration: 1420,
+            bangumiEpisodeId: null,
+            bindings: [],
+          },
         ],
       },
     ],

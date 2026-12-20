@@ -9,13 +9,14 @@ import (
 )
 
 type Episode struct {
-	ID        int64
-	SeasonID  int64
-	Number    int32
-	Title     *string
-	Duration  *int32
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID               int64
+	SeasonID         int64
+	Number           int32
+	Title            *string
+	Duration         *int32
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	BangumiEpisodeID *int64
 }
 
 type SyncRun struct {

@@ -56,7 +56,7 @@ WHERE id = $1
 
 -- name: ListSeasonsBySeries :many
 -- 剧详情、同步重算搜索列用：只选这几列，不取搜索列本身。
-SELECT id, number, title
+SELECT id, number, title, bangumi_subject_id
 FROM seasons
 WHERE series_id = $1
 ORDER BY number;

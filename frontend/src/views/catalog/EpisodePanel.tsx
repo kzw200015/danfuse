@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { ChevronLeftIcon, ChevronRightIcon, LinkIcon, UploadIcon } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 
-import type { Binding } from '@/api/bindings'
 import { episodeExportUrl } from '@/api/export'
 import { deleteEpisode, type Episode, type Season, type SeriesDetail } from '@/api/series'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -12,11 +11,17 @@ import { formatDuration } from '@/lib/time'
 import AddFileBindingForm from './AddFileBindingForm'
 import AddLinkBindingForm from './AddLinkBindingForm'
 import BindingCard from './BindingCard'
-import { hasDanmaku, isEditableTarget, seasonLabel, seasonName } from './catalog'
+import { bangumiEpisodeUrl, hasDanmaku, isEditableTarget, seasonLabel, seasonName } from './catalog'
 import DeleteButton from './DeleteButton'
 import ExportButton, { ExportMenuItems } from './ExportButton'
 import { PlatformSearchLinks, SeriesHeader } from './SeriesColumn'
-import { CatalogDrawerButton, DrillHeader, OverflowMenu, useCatalogPath } from './shared'
+import {
+  CatalogDrawerButton,
+  DrillHeader,
+  OverflowMenu,
+  SourceLink,
+  useCatalogPath,
+} from './shared'
 
 /**
  * 右栏：选中一集时的集面板。电影的唯一一集标题为"正片"，路径里不写季；电影只能整部删除，没有"删除这一集"。
@@ -40,9 +45,17 @@ export default function EpisodePanel({
   const { data: settings } = useSettings()
   const canLink = hasSourceCapability(settings, 'link')
   // 展开的添加表单；父级以 episode.id 为 key，切集时组件自然重置
-  const [adding, setAdding] = useState<Binding['kind'] | null>(null)
-  const open = adding !== null && (adding !== 'remote' || canLink) ? adding : null
+  const [adding, setAdding] = useState<
+    { kind: 'remote'; initialLink?: string; seq: number } | { kind: 'file' } | null
+  >(null)
+  const open = adding !== null && (adding.kind !== 'remote' || canLink) ? adding : null
   const close = () => setAdding(null)
+  const openRemote = (initialLink?: string) =>
+    setAdding((prev) => ({
+      kind: 'remote',
+      initialLink,
+      seq: prev?.kind === 'remote' ? prev.seq + 1 : 1,
+    }))
 
   const currentIdx = season.episodes.findIndex((e) => e.id === episode.id)
   const prevEpisode = !movie && currentIdx > 0 ? season.episodes[currentIdx - 1] : undefined
@@ -127,6 +140,27 @@ export default function EpisodePanel({
             <div className="text-xs text-muted-foreground">
               时长 {formatDuration(episode.duration)} · 集 ID {episode.id}
             </div>
+            {episode.bangumiEpisodeId !== null && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <SourceLink
+                  href={bangumiEpisodeUrl(episode.bangumiEpisodeId)}
+                  className="font-normal whitespace-nowrap coarse:py-1"
+                >
+                  Bangumi #{episode.bangumiEpisodeId}
+                </SourceLink>
+                {canLink && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => openRemote(bangumiEpisodeUrl(episode.bangumiEpisodeId!))}
+                  >
+                    <LinkIcon />
+                    从 Bangumi 绑定
+                  </Button>
+                )}
+              </div>
+            )}
             {!movie && compact && (
               <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                 <span>搜索弹幕源：</span>
@@ -158,20 +192,20 @@ export default function EpisodePanel({
               </div>
               {canLink && (
                 <Button
-                  variant={open === 'remote' ? 'secondary' : 'outline'}
+                  variant={open?.kind === 'remote' ? 'secondary' : 'outline'}
                   size="sm"
-                  aria-pressed={open === 'remote'}
-                  onClick={() => setAdding(open === 'remote' ? null : 'remote')}
+                  aria-pressed={open?.kind === 'remote'}
+                  onClick={() => (open?.kind === 'remote' ? close() : openRemote())}
                 >
                   <LinkIcon />
                   绑定链接
                 </Button>
               )}
               <Button
-                variant={open === 'file' ? 'secondary' : 'outline'}
+                variant={open?.kind === 'file' ? 'secondary' : 'outline'}
                 size="sm"
-                aria-pressed={open === 'file'}
-                onClick={() => setAdding(open === 'file' ? null : 'file')}
+                aria-pressed={open?.kind === 'file'}
+                onClick={() => setAdding(open?.kind === 'file' ? null : { kind: 'file' })}
               >
                 <UploadIcon />
                 上传弹幕文件
@@ -181,8 +215,15 @@ export default function EpisodePanel({
               </OverflowMenu>
             </div>
           </div>
-          {open === 'remote' && <AddLinkBindingForm episodeId={episode.id} onClose={close} />}
-          {open === 'file' && <AddFileBindingForm episodeId={episode.id} onClose={close} />}
+          {open?.kind === 'remote' && (
+            <AddLinkBindingForm
+              key={open.seq}
+              episodeId={episode.id}
+              initialLink={open.initialLink}
+              onClose={close}
+            />
+          )}
+          {open?.kind === 'file' && <AddFileBindingForm episodeId={episode.id} onClose={close} />}
           {episode.bindings.map((b) => (
             <BindingCard
               key={b.id}

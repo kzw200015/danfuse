@@ -4,6 +4,9 @@ import type { Binding, BindingStatus } from '@/api/bindings'
 import type { Episode, Season, SeriesDetail, SeriesSummary, SeriesType } from '@/api/series'
 import {
   appendFilesMessage,
+  bangumiEpisodeUrl,
+  bangumiSearchUrl,
+  bangumiSubjectUrl,
   bindingStats,
   categorySearch,
   computeOffsetForTarget,
@@ -55,12 +58,14 @@ function season(id: number, number: number, episodeIds: number[] = []): Season {
     id,
     number,
     title: null,
+    bangumiSubjectId: null,
     seasonBindings: [],
     episodes: episodeIds.map((e, i) => ({
       id: e,
       number: i + 1,
       title: null,
       duration: null,
+      bangumiEpisodeId: null,
       bindings: [],
     })),
   }
@@ -237,6 +242,16 @@ describe('tmdbUrl', () => {
     expect(tmdbUrl({ type: 'tv', tmdbId: 60735 })).toBe('https://www.themoviedb.org/tv/60735')
     expect(tmdbUrl({ type: 'movie', tmdbId: 9 })).toBe('https://www.themoviedb.org/movie/9')
     expect(tmdbUrl({ type: 'tv', tmdbId: null })).toBeNull()
+  })
+})
+
+describe('Bangumi 链接', () => {
+  it('构造动画搜索、条目与单集外链', () => {
+    expect(bangumiSearchUrl('星海旅人')).toBe(
+      'https://bgm.tv/subject_search/%E6%98%9F%E6%B5%B7%E6%97%85%E4%BA%BA?cat=2',
+    )
+    expect(bangumiSubjectUrl(400101)).toBe('https://bgm.tv/subject/400101')
+    expect(bangumiEpisodeUrl(800101)).toBe('https://bgm.tv/ep/800101')
   })
 })
 

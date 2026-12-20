@@ -91,15 +91,17 @@ type Series struct {
 }
 
 type Season struct {
-	Number   int
-	Title    string // 目录源给的季标题，空串存为 null
-	Episodes []Episode
+	Number           int
+	Title            string // 目录源给的季标题，空串存为 null
+	BangumiSubjectID *int64 // Bangumi 上的条目编号，目录源没给或给的不合法时为 nil
+	Episodes         []Episode
 }
 
 type Episode struct {
-	Number   int
-	Title    string // 空串存为 null
-	Duration *int   // 秒，取不到时为 nil
+	Number           int
+	Title            string // 空串存为 null
+	Duration         *int   // 秒，取不到时为 nil
+	BangumiEpisodeID *int64 // Bangumi 上的剧集编号，目录源没给、给的不合法或多集展开文件时为 nil
 }
 
 // Image 一张图片：原始字节，以及目录源给的 content-type。
@@ -135,12 +137,18 @@ func (s Series) Validate() error {
 		if season.Number < 0 {
 			return fmt.Errorf("季号 %d 为负数", season.Number)
 		}
+		if season.BangumiSubjectID != nil && *season.BangumiSubjectID <= 0 {
+			return fmt.Errorf("第 %d 季的 Bangumi ID %d 无效", season.Number, *season.BangumiSubjectID)
+		}
 		if len(season.Episodes) == 0 {
 			return fmt.Errorf("第 %d 季没有任何集", season.Number)
 		}
 		for _, ep := range season.Episodes {
 			if ep.Number < 0 {
 				return fmt.Errorf("第 %d 季的集号 %d 为负数", season.Number, ep.Number)
+			}
+			if ep.BangumiEpisodeID != nil && *ep.BangumiEpisodeID <= 0 {
+				return fmt.Errorf("第 %d 季第 %d 集的 Bangumi ID %d 无效", season.Number, ep.Number, *ep.BangumiEpisodeID)
 			}
 		}
 	}

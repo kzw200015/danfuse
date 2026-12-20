@@ -107,6 +107,8 @@ CREATE TABLE public.episodes (
     duration integer,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    bangumi_episode_id bigint,
+    CONSTRAINT episodes_bangumi_episode_id_check CHECK ((bangumi_episode_id > 0)),
     CONSTRAINT episodes_duration_check CHECK (((duration IS NULL) OR (duration >= 0))),
     CONSTRAINT episodes_number_check CHECK ((number >= 0))
 );
@@ -255,6 +257,8 @@ CREATE TABLE public.seasons (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     search_title text DEFAULT ''::text NOT NULL,
+    bangumi_subject_id bigint,
+    CONSTRAINT seasons_bangumi_subject_id_check CHECK ((bangumi_subject_id > 0)),
     CONSTRAINT seasons_number_check CHECK ((number >= 0))
 );
 
