@@ -266,14 +266,18 @@ export default function SeriesColumn({
                     seasonPanelOpen && 'bg-muted',
                   )}
                 >
-                  <span className="font-medium">{seasonName(season)}</span>
+                  <span className="shrink-0 whitespace-nowrap font-medium">
+                    {seasonName(season)}
+                  </span>
                   {season.title && (
-                    <span className="truncate text-muted-foreground">{season.title}</span>
+                    <span className="min-w-0 truncate text-muted-foreground">{season.title}</span>
                   )}
-                  <span className="shrink-0 text-muted-foreground">
+                  <span className="shrink-0 whitespace-nowrap text-muted-foreground">
                     · {season.episodes.length} 集
                   </span>
-                  <span className="ml-auto shrink-0 text-muted-foreground">整季 ›</span>
+                  <span className="ml-auto shrink-0 whitespace-nowrap text-muted-foreground">
+                    整季 ›
+                  </span>
                 </Link>
                 <EpisodeList seriesId={series.id} season={season} selectedEpisodeId={episode?.id} />
               </>
