@@ -87,11 +87,19 @@ type SlotView struct {
 	Dead          bool   `json:"dead"`  // 绑定已失效
 }
 
+// AdapterOption 链接命中多个可用源适配器时供用户选择的候选项。
+type AdapterOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // Preview 预览：合集按候选各一组，文件夹只有一组。不保存任何东西。
+// 当贴的链接命中多个可用源且未指定 adapter 时，Adapters 包含候选源清单，Candidates 为空数组。
 // FromSavedItems 为 true 表示这次编辑预览直接使用了库内上次保存的合集条目（未请求远端或远端预览缓存）。
 type Preview struct {
-	Candidates     []Candidate `json:"candidates"`
-	FromSavedItems bool        `json:"fromSavedItems"`
+	Candidates     []Candidate     `json:"candidates"`
+	Adapters       []AdapterOption `json:"adapters,omitempty"`
+	FromSavedItems bool            `json:"fromSavedItems"`
 }
 
 // Candidate 预览的一组：合集的一个候选，或文件夹。Items、Removed、Summary 由 newCandidate 从派生的结果填好，其余由调用方填。

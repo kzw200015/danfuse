@@ -16,6 +16,7 @@ import { ConfirmButton } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
 import { SearchInput } from '@/components/SearchInput'
 import { StickyHeader } from '@/components/StickyHeader'
+import { Tip } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useCopyFeedback } from '@/hooks/use-copy'
@@ -303,9 +304,11 @@ const LogRow = memo(function LogRow({ entry }: { entry: LogEntry }) {
       )}
     >
       <div className="flex shrink-0 items-center gap-2">
-        <time dateTime={entry.time} title={full} className="text-muted-foreground tabular-nums">
-          {short}
-        </time>
+        <Tip content={full}>
+          <time dateTime={entry.time} className="text-muted-foreground tabular-nums">
+            {short}
+          </time>
+        </Tip>
         <Badge variant={badge.variant} className={cn('w-12 px-1 text-[11px]', badge.className)}>
           {entry.level.toUpperCase()}
         </Badge>

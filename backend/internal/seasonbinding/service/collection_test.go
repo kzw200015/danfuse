@@ -1,7 +1,6 @@
 package service_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"testing/synctest"
@@ -404,39 +403,36 @@ func TestSetFollowKeepsBindings(t *testing.T) {
 	})
 }
 
-// noURLCollector 模拟只给出标签、不提供网页链接（Display.URL == ""）且支持空链接标识的合集适配器。
-type noURLCollector struct {
-	*testenv.FakeCollector
-}
-
-func (a *noURLCollector) ParseCollectionLink(ctx context.Context, link string) ([]source.CollectionCandidate, error) {
-	if link == "" {
-		return a.FakeCollector.ParseCollectionLink(ctx, "list/s")
-	}
-	return a.FakeCollector.ParseCollectionLink(ctx, link)
-}
-
-func (a *noURLCollector) DescribeCollection(ref source.CollectionRef) (source.Display, error) {
-	d, err := a.FakeCollector.DescribeCollection(ref)
-	if err != nil {
-		return source.Display{}, err
-	}
-	d.URL = ""
-	return d, nil
-}
-
 // TestCollectionNullableLinkAndSourceURL 合集季绑定视图与预览候选的 link / sourceUrl 可空：
-// 适配器 DescribeCollection 返回空 URL 时 sourceUrl 输出 null；link 为空串时入库规整为 NULL 并输出 null。
+// 无链接定位（adapter + workId）落库 link = NULL，DescribeCollection 返回空 URL 时 sourceUrl 输出 null。
 func TestCollectionNullableLinkAndSourceURL(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
-		src := &noURLCollector{FakeCollector: &testenv.FakeCollector{
-			Collections: map[string]source.Collection{"s": {Title: "无链合集", Items: []source.CollectionItem{entry("a", 1)}}},
-			Videos:      testenv.FakeVideos("a"),
-		}}
+		mainRef := testenv.FakeSearchCollectionRef("17617", "MAIN")
+		col := source.Collection{Title: "无链合集", Items: []source.CollectionItem{entry("a", 1)}}
+		src := &testenv.FakeSearcher{
+			AdapterID:      "dandanplay",
+			DisplayName:    "弹弹play",
+			Auth:           &source.AuthStatus{Configured: true},
+			SharedPrefixes: []string{"https://bgm.tv/subject/"},
+			WorkCollections: map[string][]source.CollectionCandidate{
+				"17617": {{Kind: "MAIN", Ref: mainRef}},
+			},
+			LinkCollections: map[string][]source.CollectionCandidate{
+				"https://bgm.tv/subject/400602": {{Kind: "MAIN", Ref: mainRef}},
+			},
+			Collections: map[string]source.Collection{
+				"17617:MAIN": col,
+			},
+			Videos: testenv.FakeVideos("a"),
+		}
 		env := newSeasonEnv(t, pool, src, 1)
 
-		p, err := env.svc.PreviewNewCollection(t.Context(), 1, collectionForm(""))
+		workForm := collectionForm("")
+		workForm.Adapter = "dandanplay"
+		workForm.WorkID = "17617"
+
+		p, err := env.svc.PreviewNewCollection(t.Context(), 1, workForm)
 		if err != nil {
 			t.Fatalf("PreviewNewCollection: %v", err)
 		}
@@ -444,27 +440,29 @@ func TestCollectionNullableLinkAndSourceURL(t *testing.T) {
 			t.Errorf("Candidate.SourceURL = %v, want nil", p.Candidates[0].SourceURL)
 		}
 
-		// CreateCollection 传入 Link == ""，由 SQL 写入边界规整为 NULL
-		d := env.createWith(collectionForm(""))
+		// CreateCollection 使用 adapter + workId，link 存为 NULL
+		d := env.createWith(workForm)
 		if d.Link != nil || d.SourceURL != nil {
-			t.Errorf(`CreateCollection("") link=%v sourceUrl=%v, want nil, nil`, d.Link, d.SourceURL)
+			t.Errorf(`CreateCollection(workId) link=%v sourceUrl=%v, want nil, nil`, d.Link, d.SourceURL)
 		}
 
-		// SaveCollection 从非空保存回空串时同样规整为 NULL
-		if _, err := env.svc.SaveCollection(t.Context(), d.ID, collectionForm("list/s")); err != nil {
-			t.Fatalf("SaveCollection(list/s): %v", err)
+		// SaveCollection 从无链接切到带链接，再切回无链接（通过 workId）
+		linkForm := collectionForm("https://bgm.tv/subject/400602")
+		linkForm.Adapter = "dandanplay"
+		if _, err := env.svc.SaveCollection(t.Context(), d.ID, linkForm); err != nil {
+			t.Fatalf("SaveCollection(link): %v", err)
 		}
 		synctest.Wait()
-		if got := env.get(d.ID); got.Link == nil || *got.Link != "list/s" {
-			t.Fatalf("SaveCollection(list/s) link = %v, want list/s", got.Link)
+		if got := env.get(d.ID); got.Link == nil || *got.Link != "https://bgm.tv/subject/400602" {
+			t.Fatalf("SaveCollection(link) link = %v, want https://bgm.tv/subject/400602", got.Link)
 		}
-		saved, err := env.svc.SaveCollection(t.Context(), d.ID, collectionForm(""))
+		saved, err := env.svc.SaveCollection(t.Context(), d.ID, workForm)
 		if err != nil {
-			t.Fatalf("SaveCollection(\"\"): %v", err)
+			t.Fatalf("SaveCollection(workId): %v", err)
 		}
 		synctest.Wait()
 		if saved.Link != nil || saved.SourceURL != nil {
-			t.Errorf("SaveCollection(\"\") link=%v sourceUrl=%v, want nil, nil", saved.Link, saved.SourceURL)
+			t.Errorf("SaveCollection(workId) link=%v sourceUrl=%v, want nil, nil", saved.Link, saved.SourceURL)
 		}
 
 		bySeries, err := env.svc.ListBySeries(t.Context(), 1)
@@ -474,5 +472,233 @@ func TestCollectionNullableLinkAndSourceURL(t *testing.T) {
 		if v := bySeries[1][0]; v.Link != nil || v.SourceURL != nil {
 			t.Errorf("ListBySeries() link=%v sourceUrl=%v, want nil, nil", v.Link, v.SourceURL)
 		}
+	})
+}
+
+func TestCollectionDisambiguationAndCacheIsolation(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		const bgmLink = "https://bgm.tv/subject/400602"
+		animekoRef := testenv.FakeSearchCollectionRef("sub400602", "MAIN")
+		dandanRef := testenv.FakeSearchCollectionRef("17617", "MAIN")
+
+		animeko := &testenv.FakeSearcher{
+			AdapterID:      "animeko",
+			DisplayName:    "Animeko",
+			SharedPrefixes: []string{"https://bgm.tv/subject/"},
+			LinkCollections: map[string][]source.CollectionCandidate{
+				bgmLink: {{Kind: "MAIN", Ref: animekoRef}},
+			},
+			Collections: map[string]source.Collection{
+				"sub400602:MAIN": {Title: "Animeko 芙莉莲", Items: []source.CollectionItem{entry("ani1", 1)}},
+			},
+			Videos: testenv.FakeVideos("ani1"),
+		}
+		dandan := &testenv.FakeSearcher{
+			AdapterID:      "dandanplay",
+			DisplayName:    "弹弹play",
+			Auth:           &source.AuthStatus{Configured: true},
+			SharedPrefixes: []string{"https://bgm.tv/subject/"},
+			LinkCollections: map[string][]source.CollectionCandidate{
+				bgmLink: {{Kind: "MAIN", Ref: dandanRef}},
+			},
+			Collections: map[string]source.Collection{
+				"17617:MAIN": {Title: "弹弹play 芙莉莲", Items: []source.CollectionItem{entry("dd1", 1), entry("dd2", 2)}},
+			},
+			Videos: testenv.FakeVideos("dd1", "dd2"),
+		}
+		env := newSeasonEnvWithAdapters(t, pool, []source.Adapter{animeko, dandan}, 1, 2)
+
+		// 1. 未指定 adapter 预览共享链接：返回候选适配器列表，candidates 为空数组，零上游请求
+		ambig, err := env.svc.PreviewNewCollection(t.Context(), 1, collectionForm(bgmLink))
+		if err != nil {
+			t.Fatalf("PreviewNewCollection ambiguous: %v", err)
+		}
+		if len(ambig.Candidates) != 0 || ambig.Candidates == nil {
+			t.Fatalf("ambiguous Candidates = %#v, want non-nil empty", ambig.Candidates)
+		}
+		if len(ambig.Adapters) != 2 || ambig.Adapters[0].ID != "animeko" || ambig.Adapters[1].ID != "dandanplay" {
+			t.Fatalf("ambiguous Adapters = %+v", ambig.Adapters)
+		}
+		if animeko.ParseCount() != 0 || dandan.ParseCount() != 0 {
+			t.Fatalf("ambiguous preview called upstream: animeko=%d dandan=%d", animeko.ParseCount(), dandan.ParseCount())
+		}
+
+		// 2. 未指定 adapter 创建返回 400
+		_, err = env.svc.CreateCollection(t.Context(), 1, collectionForm(bgmLink))
+		testutil.AssertAppError(t, err, http.StatusBadRequest, "该链接对应多个弹幕源，请先选择来源")
+
+		// 3. 切源预览不串缓存
+		fAni := collectionForm(bgmLink)
+		fAni.Adapter = "animeko"
+		pAni, err := env.svc.PreviewNewCollection(t.Context(), 1, fAni)
+		if err != nil {
+			t.Fatalf("PreviewNewCollection(animeko): %v", err)
+		}
+		if len(pAni.Candidates) != 1 || pAni.Candidates[0].Title != "Animeko 芙莉莲" {
+			t.Fatalf("animeko preview = %+v", pAni)
+		}
+
+		fDD := collectionForm(bgmLink)
+		fDD.Adapter = "dandanplay"
+		pDD, err := env.svc.PreviewNewCollection(t.Context(), 1, fDD)
+		if err != nil {
+			t.Fatalf("PreviewNewCollection(dandanplay): %v", err)
+		}
+		if len(pDD.Candidates) != 1 || pDD.Candidates[0].Title != "弹弹play 芙莉莲" {
+			t.Fatalf("dandanplay preview = %+v (cross-adapter cache leak?)", pDD)
+		}
+
+		// 4. 指定 dandanplay 创建成功并补建
+		created := env.createWith(fDD)
+		if created.Adapter != "dandanplay" || created.Link == nil || *created.Link != bgmLink {
+			t.Fatalf("created = %+v", created)
+		}
+		assertStrings(t, "绑定", env.bindings(), []string{"1 dd1 1", "2 dd2 1"})
+
+		// 5. 编辑未改链接且不传 adapter 时：默认使用本地已保存条目；Refresh 时默认沿用已保存 adapter 不触发歧义
+		beforeParse := dandan.ParseCount()
+		localPrev, err := env.svc.PreviewCollectionEdit(t.Context(), created.ID, collectionForm(bgmLink))
+		if err != nil {
+			t.Fatalf("PreviewCollectionEdit(local): %v", err)
+		}
+		if !localPrev.FromSavedItems || dandan.ParseCount() != beforeParse {
+			t.Fatalf("expected local preview, got fromSaved=%v parseCount=%d->%d", localPrev.FromSavedItems, beforeParse, dandan.ParseCount())
+		}
+
+		refreshForm := collectionForm(bgmLink)
+		refreshForm.Refresh = true
+		refreshed, err := env.svc.PreviewCollectionEdit(t.Context(), created.ID, refreshForm)
+		if err != nil {
+			t.Fatalf("PreviewCollectionEdit(refresh same link no adapter): %v", err)
+		}
+		if refreshed.FromSavedItems || len(refreshed.Adapters) != 0 || refreshed.Candidates[0].Title != "弹弹play 芙莉莲" {
+			t.Fatalf("refreshed = %+v", refreshed)
+		}
+
+		// 6. 编辑同链接切换到 animeko 时不命中本地预览也不串缓存
+		switchPrev, err := env.svc.PreviewCollectionEdit(t.Context(), created.ID, fAni)
+		if err != nil {
+			t.Fatalf("PreviewCollectionEdit(switch adapter): %v", err)
+		}
+		if switchPrev.FromSavedItems || switchPrev.Candidates[0].Title != "Animeko 芙莉莲" {
+			t.Fatalf("switchPrev = %+v", switchPrev)
+		}
+
+		// 7. 编辑保存同链接且未传 adapter 时默认沿用 dandanplay，不报歧义 400
+		if _, err := env.svc.SaveCollection(t.Context(), created.ID, collectionForm(bgmLink)); err != nil {
+			t.Fatalf("SaveCollection(same link no adapter): %v", err)
+		}
+		synctest.Wait()
+	})
+}
+
+func TestLinklessCollectionLifecycle(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		ref1 := testenv.FakeSearchCollectionRef("17617", "MAIN")
+		ref2 := testenv.FakeSearchCollectionRef("18000", "MAIN")
+		dandan := &testenv.FakeSearcher{
+			AdapterID:   "dandanplay",
+			DisplayName: "弹弹play",
+			Auth:        &source.AuthStatus{Configured: true},
+			WorkCollections: map[string][]source.CollectionCandidate{
+				"17617": {{Kind: "MAIN", Ref: ref1}},
+				"18000": {{Kind: "MAIN", Ref: ref2}},
+			},
+			Collections: map[string]source.Collection{
+				"17617:MAIN": {Title: "作品A", Items: []source.CollectionItem{entry("a1", 1), entry("a2", 2)}},
+				"18000:MAIN": {Title: "作品B", Items: []source.CollectionItem{entry("b1", 1), entry("b2", 2)}},
+			},
+			Videos: testenv.FakeVideos("a1", "a2", "b1", "b2"),
+		}
+		env := newSeasonEnv(t, pool, dandan, 1, 2)
+
+		// 1. 搜索作品预览两次，第二次命中 workId 预览缓存
+		w1 := collectionForm("")
+		w1.Adapter = "dandanplay"
+		w1.WorkID = "17617"
+		p1, err := env.svc.PreviewNewCollection(t.Context(), 1, w1)
+		if err != nil || len(p1.Candidates) != 1 || p1.Candidates[0].Title != "作品A" {
+			t.Fatalf("PreviewNewCollection(w1) = (%+v, %v)", p1, err)
+		}
+		parsesAfterFirst := dandan.ParseCount()
+		if _, err := env.svc.PreviewNewCollection(t.Context(), 1, w1); err != nil {
+			t.Fatalf("PreviewNewCollection(w1 cached): %v", err)
+		}
+		if dandan.ParseCount() != parsesAfterFirst {
+			t.Errorf("expected work preview cache hit, parseCount %d -> %d", parsesAfterFirst, dandan.ParseCount())
+		}
+
+		// 2. 创建无链接季绑定并补建
+		created := env.createWith(w1)
+		if created.Link != nil || created.SourceURL != nil || created.Adapter != "dandanplay" {
+			t.Fatalf("created = %+v", created)
+		}
+		assertStrings(t, "绑定", env.bindings(), []string{"1 a1 1", "2 a2 1"})
+
+		// 3. 编辑保持当前无链接合集（link="" workId=""）：离线使用已保存条目
+		listsBefore := dandan.ListCount()
+		keepForm := collectionForm("")
+		keepPrev, err := env.svc.PreviewCollectionEdit(t.Context(), created.ID, keepForm)
+		if err != nil {
+			t.Fatalf("PreviewCollectionEdit(keep linkless): %v", err)
+		}
+		if !keepPrev.FromSavedItems || dandan.ListCount() != listsBefore || keepPrev.Candidates[0].Title != "作品A" {
+			t.Fatalf("keepPrev = %+v, listCount %d->%d", keepPrev, listsBefore, dandan.ListCount())
+		}
+
+		// 4. 点刷新：直接按已保存 adapter + ref 调 ListCollection 并写入 ref 缓存
+		refreshKeep := collectionForm("")
+		refreshKeep.Refresh = true
+		refreshed, err := env.svc.PreviewCollectionEdit(t.Context(), created.ID, refreshKeep)
+		if err != nil {
+			t.Fatalf("PreviewCollectionEdit(refresh linkless): %v", err)
+		}
+		if refreshed.FromSavedItems || dandan.ListCount() != listsBefore+1 {
+			t.Fatalf("refreshed = %+v, listCount %d->%d", refreshed, listsBefore, dandan.ListCount())
+		}
+		// 刷新后再改映射（不传 Refresh）命中 ref 缓存，零 ListCollection 调用
+		shiftKeep := collectionForm("")
+		shiftKeep.Mapping = seasonbinding.Mapping{From: 1, To: 2}
+		cachedAfterRefresh, err := env.svc.PreviewCollectionEdit(t.Context(), created.ID, shiftKeep)
+		if err != nil {
+			t.Fatalf("PreviewCollectionEdit(cached after refresh): %v", err)
+		}
+		if cachedAfterRefresh.FromSavedItems || dandan.ListCount() != listsBefore+1 {
+			t.Fatalf("expected ref cache hit, got fromSaved=%v listCount=%d", cachedAfterRefresh.FromSavedItems, dandan.ListCount())
+		}
+
+		// 5. 保存保持当前无链接合集（调整映射，删空槽位并补建）
+		savedKeep, err := env.svc.SaveCollection(t.Context(), created.ID, shiftKeep)
+		if err != nil {
+			t.Fatalf("SaveCollection(keep linkless): %v", err)
+		}
+		synctest.Wait()
+		if savedKeep.Link != nil {
+			t.Fatalf("savedKeep.Link = %v, want nil", savedKeep.Link)
+		}
+		assertStrings(t, "移位后绑定", env.bindings(), []string{"2 a1 1"})
+
+		// 6. 编辑更换为作品B 并保存
+		w2 := collectionForm("")
+		w2.Adapter = "dandanplay"
+		w2.WorkID = "18000"
+		switchPrev, err := env.svc.PreviewCollectionEdit(t.Context(), created.ID, w2)
+		if err != nil {
+			t.Fatalf("PreviewCollectionEdit(switch work): %v", err)
+		}
+		if switchPrev.FromSavedItems || switchPrev.Candidates[0].Title != "作品B" {
+			t.Fatalf("switchPrev = %+v", switchPrev)
+		}
+		savedW2, err := env.svc.SaveCollection(t.Context(), created.ID, w2)
+		if err != nil {
+			t.Fatalf("SaveCollection(switch work): %v", err)
+		}
+		synctest.Wait()
+		if savedW2.Link != nil || savedW2.Title != "作品B" {
+			t.Fatalf("savedW2 = %+v", savedW2)
+		}
+		assertStrings(t, "更换作品后绑定", env.bindings(), []string{"1 b1 1", "2 b2 1"})
 	})
 }

@@ -732,3 +732,53 @@ func sourceIDs(t *testing.T, pool *pgxpool.Pool, bindingID int64) []string {
 	}
 	return ids
 }
+
+func TestCreateFromTarget(t *testing.T) {
+	t.Parallel()
+	searcher := &testenv.FakeSearcher{
+		AdapterID:   "dandanplay",
+		DisplayName: "弹弹play",
+		Auth:        &source.AuthStatus{Configured: true},
+		Videos: map[string]source.Fetched{
+			"ep1": {
+				Title:    "第1话 冒险的终点",
+				Duration: nil,
+				Danmaku: []danmaku.Danmaku{
+					{Platform: danmaku.PlatformDandanplay, SourceID: "1001", TimeMs: 1200, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "弹弹弹幕"},
+				},
+			},
+		},
+	}
+	env := testenv.New(t, &testenv.FakeLinkAdapter{AdapterID: "linkonly"}, searcher)
+	testenv.SeedEpisodes(t, env.Pool)
+
+	got, err := env.Bindings.CreateFromTarget(t.Context(), 1, "dandanplay", "ep:ep1")
+	if err != nil {
+		t.Fatalf("CreateFromTarget: %v", err)
+	}
+	if got.Adapter == nil || *got.Adapter != "dandanplay" || got.SourceURL != nil || got.SourceLabel != "弹弹play ep1" || got.DanmakuCount != 1 {
+		t.Errorf("got = %+v", got)
+	}
+
+	// 同集同目标重复绑定返回 409
+	_, err = env.Bindings.CreateFromTarget(t.Context(), 1, "dandanplay", "ep:ep1")
+	testutil.AssertAppError(t, err, http.StatusConflict, "这一集已经绑定过这个弹幕源")
+
+	// 错误边界
+	_, err = env.Bindings.CreateFromTarget(t.Context(), 1, "missing", "ep:ep1")
+	testutil.AssertAppError(t, err, http.StatusBadRequest, "找不到指定的弹幕源")
+
+	_, err = env.Bindings.CreateFromTarget(t.Context(), 1, "linkonly", "ep:ep1")
+	testutil.AssertAppError(t, err, http.StatusBadRequest, "该弹幕源不支持按目标绑定")
+
+	_, err = env.Bindings.CreateFromTarget(t.Context(), 1, "dandanplay", "bad-target")
+	testutil.AssertAppError(t, err, http.StatusBadRequest, "无效的分集目标")
+
+	_, err = env.Bindings.CreateFromTarget(t.Context(), 999, "dandanplay", "ep:ep1")
+	testutil.AssertAppError(t, err, http.StatusNotFound, "集不存在")
+
+	_, err = env.Bindings.CreateFromTarget(t.Context(), 2, "dandanplay", "ep:missing")
+	testutil.AssertAppError(t, err, http.StatusUnprocessableEntity, "分集不存在")
+
+	testenv.AssertInvariants(t, env.Pool)
+}

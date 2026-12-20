@@ -12,6 +12,7 @@ import {
 } from '@/api/settings'
 import { ErrorNote } from '@/components/ErrorNote'
 import { StickyHeader } from '@/components/StickyHeader'
+import { Tip } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -171,6 +172,7 @@ function RemoteSourceSection({ source }: { source: SourceSettings }) {
   const caps = [
     source.capabilities.link && '单集链接',
     source.capabilities.collectionLink && '合集链接',
+    source.capabilities.search && '搜索',
   ].filter((c): c is string => Boolean(c))
 
   const check = useMutation({
@@ -231,12 +233,11 @@ function RemoteSourceSection({ source }: { source: SourceSettings }) {
                   <span>{formatSourceAuth(source.auth)}</span>
                 </span>
                 {source.auth.checkedAt && (
-                  <span
-                    className="text-xs text-muted-foreground"
-                    title={formatDateTime(source.auth.checkedAt)}
-                  >
-                    上次检测 {formatAgo(source.auth.checkedAt)}
-                  </span>
+                  <Tip content={formatDateTime(source.auth.checkedAt)}>
+                    <span className="w-fit text-xs text-muted-foreground">
+                      上次检测 {formatAgo(source.auth.checkedAt)}
+                    </span>
+                  </Tip>
                 )}
               </dd>
             </>

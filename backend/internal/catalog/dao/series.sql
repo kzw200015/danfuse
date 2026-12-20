@@ -1,12 +1,14 @@
 -- name: ListSeries :many
 -- 剧列表：全部剧连同季数、集数和绑定统计，一条 SQL 聚合。没有季、集、绑定的计为 0。
 -- 一集有多个绑定时连接出多行，所以季数、集数、已绑定集数都按 DISTINCT 计。following 表示有开着追更的合集季绑定。
--- dead_binding_count 只统计远端绑定（binding_remotes.status = 'dead'）。
+-- dead_source_count 统计失效的远端绑定（binding_remotes.status = 'dead'）与失效的合集季绑定（season_binding_collections.status = 'dead'）。
+-- season_binding_failure_count 统计条目补建失败数与追更开启且未失效的合集检查失败数；不含单集临时拉取失败、已关追更的历史检查失败和任何失效状态。
 -- tmdb_id 用来在列表上标出没有 TMDB ID、按标题和年份对应的剧。
 WITH sbc_stats AS (
     SELECT ese.series_id,
-           count(*) FILTER (WHERE sbc.status = 'dead' OR sbc.last_error IS NOT NULL)::int AS col_errors,
-           bool_or(sbc.follow)                                                            AS following
+           count(*) FILTER (WHERE sbc.status = 'dead')::int                                                AS dead_collections,
+           count(*) FILTER (WHERE sbc.status = 'active' AND sbc.follow AND sbc.last_error IS NOT NULL)::int AS check_failures,
+           bool_or(sbc.follow)                                                                             AS following
     FROM season_binding_collections sbc
     JOIN season_bindings sb ON sb.id = sbc.season_binding_id
     JOIN seasons ese ON ese.id = sb.season_id
@@ -14,7 +16,7 @@ WITH sbc_stats AS (
 ),
 sbci_stats AS (
     SELECT ese.series_id,
-           count(*)::int AS item_errors
+           count(*)::int AS item_failures
     FROM season_binding_collection_items sbci
     JOIN season_bindings sb ON sb.id = sbci.season_binding_id
     JOIN seasons ese ON ese.id = sb.season_id
@@ -22,13 +24,13 @@ sbci_stats AS (
     GROUP BY ese.series_id
 )
 SELECT s.id, s.type, s.title, s.original_title, s.year, s.premiere_date, s.tmdb_id, s.poster_sha256,
-       count(DISTINCT se.id)::int                                         AS season_count,
-       count(DISTINCT e.id)::int                                          AS episode_count,
-       count(DISTINCT b.episode_id)::int                                  AS bound_episode_count,
-       count(b.id)::int                                                   AS binding_count,
-       count(br.binding_id) FILTER (WHERE br.status = 'dead')::int        AS dead_binding_count,
-       (COALESCE(sbc.col_errors, 0) + COALESCE(sbci.item_errors, 0))::int AS season_binding_error_count,
-       COALESCE(sbc.following, false)::bool                               AS following
+       count(DISTINCT se.id)::int                                                                       AS season_count,
+       count(DISTINCT e.id)::int                                                                        AS episode_count,
+       count(DISTINCT b.episode_id)::int                                                                AS bound_episode_count,
+       count(b.id)::int                                                                                 AS binding_count,
+       (count(br.binding_id) FILTER (WHERE br.status = 'dead') + COALESCE(sbc.dead_collections, 0))::int AS dead_source_count,
+       (COALESCE(sbc.check_failures, 0) + COALESCE(sbci.item_failures, 0))::int                         AS season_binding_failure_count,
+       COALESCE(sbc.following, false)::bool                                                             AS following
 FROM series s
 LEFT JOIN seasons se ON se.series_id = s.id
 LEFT JOIN episodes e ON e.season_id = se.id
@@ -36,7 +38,7 @@ LEFT JOIN bindings b ON b.episode_id = e.id
 LEFT JOIN binding_remotes br ON br.binding_id = b.id
 LEFT JOIN sbc_stats sbc ON sbc.series_id = s.id
 LEFT JOIN sbci_stats sbci ON sbci.series_id = s.id
-GROUP BY s.id, sbc.col_errors, sbc.following, sbci.item_errors
+GROUP BY s.id, sbc.dead_collections, sbc.check_failures, sbc.following, sbci.item_failures
 ORDER BY s.id;
 
 -- name: GetSeries :one

@@ -4,8 +4,9 @@ import { Link, useNavigate } from 'react-router'
 
 import { episodeExportUrl } from '@/api/export'
 import { deleteEpisode, type Episode, type Season, type SeriesDetail } from '@/api/series'
+import { Tip } from '@/components/Tip'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
+import { hasSourceCapability, usableSearchSources, useSettings } from '@/hooks/use-settings'
 import { formatDuration } from '@/lib/time'
 
 import AddFileBindingForm from './AddFileBindingForm'
@@ -44,11 +45,12 @@ export default function EpisodePanel({
   const movie = series.type === 'movie'
   const { data: settings } = useSettings()
   const canLink = hasSourceCapability(settings, 'link')
+  const canRemote = canLink || usableSearchSources(settings).length > 0
   // 展开的添加表单；父级以 episode.id 为 key，切集时组件自然重置
   const [adding, setAdding] = useState<
     { kind: 'remote'; initialLink?: string; seq: number } | { kind: 'file' } | null
   >(null)
-  const open = adding !== null && (adding.kind !== 'remote' || canLink) ? adding : null
+  const open = adding !== null && (adding.kind !== 'remote' || canRemote) ? adding : null
   const close = () => setAdding(null)
   const openRemote = (initialLink?: string) =>
     setAdding((prev) => ({
@@ -175,7 +177,7 @@ export default function EpisodePanel({
                   options={exportOptions}
                 />
               </div>
-              {canLink && (
+              {canRemote && (
                 <Button
                   variant={open?.kind === 'remote' ? 'secondary' : 'outline'}
                   size="sm"
@@ -204,6 +206,8 @@ export default function EpisodePanel({
             <AddLinkBindingForm
               key={open.seq}
               episodeId={episode.id}
+              seriesTitle={series.title}
+              originalTitle={series.originalTitle}
               initialLink={open.initialLink}
               onClose={close}
             />
@@ -221,7 +225,7 @@ export default function EpisodePanel({
           ))}
           {episode.bindings.length === 0 && (
             <p className="text-sm text-muted-foreground">
-              {canLink
+              {canRemote
                 ? '还没有绑定。点右上角"绑定链接"贴一条弹幕源链接，或"上传弹幕文件"，弹幕会立即保存。'
                 : '还没有绑定。点右上角"上传弹幕文件"，弹幕会立即保存。'}
             </p>
@@ -287,15 +291,15 @@ function EpisodeNavButtons({
     <div className={className}>
       {items.map(({ ep, label, shortcut, content }) =>
         ep ? (
-          <Link
-            key={label}
-            to={toEpisode(ep.id)}
-            aria-label={iconOnly ? label : undefined}
-            title={`${label}：第 ${ep.number} 集（${shortcut}）`}
-            className={buttonVariants({ variant: 'outline', size })}
-          >
-            {content}
-          </Link>
+          <Tip key={label} content={`${label}：第 ${ep.number} 集（${shortcut}）`}>
+            <Link
+              to={toEpisode(ep.id)}
+              aria-label={iconOnly ? label : undefined}
+              className={buttonVariants({ variant: 'outline', size })}
+            >
+              {content}
+            </Link>
+          </Tip>
         ) : (
           <Button
             key={label}

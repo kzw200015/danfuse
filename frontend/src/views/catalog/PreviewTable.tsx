@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 
 import type { Candidate, EntryOverride, Item, ItemStatus } from '@/api/season-bindings'
 import type { Episode } from '@/api/series'
+import { Tip } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -152,16 +153,17 @@ export function ItemTable({
               <TableRow key={i} className={status.rowClassName}>
                 <TableCell className="text-right tabular-nums">{item.number ?? '—'}</TableCell>
                 <TableCell className="whitespace-normal">{item.label}</TableCell>
-                <TableCell
-                  className={cn('whitespace-normal', status.className)}
-                  title={status.title}
-                >
-                  <MatchSourceBadge item={item} />
-                  <EpisodeStatusLink
-                    text={status.text}
-                    episodeNumber={item.episodeNumber}
-                    episodeLink={episodeLink}
-                  />
+                <TableCell className={cn('whitespace-normal', status.className)}>
+                  <Tip content={status.title}>
+                    <span className="inline">
+                      <MatchSourceBadge item={item} />
+                      <EpisodeStatusLink
+                        text={status.text}
+                        episodeNumber={item.episodeNumber}
+                        episodeLink={episodeLink}
+                      />
+                    </span>
+                  </Tip>
                 </TableCell>
                 {renderAction && <TableCell className="text-right">{action}</TableCell>}
               </TableRow>
@@ -198,14 +200,16 @@ export function ItemTable({
               </Badge>
               <span className="min-w-0 flex-1 font-medium break-all">{item.label}</span>
             </div>
-            <div className={cn('pl-0.5 break-words', status.className)} title={status.title}>
-              <MatchSourceBadge item={item} />
-              <EpisodeStatusLink
-                text={status.text}
-                episodeNumber={item.episodeNumber}
-                episodeLink={episodeLink}
-              />
-            </div>
+            <Tip content={status.title}>
+              <div className={cn('pl-0.5 break-words', status.className)}>
+                <MatchSourceBadge item={item} />
+                <EpisodeStatusLink
+                  text={status.text}
+                  episodeNumber={item.episodeNumber}
+                  episodeLink={episodeLink}
+                />
+              </div>
+            </Tip>
             {renderAction && <div className="flex flex-wrap gap-1 pt-0.5">{action}</div>}
           </li>
         ))}

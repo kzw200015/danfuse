@@ -1,0 +1,62 @@
+{
+  "errorCode": 0,
+  "success": true,
+  "errorMessage": "",
+  "bangumi": {
+    "animeId": 17617,
+    "animeTitle": "葬送的芙莉莲",
+    "isOnAir": false,
+    "episodes": [
+      {
+        "episodeId": 176170001,
+        "episodeTitle": "第1话 冒险结束",
+        "episodeNumber": "1"
+      },
+      {
+        "episodeId": 176170002,
+        "episodeTitle": "第2话 不见得一定是靠魔法…",
+        "episodeNumber": "2"
+      },
+      {
+        "episodeId": 176170003,
+        "episodeTitle": "第3话 杀人魔法",
+        "episodeNumber": "3"
+      },
+      {
+        "episodeId": 176170004,
+        "episodeTitle": "第4话 灵魂长眠之地",
+        "episodeNumber": "4"
+      },
+      {
+        "episodeId": 176179001,
+        "episodeTitle": "S1 迷你动画「〇〇的魔法」第1话：「把心里想的事说出来的魔法」",
+        "episodeNumber": "S1"
+      },
+      {
+        "episodeId": 176179002,
+        "episodeTitle": "S2 迷你动画「〇〇的魔法」第2话：「从酒里去除酒精的魔法」",
+        "episodeNumber": "S2"
+      },
+      {
+        "episodeId": 176179003,
+        "episodeTitle": "S3 迷你动画「〇〇的魔法」第3话：「能让人早上准时起床的魔法」",
+        "episodeNumber": "S3"
+      },
+      {
+        "episodeId": 176179004,
+        "episodeTitle": "S4 迷你动画「〇〇的魔法」第4话：「能从身上散发香味的魔法」",
+        "episodeNumber": "S4"
+      },
+      {
+        "episodeId": 176179101,
+        "episodeTitle": "C1 Opening 1",
+        "episodeNumber": "C1"
+      },
+      {
+        "episodeId": 176179102,
+        "episodeTitle": "C2 Opening 2",
+        "episodeNumber": "C2"
+      }
+    ]
+  }
+}

@@ -16,7 +16,12 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useReloadSeries, useSeries } from '@/hooks/use-series'
-import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
+import {
+  bangumiCollectionSources,
+  hasSourceCapability,
+  usableSearchSources,
+  useSettings,
+} from '@/hooks/use-settings'
 
 import { bangumiSubjectUrl, bindingStats, hasDanmaku, seasonName } from './catalog'
 import { AddCollectionForm } from './CollectionForm'
@@ -48,17 +53,22 @@ export default function SeasonPanel({
   const { dataUpdatedAt } = useSeries(series.id)
   const reloadSeries = useReloadSeries()
   const { data: settings } = useSettings()
-  const canCollection = hasSourceCapability(settings, 'collectionLink')
+  const canCollection =
+    hasSourceCapability(settings, 'collectionLink') || usableSearchSources(settings).length > 0
+  const bangumiSources = bangumiCollectionSources(settings)
   // 展开的添加表单；父级以 season.id 为 key，切季时组件自然重置
   const [adding, setAdding] = useState<
-    { kind: 'collection'; initialLink?: string; seq: number } | { kind: 'folder' } | null
+    | { kind: 'collection'; initialLink?: string; initialAdapter?: string; seq: number }
+    | { kind: 'folder' }
+    | null
   >(null)
   const open = adding !== null && (adding.kind !== 'collection' || canCollection) ? adding : null
   const close = () => setAdding(null)
-  const openCollection = (initialLink?: string) =>
+  const openCollection = (initialLink?: string, initialAdapter?: string) =>
     setAdding((prev) => ({
       kind: 'collection',
       initialLink,
+      initialAdapter,
       seq: prev?.kind === 'collection' ? prev.seq + 1 : 1,
     }))
 
@@ -81,7 +91,6 @@ export default function SeasonPanel({
     scope: SeasonRefetchScope
     label: string
     description: string
-    destructive?: boolean
   }[] =
     remoteCount > 0
       ? [
@@ -96,7 +105,6 @@ export default function SeasonPanel({
                   scope: 'dead' as const,
                   label: `仅重试失效绑定（${stats.dead}）`,
                   description: '重新检测失效源，恢复后自动变回正常',
-                  destructive: true,
                 },
               ]
             : []),
@@ -130,14 +138,13 @@ export default function SeasonPanel({
           {season.title && <span className="ml-2 font-normal">{season.title}</span>}
         </h2>
         <div className="text-xs text-muted-foreground">
-          {season.episodes.length} 集 · 已绑定 {stats.bound} 集
-          {stats.dead > 0 && <span className="text-destructive"> · {stats.dead} 个失效绑定</span>} ·
-          季 ID {season.id}
+          {season.episodes.length} 集 · 已绑定 {stats.bound} 集 · 季 ID {season.id}
         </div>
         <BangumiQuickLink
           id={season.bangumiSubjectId}
           urlOf={bangumiSubjectUrl}
           bindIcon={<PlusIcon />}
+          sources={bangumiSources.length > 1 ? bangumiSources : undefined}
           onBind={canCollection ? openCollection : undefined}
         />
       </div>
@@ -151,12 +158,7 @@ export default function SeasonPanel({
                 <Popover open={refetchMenuOpen} onOpenChange={setRefetchMenuOpen}>
                   <PopoverTrigger
                     render={
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={batchRefetch.isPending}
-                        title="在后台顺序重新拉取本季远端绑定"
-                      />
+                      <Button variant="outline" size="sm" disabled={batchRefetch.isPending} />
                     }
                   >
                     {batchRefetch.isPending ? (
@@ -174,15 +176,7 @@ export default function SeasonPanel({
                         className="grid gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted"
                         onClick={() => batchRefetch.mutate(opt.scope)}
                       >
-                        <span
-                          className={
-                            opt.destructive
-                              ? 'text-xs font-medium text-destructive'
-                              : 'text-xs font-medium'
-                          }
-                        >
-                          {opt.label}
-                        </span>
+                        <span className="text-xs font-medium">{opt.label}</span>
                         <span className="text-[11px] text-muted-foreground">{opt.description}</span>
                       </button>
                     ))}
@@ -228,7 +222,6 @@ export default function SeasonPanel({
                     {refetchOptions.map((opt) => (
                       <DropdownMenuItem
                         key={opt.scope}
-                        variant={opt.destructive ? 'destructive' : 'default'}
                         disabled={batchRefetch.isPending}
                         className="flex-col items-start gap-0.5 py-1.5"
                         onClick={() => batchRefetch.mutate(opt.scope)}
@@ -262,7 +255,10 @@ export default function SeasonPanel({
             seasonId={season.id}
             seasonNumber={season.number}
             episodes={season.episodes}
+            seriesTitle={series.title}
+            originalTitle={series.originalTitle}
             initialLink={open.initialLink}
+            initialAdapter={open.initialAdapter}
             onClose={close}
           />
         )}
@@ -275,6 +271,8 @@ export default function SeasonPanel({
             binding={sb}
             summaryUpdatedAt={dataUpdatedAt}
             seriesId={series.id}
+            seriesTitle={series.title}
+            originalTitle={series.originalTitle}
             season={season}
           />
         ))}

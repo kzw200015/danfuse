@@ -119,7 +119,7 @@ func TestFetchErrorClassificationAndRetries(t *testing.T) {
 		{
 			name: "HTTP 403 Cloudflare 拦截页归为 Upstream 不误标失效",
 			responses: map[string][]fakeResponse{
-				videoURI: {{status: http.StatusForbidden, contentType: "text/html", body: []byte("<html>Just a moment...</html>")}},
+				videoURI: {{Status: http.StatusForbidden, ContentType: "text/html", Body: []byte("<html>Just a moment...</html>")}},
 			},
 			wantKind:     source.Upstream,
 			wantVideoTry: 4,
@@ -127,7 +127,7 @@ func TestFetchErrorClassificationAndRetries(t *testing.T) {
 		{
 			name: "HTTP 200 非 JSON 页面归为 Upstream",
 			responses: map[string][]fakeResponse{
-				videoURI: {{status: http.StatusOK, contentType: "text/html", body: []byte("<html>challenge</html>")}},
+				videoURI: {{Status: http.StatusOK, ContentType: "text/html", Body: []byte("<html>challenge</html>")}},
 			},
 			wantKind:     source.Upstream,
 			wantVideoTry: 4,
@@ -135,7 +135,7 @@ func TestFetchErrorClassificationAndRetries(t *testing.T) {
 		{
 			name: "HTTP 429 归为 RateLimited 并重试",
 			responses: map[string][]fakeResponse{
-				videoURI: {{status: http.StatusTooManyRequests, body: []byte("rate limited")}},
+				videoURI: {{Status: http.StatusTooManyRequests, Body: []byte("rate limited")}},
 			},
 			wantKind:     source.RateLimited,
 			wantVideoTry: 4,
@@ -151,7 +151,7 @@ func TestFetchErrorClassificationAndRetries(t *testing.T) {
 		{
 			name: "网络错误归为 Upstream",
 			responses: map[string][]fakeResponse{
-				videoURI: {{err: errors.New("connection reset")}},
+				videoURI: {{Err: errors.New("connection reset")}},
 			},
 			wantKind:     source.Upstream,
 			wantVideoTry: 4,

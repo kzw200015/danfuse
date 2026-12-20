@@ -88,9 +88,9 @@ describe('移动端底部抽屉与响应式弹层', () => {
     expect(sheet).toHaveAttribute('data-side', 'bottom')
 
     const inside = within(sheet)
-    fireEvent.click(inside.getByRole('checkbox', { name: /有失效或异常/ }))
+    fireEvent.click(inside.getByRole('checkbox', { name: /有补建\/检查失败/ }))
     fireEvent.click(inside.getByRole('button', { name: '未绑集数' }))
-    await waitFor(() => expect(router.state.location.search).toBe('?filter=issues&sort=unbound'))
+    await waitFor(() => expect(router.state.location.search).toBe('?filter=failures&sort=unbound'))
 
     fireEvent.click(inside.getByRole('button', { name: '关闭' }))
     await waitFor(() =>

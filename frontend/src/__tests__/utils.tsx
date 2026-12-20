@@ -12,6 +12,7 @@ import { getSettings, type Settings } from '@/api/settings'
 import { getLatestSyncRun, getSyncRun, listSyncRuns, type SyncRunDetail } from '@/api/sync'
 import { seriesKeys } from '@/hooks/use-series'
 import { routes } from '@/router/routes'
+import { seasonStatusSummary } from '@/views/catalog/catalog'
 
 /** 每个用例新建的 QueryClient，与应用的一样失败不重试 */
 export function newQueryClient() {
@@ -87,7 +88,7 @@ export function settings(patch: Partial<Settings> = {}): Settings {
       {
         id: 'bilibili',
         name: 'B 站',
-        capabilities: { link: true, collectionLink: true },
+        capabilities: { link: true, collectionLink: true, search: false },
         auth: {
           configured: false,
           detail: '以未登录的身份拉取，弹幕可能不全',
@@ -259,17 +260,16 @@ function summarize({ seasons, ...series }: SeriesDetail): SeriesSummary {
     episodeCount: episodes.length,
     boundEpisodeCount: episodes.filter((e) => e.bindings.length > 0).length,
     bindingCount: bindings.length,
-    deadBindingCount: bindings.filter((b) => b.status === 'dead').length,
-    seasonBindingErrorCount: seasons.reduce(
-      (sum, se) =>
-        sum +
-        se.seasonBindings.reduce(
-          (acc, sb) =>
-            sb.kind === 'collection'
-              ? acc + (sb.status === 'dead' || sb.lastError !== null ? 1 : 0) + sb.failedItemCount
-              : acc,
-          0,
-        ),
+    deadSourceCount:
+      bindings.filter((b) => b.status === 'dead').length +
+      seasons.reduce(
+        (sum, se) =>
+          sum +
+          se.seasonBindings.filter((sb) => sb.kind === 'collection' && sb.status === 'dead').length,
+        0,
+      ),
+    seasonBindingFailureCount: seasons.reduce(
+      (sum, se) => sum + seasonStatusSummary(se).failureCount,
       0,
     ),
     following: seasons.some((se) =>

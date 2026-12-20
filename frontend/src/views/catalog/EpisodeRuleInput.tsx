@@ -39,7 +39,7 @@ export default function EpisodeRuleInput({
       className="grid min-w-0 gap-1.5 text-xs text-muted-foreground"
     >
       <div className="flex flex-wrap items-center gap-1.5">
-        <span title={ruleHint}>集号规则（取最靠后的集号，位置一样时排在前面的优先）</span>
+        <span>集号规则（取最靠后的集号，位置一样时排在前面的优先）</span>
         <InfoTip label="集号规则说明" content={ruleHint} />
       </div>
       {value.map((pattern, i) => (

@@ -1,0 +1,23 @@
+{
+  "errorCode": 0,
+  "success": true,
+  "errorMessage": "",
+  "animes": [
+    {
+      "animeId": 17617,
+      "animeTitle": "葬送的芙莉莲",
+      "type": "tvseries",
+      "typeDescription": "TV动画",
+      "episodeCount": 28,
+      "startDate": "2023-09-29T00:00:00"
+    },
+    {
+      "animeId": 18886,
+      "animeTitle": "葬送的芙莉莲 第二季",
+      "type": "tvseries",
+      "typeDescription": "TV动画",
+      "episodeCount": 10,
+      "startDate": "2026-01-16T00:00:00"
+    }
+  ]
+}

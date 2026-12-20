@@ -165,13 +165,13 @@ describe('App', () => {
           {
             id: 'bilibili',
             name: 'B 站',
-            capabilities: { link: true, collectionLink: true },
+            capabilities: { link: true, collectionLink: true, search: false },
             auth: { configured: true, health: 'valid', checkable: true },
           },
           {
             id: 'bahamut',
             name: '动画疯',
-            capabilities: { link: true, collectionLink: false },
+            capabilities: { link: true, collectionLink: false, search: false },
             auth: { configured: true, health: 'invalid', detail: '登录已过期', checkable: true },
           },
         ],
@@ -205,7 +205,7 @@ describe('App', () => {
           {
             id: 'bilibili',
             name: 'B 站',
-            capabilities: { link: true, collectionLink: true },
+            capabilities: { link: true, collectionLink: true, search: false },
             auth: { configured: true, health: 'valid', checkable: true },
           },
         ],
@@ -309,7 +309,7 @@ describe('设置页', () => {
           {
             id: 'bilibili',
             name: 'B 站',
-            capabilities: { link: true, collectionLink: true },
+            capabilities: { link: true, collectionLink: true, search: false },
             auth: { configured: true },
           },
         ],
@@ -340,25 +340,25 @@ describe('设置页', () => {
           {
             id: 'no-auth',
             name: '公开源',
-            capabilities: { link: true, collectionLink: false },
+            capabilities: { link: true, collectionLink: false, search: false },
             auth: null,
           },
           {
             id: 'authed-detail',
             name: '会员源',
-            capabilities: { link: true, collectionLink: true },
+            capabilities: { link: true, collectionLink: true, search: false },
             auth: { configured: true, detail: '大会员有效' },
           },
           {
-            id: 'unauthed-detail',
-            name: '待配源',
-            capabilities: { link: false, collectionLink: true },
-            auth: { configured: false, detail: '缺少 Token' },
+            id: 'dandanplay',
+            name: '弹弹play',
+            capabilities: { link: false, collectionLink: true, search: true },
+            auth: { configured: false, detail: '需要配置 AppId 和 AppSecret', checkable: true },
           },
           {
             id: 'unauthed-plain',
             name: '纯未配源',
-            capabilities: { link: true, collectionLink: false },
+            capabilities: { link: true, collectionLink: false, search: false },
             auth: { configured: false },
           },
         ],
@@ -375,9 +375,10 @@ describe('设置页', () => {
     const authed = within(page).getByRole('region', { name: '会员源' })
     expect(await settingValue(authed, '凭据')).toBe('已配置，大会员有效')
 
-    const unauthedDetail = within(page).getByRole('region', { name: '待配源' })
-    expect(await settingValue(unauthedDetail, '支持')).toBe('合集链接')
-    expect(await settingValue(unauthedDetail, '凭据')).toBe('未配置，缺少 Token')
+    const dandan = within(page).getByRole('region', { name: '弹弹play' })
+    expect(await settingValue(dandan, '支持')).toBe('合集链接、搜索')
+    expect(await settingValue(dandan, '凭据')).toBe('未配置，需要配置 AppId 和 AppSecret')
+    expect(within(dandan).queryByRole('button', { name: '检测凭据' })).not.toBeInTheDocument()
 
     const unauthedPlain = within(page).getByRole('region', { name: '纯未配源' })
     expect(await settingValue(unauthedPlain, '凭据')).toBe('未配置')
@@ -500,9 +501,9 @@ describe('设置页', () => {
     let currentSettings = settings({
       sources: [
         {
-          id: 'bilibili',
-          name: 'B 站',
-          capabilities: { link: true, collectionLink: true },
+          id: 'dandanplay',
+          name: '弹弹play',
+          capabilities: { link: false, collectionLink: true, search: true },
           auth: { configured: true, health: 'valid', checkable: true },
         },
       ],
@@ -511,7 +512,7 @@ describe('设置页', () => {
     vi.mocked(checkSourceAuth).mockResolvedValue({
       configured: true,
       health: 'valid',
-      detail: '大会员有效',
+      detail: '凭据有效',
       checkedAt: '2026-10-06T10:00:00Z',
       checkable: true,
     })
@@ -527,13 +528,13 @@ describe('设置页', () => {
     currentSettings = settings({
       sources: [
         {
-          id: 'bilibili',
-          name: 'B 站',
-          capabilities: { link: true, collectionLink: true },
+          id: 'dandanplay',
+          name: '弹弹play',
+          capabilities: { link: false, collectionLink: true, search: true },
           auth: {
             configured: true,
             health: 'invalid',
-            detail: 'Cookie 已过期',
+            detail: '最近请求返回鉴权失败',
             checkable: true,
           },
         },
@@ -541,9 +542,9 @@ describe('设置页', () => {
     })
 
     const page = await openSettings()
-    const bili = await within(page).findByRole('region', { name: 'B 站' })
-    expect(await within(bili).findByText('疑似失效')).toBeInTheDocument()
-    expect(within(bili).getByText('已配置，Cookie 已过期')).toBeInTheDocument()
+    const dandan = await within(page).findByRole('region', { name: '弹弹play' })
+    expect(await within(dandan).findByText('疑似失效')).toBeInTheDocument()
+    expect(within(dandan).getByText('已配置，最近请求返回鉴权失败')).toBeInTheDocument()
     await waitFor(() =>
       expect(
         within(screen.getByRole('link', { name: /^设置/ })).getByRole('img', {
@@ -553,10 +554,10 @@ describe('设置页', () => {
     )
 
     // 手动触发检测凭据：恢复有效，同时导航红点消失
-    fireEvent.click(within(bili).getByRole('button', { name: '检测凭据' }))
-    await waitFor(() => expect(checkSourceAuth).toHaveBeenCalledWith('bilibili'))
-    expect(await within(bili).findByText('有效')).toBeInTheDocument()
-    expect(within(bili).getByText('已配置，大会员有效')).toBeInTheDocument()
+    fireEvent.click(within(dandan).getByRole('button', { name: '检测凭据' }))
+    await waitFor(() => expect(checkSourceAuth).toHaveBeenCalledWith('dandanplay'))
+    expect(await within(dandan).findByText('有效')).toBeInTheDocument()
+    expect(within(dandan).getByText('已配置，凭据有效')).toBeInTheDocument()
     await waitFor(() =>
       expect(
         within(screen.getByRole('link', { name: '设置' })).queryByRole('img', {

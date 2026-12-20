@@ -19,6 +19,7 @@ import { bindingExportUrl } from '@/api/export'
 import type { Season } from '@/api/series'
 import { ConfirmDialog } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
+import { Tip } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
@@ -26,7 +27,6 @@ import { Input } from '@/components/ui/input'
 import { bindingKeys } from '@/hooks/use-bindings'
 import { useReloadSeries } from '@/hooks/use-series'
 import { formatDuration } from '@/lib/time'
-import { cn } from '@/lib/utils'
 
 import BindingDanmakuDialog from './BindingDanmakuDialog'
 import BindingFilesPopover from './BindingFilesPopover'
@@ -148,10 +148,7 @@ export default function BindingCard({
   return (
     <article
       aria-label={binding.title}
-      className={cn(
-        '@container grid min-w-0 gap-2 rounded-lg border p-3',
-        (dead || binding.lastError) && 'border-destructive/40',
-      )}
+      className="@container grid min-w-0 gap-2 rounded-lg border p-3"
     >
       {sourceActions.fileInput}
       <div className="flex flex-wrap items-start gap-2">
@@ -206,18 +203,19 @@ export default function BindingCard({
                 <span className="font-medium break-all">{binding.title}</span>
               )}
               {canRename && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  className="hidden shrink-0 text-muted-foreground @md:inline-flex"
-                  aria-label="修改标题"
-                  title="修改标题"
-                  disabled={busy}
-                  onClick={startRename}
-                >
-                  <PencilIcon className="size-3" />
-                </Button>
+                <Tip content="修改标题">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="hidden shrink-0 text-muted-foreground @md:inline-flex"
+                    aria-label="修改标题"
+                    disabled={busy}
+                    onClick={startRename}
+                  >
+                    <PencilIcon className="size-3" />
+                  </Button>
+                </Tip>
               )}
             </div>
           )}
@@ -230,15 +228,16 @@ export default function BindingCard({
           </div>
         </div>
         {tag && (
-          <Badge
-            variant="secondary"
-            className="max-w-full sm:max-w-48"
-            title={tag.title}
-            render={<Link to={tag.to} state={{ seasonTab: 'bindings' }} />}
-          >
-            <LockIcon className="shrink-0" />
-            <span className="truncate">{tag.text}</span>
-          </Badge>
+          <Tip content={tag.title}>
+            <Badge
+              variant="secondary"
+              className="max-w-full sm:max-w-48"
+              render={<Link to={tag.to} state={{ seasonTab: 'bindings' }} />}
+            >
+              <LockIcon className="shrink-0" />
+              <span className="truncate">{tag.text}</span>
+            </Badge>
+          </Tip>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -257,7 +256,13 @@ export default function BindingCard({
         )}
       </div>
       {binding.lastError && (
-        <p className="text-xs text-destructive">上次拉取失败：{binding.lastError}</p>
+        <p
+          className={
+            dead ? 'text-xs text-muted-foreground' : 'text-xs text-amber-700 dark:text-amber-400'
+          }
+        >
+          {dead ? `源已失效：${binding.lastError}` : `上次拉取失败：${binding.lastError}`}
+        </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
         {/* 保存成功、重新加载后偏移变了，用新的值重新初始化输入框 */}
@@ -269,54 +274,57 @@ export default function BindingCard({
         />
         <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {binding.kind === 'remote' && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              title="只插入新弹幕，不删除已有的弹幕"
-              onClick={sourceActions.triggerRefetch}
-            >
-              {sourceActions.refetchingIncremental ? (
-                <Loader2Icon className="animate-spin" />
-              ) : (
-                <RefreshCwIcon />
-              )}
-              {sourceActions.refetchingIncremental
-                ? `拉取中 ${sourceActions.refetchElapsed}s`
-                : '重新拉取'}
-            </Button>
+            <Tip content="只插入新弹幕，不删除已有的弹幕">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={sourceActions.triggerRefetch}
+              >
+                {sourceActions.refetchingIncremental ? (
+                  <Loader2Icon className="animate-spin" />
+                ) : (
+                  <RefreshCwIcon />
+                )}
+                {sourceActions.refetchingIncremental
+                  ? `拉取中 ${sourceActions.refetchElapsed}s`
+                  : '重新拉取'}
+              </Button>
+            </Tip>
           )}
           <div className="hidden flex-wrap items-center justify-end gap-1 @md:flex">
             {binding.kind === 'file' && (
               <>
                 {!tag && (
+                  <Tip content="加入更多弹幕文件；绑定里已有的文件跳过">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={sourceActions.triggerAppendFiles}
+                    >
+                      {sourceActions.appending ? (
+                        <Loader2Icon className="animate-spin" />
+                      ) : (
+                        <FilePlusIcon />
+                      )}
+                      {sourceActions.appending
+                        ? `上传中 ${sourceActions.appendProgress}%`
+                        : '追加文件'}
+                    </Button>
+                  </Tip>
+                )}
+                <Tip content="按保存的弹幕文件重新解析，替换现有弹幕">
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
                     disabled={busy}
-                    title="加入更多弹幕文件；绑定里已有的文件跳过"
-                    onClick={sourceActions.triggerAppendFiles}
+                    onClick={sourceActions.triggerReparse}
                   >
-                    {sourceActions.appending ? (
-                      <Loader2Icon className="animate-spin" />
-                    ) : (
-                      <FilePlusIcon />
-                    )}
-                    {sourceActions.appending
-                      ? `上传中 ${sourceActions.appendProgress}%`
-                      : '追加文件'}
+                    {sourceActions.reparsing && <Loader2Icon className="animate-spin" />}
+                    重新解析
                   </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  title="按保存的弹幕文件重新解析，替换现有弹幕"
-                  onClick={sourceActions.triggerReparse}
-                >
-                  {sourceActions.reparsing && <Loader2Icon className="animate-spin" />}
-                  重新解析
-                </Button>
+                </Tip>
               </>
             )}
             <ExportButton
@@ -451,17 +459,18 @@ function DurationCompare({ source, episode }: { source: number; episode: number 
     <span className="tabular-nums">
       弹幕源 {formatDuration(source)} / 本集 {formatDuration(episode)}
       {diff !== null && (
-        <span
-          className="text-amber-600 dark:text-amber-400"
-          title={
+        <Tip
+          content={
             diff > 0
               ? `若弹幕源片头多出 ${abs} 秒，偏移填 -${abs}`
               : `若本地片源片头多出 ${abs} 秒，偏移填 +${abs}`
           }
         >
-          （弹幕源{diff > 0 ? '长' : '短'} {abs} 秒，片头差时偏移通常填
-          {diff > 0 ? ` -${abs}` : ` +${abs}`}）
-        </span>
+          <span className="text-amber-600 dark:text-amber-400">
+            （弹幕源{diff > 0 ? '长' : '短'} {abs} 秒，片头差时偏移通常填
+            {diff > 0 ? ` -${abs}` : ` +${abs}`}）
+          </span>
+        </Tip>
       )}
     </span>
   )

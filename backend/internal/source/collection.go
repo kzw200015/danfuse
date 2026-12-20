@@ -19,6 +19,14 @@ type CollectionAdapter interface {
 	DescribeCollection(ref CollectionRef) (Display, error)
 }
 
+// CollectionLinkMatcher 支持无网络本地判定合集链接归属的可选能力接口（伴随 CollectionAdapter 使用）。
+// 当多个适配器共享同一链接模式（如 bgm.tv/subject/{id}）时，Registry 先在本地收集全部认领该链接的可用适配器，
+// 命中多个时直接返回候选适配器清单而不发上游网络请求。
+type CollectionLinkMatcher interface {
+	CollectionAdapter
+	MatchCollectionLink(link string) bool
+}
+
 // CollectionRef 合集在平台内的引用，是适配器自己定义的 JSON，存入 season_binding_collections.ref（jsonb）；
 // 保存表单时按它判断换没换合集。合集是平台上按顺序排列的一组弹幕源（例如 B 站番剧的一季、投稿合集、多 P 投稿）。
 // 与弹幕源的 Ref 分开，编译期不会混用；适配器之外的代码不解析它。

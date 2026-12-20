@@ -40,6 +40,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error
 		sqlDB,
 		migrations,
 		goose.WithLocker(locker),
+		// 迁移使用时间戳版本号，开启乱序补跑以兼容并行分支晚合并的迁移
+		goose.WithAllowOutofOrder(true),
 		goose.WithGoMigrations(dbmigrations.GoMigrations()...),
 	)
 	if err != nil {

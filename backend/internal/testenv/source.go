@@ -282,3 +282,201 @@ func (a *FakeLinkAdapter) Fetch(_ context.Context, ref source.Ref) (source.Fetch
 	}
 	return v, nil
 }
+
+// FakeSearcher 实现 CollectionAdapter、CollectionLinkMatcher、Searcher 与 AuthReporter 的假适配器，
+// 用于测试源搜索、单集结构化目标绑定、无链接季绑定与共享链接多源消歧。
+type FakeSearcher struct {
+	AdapterID       string
+	DisplayName     string
+	Auth            *source.AuthStatus
+	SharedPrefixes  []string
+	Works           []source.SearchWork
+	SearchErr       error
+	WorkCollections map[string][]source.CollectionCandidate
+	WorkEpisodes    map[string][]source.WorkEpisode
+	EpisodesErr     error
+	LinkCollections map[string][]source.CollectionCandidate
+	Collections     map[string]source.Collection
+	ListErr         error
+	Videos          map[string]source.Fetched
+	FetchErrs       map[string]error
+
+	mu     sync.Mutex
+	lists  int
+	parses int
+}
+
+var (
+	_ source.CollectionLinkMatcher = (*FakeSearcher)(nil)
+	_ source.Searcher              = (*FakeSearcher)(nil)
+	_ source.AuthReporter          = (*FakeSearcher)(nil)
+)
+
+type fakeSearchCollectionRef struct {
+	Work string `json:"work"`
+	Type string `json:"type"`
+}
+
+// FakeSearchCollectionRef 构造 FakeSearcher 使用的合集 Ref。
+func FakeSearchCollectionRef(work, typ string) source.CollectionRef {
+	b, _ := json.Marshal(fakeSearchCollectionRef{Work: work, Type: typ})
+	return b
+}
+
+func (s *FakeSearcher) ID() string {
+	if s.AdapterID != "" {
+		return s.AdapterID
+	}
+	return "searchfake"
+}
+
+func (s *FakeSearcher) Name() string {
+	if s.DisplayName != "" {
+		return s.DisplayName
+	}
+	return "搜索假源"
+}
+
+func (s *FakeSearcher) AuthStatus() *source.AuthStatus { return s.Auth }
+
+func (s *FakeSearcher) Describe(ref source.Ref) (source.Display, error) {
+	var r FakeRef
+	if err := json.Unmarshal(ref, &r); err != nil {
+		return source.Display{}, err
+	}
+	return source.Display{Label: s.Name() + " " + r.Name}, nil
+}
+
+func (s *FakeSearcher) DescribeCollection(ref source.CollectionRef) (source.Display, error) {
+	var r fakeSearchCollectionRef
+	if err := json.Unmarshal(ref, &r); err != nil {
+		return source.Display{}, err
+	}
+	label := s.Name() + " 本篇"
+	if r.Type == "SPECIAL" {
+		label = s.Name() + " 特别篇"
+	}
+	return source.Display{Label: label}, nil
+}
+
+func (s *FakeSearcher) Fetch(_ context.Context, ref source.Ref) (source.Fetched, error) {
+	var r FakeRef
+	if err := json.Unmarshal(ref, &r); err != nil {
+		return source.Fetched{}, err
+	}
+	s.mu.Lock()
+	fetchErr := s.FetchErrs[r.Name]
+	v, ok := s.Videos[r.Name]
+	s.mu.Unlock()
+	if fetchErr != nil {
+		return source.Fetched{}, fetchErr
+	}
+	if !ok {
+		return source.Fetched{}, &source.Error{Kind: source.NotFound, Message: "分集不存在"}
+	}
+	return v, nil
+}
+
+func (s *FakeSearcher) MatchCollectionLink(link string) bool {
+	return slices.ContainsFunc(s.SharedPrefixes, func(p string) bool { return strings.HasPrefix(link, p) })
+}
+
+func (s *FakeSearcher) ParseCollectionLink(_ context.Context, link string) ([]source.CollectionCandidate, error) {
+	s.mu.Lock()
+	s.parses++
+	s.mu.Unlock()
+	if s.Auth != nil && !s.Auth.Configured {
+		return nil, &source.Error{Kind: source.AuthRequired, Message: s.Name() + " 未配置凭据"}
+	}
+	if cands, ok := s.LinkCollections[link]; ok {
+		return cands, nil
+	}
+	if s.MatchCollectionLink(link) {
+		return nil, &source.Error{Kind: source.NotFound, Message: s.Name() + " 作品不存在"}
+	}
+	return nil, source.ErrUnrecognized
+}
+
+func (s *FakeSearcher) ListCollection(_ context.Context, ref source.CollectionRef) (source.Collection, error) {
+	s.mu.Lock()
+	s.lists++
+	listErr := s.ListErr
+	s.mu.Unlock()
+	if listErr != nil {
+		return source.Collection{}, listErr
+	}
+	var r fakeSearchCollectionRef
+	if err := json.Unmarshal(ref, &r); err != nil {
+		return source.Collection{}, err
+	}
+	key := r.Work + ":" + r.Type
+	s.mu.Lock()
+	col, ok := s.Collections[key]
+	s.mu.Unlock()
+	if !ok {
+		return source.Collection{}, &source.Error{Kind: source.NotFound, Message: "合集不存在"}
+	}
+	return col, nil
+}
+
+func (s *FakeSearcher) SearchWorks(_ context.Context, keyword string) ([]source.SearchWork, error) {
+	if s.SearchErr != nil {
+		return nil, s.SearchErr
+	}
+	q := strings.TrimSpace(keyword)
+	out := make([]source.SearchWork, 0, len(s.Works))
+	for _, w := range s.Works {
+		if strings.Contains(strings.ToLower(w.Title), strings.ToLower(q)) {
+			out = append(out, w)
+		}
+	}
+	return out, nil
+}
+
+func (s *FakeSearcher) ResolveCollectionByWork(_ context.Context, workID string) ([]source.CollectionCandidate, error) {
+	s.mu.Lock()
+	s.parses++
+	s.mu.Unlock()
+	if strings.TrimSpace(workID) == "" || workID == "bad" {
+		return nil, &source.Error{Kind: source.InvalidLink, Message: "无效的作品编号"}
+	}
+	cands, ok := s.WorkCollections[workID]
+	if !ok {
+		return nil, &source.Error{Kind: source.NotFound, Message: "作品不存在"}
+	}
+	return cands, nil
+}
+
+func (s *FakeSearcher) ListWorkEpisodes(_ context.Context, workID string) ([]source.WorkEpisode, error) {
+	if s.EpisodesErr != nil {
+		return nil, s.EpisodesErr
+	}
+	if strings.TrimSpace(workID) == "" || workID == "bad" {
+		return nil, &source.Error{Kind: source.InvalidLink, Message: "无效的作品编号"}
+	}
+	eps, ok := s.WorkEpisodes[workID]
+	if !ok {
+		return nil, &source.Error{Kind: source.NotFound, Message: "作品不存在"}
+	}
+	return eps, nil
+}
+
+func (s *FakeSearcher) ResolveTarget(target string) (source.Ref, error) {
+	name, ok := strings.CutPrefix(strings.TrimSpace(target), "ep:")
+	if !ok || name == "" {
+		return nil, &source.Error{Kind: source.InvalidLink, Message: "无效的分集目标"}
+	}
+	return json.Marshal(FakeRef{Name: name})
+}
+
+func (s *FakeSearcher) ListCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lists
+}
+
+func (s *FakeSearcher) ParseCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.parses
+}

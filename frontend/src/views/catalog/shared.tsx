@@ -1,26 +1,32 @@
 import { useCallback, useState, type ReactNode, type Ref } from 'react'
 import {
   ArrowLeftIcon,
+  ChevronDownIcon,
   ExternalLinkIcon,
   ImageOffIcon,
   InfoIcon,
+  LinkIcon,
   Loader2Icon,
   MoreHorizontalIcon,
   PanelLeftIcon,
+  SearchIcon,
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 
 import { seriesPosterUrl } from '@/api/poster'
 import { StickyHeader } from '@/components/StickyHeader'
+import { Tip } from '@/components/Tip'
 import { Badge, badgeVariants } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Progress } from '@/components/ui/progress'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatAgo, formatDateTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useLayoutStore } from '@/stores/layout'
@@ -46,8 +52,9 @@ export function Poster({
   if (src === null || src === failedSrc) {
     return (
       <div
+        role="img"
+        aria-label="没有海报"
         className={cn(base, 'flex items-center justify-center text-muted-foreground', className)}
-        title="没有海报"
       >
         <ImageOffIcon className="size-1/3" />
       </div>
@@ -76,17 +83,18 @@ export function CatalogDrawerButton() {
   const setDrawerOpen = useLayoutStore((s) => s.setDrawerOpen)
   const label = drawerOpen ? '关闭剧列表' : '打开剧列表'
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      aria-label={label}
-      title={label}
-      aria-expanded={drawerOpen}
-      onClick={() => setDrawerOpen(!drawerOpen)}
-    >
-      <PanelLeftIcon />
-    </Button>
+    <Tip content={label}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={label}
+        aria-expanded={drawerOpen}
+        onClick={() => setDrawerOpen(!drawerOpen)}
+      >
+        <PanelLeftIcon />
+      </Button>
+    </Tip>
   )
 }
 
@@ -107,19 +115,13 @@ export function OverflowMenu({
   return (
     <div className="@md:hidden">
       <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              ref={triggerRef}
-              variant="outline"
-              size="icon-sm"
-              aria-label={label}
-              title="更多操作"
-            />
-          }
-        >
-          {loading ? <Loader2Icon className="animate-spin" /> : <MoreHorizontalIcon />}
-        </DropdownMenuTrigger>
+        <Tip content="更多操作">
+          <DropdownMenuTrigger
+            render={<Button ref={triggerRef} variant="outline" size="icon-sm" aria-label={label} />}
+          >
+            {loading ? <Loader2Icon className="animate-spin" /> : <MoreHorizontalIcon />}
+          </DropdownMenuTrigger>
+        </Tip>
         <DropdownMenuContent align="end" className={contentClassName}>
           {children}
         </DropdownMenuContent>
@@ -210,7 +212,7 @@ export function NotFound({
   )
 }
 
-/** 绑定、季绑定卡片上的状态：失效标红，点击或悬停均可查看失效说明 */
+/** 绑定、季绑定卡片上的状态：正常保留绿色，失效为中性灰，点击可查看失效说明 */
 export function StatusBadge({ dead, deadTitle }: { dead: boolean; deadTitle: string }) {
   if (!dead) {
     return (
@@ -228,10 +230,9 @@ export function StatusBadge({ dead, deadTitle }: { dead: boolean; deadTitle: str
         render={
           <button
             type="button"
-            title={deadTitle}
             className={cn(
-              badgeVariants({ variant: 'destructive' }),
-              'cursor-pointer hover:bg-destructive/20 dark:hover:bg-destructive/30',
+              badgeVariants({ variant: 'secondary' }),
+              'cursor-pointer text-muted-foreground hover:bg-muted',
             )}
           />
         }
@@ -249,14 +250,15 @@ export function RelativeTime({ prefix, at }: { prefix: string; at: string }) {
   const [exact, setExact] = useState(false)
   const full = formatDateTime(at)
   return (
-    <button
-      type="button"
-      title={full}
-      className="cursor-pointer hover:text-foreground"
-      onClick={() => setExact((v) => !v)}
-    >
-      {prefix} {exact ? full : formatAgo(at)}
-    </button>
+    <Tip content={full}>
+      <button
+        type="button"
+        className="cursor-pointer hover:text-foreground"
+        onClick={() => setExact((v) => !v)}
+      >
+        {prefix} {exact ? full : formatAgo(at)}
+      </button>
+    </Tip>
   )
 }
 
@@ -267,6 +269,91 @@ export function FormFrame({ label, children }: { label: string; children: ReactN
       <div className="text-sm font-medium">{label}</div>
       {children}
     </section>
+  )
+}
+
+export type SourceInputMode = 'link' | 'search'
+
+/** 季面板与集面板共用的「粘贴链接 / 搜索源」模式状态：仅保留当前可用能力对应的模式 */
+export function useSourceInputMode(canLink: boolean, hasSearch: boolean, preferLink: boolean) {
+  const [mode, setMode] = useState<SourceInputMode>(preferLink || canLink ? 'link' : 'search')
+  const activeMode: SourceInputMode = !hasSearch ? 'link' : !canLink ? 'search' : mode
+  return [activeMode, setMode] as const
+}
+
+/** 季面板与集面板共用的来源单选按钮组（搜索源切换、共享链接多源消歧） */
+export function SourceRadioGroup({
+  label,
+  prompt,
+  options,
+  value,
+  disabled = false,
+  onChange,
+  className,
+}: {
+  label: string
+  prompt: string
+  options: readonly { id: string; name: string }[]
+  value: string | null
+  disabled?: boolean
+  onChange: (id: string) => void
+  className?: string
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className={cn('flex flex-wrap items-center gap-1.5 text-xs', className)}
+    >
+      <span className="text-muted-foreground">{prompt}</span>
+      {options.map((opt) => (
+        <Button
+          key={opt.id}
+          type="button"
+          role="radio"
+          aria-checked={value === opt.id}
+          variant={value === opt.id ? 'secondary' : 'outline'}
+          size="xs"
+          disabled={disabled}
+          onClick={() => {
+            if (value !== opt.id) onChange(opt.id)
+          }}
+        >
+          {opt.name}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+/** 季面板与集面板共用的「粘贴链接 / 搜索源」切换栏 */
+export function SourceModeTabs({
+  mode,
+  disabled = false,
+  onChange,
+}: {
+  mode: SourceInputMode
+  disabled?: boolean
+  onChange: (next: SourceInputMode) => void
+}) {
+  return (
+    <Tabs
+      value={mode}
+      onValueChange={(v) => {
+        if (v === 'link' || v === 'search') onChange(v)
+      }}
+    >
+      <TabsList aria-label="绑定方式" className="group-data-horizontal/tabs:h-7">
+        <TabsTrigger value="link" disabled={disabled} className="gap-1 px-2 text-xs">
+          <LinkIcon className="size-3.5" />
+          粘贴链接
+        </TabsTrigger>
+        <TabsTrigger value="search" disabled={disabled} className="gap-1 px-2 text-xs">
+          <SearchIcon className="size-3.5" />
+          搜索源
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
   )
 }
 
@@ -323,31 +410,55 @@ export function SourceLink({
   )
 }
 
-/** 季面板与集面板共用的 Bangumi 外链与「从 Bangumi 绑定」快捷按钮 */
+/** 季面板与集面板共用的 Bangumi 外链与「从 Bangumi 绑定」快捷入口；多源可用时弹出菜单二选一 */
 export function BangumiQuickLink({
   id,
   urlOf,
   bindIcon,
+  sources,
   onBind,
 }: {
   id: number | null
   urlOf: (id: number) => string
   bindIcon: ReactNode
-  onBind?: (href: string) => void
+  /** 传入多于 1 个源时点击弹出菜单供用户选择目标源，否则保持单步一键绑定 */
+  sources?: { id: string; name: string }[]
+  onBind?: (href: string, adapterId?: string) => void
 }) {
   if (id === null) return null
   const href = urlOf(id)
+  const multiSources = sources && sources.length > 1 ? sources : null
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <SourceLink href={href} className="font-normal whitespace-nowrap coarse:py-1">
         Bangumi #{id}
       </SourceLink>
-      {onBind && (
-        <Button type="button" variant="outline" size="xs" onClick={() => onBind(href)}>
-          {bindIcon}
-          从 Bangumi 绑定
-        </Button>
-      )}
+      {onBind &&
+        (multiSources ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button type="button" variant="outline" size="xs">
+                  {bindIcon}
+                  从 Bangumi 绑定
+                  <ChevronDownIcon className="size-3" />
+                </Button>
+              }
+            />
+            <DropdownMenuContent align="start" className="w-auto min-w-36">
+              {multiSources.map((src) => (
+                <DropdownMenuItem key={src.id} onClick={() => onBind(href, src.id)}>
+                  {src.name}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <Button type="button" variant="outline" size="xs" onClick={() => onBind(href)}>
+            {bindIcon}
+            从 Bangumi 绑定
+          </Button>
+        ))}
     </div>
   )
 }

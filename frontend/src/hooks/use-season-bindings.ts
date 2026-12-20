@@ -106,10 +106,11 @@ export function useWatchSeasonBinding() {
 export const previewDebounce = 600
 
 /**
- * 季绑定表单的预览，随表单自动刷新：input 停止变化约 0.6 秒后，以 [...keyPrefix, input] 为查询键调用 preview。
- * 首次挂载时若 input 非空会立即请求，不等防抖；input 为 null 时（表单还不完整）不请求，按内容哈希比较对象。
+ * 季绑定表单的预览，随表单自动刷新：同一 keyPrefix 下连续修改 input 时防抖 0.6 秒后再请求；
+ * 首次挂载或 keyPrefix 变化（切换来源、模式、作品）时立即同步为当前 input，不把旧 keyPrefix 的防抖值带到新 keyPrefix，
+ * 新 keyPrefix 下的首次非空 input 立即请求并清空旧来源的预览缓存；input 为 null 时立即禁用查询，不发请求且不让早先在途请求污染结果。
  * 调用 forceRefresh 可跳过防抖并以 { force: true } 立即重新请求。
- * 预览不缓存（离开后即丢弃）；重新预览进行中或失败时仍保留上一次成功的 preview，便于对照修改规则。
+ * 预览不缓存（离开后即丢弃）；同一 keyPrefix 下重新预览进行中或失败时仍保留上一次成功的 preview，便于对照修改规则。
  * current 表示 preview 是按当前的 input 算出的：防抖中、请求中、失败或 input 为 null 时都为 false，此时不能保存。
  */
 export function useSeasonBindingPreview<T>(
@@ -117,6 +118,7 @@ export function useSeasonBindingPreview<T>(
   preview: (input: T, options?: { force?: boolean }) => Promise<Preview>,
   input: T | null,
 ) {
+  const prefixKey = hashKey(keyPrefix)
   const inputKey = hashKey([input])
   const latestRef = useRef(input)
   useEffect(() => {
@@ -124,16 +126,30 @@ export function useSeasonBindingPreview<T>(
   })
 
   const [debounced, setDebounced] = useState(() => ({
+    prefix: prefixKey,
     key: inputKey,
     value: input,
     forceSeq: 0,
     force: false,
   }))
+
+  // keyPrefix 切换或 input 清空为 null 时立即同步，避免旧 debounced.value 与新 keyPrefix 组合触发多余请求
+  const prefixChanged = debounced.prefix !== prefixKey
+  const syncImmediately = prefixChanged || (input === null && debounced.value !== null)
+  const active = syncImmediately
+    ? { prefix: prefixKey, key: inputKey, value: input, forceSeq: 0, force: false }
+    : debounced
+
+  if (syncImmediately) {
+    setDebounced(active)
+  }
+
   useEffect(() => {
-    if (debounced.key === inputKey) return
+    if (debounced.prefix !== prefixKey || debounced.key === inputKey) return
     const timer = setTimeout(
       () =>
         setDebounced((prev) => ({
+          prefix: prefixKey,
           key: inputKey,
           value: latestRef.current,
           forceSeq: prev.forceSeq,
@@ -142,38 +158,53 @@ export function useSeasonBindingPreview<T>(
       previewDebounce,
     )
     return () => clearTimeout(timer)
-  }, [inputKey, debounced.key])
+  }, [prefixKey, inputKey, debounced.prefix, debounced.key])
 
   const forceRefresh = useCallback(() => {
     if (latestRef.current === null) return
     setDebounced((prev) => ({
+      prefix: prefixKey,
       key: inputKey,
       value: latestRef.current,
       forceSeq: prev.forceSeq + 1,
       force: true,
     }))
-  }, [inputKey])
+  }, [prefixKey, inputKey])
 
-  const [lastPreview, setLastPreview] = useState<Preview | undefined>(undefined)
+  const [lastState, setLastState] = useState<{ prefix: string; data: Preview | undefined }>({
+    prefix: prefixKey,
+    data: undefined,
+  })
+  const lastPreview = lastState.prefix === prefixKey ? lastState.data : undefined
 
+  const enabled = active.value !== null
   const query = useQuery({
-    queryKey: debounced.force
-      ? [...keyPrefix, debounced.value, { force: debounced.forceSeq }]
-      : [...keyPrefix, debounced.value],
+    queryKey: active.force
+      ? [...keyPrefix, active.value, { force: active.forceSeq }]
+      : [...keyPrefix, active.value],
     queryFn: () =>
-      debounced.force ? preview(debounced.value!, { force: true }) : preview(debounced.value!),
-    enabled: debounced.value !== null,
+      active.force ? preview(active.value!, { force: true }) : preview(active.value!),
+    enabled,
     gcTime: 0,
     staleTime: Infinity,
   })
-  if (query.data !== undefined && query.data !== lastPreview) setLastPreview(query.data)
 
-  const settled = input !== null && debounced.key === inputKey
+  const nextLastData =
+    enabled && query.data !== undefined
+      ? query.data
+      : lastState.prefix === prefixKey
+        ? lastState.data
+        : undefined
+  if (lastState.prefix !== prefixKey || lastState.data !== nextLastData) {
+    setLastState({ prefix: prefixKey, data: nextLastData })
+  }
+
+  const settled = input !== null && active.key === inputKey
   return {
-    preview: query.data ?? lastPreview,
+    preview: (enabled ? query.data : undefined) ?? lastPreview,
     current: settled && query.isSuccess,
     error: settled ? query.error : null,
-    forcing: settled && debounced.force && query.isFetching,
+    forcing: settled && active.force && query.isFetching,
     forceRefresh,
   }
 }

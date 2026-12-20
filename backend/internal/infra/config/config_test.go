@@ -170,6 +170,12 @@ func TestLoadTunablesFromEnv(t *testing.T) {
 		"SOURCES_ANIMEKO_BASE_URL":               " https://danmaku-cn.myani.org/ ",
 		"SOURCES_ANIMEKO_RATE_LIMIT":             "500ms",
 		"SOURCES_ANIMEKO_PROXY":                  " http://127.0.0.1:7890 ",
+		"SOURCES_DANDANPLAY_APP_ID":              " demo_app ",
+		"SOURCES_DANDANPLAY_APP_SECRET":          " demo_secret ",
+		"SOURCES_DANDANPLAY_WITH_RELATED":        "false",
+		"SOURCES_DANDANPLAY_BASE_URL":            " https://dandan.example.com/proxy/ ",
+		"SOURCES_DANDANPLAY_RATE_LIMIT":          "500ms",
+		"SOURCES_DANDANPLAY_PROXY":               " socks5h://127.0.0.1:1080 ",
 		"DANMAKU_FILE_MAX_FILES":                 "200",
 		"DANMAKU_FILE_MAX_FILE_MB":               "64",
 		"DANMAKU_FILE_MAX_UPLOAD_MB":             "256",
@@ -211,6 +217,16 @@ func TestLoadTunablesFromEnv(t *testing.T) {
 	if want := (Animeko{BaseURL: "https://danmaku-cn.myani.org", RateLimit: 500 * time.Millisecond, Proxy: "http://127.0.0.1:7890"}); cfg.Sources.Animeko != want {
 		t.Errorf("sources.animeko = %+v, want %+v", cfg.Sources.Animeko, want)
 	}
+	if want := (DandanplaySource{
+		AppID:       "demo_app",
+		AppSecret:   "demo_secret",
+		WithRelated: false,
+		BaseURL:     "https://dandan.example.com/proxy",
+		RateLimit:   500 * time.Millisecond,
+		Proxy:       "socks5h://127.0.0.1:1080",
+	}); cfg.Sources.Dandanplay != want {
+		t.Errorf("sources.dandanplay = %+v, want %+v", cfg.Sources.Dandanplay, want)
+	}
 	if want := (DanmakuFile{MaxFiles: 200, MaxFileMB: 64, MaxUploadMB: 256, SeasonMaxFiles: 800, SeasonMaxUploadMB: 512}); cfg.DanmakuFile != want {
 		t.Errorf("danmaku_file = %+v, want %+v", cfg.DanmakuFile, want)
 	}
@@ -241,6 +257,12 @@ func TestLoadAccepts(t *testing.T) {
 		{"SOURCES_ANIMEKO_BASE_URL", " http://127.0.0.1:9000/custom/ ", func(c *Config) any { return c.Sources.Animeko.BaseURL }, "http://127.0.0.1:9000/custom"},
 		{"SOURCES_ANIMEKO_PROXY", "", func(c *Config) any { return c.Sources.Animeko.Proxy }, ""},
 		{"SOURCES_ANIMEKO_PROXY", "socks5h://127.0.0.1:1080", func(c *Config) any { return c.Sources.Animeko.Proxy }, "socks5h://127.0.0.1:1080"},
+		{"SOURCES_DANDANPLAY_APP_ID", " app123 ", func(c *Config) any { return c.Sources.Dandanplay.AppID }, "app123"},
+		{"SOURCES_DANDANPLAY_APP_SECRET", " sec456 ", func(c *Config) any { return c.Sources.Dandanplay.AppSecret }, "sec456"},
+		{"SOURCES_DANDANPLAY_WITH_RELATED", "true", func(c *Config) any { return c.Sources.Dandanplay.WithRelated }, true},
+		{"SOURCES_DANDANPLAY_BASE_URL", " https://api.dandanplay.net/ ", func(c *Config) any { return c.Sources.Dandanplay.BaseURL }, "https://api.dandanplay.net"},
+		{"SOURCES_DANDANPLAY_PROXY", "", func(c *Config) any { return c.Sources.Dandanplay.Proxy }, ""},
+		{"SOURCES_DANDANPLAY_PROXY", "http://127.0.0.1:7890", func(c *Config) any { return c.Sources.Dandanplay.Proxy }, "http://127.0.0.1:7890"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
@@ -352,6 +374,16 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"animeko proxy 协议不支持", map[string]string{"SOURCES_ANIMEKO_PROXY": "ftp://127.0.0.1:21"}, "sources.animeko.proxy"},
 		{"animeko proxy 无主机", map[string]string{"SOURCES_ANIMEKO_PROXY": "http://"}, "sources.animeko.proxy"},
 		{"animeko proxy 无协议", map[string]string{"SOURCES_ANIMEKO_PROXY": "127.0.0.1:7890"}, "sources.animeko.proxy"},
+		{"dandanplay base_url 为空", map[string]string{"SOURCES_DANDANPLAY_BASE_URL": " "}, "sources.dandanplay.base_url"},
+		{"dandanplay base_url 不是 http(s)", map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "ftp://api.dandanplay.net"}, "sources.dandanplay.base_url"},
+		{"dandanplay base_url 无主机", map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "https://"}, "sources.dandanplay.base_url"},
+		{"dandanplay base_url 带查询串", map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "https://api.dandanplay.net/?a=1"}, "query or fragment"},
+		{"dandanplay base_url 带片段", map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "https://api.dandanplay.net/#top"}, "query or fragment"},
+		{"dandanplay rate_limit 为 0", map[string]string{"SOURCES_DANDANPLAY_RATE_LIMIT": "0"}, "sources.dandanplay.rate_limit"},
+		{"dandanplay rate_limit 为负", map[string]string{"SOURCES_DANDANPLAY_RATE_LIMIT": "-100ms"}, "sources.dandanplay.rate_limit"},
+		{"dandanplay proxy 协议不支持", map[string]string{"SOURCES_DANDANPLAY_PROXY": "ftp://127.0.0.1:21"}, "sources.dandanplay.proxy"},
+		{"dandanplay proxy 无主机", map[string]string{"SOURCES_DANDANPLAY_PROXY": "http://"}, "sources.dandanplay.proxy"},
+		{"dandanplay proxy 无协议", map[string]string{"SOURCES_DANDANPLAY_PROXY": "127.0.0.1:7890"}, "sources.dandanplay.proxy"},
 		{"max_files 为 0", map[string]string{"DANMAKU_FILE_MAX_FILES": "0"}, "danmaku_file"},
 		{"max_file_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_FILE_MB": "0"}, "danmaku_file"},
 		{"max_upload_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_UPLOAD_MB": "0"}, "danmaku_file"},
@@ -559,6 +591,7 @@ func TestLoadRejectsInvalidProxyWithoutLeakingCredentials(t *testing.T) {
 	}{
 		{"SOURCES_BAHAMUT_PROXY", "sources.bahamut.proxy"},
 		{"SOURCES_ANIMEKO_PROXY", "sources.animeko.proxy"},
+		{"SOURCES_DANDANPLAY_PROXY", "sources.dandanplay.proxy"},
 	} {
 		t.Run(tt.wantKey, func(t *testing.T) {
 			setEnv(t, map[string]string{

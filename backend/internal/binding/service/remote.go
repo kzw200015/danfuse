@@ -43,6 +43,32 @@ func (s *Service) Create(ctx context.Context, episodeID int64, link string) (Vie
 	if err != nil {
 		return View{}, SourceAPIError(err)
 	}
+	return s.createRemote(ctx, netCtx, episodeID, adapter, ref)
+}
+
+// CreateFromTarget 通过搜索源给出的不透明分集目标创建绑定：校验适配器与目标并还原规范化 Ref，
+// 随后复用存在性校验（404）、同源查重（409）、拉取与事务写入流程。
+func (s *Service) CreateFromTarget(ctx context.Context, episodeID int64, adapterID, target string) (View, error) {
+	searcher, err := s.sources.GetSearcher(adapterID)
+	if err != nil {
+		switch {
+		case errors.Is(err, source.ErrAdapterNotFound):
+			return View{}, apierr.ErrBadRequest.WithMessage("找不到指定的弹幕源")
+		case errors.Is(err, source.ErrSearchUnsupported):
+			return View{}, apierr.ErrBadRequest.WithMessage("该弹幕源不支持按目标绑定")
+		}
+		return View{}, err
+	}
+	ref, err := searcher.ResolveTarget(target)
+	if err != nil {
+		return View{}, SourceAPIError(err)
+	}
+	netCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
+	defer cancel()
+	return s.createRemote(ctx, netCtx, episodeID, searcher, ref)
+}
+
+func (s *Service) createRemote(ctx, netCtx context.Context, episodeID int64, adapter source.Adapter, ref source.Ref) (View, error) {
 	if err := ensureEpisodeExists(ctx, s.q, episodeID, errEpisodeNotFound); err != nil {
 		return View{}, err
 	}

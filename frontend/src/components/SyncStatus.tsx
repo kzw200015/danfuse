@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 
 import type { SyncRun, SyncStatus } from '@/api/sync'
+import { Tip } from '@/components/Tip'
 import { runStatusText } from '@/lib/sync'
 import { cn } from '@/lib/utils'
 
@@ -33,32 +34,32 @@ export function SyncNavStatus({ run }: { run: SyncRun | undefined }) {
   if (!run) return null
   if (run.status === 'running') {
     return (
-      <span
-        className="inline-flex items-center gap-1 text-xs text-sky-700 tabular-nums dark:text-sky-400"
-        title={run.total === null ? '正在列出媒体库' : '正在同步'}
-      >
-        <RunStatusIcon status="running" className="size-3.5" />
-        {run.total === null ? '…' : `${run.done}/${run.total}`}
-      </span>
+      <Tip content={run.total === null ? '正在列出媒体库' : '正在同步'}>
+        <span className="inline-flex items-center gap-1 text-xs text-sky-700 tabular-nums dark:text-sky-400">
+          <RunStatusIcon status="running" className="size-3.5" />
+          {run.total === null ? '…' : `${run.done}/${run.total}`}
+        </span>
+      </Tip>
     )
   }
   if (run.status === 'failed' || run.status === 'interrupted') {
     const label = `最近一次同步${runStatusText[run.status]}`
     return (
-      <RunStatusIcon status={run.status} className="size-3.5" role="img" aria-label={label}>
-        <title>{label}</title>
-      </RunStatusIcon>
+      <Tip content={label}>
+        <span role="img" aria-label={label} className="inline-flex">
+          <RunStatusIcon status={run.status} className="size-3.5" aria-hidden="true" />
+        </span>
+      </Tip>
     )
   }
   if (run.warningCount > 0) {
     return (
-      <span
-        className="inline-flex items-center gap-0.5 text-xs text-amber-700 tabular-nums dark:text-amber-400"
-        title={`最近一次同步有 ${run.warningCount} 条警告`}
-      >
-        <TriangleAlertIcon className="size-3" />
-        {run.warningCount}
-      </span>
+      <Tip content={`最近一次同步有 ${run.warningCount} 条警告`}>
+        <span className="inline-flex items-center gap-0.5 text-xs text-amber-700 tabular-nums dark:text-amber-400">
+          <TriangleAlertIcon className="size-3" />
+          {run.warningCount}
+        </span>
+      </Tip>
     )
   }
   return null

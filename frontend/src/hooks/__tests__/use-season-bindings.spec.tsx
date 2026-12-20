@@ -241,4 +241,50 @@ describe('useSeasonBindingPreview', () => {
     expect(result.current.preview).toBeUndefined()
     expect(result.current.current).toBe(false)
   })
+
+  it('keyPrefix 变化时立即同步为新输入（不把旧 debounced 值带到新前缀），变为 null 时立即禁用且清空旧预览', async () => {
+    vi.useFakeTimers()
+    const previewLink = makePreview('disambig')
+    const previewAnimeko = makePreview('animeko')
+    const fetcher = vi.fn<(input: { adapter?: string; v: string }) => Promise<Preview>>(
+      async (input) => (input.adapter === 'animeko' ? previewAnimeko : previewLink),
+    )
+
+    const { result, rerender } = renderHook(
+      ({ prefix, input }: { prefix: string; input: { adapter?: string; v: string } | null }) =>
+        useSeasonBindingPreview(['test-preview', prefix], fetcher, input),
+      {
+        initialProps: {
+          prefix: 'link::1',
+          input: { v: '1' } as { adapter?: string; v: string } | null,
+        },
+        wrapper: createQueryWrapper(),
+      },
+    )
+
+    await flushQuery()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher).toHaveBeenLastCalledWith({ v: '1' })
+    expect(result.current.preview).toBe(previewLink)
+
+    // 切换 keyPrefix 并携带新 input（模拟消歧选源）：0ms 只发 1 次带新 adapter 的请求，绝不拿旧 input 复发
+    rerender({ prefix: 'link:animeko:1', input: { adapter: 'animeko', v: '1' } })
+    expect(result.current.preview).toBeUndefined()
+    await flushQuery()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher).toHaveBeenLastCalledWith({ adapter: 'animeko', v: '1' })
+    expect(result.current.preview).toBe(previewAnimeko)
+    expect(result.current.current).toBe(true)
+
+    // 600ms 后也不会再次重复请求
+    await advance(previewDebounce)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+
+    // 切换 keyPrefix 且 input 为 null（模拟切到搜索源或更换作品）：不发任何请求且旧预览立即清空
+    rerender({ prefix: 'search-empty', input: null })
+    expect(result.current.preview).toBeUndefined()
+    expect(result.current.current).toBe(false)
+    await advance(previewDebounce)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
 })

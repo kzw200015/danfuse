@@ -22,9 +22,10 @@ export interface SeriesSummary {
   /** 至少有一个绑定的集数 */
   boundEpisodeCount: number
   bindingCount: number
-  deadBindingCount: number
-  /** 季绑定合集失效或条目补建失败的数量 */
-  seasonBindingErrorCount: number
+  /** 失效的远端绑定与合集季绑定总数 */
+  deadSourceCount: number
+  /** 条目补建失败与追更开启且未失效的合集检查失败总数 */
+  seasonBindingFailureCount: number
   /** 有开着追更的季绑定 */
   following: boolean
 }

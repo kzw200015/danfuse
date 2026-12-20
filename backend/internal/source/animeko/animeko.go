@@ -49,9 +49,10 @@ type Adapter struct {
 }
 
 var (
-	_ source.Adapter           = (*Adapter)(nil)
-	_ source.LinkResolver      = (*Adapter)(nil)
-	_ source.CollectionAdapter = (*Adapter)(nil)
+	_ source.Adapter               = (*Adapter)(nil)
+	_ source.LinkResolver          = (*Adapter)(nil)
+	_ source.CollectionAdapter     = (*Adapter)(nil)
+	_ source.CollectionLinkMatcher = (*Adapter)(nil)
 )
 
 // New 构造 Animeko 适配器，不做网络 IO；同一进程只应有一个实例以共用全局限流器。
@@ -65,16 +66,14 @@ func (a *Adapter) ID() string { return "animeko" }
 // Name 展示给用户的平台名称。
 func (a *Adapter) Name() string { return "Animeko" }
 
-// Describe 生成 Animeko 单集的展示链接和标签。
+// Describe 生成 Animeko 单集的展示标签；Animeko 无独立播放网页，不附带外链（见 ADR 0016）。
 func (a *Adapter) Describe(r source.Ref) (source.Display, error) {
 	v, err := decodeRef(r)
 	if err != nil {
 		return source.Display{}, err
 	}
-	id := strconv.FormatInt(v.EpisodeID, 10)
 	return source.Display{
-		URL:   "https://bgm.tv/ep/" + id,
-		Label: "Animeko ep" + id,
+		Label: "Animeko ep" + strconv.FormatInt(v.EpisodeID, 10),
 	}, nil
 }
 

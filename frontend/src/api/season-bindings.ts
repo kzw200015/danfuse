@@ -170,9 +170,17 @@ export interface Candidate {
   summary: Summary
 }
 
+/** 链接命中多个可用源适配器时返回的候选项 */
+export interface AdapterOption {
+  id: string
+  name: string
+}
+
 /** 预览：合集按候选各一组，文件夹只有一组。不保存任何东西 */
 export interface Preview {
   candidates: Candidate[]
+  /** 当链接命中多个可用源且未指定 adapter 时由后端返回候选来源清单，此时 candidates 为空数组 */
+  adapters?: AdapterOption[]
   /** 为 true 表示编辑预览直接使用了库内已保存的合集条目（未请求远端或远端预览缓存） */
   fromSavedItems: boolean
 }
@@ -185,9 +193,11 @@ export interface EpisodeRuleForm {
   overrides?: EntryOverride[]
 }
 
-/** 合集的表单（预览）：贴的链接 */
+/** 合集的表单（预览）：支持链接定位（link + 可选 adapter）、无链接搜索定位（adapter + workId）或编辑保持无链接 */
 export interface CollectionPreviewForm extends EpisodeRuleForm {
-  link: string
+  link?: string
+  adapter?: string
+  workId?: string
   /** 编辑预览时为 true 强制刷新远端合集；默认 false 优先基于已保存条目本地预览 */
   refresh?: boolean
 }

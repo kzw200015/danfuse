@@ -96,6 +96,23 @@ func TestParseLinkAndRegistryShareText(t *testing.T) {
 			assertSourceErr(t, err, source.InvalidLink, "")
 		}
 	})
+
+	t.Run("MatchCollectionLink 无网络判定 Bangumi 作品页与单集页", func(t *testing.T) {
+		for _, tc := range []struct {
+			link string
+			want bool
+		}{
+			{"https://bgm.tv/subject/400602", true},
+			{"https://bangumi.tv/ep/1227087", true},
+			{"https://www.chii.in/subject/400602", true},
+			{"https://bgm.tv/subject/abc", false},
+			{"https://www.bilibili.com/bangumi/play/ss123", false},
+		} {
+			if got := a.MatchCollectionLink(tc.link); got != tc.want {
+				t.Errorf("MatchCollectionLink(%q) = %v, want %v", tc.link, got, tc.want)
+			}
+		}
+	})
 }
 
 func TestDescribeAndDescribeCollection(t *testing.T) {
@@ -113,8 +130,8 @@ func TestDescribeAndDescribeCollection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Describe error = %v", err)
 	}
-	if d.URL != "https://bgm.tv/ep/1227087" || d.Label != "Animeko ep1227087" {
-		t.Errorf("Describe = %+v", d)
+	if d.URL != "" || d.Label != "Animeko ep1227087" {
+		t.Errorf("Describe = %+v, want empty URL and label Animeko ep1227087", d)
 	}
 	if _, err := a.Describe(source.Ref(`{"episodeId":0}`)); err == nil {
 		t.Error("Describe invalid ref should error")
@@ -125,8 +142,8 @@ func TestDescribeAndDescribeCollection(t *testing.T) {
 		wantURL   string
 		wantLabel string
 	}{
-		{`{"subjectId":400602,"type":"MAIN"}`, "https://bgm.tv/subject/400602", "Animeko 本篇"},
-		{`{"subjectId":400602,"type":"SPECIAL"}`, "https://bgm.tv/subject/400602", "Animeko 特别篇"},
+		{`{"subjectId":400602,"type":"MAIN"}`, "", "Animeko 本篇"},
+		{`{"subjectId":400602,"type":"SPECIAL"}`, "", "Animeko 特别篇"},
 	} {
 		cd, err := a.DescribeCollection(source.CollectionRef(tt.ref))
 		if err != nil {

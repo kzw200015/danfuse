@@ -9,6 +9,7 @@ import { ErrorNote } from '@/components/ErrorNote'
 import { SearchInput } from '@/components/SearchInput'
 import { StickyHeader } from '@/components/StickyHeader'
 import { RunStatusIcon } from '@/components/SyncStatus'
+import { Tip } from '@/components/Tip'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
@@ -234,12 +235,11 @@ function SyncRunList({
                     {runStatusText[run.status]}
                   </span>
                 </div>
-                <span
-                  className="shrink-0 text-xs text-muted-foreground tabular-nums"
-                  title={formatDateTime(run.startedAt)}
-                >
-                  {formatAgo(run.startedAt)}
-                </span>
+                <Tip content={formatDateTime(run.startedAt)}>
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {formatAgo(run.startedAt)}
+                  </span>
+                </Tip>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
                 <span>

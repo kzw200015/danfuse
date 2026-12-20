@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react'
 
+import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -52,23 +53,22 @@ export default function OffsetInput({
   return (
     <div className="grid gap-1 text-xs text-muted-foreground">
       <div className="flex flex-wrap items-center gap-1.5">
-        <label htmlFor={inputId} title="正数表示弹幕延后，负数表示提前；可用 ↑↓ 键微调">
-          偏移
-        </label>
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          className="hidden coarse:inline-flex"
-          aria-label="切换偏移正负号"
-          title="切换正负号"
-          disabled={disabled}
-          onPointerDown={keepFocus}
-          onMouseDown={keepFocus}
-          onClick={flipSign}
-        >
-          ±
-        </Button>
+        <label htmlFor={inputId}>偏移</label>
+        <Tip content="切换正负号">
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="hidden coarse:inline-flex"
+            aria-label="切换偏移正负号"
+            disabled={disabled}
+            onPointerDown={keepFocus}
+            onMouseDown={keepFocus}
+            onClick={flipSign}
+          >
+            ±
+          </Button>
+        </Tip>
         <Input
           id={inputId}
           aria-label="偏移（秒）"

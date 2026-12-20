@@ -1,9 +1,9 @@
 // Package source 源适配器的接口：与某个平台通信，把用户贴的链接认成弹幕源或合集，拉取弹幕、列出合集。
 // 适配器只负责请求、限速、重试、解析，不含匹配、缓存和存储决策，不访问数据库。
-// 各平台的适配器在子包里（bilibili、bahamut、animeko），由 app 注册进 Registry；业务代码只依赖这里的接口。
-//   - adapter.go：适配器的接口与交换的类型（Ref、Fetched）；collection.go：合集的类型；
+// 各平台的适配器在子包里（bilibili、bahamut、animeko、dandanplay），由 app 注册进 Registry；业务代码只依赖这里的接口。
+//   - adapter.go：适配器的接口与交换的类型（Ref、Fetched）；collection.go：合集的类型；search.go：搜索能力接口与类型；
 //   - error.go：适配器的错误；http.go：跨适配器共用的限速、重试与响应体读取原语；
-//   - registry.go：按链接选出适配器的注册表。
+//   - registry.go：按链接与能力分发给适配器的注册表。
 package source
 
 import (

@@ -107,13 +107,13 @@ func TestListSeries(t *testing.T) {
 	testutil.AssertJSON(t, data, fmt.Sprintf(`[
 		{"id": 1, "type": "tv", "title": "星海旅人", "originalTitle": "Star Voyager", "year": 2019, "premiereDate": "2019-04-06", "tmdbId": 60735,
 		 "posterHash": %q, "seasonCount": 3, "episodeCount": 3,
-		 "boundEpisodeCount": 2, "bindingCount": 3, "deadBindingCount": 2, "seasonBindingErrorCount": 0, "following": false},
+		 "boundEpisodeCount": 2, "bindingCount": 3, "deadSourceCount": 2, "seasonBindingFailureCount": 0, "following": false},
 		{"id": 2, "type": "movie", "title": "长夜灯塔", "originalTitle": null, "year": 2020, "premiereDate": null, "tmdbId": null,
 		 "posterHash": null, "seasonCount": 1, "episodeCount": 1,
-		 "boundEpisodeCount": 1, "bindingCount": 1, "deadBindingCount": 0, "seasonBindingErrorCount": 0, "following": false},
+		 "boundEpisodeCount": 1, "bindingCount": 1, "deadSourceCount": 0, "seasonBindingFailureCount": 0, "following": false},
 		{"id": 3, "type": "tv", "title": "空无一季", "originalTitle": null, "year": null, "premiereDate": null, "tmdbId": null,
 		 "posterHash": null, "seasonCount": 0, "episodeCount": 0,
-		 "boundEpisodeCount": 0, "bindingCount": 0, "deadBindingCount": 0, "seasonBindingErrorCount": 0, "following": false}
+		 "boundEpisodeCount": 0, "bindingCount": 0, "deadSourceCount": 0, "seasonBindingFailureCount": 0, "following": false}
 	]`, posterPNGHash))
 }
 

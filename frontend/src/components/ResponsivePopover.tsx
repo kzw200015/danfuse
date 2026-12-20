@@ -1,6 +1,7 @@
 import { useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 import { XIcon } from 'lucide-react'
 
+import { Tip, TipScope } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import {
   Popover,
@@ -23,6 +24,8 @@ import { cn } from '@/lib/utils'
 export interface ResponsivePopoverProps {
   /** 触发元素（透传给 Base UI Trigger 的 render 属性） */
   trigger: ReactElement
+  /** 触发元素的桌面端悬停提示 */
+  triggerTip?: ReactNode
   /** 弹层标题，同时用作无障碍名称 */
   title: ReactNode
   children: ReactNode | ((controls: { close: () => void }) => ReactNode)
@@ -40,6 +43,7 @@ export interface ResponsivePopoverProps {
  */
 export function ResponsivePopover({
   trigger,
+  triggerTip,
   title,
   children,
   open,
@@ -68,15 +72,17 @@ export function ResponsivePopover({
           showCloseButton={false}
           className="max-h-[85dvh] gap-0 rounded-t-xl p-0 pb-[env(safe-area-inset-bottom)]"
         >
-          <SheetHeader className="shrink-0 flex-row items-center justify-between gap-2 border-b px-4 py-3">
-            <SheetTitle>{title}</SheetTitle>
-            <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="关闭" />}>
-              <XIcon />
-            </SheetClose>
-          </SheetHeader>
-          <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-3', sheetBodyClassName)}>
-            {content}
-          </div>
+          <TipScope>
+            <SheetHeader className="shrink-0 flex-row items-center justify-between gap-2 border-b px-4 py-3">
+              <SheetTitle>{title}</SheetTitle>
+              <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="关闭" />}>
+                <XIcon />
+              </SheetClose>
+            </SheetHeader>
+            <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-3', sheetBodyClassName)}>
+              {content}
+            </div>
+          </TipScope>
         </SheetContent>
       </Sheet>
     )
@@ -84,12 +90,16 @@ export function ResponsivePopover({
 
   return (
     <Popover open={isOpen} onOpenChange={handleOpenChange}>
-      <PopoverTrigger render={trigger} />
+      <Tip content={triggerTip}>
+        <PopoverTrigger render={trigger} />
+      </Tip>
       <PopoverContent align={align} anchor={anchor} className={popoverClassName}>
-        <PopoverHeader>
-          <PopoverTitle>{title}</PopoverTitle>
-        </PopoverHeader>
-        {content}
+        <TipScope>
+          <PopoverHeader>
+            <PopoverTitle>{title}</PopoverTitle>
+          </PopoverHeader>
+          {content}
+        </TipScope>
       </PopoverContent>
     </Popover>
   )

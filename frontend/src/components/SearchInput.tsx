@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react'
 import { SearchIcon, XIcon } from 'lucide-react'
 
+import { Tip } from '@/components/Tip'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
@@ -51,21 +52,22 @@ export function SearchInput({
         )}
       />
       {value ? (
-        <button
-          type="button"
-          aria-label={clearLabel}
-          title={clearLabel}
-          onClick={() => {
-            onValueChange('')
-            onClear?.()
-          }}
-          className={cn(
-            "absolute top-1/2 right-1.5 inline-flex -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground coarse:after:absolute coarse:after:-inset-2 coarse:after:content-['']",
-            sm ? 'size-5' : 'size-6',
-          )}
-        >
-          <XIcon className={sm ? 'size-3' : 'size-3.5'} />
-        </button>
+        <Tip content={clearLabel}>
+          <button
+            type="button"
+            aria-label={clearLabel}
+            onClick={() => {
+              onValueChange('')
+              onClear?.()
+            }}
+            className={cn(
+              "absolute top-1/2 right-1.5 inline-flex -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground coarse:after:absolute coarse:after:-inset-2 coarse:after:content-['']",
+              sm ? 'size-5' : 'size-6',
+            )}
+          >
+            <XIcon className={sm ? 'size-3' : 'size-3.5'} />
+          </button>
+        </Tip>
       ) : (
         shortcut && (
           <kbd

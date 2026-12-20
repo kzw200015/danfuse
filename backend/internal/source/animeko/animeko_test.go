@@ -136,7 +136,7 @@ func TestFetchErrorClassificationAndRetry(t *testing.T) {
 	t.Run("仅元数据接口 404 返回 NotFound 且不重试也不请求弹幕接口", func(t *testing.T) {
 		t.Parallel()
 		ft := newFakeTransport(t, map[string][]fakeResponse{
-			"/v2/episodes/999": {{status: http.StatusNotFound, body: []byte("Episode with id 999 not found")}},
+			"/v2/episodes/999": {{Status: http.StatusNotFound, Body: []byte("Episode with id 999 not found")}},
 		})
 		_, err := ft.adapter().Fetch(t.Context(), source.Ref(`{"episodeId":999}`))
 		assertSourceErr(t, err, source.NotFound, "")
@@ -149,7 +149,7 @@ func TestFetchErrorClassificationAndRetry(t *testing.T) {
 		t.Parallel()
 		ft := newFakeTransport(t, map[string][]fakeResponse{
 			"/v2/episodes/12":             {jsonResp([]byte(`{"episodeId":12,"sort":"1","name":"ep1"}`))},
-			"/v2/danmaku/episodes/12/ani": {{status: http.StatusNotFound, body: []byte("not found")}},
+			"/v2/danmaku/episodes/12/ani": {{Status: http.StatusNotFound, Body: []byte("not found")}},
 		})
 		_, err := ft.adapter().Fetch(t.Context(), source.Ref(`{"episodeId":12}`))
 		assertSourceErr(t, err, source.Upstream, "")
@@ -169,7 +169,7 @@ func TestFetchErrorClassificationAndRetry(t *testing.T) {
 		t.Parallel()
 		ft := newFakeTransport(t, map[string][]fakeResponse{
 			"/v2/episodes/14": {
-				{status: http.StatusTooManyRequests, body: []byte("too many requests")},
+				{Status: http.StatusTooManyRequests, Body: []byte("too many requests")},
 				jsonResp([]byte(`{"episodeId":14,"sort":"1","nameCn":"恢复成功"}`)),
 			},
 			"/v2/danmaku/episodes/14/ani": {jsonResp([]byte(`{"status":"READY","items":[]}`))},
@@ -186,7 +186,7 @@ func TestFetchErrorClassificationAndRetry(t *testing.T) {
 	t.Run("连续 429 最终返回 RateLimited", func(t *testing.T) {
 		t.Parallel()
 		ft := newFakeTransport(t, map[string][]fakeResponse{
-			"/v2/episodes/15": {{status: http.StatusTooManyRequests, body: []byte("rate limited")}},
+			"/v2/episodes/15": {{Status: http.StatusTooManyRequests, Body: []byte("rate limited")}},
 		})
 		_, err := ft.adapter().Fetch(t.Context(), source.Ref(`{"episodeId":15}`))
 		assertSourceErr(t, err, source.RateLimited, "")

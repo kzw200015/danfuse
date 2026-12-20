@@ -4,6 +4,7 @@ import { useParams } from 'react-router'
 
 import { isApiStatus } from '@/api/request'
 import type { SeriesDetail } from '@/api/series'
+import { Tip, TipScope } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { useBelowBreakpoint, useMinBreakpoint } from '@/hooks/use-media-query'
@@ -82,17 +83,18 @@ export default function CatalogView() {
           !isMobile && (
             <div className="flex w-10 shrink-0 flex-col items-center border-r bg-muted/20 py-2">
               {isDesktopXl ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="展开剧列表"
-                  title="展开剧列表"
-                  aria-expanded={false}
-                  onClick={toggleDesktopSidebar}
-                >
-                  <PanelLeftOpenIcon />
-                </Button>
+                <Tip content="展开剧列表">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="展开剧列表"
+                    aria-expanded={false}
+                    onClick={toggleDesktopSidebar}
+                  >
+                    <PanelLeftOpenIcon />
+                  </Button>
+                </Tip>
               ) : (
                 <CatalogDrawerButton />
               )}
@@ -177,20 +179,22 @@ function CatalogDrawer({
         initialFocus={pendingSearchFocus ? searchInputRef : undefined}
         className="w-[min(20rem,85vw)] gap-0 p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:max-w-xs"
       >
-        <SheetHeader className="flex-row items-center justify-between border-b px-3 py-2.5">
-          <SheetTitle className="text-sm">剧列表</SheetTitle>
-          <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="关闭剧列表" />}>
-            <XIcon />
-          </SheetClose>
-        </SheetHeader>
-        <SeriesList
-          selectedId={selectedId}
-          inDrawer
-          searchInputRef={searchInputRef}
-          scrollTopRef={scrollTopRef}
-          onSelectSeries={() => handleOpenChange(false)}
-          className="min-h-0 flex-1"
-        />
+        <TipScope>
+          <SheetHeader className="flex-row items-center justify-between border-b px-3 py-2.5">
+            <SheetTitle className="text-sm">剧列表</SheetTitle>
+            <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="关闭剧列表" />}>
+              <XIcon />
+            </SheetClose>
+          </SheetHeader>
+          <SeriesList
+            selectedId={selectedId}
+            inDrawer
+            searchInputRef={searchInputRef}
+            scrollTopRef={scrollTopRef}
+            onSelectSeries={() => handleOpenChange(false)}
+            className="min-h-0 flex-1"
+          />
+        </TipScope>
       </SheetContent>
     </Sheet>
   )

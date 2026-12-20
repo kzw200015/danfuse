@@ -41,16 +41,11 @@ export default function BatchOffsetPopover({
       align="end"
       anchor={anchor}
       title="批量调整偏移"
+      triggerTip="批量调整默认偏移或全部已建槽位绑定的偏移"
       popoverClassName="w-72 text-xs"
       sheetBodyClassName="text-sm md:text-xs"
       trigger={
-        <Button
-          variant="outline"
-          size="sm"
-          className={triggerClassName}
-          disabled={disabled}
-          title="批量调整默认偏移或全部已建槽位绑定的偏移"
-        >
+        <Button variant="outline" size="sm" className={triggerClassName} disabled={disabled}>
           <SlidersHorizontalIcon />
           批量偏移
         </Button>

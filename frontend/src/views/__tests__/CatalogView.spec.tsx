@@ -104,8 +104,13 @@ beforeEach(() => {
 
 const seasonNav = () => within(screen.getByRole('navigation', { name: '季' }))
 
-/** 集面板右上角"导出弹幕"的提示，用它和绑定卡片上的"导出 XML"区分 */
-const episodeExportTitle = '导出这一集的弹幕（可选原始 ZIP 或合并单 XML）'
+/** 模拟桌面鼠标移入并静止，触发 Base UI Tooltip */
+function hoverTip(el: Element) {
+  fireEvent.pointerEnter(el, { pointerType: 'mouse' })
+  fireEvent.mouseEnter(el)
+  fireEvent.mouseMove(el)
+}
+
 /** 点删除剧、季或集的按钮，在确认框里确认 */
 async function confirmDelete(button: string) {
   fireEvent.click(await screen.findByRole('button', { name: button }))
@@ -154,7 +159,7 @@ describe('CatalogView', () => {
     expect(screen.getByRole('link', { name: /启程/ })).toHaveAttribute('href', '/catalog/1/11/110')
     expect(screen.getByRole('link', { name: /23:40/ })).toBeInTheDocument()
 
-    expect(screen.getByTitle('查看整季')).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByRole('link', { name: /整季/ })).toHaveAttribute('aria-current', 'true')
     expect(screen.getByRole('heading', { name: /^第 1 季/ })).toHaveTextContent('第 1 季远航篇')
     expect(screen.getByText(/季 ID 11/)).toBeInTheDocument()
   })
@@ -172,12 +177,12 @@ describe('CatalogView', () => {
     fireEvent.click(await screen.findByRole('link', { name: /启程/ }))
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/1/11/110'))
-    expect(screen.getByTitle('查看整季')).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('link', { name: /整季/ })).not.toHaveAttribute('aria-current')
     expect(screen.getByText('星海旅人 › 第 1 季')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '第 1 集启程' })).toBeInTheDocument()
     expect(screen.getByText('时长 23:40 · 集 ID 110')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByTitle('查看整季'))
+    fireEvent.click(screen.getByRole('link', { name: /整季/ }))
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/1/11'))
     expect(screen.getByText(/季 ID 11/)).toBeInTheDocument()
@@ -243,13 +248,13 @@ describe('CatalogView', () => {
     }
     const list = within(screen.getByRole('complementary'))
     expect(
-      within(list.getByRole('link', { name: /长夜灯塔/ })).getByTitle('没有海报'),
+      within(list.getByRole('link', { name: /长夜灯塔/ })).getByRole('img', { name: '没有海报' }),
     ).toBeVisible()
 
     fireEvent.error(posters[1]!)
 
     expect(screen.getAllByRole('presentation')).toHaveLength(1)
-    expect(screen.getAllByTitle('没有海报')).toHaveLength(2)
+    expect(screen.getAllByRole('img', { name: '没有海报' })).toHaveLength(2)
   })
 
   it('剧列表按分类筛选：分类在地址栏里，点进剧、切换分类都保留', async () => {
@@ -338,8 +343,9 @@ describe('绑定', () => {
     renderRoutes('/catalog/1')
 
     const list = within(await screen.findByRole('complementary'))
-    // 已绑定集数/总集数，有失效绑定时显示失效数
-    expect(await list.findByRole('link', { name: /星海旅人/ })).toHaveTextContent(/1\/3\s*1 失效$/)
+    // 剧列表只展示已绑定集数/总集数，不再展示失效数
+    expect(await list.findByRole('link', { name: /星海旅人/ })).toHaveTextContent(/1\/3$/)
+    expect(list.getByRole('link', { name: /星海旅人/ })).not.toHaveTextContent(/失效/)
     expect(list.getByRole('link', { name: /长夜灯塔/ })).toHaveTextContent(/0\/1$/)
 
     // 没有 TMDB ID 的剧带警告
@@ -354,17 +360,16 @@ describe('绑定', () => {
       }),
     ).not.toBeInTheDocument()
 
-    // 集列表：绑定数，有失效绑定时标红；没有绑定时不显示
-    expect(
-      within(screen.getByRole('link', { name: /启程/ })).getByTitle('2 个绑定，1 个失效'),
-    ).toHaveTextContent('2')
-    expect(
-      within(screen.getByRole('link', { name: /^2/ })).queryByTitle(/个绑定/),
-    ).not.toBeInTheDocument()
+    // 集列表：绑定数不再因失效标红，鼠标悬停经自定义 Tooltip 显示含失效说明（无原生 title）
+    const ep1 = within(screen.getByRole('link', { name: /启程/ }))
+    const countBadge = ep1.getByText('2')
+    expect(countBadge).not.toHaveAttribute('title')
+    hoverTip(countBadge)
+    expect(await screen.findByText('2 个绑定，含 1 个已失效')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^2/ })).toHaveTextContent(/^2——$/)
 
-    expect(screen.getByText(/季 ID 11/)).toHaveTextContent(
-      '2 集 · 已绑定 1 集 · 1 个失效绑定 · 季 ID 11',
-    )
+    // 季面板头部不再展示失效绑定数
+    expect(screen.getByText(/季 ID 11/)).toHaveTextContent('2 集 · 已绑定 1 集 · 季 ID 11')
   })
 
   it('集面板：每个绑定一张卡片', async () => {
@@ -385,8 +390,84 @@ describe('绑定', () => {
     )
 
     const second = within(screen.getByRole('article', { name: '弹幕源 2' }))
-    expect(second.getByText('失效')).toBeInTheDocument()
+    expect(second.getByRole('button', { name: '失效' })).toBeInTheDocument()
     expect(second.getByText(/^弹幕源 23:38/)).toHaveTextContent('弹幕源 23:38 / 本集 23:40')
+    fireEvent.click(second.getByRole('button', { name: '失效' }))
+    expect(
+      await screen.findByText('上次拉取时弹幕源已不存在；已保存的弹幕仍照常输出'),
+    ).toBeInTheDocument()
+  })
+
+  it('失效原因与临时重拉失败原因文案区分呈现，双筛选器将失败与失效源独立筛选', async () => {
+    all[0]!.seasons[1]!.episodes[0]!.bindings = [
+      binding(1, { title: '临时失败源', status: 'active', lastError: '请求被限流' }),
+      binding(2, { title: '已下架源', status: 'dead', lastError: '视频不存在' }),
+    ]
+    all[0]!.seasons[1]!.seasonBindings = [
+      seasonBinding(1, {
+        title: '追更检查失败合集',
+        follow: true,
+        status: 'active',
+        lastError: '网络超时',
+        failedItemCount: 1,
+      }),
+    ]
+    all[1]!.seasons[0]!.seasonBindings = [
+      seasonBinding(2, {
+        title: '已下架合集',
+        follow: true,
+        status: 'dead',
+        lastError: '番剧已下架',
+        failedItemCount: 0,
+      }),
+    ]
+
+    const { router } = renderRoutes('/catalog/1/11/110')
+    const aside = within(await screen.findByRole('complementary'))
+    // 剧 1 显示 2 失败（1 追更中检查失败 + 1 条目补建失败），剧 2 合集失效不显示失败
+    expect(await aside.findByText('2 失败')).toBeInTheDocument()
+    expect(aside.getByRole('link', { name: /长夜灯塔/ })).not.toHaveTextContent(/失败|失效/)
+
+    // 多季 Tab：仅对追更中（绿点）与补建/检查失败（琥珀点）展示指示点，未绑完不再画圆点，全无红点
+    const s1Tab = seasonNav().getByRole('link', { name: 'S1' })
+    expect(s1Tab.querySelector('.bg-destructive')).toBeNull()
+    expect(s1Tab.querySelector('.bg-amber-500')).not.toBeNull()
+    expect(s1Tab.querySelector('.bg-emerald-600')).not.toBeNull()
+    hoverTip(s1Tab)
+    expect(
+      await screen.findByText('第 1 季 · 已绑 1/2 · 追更中 · 2 处补建/检查失败'),
+    ).toBeInTheDocument()
+
+    const spTab = seasonNav().getByRole('link', { name: '特别篇' })
+    expect(spTab.querySelectorAll('span')).toHaveLength(0)
+
+    // 绑定卡片原因行与边框：无整卡红框，临时失败为「上次拉取失败」，失效为「源已失效」
+    const transientArticle = await screen.findByRole('article', { name: '临时失败源' })
+    expect(transientArticle).not.toHaveClass('border-destructive/40')
+    const transientCard = within(transientArticle)
+    expect(transientCard.getByText('正常')).toBeInTheDocument()
+    expect(transientCard.getByText('上次拉取失败：请求被限流')).toBeInTheDocument()
+
+    const deadArticle = screen.getByRole('article', { name: '已下架源' })
+    expect(deadArticle).not.toHaveClass('border-destructive/40')
+    const deadCard = within(deadArticle)
+    expect(deadCard.getByRole('button', { name: '失效' })).toBeInTheDocument()
+    expect(deadCard.getByText('源已失效：视频不存在')).toBeInTheDocument()
+
+    // 分别验证双筛选器：有补建/检查失败（仅剧 1）与有失效源（剧 1 与仅合集失效的剧 2）
+    fireEvent.click(aside.getByRole('button', { name: '筛选条件' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: '只看有补建/检查失败' }))
+    await waitFor(() => expect(router.state.location.search).toBe('?filter=failures'))
+    expect(aside.getByText('1 / 2 部')).toBeInTheDocument()
+    expect(aside.getByRole('link', { name: /星海旅人/ })).toBeInTheDocument()
+    expect(aside.queryByRole('link', { name: /长夜灯塔/ })).not.toBeInTheDocument()
+
+    fireEvent.click(aside.getByRole('button', { name: '移除筛选 有补建/检查失败' }))
+    fireEvent.click(aside.getByRole('button', { name: '筛选条件' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: '只看有失效源' }))
+    await waitFor(() => expect(router.state.location.search).toBe('?filter=dead'))
+    expect(aside.getByText('2 部')).toBeInTheDocument()
+    expect(aside.getByRole('link', { name: /长夜灯塔/ })).toBeInTheDocument()
   })
 
   it('远端绑定 sourceUrl 和 duration 为 null 时：标题降级为纯文本，省略时长对比', async () => {
@@ -409,7 +490,7 @@ describe('绑定', () => {
           {
             id: 'only-col',
             name: '仅合集',
-            capabilities: { link: false, collectionLink: true },
+            capabilities: { link: false, collectionLink: true, search: false },
             auth: null,
           },
         ],
@@ -527,7 +608,7 @@ describe('绑定', () => {
     const { router } = renderRoutes('/catalog/1/11/110')
 
     // 绑定 2 没有弹幕，绑定 1 有，就能导出
-    const trigger = await screen.findByTitle(episodeExportTitle)
+    const trigger = await screen.findByRole('button', { name: '导出弹幕' })
     expect(trigger).toBeEnabled()
     fireEvent.click(trigger)
     const rawLink = await screen.findByRole('link', { name: /原始导出（ZIP）/ })
@@ -540,19 +621,19 @@ describe('绑定', () => {
     // 绑定都没有弹幕
     await act(() => router.navigate('/catalog/1/11/111'))
     expect(await screen.findByRole('heading', { name: '绑定（2）' })).toBeInTheDocument()
-    expect(screen.getByTitle(episodeExportTitle)).toBeDisabled()
+    expect(screen.getByRole('button', { name: '导出弹幕' })).toBeDisabled()
 
     // 没有绑定
     await act(() => router.navigate('/catalog/1/10/100'))
     expect(await screen.findByRole('heading', { name: '绑定（0）' })).toBeInTheDocument()
-    expect(screen.getByTitle(episodeExportTitle)).toBeDisabled()
+    expect(screen.getByRole('button', { name: '导出弹幕' })).toBeDisabled()
   })
 
   it('电影的集面板也有"导出弹幕"', async () => {
     all[1]!.seasons[0]!.episodes[0]!.bindings = [binding(5)]
     renderRoutes('/catalog/2')
 
-    fireEvent.click(await screen.findByTitle(episodeExportTitle))
+    fireEvent.click(await screen.findByRole('button', { name: '导出弹幕' }))
     expect(await screen.findByRole('link', { name: /原始导出（ZIP）/ })).toHaveAttribute(
       'href',
       '/api/episodes/200/export',
@@ -576,13 +657,16 @@ describe('绑定', () => {
       const linkTag = (await card('弹幕源 3')).getByRole('link', {
         name: '星海旅人 第一季',
       })
-      expect(linkTag).toHaveAttribute('title', '由合集的季绑定「星海旅人 第一季」按集号对应建出')
+      expect(linkTag).not.toHaveAttribute('title')
+      hoverTip(linkTag)
+      expect(
+        await screen.findByText('由合集的季绑定「星海旅人 第一季」按集号对应建出'),
+      ).toBeInTheDocument()
       // 地址栏里剧列表的分类跟着带过去，统一指向季路径
       expect(linkTag).toHaveAttribute('href', '/catalog/1/11?type=tv')
-      expect((await card('20130709')).getByRole('link', { name: '来自新世界' })).toHaveAttribute(
-        'title',
-        '由文件夹的季绑定「来自新世界」建出',
-      )
+      const folderTag = (await card('20130709')).getByRole('link', { name: '来自新世界' })
+      hoverTip(folderTag)
+      expect(await screen.findByText('由文件夹的季绑定「来自新世界」建出')).toBeInTheDocument()
       expect((await card('弹幕源 1')).queryByText(/季绑定/)).not.toBeInTheDocument()
 
       fireEvent.click(linkTag)
@@ -1172,7 +1256,7 @@ describe('删除剧、季、集', () => {
     expect(await screen.findByRole('heading', { name: '第 2 集' })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByTitle('查看整季'))
+    fireEvent.click(screen.getByRole('link', { name: /整季/ }))
     await confirmDelete('删除这一季')
     expect(await screen.findByRole('alert')).toHaveTextContent('服务器内部错误')
     fireEvent.click(seasonNav().getByRole('link', { name: '特别篇' }))
@@ -1620,12 +1704,12 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
 
   it('固定列与抽屉间切换或跨断点缩放时，地址栏筛选状态与列表滚动位置不丢失', async () => {
     const viewport = mockViewport('desktop')
-    const { router } = renderRoutes('/catalog/1?type=tv&filter=issues&sort=unbound&q=%E6%98%9F')
+    const { router } = renderRoutes('/catalog/1?type=tv&filter=dead&sort=unbound&q=%E6%98%9F')
 
     const desktopSidebar = within(await screen.findByRole('complementary'))
     expect(await desktopSidebar.findByRole('link', { name: /星海旅人/ })).toBeInTheDocument()
     expect(desktopSidebar.getByRole('textbox', { name: '筛选剧名或原名' })).toHaveValue('星')
-    expect(desktopSidebar.getByText('有失效或异常')).toBeInTheDocument()
+    expect(desktopSidebar.getByText('有失效源')).toBeInTheDocument()
 
     // 在固定左栏滚动列表
     const desktopList = desktopSidebar.getByRole('list')
@@ -1634,11 +1718,11 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
 
     // 跨断点缩放到小桌面（md ~ xl）：地址栏查询参数保留，打开抽屉后筛选与滚动位置完整恢复
     viewport.set('laptop')
-    expect(router.state.location.search).toBe('?type=tv&filter=issues&sort=unbound&q=%E6%98%9F')
+    expect(router.state.location.search).toBe('?type=tv&filter=dead&sort=unbound&q=%E6%98%9F')
     fireEvent.click(screen.getByRole('button', { name: '打开剧列表' }))
     const laptopDrawer = within(await screen.findByRole('dialog', { name: '剧列表' }))
     expect(laptopDrawer.getByRole('textbox', { name: '筛选剧名或原名' })).toHaveValue('星')
-    expect(laptopDrawer.getByText('有失效或异常')).toBeInTheDocument()
+    expect(laptopDrawer.getByText('有失效源')).toBeInTheDocument()
     const drawerList = laptopDrawer.getByRole('list')
     expect(drawerList.scrollTop).toBe(240)
 
@@ -1656,7 +1740,7 @@ describe('目录页响应式三栏、抽屉与电影合并栏', () => {
 
     // 缩放到手机端（< md）打开抽屉同样保留筛选与滚动位置
     viewport.set('mobile')
-    expect(router.state.location.search).toBe('?type=tv&filter=issues&sort=unbound&q=%E6%98%9F')
+    expect(router.state.location.search).toBe('?type=tv&filter=dead&sort=unbound&q=%E6%98%9F')
     fireEvent.click(screen.getByRole('button', { name: '打开剧列表' }))
     const mobileDrawer = within(await screen.findByRole('dialog', { name: '剧列表' }))
     expect(mobileDrawer.getByRole('textbox', { name: '筛选剧名或原名' })).toHaveValue('星')

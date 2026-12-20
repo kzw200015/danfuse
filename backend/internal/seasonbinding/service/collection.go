@@ -21,13 +21,17 @@ import (
 var (
 	errKindRequired      = apierr.ErrBadRequest.WithMessage("链接对应多个合集，请选择一个")
 	errKindNotFound      = apierr.ErrBadRequest.WithMessage("链接里没有这种合集，请重新预览")
+	errAdapterRequired   = apierr.ErrBadRequest.WithMessage("该链接对应多个弹幕源，请先选择来源")
 	errSaveWhileBackfill = apierr.ErrConflict.WithMessage("正在补建或保存，稍后再试")
 )
 
-// CollectionForm 合集的表单：贴的链接、选的候选、集号对应、集号规则、条目覆盖。
+// CollectionForm 合集的表单：支持互斥定位（贴链接 + 可选 adapter / 无链接 adapter + workId / 编辑保持当前无链接合集）、
+// 选的候选、集号对应、集号规则、条目覆盖。
 type CollectionForm struct {
-	Link            string // 原样保存，编辑时预填
-	CollectionKind  string // 选哪个候选；链接只有一个候选时可以为空；预览列出全部候选，不看它
+	Link            string // 原样保存，编辑时预填；无链接定位时为空
+	Adapter         string // 可选：指定源适配器（链接多源消歧或无链接搜索定位时传入）
+	WorkID          string // 可选：无链接搜索定位的作品 ID（与 Link 互斥，需同时指定 Adapter）
+	CollectionKind  string // 选哪个候选；只有一个候选时可以为空；预览列出全部候选，不看它
 	Mapping         seasonbinding.Mapping
 	Rule            seasonbinding.EpisodeRule // 集号规则；合集不按规则编号时也照样保存，不起作用
 	Overrides       []Override                // 条目覆盖（手动指定本地集号或忽略）
@@ -36,7 +40,105 @@ type CollectionForm struct {
 	DefaultOffsetMs int32                     // 新建时可选默认偏移（毫秒）
 }
 
-// CreateCollection 创建合集的季绑定：在事务之外识别链接、按 collectionKind 选候选、列出合集，
+type collectionLocateKind int
+
+const (
+	locateByLink collectionLocateKind = iota + 1
+	locateByWork
+	locateBySavedRef
+)
+
+type collectionLocator struct {
+	kind         collectionLocateKind
+	link         string
+	adapter      string
+	workID       string
+	ref          source.CollectionRef
+	matchesSaved bool
+}
+
+func (l collectionLocator) cacheKey() string {
+	switch l.kind {
+	case locateByLink:
+		return previewLinkCacheKey(l.adapter, l.link)
+	case locateByWork:
+		return "work:" + l.adapter + ":" + l.workID
+	case locateBySavedRef:
+		return previewRefCacheKey(l.adapter, l.ref)
+	default:
+		return ""
+	}
+}
+
+func previewLinkCacheKey(adapter, link string) string {
+	return "link:" + adapter + ":" + strings.TrimSpace(link)
+}
+
+func previewRefCacheKey(adapter string, ref source.CollectionRef) string {
+	return "ref:" + adapter + ":" + source.CanonicalRef(source.Ref(ref))
+}
+
+func resolveLocator(f CollectionForm, saved *dao.GetSeasonBindingRow) (collectionLocator, error) {
+	link := strings.TrimSpace(f.Link)
+	adapter := strings.TrimSpace(f.Adapter)
+	workID := strings.TrimSpace(f.WorkID)
+
+	if link != "" && workID != "" {
+		return collectionLocator{}, apierr.ErrBadRequest.WithMessage("不能同时提供链接和作品标识")
+	}
+	if workID != "" {
+		if adapter == "" {
+			return collectionLocator{}, apierr.ErrBadRequest.WithMessage("按作品绑定时必须指定弹幕源")
+		}
+		return collectionLocator{kind: locateByWork, adapter: adapter, workID: workID}, nil
+	}
+	var savedAdapter, savedLink string
+	if saved != nil {
+		savedAdapter = emptyIfNull(saved.Adapter)
+		savedLink = strings.TrimSpace(emptyIfNull(saved.Link))
+	}
+	if link != "" {
+		// 编辑已有带链接季绑定且未改链接时，默认沿用已保存的 adapter，避免再次触发共享链接歧义。
+		if adapter == "" && savedAdapter != "" && link == savedLink {
+			adapter = savedAdapter
+		}
+		return collectionLocator{
+			kind:         locateByLink,
+			link:         link,
+			adapter:      adapter,
+			matchesSaved: savedAdapter != "" && link == savedLink && adapter == savedAdapter,
+		}, nil
+	}
+	if saved == nil || savedLink != "" {
+		return collectionLocator{}, apierr.ErrBadRequest.WithMessage("请粘贴合集的链接")
+	}
+	if savedAdapter == "" {
+		return collectionLocator{}, fmt.Errorf("season binding missing saved collection adapter")
+	}
+	if adapter != "" && adapter != savedAdapter {
+		return collectionLocator{}, apierr.ErrBadRequest.WithMessage("更换弹幕源时请提供链接或选择作品")
+	}
+	return collectionLocator{
+		kind:         locateBySavedRef,
+		adapter:      savedAdapter,
+		ref:          saved.Ref,
+		matchesSaved: true,
+	}, nil
+}
+
+func mapCollectionSourceError(err error) error {
+	switch {
+	case errors.Is(err, source.ErrAdapterNotFound):
+		return apierr.ErrBadRequest.WithMessage("找不到指定的弹幕源")
+	case errors.Is(err, source.ErrCollectionUnsupported):
+		return apierr.ErrBadRequest.WithMessage("该弹幕源不支持合集季绑定")
+	case errors.Is(err, source.ErrSearchUnsupported):
+		return apierr.ErrBadRequest.WithMessage("该弹幕源不支持按作品搜索")
+	}
+	return bindingsvc.SourceAPIError(err)
+}
+
+// CreateCollection 创建合集的季绑定：在事务之外按表单定位识别/展开合集、按 collectionKind 选候选、列出合集，
 // 事务里写季绑定和这次列出的结果，随即在后台补建，返回详情。季不存在为 404，保存前被删除为 404"这一季已被删除"；
 // 其余错误见 resolve。新建的季绑定开着追更。同一季可以多次绑定同一个合集，各用自己的集号规则和集号对应（ADR 0011）。
 func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f CollectionForm) (Detail, error) {
@@ -46,10 +148,14 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 	if err := ValidateOverrides(f.Overrides, false); err != nil {
 		return Detail{}, err
 	}
+	loc, err := resolveLocator(f, nil)
+	if err != nil {
+		return Detail{}, err
+	}
 	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Detail{}, err
 	}
-	r, err := s.resolve(ctx, f.Link, f.CollectionKind, "", nil)
+	r, err := s.resolve(ctx, loc, f.CollectionKind, "", nil)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -93,7 +199,7 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 			SeasonBindingID: id,
 			Adapter:         r.adapter.ID(),
 			Ref:             r.ref,
-			Link:            nullIfEmpty(f.Link),
+			Link:            nullIfEmpty(loc.link),
 			NumberedByRule:  r.col.NumberedByRule,
 			Finished:        r.col.Finished,
 			Follow:          follow,
@@ -108,14 +214,15 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 	if err != nil {
 		return Detail{}, err
 	}
-	s.deletePreviewCache(f.Link)
-	s.startBackfill(ctx, id, r.snapshot())
+	snap := r.snapshot()
+	s.invalidatePreviewCache(loc, snap, nil)
+	s.startBackfill(ctx, id, snap)
 	return s.Get(ctx, id)
 }
 
 // SaveCollection 保存合集的季绑定的表单，每次都走一遍，不比较表单改没改（没改也能保存，用来清掉补建留下的空槽位）：
 //  1. 拿这个季绑定的补建租约，拿不到（正在补建或保存）为 409，持有到写入提交；
-//  2. 重新识别链接、按 collectionKind 选候选、列出合集（见 resolve）。删除以这次列出的结果为准，不和预览核对；
+//  2. 按表单定位重新列出合集（见 resolve）。删除以这次列出的结果为准，不和预览核对；
 //  3. 一个事务里拿结构排他锁与季绑定锁，写表单（换成另一个合集时清掉上次检查时间），保存这次列出的结果，
 //     派生，删掉没有条目的槽位（DeleteSlotsInTx）。替换和新建不在这里做；
 //  4. 释放租约，随即在后台补建，返回详情。
@@ -130,6 +237,10 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 	if err != nil {
 		return Detail{}, err
 	}
+	loc, err := resolveLocator(f, &sb)
+	if err != nil {
+		return Detail{}, err
+	}
 	lease, err := s.tryBackfillLease(ctx, id)
 	if err != nil {
 		if errors.Is(err, errBackfillRunning) {
@@ -140,7 +251,7 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 	defer lease.Release()       // 出错返回时；写完之后在补建之前就释放
 	leaseCtx := lease.Context() // 租约丢失时随即停下
 
-	r, err := s.resolve(leaseCtx, f.Link, f.CollectionKind, emptyIfNull(sb.Adapter), sb.Ref)
+	r, err := s.resolve(leaseCtx, loc, f.CollectionKind, emptyIfNull(sb.Adapter), sb.Ref)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -152,7 +263,7 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 	var removed int
 	err = lease.InTx(leaseCtx, func(tx pgx.Tx) error {
 		var err error
-		removed, err = s.saveCollectionTx(leaseCtx, tx, id, f, r, entries, cleaned)
+		removed, err = s.saveCollectionTx(leaseCtx, tx, id, f, loc, r, entries, cleaned)
 		return err
 	})
 	if err != nil {
@@ -161,14 +272,41 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 	lease.Release() // 随后的补建才拿得到租约
 	s.logger.InfoContext(ctx, "season binding saved",
 		"season_binding_id", id, "adapter", r.adapter.ID(), "ref", string(r.ref), "removed_bindings", removed)
-	s.deletePreviewCache(f.Link)
-	s.deletePreviewCache(emptyIfNull(sb.Link))
-	s.startBackfill(ctx, id, r.snapshot())
+	snap := r.snapshot()
+	s.invalidatePreviewCache(loc, snap, &sb)
+	s.startBackfill(ctx, id, snap)
 	return s.Get(ctx, id)
 }
 
+func (s *Service) invalidatePreviewCache(loc collectionLocator, snap *listedSnapshot, prev *dao.GetSeasonBindingRow) {
+	keys := make([]string, 0, 6)
+	keys = append(keys, "ref:"+snap.adapter+":"+snap.ref)
+	switch loc.kind {
+	case locateByLink:
+		keys = append(keys,
+			previewLinkCacheKey("", loc.link),
+			previewLinkCacheKey(snap.adapter, loc.link),
+		)
+	case locateByWork:
+		keys = append(keys, loc.cacheKey())
+	}
+	if prev != nil {
+		prevAdapter := emptyIfNull(prev.Adapter)
+		if prevLink := strings.TrimSpace(emptyIfNull(prev.Link)); prevLink != "" {
+			keys = append(keys,
+				previewLinkCacheKey("", prevLink),
+				previewLinkCacheKey(prevAdapter, prevLink),
+			)
+		}
+		if loc.kind != locateBySavedRef && prevAdapter != "" && len(prev.Ref) > 0 {
+			keys = append(keys, previewRefCacheKey(prevAdapter, prev.Ref))
+		}
+	}
+	s.deletePreviewCache(keys...)
+}
+
 // saveCollectionTx SaveCollection 的写入事务，返回删掉的槽位数。
-func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, id int64, f CollectionForm, r resolved, entries []Entry, cleaned []Override) (int, error) {
+func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, id int64, f CollectionForm, loc collectionLocator, r resolved, entries []Entry, cleaned []Override) (int, error) {
 	q := s.q.WithTx(tx)
 	locked, err := lockSeasonBindingExclusive(ctx, tx, q, id)
 	if err != nil {
@@ -182,7 +320,7 @@ func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, id int64, f C
 		EpisodePatterns: f.Rule.Patterns(),
 		Adapter:         r.adapter.ID(),
 		Ref:             r.ref,
-		Link:            nullIfEmpty(f.Link),
+		Link:            nullIfEmpty(loc.link),
 		NumberedByRule:  r.col.NumberedByRule,
 		Finished:        r.col.Finished,
 	}); err != nil {
@@ -198,7 +336,11 @@ func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, id int64, f C
 	if err != nil {
 		return 0, err
 	}
-	episodeIDs := Derive(entries, f.Mapping, episodes, overridesToMap(cleaned)).emptyEpisodeIDs()
+	plan := Derive(entries, f.Mapping, episodes, overridesToMap(cleaned))
+	if err := clearNonPendingItemErrors(ctx, q, id, plan.Items); err != nil {
+		return 0, err
+	}
+	episodeIDs := plan.emptyEpisodeIDs()
 	if len(episodeIDs) == 0 {
 		return 0, nil
 	}
@@ -212,11 +354,16 @@ type collectionPreviewTarget struct {
 	savedRef        source.CollectionRef
 }
 
-// PreviewNewCollection 新建的预览：识别链接、列出每个候选合集，按 f 里的集号规则和集号对应派生（这一季还没有这个季绑定的槽位），
-// 每个候选一组。未要求刷新（!f.Refresh）时复用近期同链接的短时预览缓存，调规则与集号对应不反复请求远端。
-// 不看 f.CollectionKind，不写库。季不存在为 404，其余错误见 listCandidates。
+// PreviewNewCollection 新建的预览：识别链接或按作品列出每个候选合集，按 f 里的集号规则和集号对应派生
+// （这一季还没有这个季绑定的槽位），每个候选一组。未要求刷新（!f.Refresh）时复用近期同定位的短时预览缓存。
+// 当链接命中多个可用源且未指定 adapter 时，不发上游请求，直接返回 Adapters 清单与空 Candidates。
+// 不看 f.CollectionKind，不写库。季不存在为 404，其余错误见 locateCandidates。
 func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f CollectionForm) (Preview, error) {
 	if err := ValidateOverrides(f.Overrides, true); err != nil {
+		return Preview{}, err
+	}
+	loc, err := resolveLocator(f, nil)
+	if err != nil {
 		return Preview{}, err
 	}
 	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
@@ -224,24 +371,28 @@ func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f Co
 	}
 	target := collectionPreviewTarget{seasonID: seasonID}
 	if !f.Refresh {
-		if adapter, listed, cached := s.getPreviewCache(f.Link); cached {
+		if adapter, listed, cached := s.getPreviewCache(loc.cacheKey()); cached {
 			return s.renderCollectionPreview(ctx, target, f, adapter, listed)
 		}
 	}
-	return s.fetchAndRenderCollectionPreview(ctx, target, f)
+	return s.fetchAndRenderCollectionPreview(ctx, target, f, loc)
 }
 
 // PreviewCollectionEdit 编辑的预览：
-//   - 未要求刷新（!f.Refresh）时：先查近期同链接的短时预览缓存（如刚点过「刷新合集」后继续微调规则），
-//     否则链接与已保存一致且库内有条目时直接基于库内条目本地派生（零远端请求）；
-//   - 要求刷新（f.Refresh）或缓存/本地未命中时，请求远端平台列出全部候选并写入短时预览缓存。
+//   - 未要求刷新（!f.Refresh）时：先查近期同定位的短时预览缓存（如刚点过「刷新合集」后继续微调规则），
+//     否则未更换作品、未切换适配器且链接与已保存一致（含无链接保持）且库内有条目时，直接基于库内条目本地派生（零远端请求）；
+//   - 要求刷新（f.Refresh）或缓存/本地未命中时，请求远端平台列出候选并写入短时预览缓存。
 //
-// 不写库。季绑定不存在为 404，文件夹的季绑定为 400，其余错误见 listCandidates。
+// 不写库。季绑定不存在为 404，文件夹的季绑定为 400，其余错误见 locateCandidates。
 func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f CollectionForm) (Preview, error) {
 	if err := ValidateOverrides(f.Overrides, true); err != nil {
 		return Preview{}, err
 	}
 	sb, err := s.getCollection(ctx, id)
+	if err != nil {
+		return Preview{}, err
+	}
+	loc, err := resolveLocator(f, &sb)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -252,10 +403,10 @@ func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f Collect
 		savedRef:        sb.Ref,
 	}
 	if !f.Refresh {
-		if adapter, listed, cached := s.getPreviewCache(f.Link); cached {
+		if adapter, listed, cached := s.getPreviewCache(loc.cacheKey()); cached {
 			return s.renderCollectionPreview(ctx, target, f, adapter, listed)
 		}
-		if sb.Adapter != nil && strings.TrimSpace(f.Link) == strings.TrimSpace(emptyIfNull(sb.Link)) {
+		if loc.matchesSaved {
 			if preview, ok, err := s.previewCollectionLocal(ctx, sb, f); err != nil {
 				return Preview{}, err
 			} else if ok {
@@ -263,7 +414,7 @@ func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f Collect
 			}
 		}
 	}
-	return s.fetchAndRenderCollectionPreview(ctx, target, f)
+	return s.fetchAndRenderCollectionPreview(ctx, target, f, loc)
 }
 
 func (s *Service) previewCollectionLocal(ctx context.Context, sb dao.GetSeasonBindingRow, f CollectionForm) (Preview, bool, error) {
@@ -297,13 +448,32 @@ func (s *Service) previewCollectionLocal(ctx context.Context, sb dao.GetSeasonBi
 	return Preview{Candidates: []Candidate{c}, FromSavedItems: true}, true, nil
 }
 
-func (s *Service) fetchAndRenderCollectionPreview(ctx context.Context, target collectionPreviewTarget, f CollectionForm) (Preview, error) {
-	adapter, listed, err := s.listCandidates(ctx, f.Link)
+func (s *Service) fetchAndRenderCollectionPreview(ctx context.Context, target collectionPreviewTarget, f CollectionForm, loc collectionLocator) (Preview, error) {
+	netCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
+	defer cancel()
+
+	located, err := s.locateCandidates(netCtx, loc)
 	if err != nil {
 		return Preview{}, err
 	}
-	s.putPreviewCache(f.Link, adapter, listed)
-	return s.renderCollectionPreview(ctx, target, f, adapter, listed)
+	if len(located.Adapters) > 0 {
+		opts := make([]AdapterOption, len(located.Adapters))
+		for i, a := range located.Adapters {
+			opts[i] = AdapterOption(a)
+		}
+		return Preview{Candidates: []Candidate{}, Adapters: opts}, nil
+	}
+	listed := make([]listedCandidate, len(located.Candidates))
+	for i, c := range located.Candidates {
+		col, err := fetchCandidateCollection(netCtx, located.Adapter, c)
+		if err != nil {
+			return Preview{}, err
+		}
+		listed[i] = listedCandidate{CollectionCandidate: c, col: col}
+	}
+
+	s.putPreviewCache(loc.cacheKey(), located.Adapter, listed)
+	return s.renderCollectionPreview(ctx, target, f, located.Adapter, listed)
 }
 
 func (s *Service) renderCollectionPreview(
@@ -324,13 +494,13 @@ func (s *Service) renderCollectionPreview(
 	return collectionPreview(adapter, listed, f, episodes, current)
 }
 
-// listedCandidate 链接识别出的一个候选合集，连同这次列出的内容。
+// listedCandidate 链接或作品识别出的一个候选合集，连同这次列出的内容。
 type listedCandidate struct {
 	source.CollectionCandidate
 	col source.Collection
 }
 
-// fetchCandidateCollection 获取候选合集内容：若识别链接时已顺带拿到合集则直接复用，否则请求适配器列出。
+// fetchCandidateCollection 获取候选合集内容：若识别时已顺带拿到合集则直接复用，否则请求适配器列出。
 func fetchCandidateCollection(ctx context.Context, adapter source.CollectionAdapter, c source.CollectionCandidate) (source.Collection, error) {
 	if c.Collection != nil {
 		return *c.Collection, nil
@@ -342,24 +512,44 @@ func fetchCandidateCollection(ctx context.Context, adapter source.CollectionAdap
 	return col, nil
 }
 
-// listCandidates 识别链接、列出每个候选合集，识别与列出共用 source.FetchTimeout。
-// 链接无法识别、不能作为合集绑定为 400；合集不存在为 422；上游故障、限流、超时为 502。
-func (s *Service) listCandidates(ctx context.Context, link string) (source.CollectionAdapter, []listedCandidate, error) {
-	netCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
-	defer cancel()
-	adapter, candidates, err := s.sources.ParseCollectionLink(netCtx, link)
-	if err != nil {
-		return nil, nil, bindingsvc.SourceAPIError(err)
-	}
-	listed := make([]listedCandidate, len(candidates))
-	for i, c := range candidates {
-		col, err := fetchCandidateCollection(netCtx, adapter, c)
+// locateCandidates 按定位方式解析出适配器与候选合集；链接命中多源且未指定 adapter 时返回非空 Adapters。
+func (s *Service) locateCandidates(ctx context.Context, loc collectionLocator) (source.CollectionLinkResult, error) {
+	switch loc.kind {
+	case locateByLink:
+		res, err := s.sources.ResolveCollectionLink(ctx, loc.link, loc.adapter)
 		if err != nil {
-			return nil, nil, err
+			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
 		}
-		listed[i] = listedCandidate{CollectionCandidate: c, col: col}
+		return res, nil
+
+	case locateByWork:
+		searcher, err := s.sources.GetSearcher(loc.adapter)
+		if err != nil {
+			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
+		}
+		colAdapter, err := s.sources.GetCollection(loc.adapter)
+		if err != nil {
+			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
+		}
+		cands, err := searcher.ResolveCollectionByWork(ctx, loc.workID)
+		if err != nil {
+			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
+		}
+		return source.CollectionLinkResult{Adapter: colAdapter, Candidates: cands}, nil
+
+	case locateBySavedRef:
+		colAdapter, err := s.sources.GetCollection(loc.adapter)
+		if err != nil {
+			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
+		}
+		return source.CollectionLinkResult{
+			Adapter:    colAdapter,
+			Candidates: []source.CollectionCandidate{{Ref: loc.ref}},
+		}, nil
+
+	default:
+		return source.CollectionLinkResult{}, fmt.Errorf("unknown collection locator kind %d", loc.kind)
 	}
-	return adapter, listed, nil
 }
 
 func fillCandidateMeta(c *Candidate, col source.Collection, d source.Display, current bool) {
@@ -387,7 +577,9 @@ func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidat
 		}
 		entries := collectionEntries(l.col, f.Rule)
 		c := newCandidate(Derive(entries, f.Mapping, episodes, overrideMap), filterOverrides(f.Overrides, entries))
-		c.CollectionKind = new(l.Kind)
+		if l.Kind != "" {
+			c.CollectionKind = new(l.Kind)
+		}
 		isCurrent := current != nil && source.CanonicalRef(source.Ref(l.Ref)) == currentCanonical
 		fillCandidateMeta(&c, l.col, d, isCurrent)
 		p.Candidates[i] = c
@@ -395,7 +587,7 @@ func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidat
 	return p, nil
 }
 
-// resolved 按链接和种类选定、列出的合集。
+// resolved 按定位方式和种类选定、列出的合集。
 type resolved struct {
 	adapter source.CollectionAdapter
 	ref     source.CollectionRef
@@ -410,28 +602,38 @@ func (r resolved) snapshot() *listedSnapshot {
 	}
 }
 
-// resolve 创建、保存时重新识别链接、按 kind 选候选，再列出合集；识别与列出共用 source.FetchTimeout。
-// 链接无法识别、不能作为合集绑定、选不出候选为 400；合集不存在为 422；上游故障、限流、超时为 502。
-func (s *Service) resolve(ctx context.Context, link, kind, savedAdapter string, savedRef source.CollectionRef) (resolved, error) {
+// resolve 创建、保存时按表单定位解析合集、按 kind 选候选并列出合集；识别与列出共用 source.FetchTimeout。
+// 链接命中多源且未指定 adapter 返回 400；链接无法识别、不能作为合集绑定、选不出候选为 400；合集不存在为 422；上游故障、限流、超时为 502。
+func (s *Service) resolve(ctx context.Context, loc collectionLocator, kind, savedAdapter string, savedRef source.CollectionRef) (resolved, error) {
 	netCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
 	defer cancel()
-	adapter, candidates, err := s.sources.ParseCollectionLink(netCtx, link)
-	if err != nil {
-		return resolved{}, bindingsvc.SourceAPIError(err)
-	}
-	var current source.CollectionRef
-	if savedAdapter == adapter.ID() {
-		current = savedRef
-	}
-	chosen, err := chooseCandidate(candidates, kind, current)
+
+	located, err := s.locateCandidates(netCtx, loc)
 	if err != nil {
 		return resolved{}, err
 	}
-	col, err := fetchCandidateCollection(netCtx, adapter, chosen)
+	if len(located.Adapters) > 0 {
+		return resolved{}, errAdapterRequired
+	}
+
+	var chosen source.CollectionCandidate
+	if loc.kind == locateBySavedRef {
+		chosen = located.Candidates[0]
+	} else {
+		var current source.CollectionRef
+		if savedAdapter == located.Adapter.ID() {
+			current = savedRef
+		}
+		chosen, err = chooseCandidate(located.Candidates, kind, current)
+		if err != nil {
+			return resolved{}, err
+		}
+	}
+	col, err := fetchCandidateCollection(netCtx, located.Adapter, chosen)
 	if err != nil {
 		return resolved{}, err
 	}
-	return resolved{adapter: adapter, ref: chosen.Ref, col: col}, nil
+	return resolved{adapter: located.Adapter, ref: chosen.Ref, col: col}, nil
 }
 
 // chooseCandidate 按 kind 选候选：只有一个候选时 kind 可以为空；有多个候选且 kind 为空时，
