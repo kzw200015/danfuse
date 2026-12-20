@@ -42,5 +42,5 @@
 
 ## Jellyfin 适配器的测试
 
-- 用 `httptest` 回放 `testdata/` 里的真实样本；加 `-update` 时从 `e2e/` 环境重新抓取：`go test ./internal/catalog/jellyfin -run TestListSamples -update`（需要先按 `e2e/README.md` 搭好环境）。
+- 用 `httptest` 离线回放 `testdata/` 里覆盖 Jellyfin 10.11 与 12.1 的真实响应样本。
 - JSON 样本按"路径 + ParentId"命名，海报样本按条目 Id 存成原始图片 `image-<Id>.jpg`/`.png`，回放时 Content-Type 按内容识别。

@@ -9,7 +9,7 @@ danfuse 由 `backend/`（Go · net/http + chi/v5 · pgx/v5 · sqlc · goose · v
 - Go 1.27+（具体版本见 `backend/go.mod`）
 - Node.js 22.18+ 或 24.12+，pnpm 12（版本由 `frontend/package.json` 的 `packageManager` 固定，`corepack enable` 后自动使用）
 - PostgreSQL 18，本地没有时用 Docker 起一个（见下文）
-- Docker：后端的数据库测试、`go run ./cmd/dev schema` 和端到端环境都要用
+- Docker：后端的数据库测试和 `go run ./cmd/dev schema` 都要用
 - 修改 SQL 查询需要 [sqlc](https://docs.sqlc.dev)，代码检查与格式化需要 [golangci-lint](https://golangci-lint.run) v2；goose 不用单独安装，通过 `go run` 调用
 
 ## 项目结构
@@ -37,7 +37,6 @@ danfuse 由 `backend/`（Go · net/http + chi/v5 · pgx/v5 · sqlc · goose · v
 │       ├── hooks/      # 查询键与查询 hook
 │       ├── router/     # 路由
 │       └── views/      # 页面
-├── e2e/                # 端到端环境（Jellyfin 10.11、12.1，PostgreSQL 18 与 danfuse）
 ├── docs/               # 架构决策（adr/）、各模块的架构（architecture/）、文档用的图片
 ├── Dockerfile          # 多阶段构建镜像
 └── compose.yaml        # 部署示例
@@ -55,8 +54,6 @@ docker run -d --name danfuse-postgres \
   -p 5432:5432 postgres:18
 ```
 
-也可以直接用[端到端环境](#端到端环境)里的 PostgreSQL 和 Jellyfin。
-
 ### 2. 启动后端
 
 ```sh
@@ -71,7 +68,7 @@ go run ./cmd/dev run
 go run ./cmd/server -config configs/config.yaml -migrate-only
 ```
 
-要同步目录，在配置里填上 `catalog_source`（可以连端到端环境里的 Jellyfin，见 [`e2e/README.md`](e2e/README.md) 的"连接本地运行的 danfuse"）。探针接口为 `/api/livez`（存活）与 `/api/readyz`（就绪）。
+要同步目录，在配置里填上 `catalog_source`。探针接口为 `/api/livez`（存活）与 `/api/readyz`（就绪）。
 
 ### 3. 启动前端
 
@@ -129,11 +126,7 @@ CI（`.github/workflows/ci.yml`）在 PR 和推送 main 时跑同样的检查（
 
 外部系统的适配器平时只回放 `testdata/` 里的样本，不联网；加 `-update` 时才请求真实的服务并重新录制。`-update` 只作用于负责录制的那个用例，其他用例始终只回放。下面的命令都在 `backend/` 下执行。
 
-**Jellyfin**：样本从[端到端环境](#端到端环境)里的 10.11 和 12.1 实例抓取，媒体库是虚构的，不用脱敏。先按 `e2e/README.md` 搭好环境，再：
-
-```sh
-go test ./internal/catalog/jellyfin -run TestListSamples -update
-```
+**Jellyfin**：样本保存在 `internal/catalog/jellyfin/testdata/`（覆盖 10.11 与 12.1 两个版本的虚构媒体库响应），测试时离线回放。
 
 **B 站**：适配器有一个默认关闭的 live 模式，用一份固定的公开视频列表验证真实的 B 站，CI 不请求 B 站：
 
@@ -175,20 +168,6 @@ DANFUSE_SOURCES_DANDANPLAY_APP_ID=... DANFUSE_SOURCES_DANDANPLAY_APP_SECRET=... 
 ```
 
 - `-update` 会清空 `testdata/`，脱敏弹幕正文（替换为"弹幕1、弹幕2……"）与 `p` 中用户标识并截断样本条数，不落盘任何凭据；样本说明见 `internal/source/dandanplay/live_test.go` 开头。
-
-### 端到端环境
-
-[`e2e/`](e2e/) 用一个虚构的测试媒体库同时起 Jellyfin 10.11 和 12.1，再加上 PostgreSQL 18 和用本地源码构建的 danfuse，用来验收同步、抓取 Jellyfin 的测试样本、手工试用插件。需要 Docker（含 compose）、ffmpeg、curl、jq：
-
-```sh
-cd e2e
-./gen-media.sh                                           # 生成测试媒体库到 media/
-docker compose up -d jellyfin-10-11 jellyfin-12-1 postgres
-./init-jellyfin.sh                                       # 初始化两个 Jellyfin，API key 写进 e2e/.env
-docker compose up -d --build danfuse                     # 构建并启动 danfuse，http://localhost:28080
-```
-
-切换同步的 Jellyfin 版本、连接本地运行的后端、安装 jellyfin-danmaku 插件、重建环境，以及测试媒体库覆盖的情况，见 [`e2e/README.md`](e2e/README.md)。
 
 ## 数据库迁移
 

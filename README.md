@@ -597,7 +597,7 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 
 ## 开发
 
-欢迎贡献。本地开发环境、常用命令、测试（数据库测试需要 Docker）、端到端测试环境、数据库迁移规则和提交约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+欢迎贡献。本地开发环境、常用命令、测试（数据库测试需要 Docker）、数据库迁移规则和提交约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 免责声明
 
