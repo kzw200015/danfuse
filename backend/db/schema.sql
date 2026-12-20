@@ -178,6 +178,8 @@ CREATE TABLE public.season_binding_collection_items (
     label text NOT NULL,
     last_error text,
     last_error_at timestamp with time zone,
+    bangumi_episode_id bigint,
+    CONSTRAINT season_binding_collection_items_bangumi_episode_id_check CHECK ((bangumi_episode_id > 0)),
     CONSTRAINT season_binding_collection_items_error_pair_check CHECK (((last_error IS NULL) = (last_error_at IS NULL))),
     CONSTRAINT season_binding_collection_items_position_check CHECK (("position" >= 1))
 );
@@ -220,6 +222,15 @@ ALTER TABLE public.season_binding_folder_entries ALTER COLUMN id ADD GENERATED A
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+CREATE TABLE public.season_binding_overrides (
+    season_binding_id bigint NOT NULL,
+    entry_key text NOT NULL,
+    action text NOT NULL,
+    episode_number integer,
+    CONSTRAINT season_binding_overrides_action_check CHECK ((((action = 'pin'::text) AND (episode_number IS NOT NULL) AND (episode_number >= 0)) OR ((action = 'ignore'::text) AND (episode_number IS NULL)))),
+    CONSTRAINT season_binding_overrides_entry_key_check CHECK ((entry_key <> ''::text))
 );
 
 CREATE TABLE public.season_bindings (
@@ -396,6 +407,9 @@ ALTER TABLE ONLY public.season_binding_folder_entries
 ALTER TABLE ONLY public.season_binding_folder_entries
     ADD CONSTRAINT season_binding_folder_entries_season_binding_id_label_key UNIQUE (season_binding_id, label);
 
+ALTER TABLE ONLY public.season_binding_overrides
+    ADD CONSTRAINT season_binding_overrides_pkey PRIMARY KEY (season_binding_id, entry_key);
+
 ALTER TABLE ONLY public.season_bindings
     ADD CONSTRAINT season_bindings_id_kind_key UNIQUE (id, kind);
 
@@ -427,6 +441,8 @@ CREATE INDEX danmaku_binding_id_time_ms_idx ON public.danmaku USING btree (bindi
 CREATE INDEX season_binding_collection_items_error_idx ON public.season_binding_collection_items USING btree (season_binding_id) WHERE (last_error IS NOT NULL);
 
 CREATE INDEX season_binding_collections_follow_idx ON public.season_binding_collections USING btree (last_checked_at NULLS FIRST, season_binding_id) WHERE follow;
+
+CREATE UNIQUE INDEX season_binding_overrides_pin_episode_idx ON public.season_binding_overrides USING btree (season_binding_id, episode_number) WHERE (action = 'pin'::text);
 
 CREATE INDEX season_bindings_season_id_idx ON public.season_bindings USING btree (season_id);
 
@@ -477,6 +493,9 @@ ALTER TABLE ONLY public.season_binding_folder_entries
 
 ALTER TABLE ONLY public.season_binding_folder_entries
     ADD CONSTRAINT season_binding_folder_entries_season_binding_id_kind_fkey FOREIGN KEY (season_binding_id, kind) REFERENCES public.season_bindings(id, kind) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.season_binding_overrides
+    ADD CONSTRAINT season_binding_overrides_season_binding_id_fkey FOREIGN KEY (season_binding_id) REFERENCES public.season_bindings(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.season_bindings
     ADD CONSTRAINT season_bindings_season_id_fkey FOREIGN KEY (season_id) REFERENCES public.seasons(id) ON DELETE CASCADE;

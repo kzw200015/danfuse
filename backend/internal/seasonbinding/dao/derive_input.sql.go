@@ -10,7 +10,7 @@ import (
 )
 
 const listSeasonBindingItems = `-- name: ListSeasonBindingItems :many
-SELECT season_binding_id, ref, position, number, label, last_error, last_error_at
+SELECT season_binding_id, ref, position, number, label, last_error, last_error_at, bangumi_episode_id
 FROM season_binding_collection_items
 WHERE season_binding_id = $1
 ORDER BY "position"
@@ -34,6 +34,7 @@ func (q *Queries) ListSeasonBindingItems(ctx context.Context, seasonBindingID in
 			&i.Label,
 			&i.LastError,
 			&i.LastErrorAt,
+			&i.BangumiEpisodeID,
 		); err != nil {
 			return nil, err
 		}
@@ -46,7 +47,7 @@ func (q *Queries) ListSeasonBindingItems(ctx context.Context, seasonBindingID in
 }
 
 const listSeasonBindingItemsBySeasonBindings = `-- name: ListSeasonBindingItemsBySeasonBindings :many
-SELECT season_binding_id, ref, position, number, label, last_error, last_error_at
+SELECT season_binding_id, ref, position, number, label, last_error, last_error_at, bangumi_episode_id
 FROM season_binding_collection_items
 WHERE season_binding_id = ANY($1::bigint[])
 ORDER BY season_binding_id, "position"
@@ -70,6 +71,7 @@ func (q *Queries) ListSeasonBindingItemsBySeasonBindings(ctx context.Context, se
 			&i.Label,
 			&i.LastError,
 			&i.LastErrorAt,
+			&i.BangumiEpisodeID,
 		); err != nil {
 			return nil, err
 		}
@@ -84,6 +86,7 @@ func (q *Queries) ListSeasonBindingItemsBySeasonBindings(ctx context.Context, se
 const listSeasonEpisodeBindings = `-- name: ListSeasonEpisodeBindings :many
 SELECT e.id,
        e.number,
+       e.bangumi_episode_id,
        b.id              AS binding_id,
        b.season_binding_id,
        br.adapter        AS binding_adapter,
@@ -102,6 +105,7 @@ ORDER BY e.number, b.id
 type ListSeasonEpisodeBindingsRow struct {
 	ID               int64
 	Number           int32
+	BangumiEpisodeID *int64
 	BindingID        *int64
 	SeasonBindingID  *int64
 	BindingAdapter   *string
@@ -125,6 +129,7 @@ func (q *Queries) ListSeasonEpisodeBindings(ctx context.Context, seasonID int64)
 		if err := rows.Scan(
 			&i.ID,
 			&i.Number,
+			&i.BangumiEpisodeID,
 			&i.BindingID,
 			&i.SeasonBindingID,
 			&i.BindingAdapter,
@@ -147,6 +152,7 @@ const listSeasonEpisodeBindingsBySeasons = `-- name: ListSeasonEpisodeBindingsBy
 SELECT e.season_id,
        e.id,
        e.number,
+       e.bangumi_episode_id,
        b.id              AS binding_id,
        b.season_binding_id,
        br.adapter        AS binding_adapter,
@@ -166,6 +172,7 @@ type ListSeasonEpisodeBindingsBySeasonsRow struct {
 	SeasonID         int64
 	ID               int64
 	Number           int32
+	BangumiEpisodeID *int64
 	BindingID        *int64
 	SeasonBindingID  *int64
 	BindingAdapter   *string
@@ -189,6 +196,7 @@ func (q *Queries) ListSeasonEpisodeBindingsBySeasons(ctx context.Context, season
 			&i.SeasonID,
 			&i.ID,
 			&i.Number,
+			&i.BangumiEpisodeID,
 			&i.BindingID,
 			&i.SeasonBindingID,
 			&i.BindingAdapter,

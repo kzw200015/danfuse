@@ -224,15 +224,18 @@ describe('移动端底部抽屉与响应式弹层', () => {
           current: true,
           items: [
             {
+              entryKey: 'k1',
               label: '星海旅人 / 第1集',
               number: 1,
               episodeNumber: 1,
               status: 'keep',
+              matchSource: 'auto',
               reason: null,
               replaces: null,
             },
           ],
           removed: [],
+          overrides: [],
           summary: { create: 0, replace: 0, remove: 0, keep: 1 },
         },
       ],

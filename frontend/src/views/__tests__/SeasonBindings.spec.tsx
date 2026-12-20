@@ -135,10 +135,12 @@ beforeEach(() => {
 /** 一个条目派生的结果，默认是对到 episodeNumber 集、新建的 */
 function item(label: string, number: number | null, patch: Partial<Item> = {}): Item {
   return {
+    entryKey: label,
     label,
     number,
     episodeNumber: number,
     status: 'create',
+    matchSource: number === null ? '' : 'auto',
     reason: null,
     replaces: null,
     ...patch,
@@ -157,6 +159,7 @@ function candidate(patch: Partial<Candidate> = {}): Candidate {
     current: false,
     items: [],
     removed: [],
+    overrides: [],
     summary: { create: 0, replace: 0, remove: 0, keep: 0 },
     ...patch,
   }
@@ -170,6 +173,7 @@ function previewRows(region: ReturnType<typeof within>) {
     .map((row) =>
       within(row)
         .getAllByRole('cell')
+        .slice(0, 3)
         .map((c) => c.textContent),
     )
 }
@@ -1006,6 +1010,284 @@ describe('季绑定卡片', () => {
 
     await waitFor(() => expect(deleteSeasonBinding).toHaveBeenCalledWith(id))
     expect(await screen.findByText('已删除季绑定')).toBeInTheDocument()
+  })
+})
+
+describe('三层匹配与行内条目覆盖', () => {
+  it('合集预览表展示 ID 精确匹配/手动指定/已忽略标识，支持指定本季集号、输入非负整数、忽略与恢复默认，同层撞车标红并禁用保存', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.mocked(previewNewCollection).mockImplementation(async (_, form) => {
+      const ovMap = new Map((form.overrides ?? []).map((o) => [o.entryKey, o]))
+      const pinCounts = new Map<number, number>()
+      for (const o of ovMap.values()) {
+        if (o.action === 'pin') pinCounts.set(o.episode, (pinCounts.get(o.episode) ?? 0) + 1)
+      }
+      const makeRow = (
+        entryKey: string,
+        label: string,
+        num: number | null,
+        fallback: Partial<Item>,
+      ): Item => {
+        const ov = ovMap.get(entryKey)
+        if (ov?.action === 'ignore') {
+          return item(label, num, {
+            entryKey,
+            episodeNumber: null,
+            status: 'ignored',
+            matchSource: 'override',
+          })
+        }
+        if (ov?.action === 'pin') {
+          if ((pinCounts.get(ov.episode) ?? 0) > 1) {
+            return item(label, num, {
+              entryKey,
+              episodeNumber: null,
+              status: 'unmatched',
+              matchSource: 'override',
+              reason: '手动指定的集号重复',
+            })
+          }
+          return item(label, num, {
+            entryKey,
+            episodeNumber: ov.episode,
+            status: ov.episode <= 2 ? 'create' : 'noEpisode',
+            matchSource: 'override',
+          })
+        }
+        return item(label, num, { entryKey, ...fallback })
+      }
+      return {
+        fromSavedItems: false,
+        candidates: [
+          candidate({
+            collectionKind: 'MAIN',
+            sourceLabel: 'Animeko 本篇',
+            title: '三层匹配番',
+            finished: false,
+            overrides: form.overrides ?? [],
+            items: [
+              makeRow('k-bgm', '第1话', 1, {
+                episodeNumber: 1,
+                status: 'create',
+                matchSource: 'bangumiId',
+              }),
+              makeRow('k-sp', 'SP 29.1', null, {
+                episodeNumber: null,
+                status: 'unmatched',
+                matchSource: '',
+                reason: '集号「29.1」不是整数',
+              }),
+            ],
+            summary: { create: 1, replace: 0, remove: 0, keep: 0 },
+          }),
+        ],
+      }
+    })
+    vi.mocked(createCollection).mockImplementation(async () => collectionDetail(1))
+
+    const form = await openCollectionForm('https://bgm.tv/subject/400602')
+    const table = within(await form.findByRole('table', { name: '预览表' }))
+
+    // 1. 精确匹配标识清晰展示
+    const rowBgm = within(table.getAllByRole('row')[1]!)
+    expect(rowBgm.getByText('ID 精确匹配')).toBeInTheDocument()
+
+    // 2. 给 SP 行通过本季已有集快捷列表指定到第 2 集 -> 防抖触发预览并显示「手动指定」
+    const rowSp = within(table.getAllByRole('row')[2]!)
+    fireEvent.click(rowSp.getByRole('button', { name: /指定集号/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '第 2 集' }))
+    await advance(600)
+    await waitFor(() =>
+      expect(previewNewCollection).toHaveBeenLastCalledWith(11, {
+        link: 'https://bgm.tv/subject/400602',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        overrides: [{ entryKey: 'k-sp', action: 'pin', episode: 2 }],
+      }),
+    )
+    expect(await rowSp.findByText('手动指定')).toBeInTheDocument()
+    expect(rowSp.getByRole('button', { name: '恢复默认' })).toBeInTheDocument()
+
+    // 3. 把第 1 话也手动指定到第 2 集 -> 同层手动撞车，标红且禁用创建按钮
+    fireEvent.click(rowBgm.getByRole('button', { name: /指定集号/ }))
+    const epInput = await screen.findByRole('textbox', { name: '目标本地集号' })
+    fireEvent.change(epInput, { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: '确定' }))
+    await advance(600)
+    await waitFor(() =>
+      expect(form.getByText('存在手动指定的集号重复，请调整后再保存')).toBeInTheDocument(),
+    )
+    expect(form.getByRole('button', { name: '创建' })).toBeDisabled()
+    expect(rowBgm.getAllByRole('cell')[2]).toHaveClass('text-destructive')
+    expect(rowSp.getAllByRole('cell')[2]).toHaveClass('text-destructive')
+
+    // 4. 将第 1 话改为「忽略」，解除撞车并启用创建按钮，提交时携带 overrides
+    fireEvent.click(rowBgm.getByRole('button', { name: '忽略' }))
+    await advance(600)
+    await waitFor(() => expect(rowBgm.getByText('已忽略')).toBeInTheDocument())
+    await waitFor(() => expect(form.getByRole('button', { name: '创建' })).toBeEnabled())
+
+    fireEvent.click(form.getByRole('button', { name: '创建' }))
+    await waitFor(() =>
+      expect(createCollection).toHaveBeenCalledWith(11, {
+        link: 'https://bgm.tv/subject/400602',
+        collectionKind: 'MAIN',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        overrides: [
+          { entryKey: 'k-sp', action: 'pin', episode: 2 },
+          { entryKey: 'k-bgm', action: 'ignore' },
+        ],
+        follow: true,
+        defaultOffset: 0,
+      }),
+    )
+  })
+
+  it('编辑合集与文件夹回填已保存的 overrides，修改后保存带上最新 overrides', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    Object.assign(serverBinding(1), {
+      overrides: [{ entryKey: 'k-sp', action: 'pin', episode: 2 }],
+    })
+    addBinding(
+      folderSeasonBinding(2, {
+        title: '来自新世界',
+        overrides: [{ entryKey: 'SP', action: 'ignore' }],
+      }),
+    )
+    vi.mocked(previewCollectionEdit).mockResolvedValue({
+      fromSavedItems: true,
+      candidates: [
+        candidate({
+          current: true,
+          overrides: [{ entryKey: 'k-sp', action: 'pin', episode: 2 }],
+          items: [
+            item('SP', null, { entryKey: 'k-sp', episodeNumber: 2, matchSource: 'override' }),
+          ],
+          summary: { create: 1, replace: 0, remove: 0, keep: 0 },
+        }),
+      ],
+    })
+    vi.mocked(saveCollection).mockImplementation(async (id) => collectionDetail(id))
+
+    renderRoutes('/catalog/1/11')
+    const sb = await card('星海旅人 第一季')
+    fireEvent.click(sb.getByRole('button', { name: '编辑' }))
+    const form = within(sb.getByRole('region', { name: '编辑季绑定' }))
+
+    await waitFor(() =>
+      expect(previewCollectionEdit).toHaveBeenCalledWith(1, {
+        link: 'https://b23.tv/ss41410',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        overrides: [{ entryKey: 'k-sp', action: 'pin', episode: 2 }],
+        refresh: false,
+      }),
+    )
+    const table = within(await form.findByRole('table', { name: '预览表' }))
+    const row = within(table.getAllByRole('row')[1]!)
+    // 点「恢复默认」清除覆盖
+    fireEvent.click(row.getByRole('button', { name: '恢复默认' }))
+    await advance(600)
+    await waitFor(() =>
+      expect(previewCollectionEdit).toHaveBeenLastCalledWith(1, {
+        link: 'https://b23.tv/ss41410',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        refresh: false,
+      }),
+    )
+    fireEvent.click(form.getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(saveCollection).toHaveBeenCalledWith(1, {
+        link: 'https://b23.tv/ss41410',
+        collectionKind: 'bangumi',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+      }),
+    )
+
+    // 文件夹编辑：回填并修改覆盖，保存时把 overrides 传给 saveFolder
+    vi.mocked(previewFolderEdit).mockResolvedValue({
+      fromSavedItems: false,
+      candidates: [
+        candidate({
+          collectionKind: null,
+          title: '来自新世界',
+          sourceUrl: null,
+          sourceLabel: null,
+          numberedByRule: true,
+          current: true,
+          overrides: [{ entryKey: 'SP', action: 'pin', episode: 2 }],
+          items: [
+            item('来自新世界 / SP', null, {
+              entryKey: 'SP',
+              episodeNumber: 2,
+              matchSource: 'override',
+            }),
+          ],
+          summary: { create: 1, replace: 0, remove: 0, keep: 0 },
+        }),
+      ],
+    })
+    vi.mocked(saveFolder).mockImplementation(async (id) => folderDetail(id))
+
+    const folderCard = await card('来自新世界')
+    fireEvent.click(folderCard.getByRole('button', { name: '编辑' }))
+    const folderForm = within(folderCard.getByRole('region', { name: '编辑「来自新世界」' }))
+    await waitFor(() =>
+      expect(previewFolderEdit).toHaveBeenCalledWith(2, {
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        overrides: [{ entryKey: 'SP', action: 'ignore' }],
+      }),
+    )
+    const folderTable = within(await folderForm.findByRole('table', { name: '预览表' }))
+    const folderRow = within(folderTable.getAllByRole('row')[1]!)
+    fireEvent.click(folderRow.getByRole('button', { name: /指定集号/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '第 2 集' }))
+    await advance(600)
+    await waitFor(() => expect(folderForm.getByRole('button', { name: '保存' })).toBeEnabled())
+    fireEvent.click(folderForm.getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(saveFolder).toHaveBeenCalledWith(
+        2,
+        null,
+        {
+          episodePatterns: defaultPatterns,
+          mappingFrom: 1,
+          mappingTo: 1,
+          overrides: [{ entryKey: 'SP', action: 'pin', episode: 2 }],
+        },
+        expect.any(Function),
+      ),
+    )
+  })
+
+  it('详情条目表展示 ID 精确匹配、手动指定与已忽略状态', async () => {
+    parts[1] = {
+      items: [
+        item('第1话', 1, { status: 'keep', matchSource: 'bangumiId' }),
+        item('SP', null, { status: 'keep', episodeNumber: 2, matchSource: 'override' }),
+        item('预告', null, { status: 'ignored', episodeNumber: null, matchSource: 'override' }),
+      ],
+      emptySlots: [],
+    }
+    renderRoutes('/catalog/1/11')
+    const sb = await card('星海旅人 第一季')
+    fireEvent.click(sb.getByRole('button', { name: '条目表' }))
+
+    const table = within(await sb.findByRole('table', { name: '条目表' }))
+    const rows = table.getAllByRole('row').slice(1)
+    expect(within(rows[0]!).getByText('ID 精确匹配')).toBeInTheDocument()
+    expect(within(rows[1]!).getByText('手动指定')).toBeInTheDocument()
+    expect(within(rows[2]!).getByText('已忽略')).toBeInTheDocument()
   })
 })
 

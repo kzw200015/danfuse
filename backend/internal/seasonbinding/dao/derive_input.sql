@@ -3,6 +3,7 @@
 -- 单条查询在同一次 MVCC 快照内同时提供槽位与占用源，避免两段查询之间的快照不一致。
 SELECT e.id,
        e.number,
+       e.bangumi_episode_id,
        b.id              AS binding_id,
        b.season_binding_id,
        br.adapter        AS binding_adapter,
@@ -36,6 +37,7 @@ ORDER BY season_binding_id, "position";
 SELECT e.season_id,
        e.id,
        e.number,
+       e.bangumi_episode_id,
        b.id              AS binding_id,
        b.season_binding_id,
        br.adapter        AS binding_adapter,

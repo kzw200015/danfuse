@@ -59,7 +59,8 @@ func TestCollectionDetail(t *testing.T) {
 		got := env.get(created.ID)
 		want := service.View{
 			ID: 1, SeasonID: 1, Kind: "collection", Title: "某番剧",
-			EpisodePatterns: seasonbinding.DefaultEpisodeRule().Patterns(), MappingFrom: 1, MappingTo: 1, BindingCount: 2,
+			EpisodePatterns: seasonbinding.DefaultEpisodeRule().Patterns(), MappingFrom: 1, MappingTo: 1,
+			Overrides: []service.OverrideView{}, BindingCount: 2,
 			CollectionView: &service.CollectionView{
 				Adapter: "fake", Link: new("list/s"), SourceURL: new("https://fake.test/list/s"), SourceLabel: "假合集 s",
 				Finished: true, Follow: true, Status: "active", LastCheckedAt: &start,
@@ -122,7 +123,7 @@ func TestFolderDetail(t *testing.T) {
 			"星海旅人 / 01 keep 1", "星海旅人 / 02 create 2", "星海旅人 / 花絮 unmatched - 不符合集号规则",
 		})
 		testutil.AssertJSON(t, d.Items[0], `{
-			"label": "星海旅人 / 01", "number": 1, "episodeNumber": 1, "status": "keep", "reason": null, "replaces": null,
+			"entryKey": "01", "label": "星海旅人 / 01", "number": 1, "episodeNumber": 1, "status": "keep", "matchSource": "auto", "reason": null, "replaces": null,
 			"lastError": null, "lastErrorAt": null
 		}`)
 		testutil.AssertJSON(t, d.EmptySlots, `[]`)
@@ -148,7 +149,7 @@ func TestListBySeries(t *testing.T) {
 		if len(views[1]) != 2 || views[1][0].ID != folder {
 			t.Fatalf("第 1 季的季绑定 = %+v", views[1])
 		}
-		common := []string{"bindingCount", "createdAt", "defaultOffset", "episodePatterns", "id", "kind", "mappingFrom", "mappingTo", "seasonId", "title"}
+		common := []string{"bindingCount", "createdAt", "defaultOffset", "episodePatterns", "id", "kind", "mappingFrom", "mappingTo", "overrides", "seasonId", "title"}
 		for i, want := range []struct {
 			kind, title string
 			bindings    int32
