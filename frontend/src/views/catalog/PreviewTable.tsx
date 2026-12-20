@@ -62,7 +62,7 @@ function isPinConflictItem(item: Item) {
   return item.matchSource === 'override' && item.status === 'unmatched'
 }
 
-/** 非自动匹配来源的徽标（ID 精确匹配 / 手动指定） */
+/** 非自动匹配来源的徽标（Bangumi 匹配 / 手动指定） */
 function MatchSourceBadge({ item }: { item: Item }) {
   const label = matchSourceLabel(item)
   if (!label) return null

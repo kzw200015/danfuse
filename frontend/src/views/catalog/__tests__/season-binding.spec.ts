@@ -164,7 +164,7 @@ describe('previewStatusText', () => {
 
 describe('matchSourceLabel', () => {
   it.each([
-    [derived({ matchSource: 'bangumiId' }), 'ID 精确匹配'],
+    [derived({ matchSource: 'bangumiId' }), 'Bangumi 匹配'],
     [derived({ matchSource: 'override', status: 'create' }), '手动指定'],
     [derived({ matchSource: 'override', status: 'unmatched', episodeNumber: null }), '手动指定'],
     [derived({ matchSource: 'override', status: 'ignored', episodeNumber: null }), null],

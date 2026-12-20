@@ -255,7 +255,7 @@ func Derive(entries []Entry, m seasonbinding.Mapping, episodes map[int]Episode, 
 		case MatchSourceOverride:
 			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: fmt.Sprintf("第 %d 集已被手动指定", target)}
 		case MatchSourceBangumiID:
-			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: fmt.Sprintf("第 %d 集已被精确匹配", target)}
+			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: fmt.Sprintf("第 %d 集已被 Bangumi 匹配", target)}
 		default:
 			assign(i, e, target, MatchSourceAuto)
 		}
