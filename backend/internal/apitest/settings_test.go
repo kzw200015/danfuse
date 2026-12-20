@@ -35,10 +35,35 @@ func (a fakeAuthAdapter) Fetch(context.Context, source.Ref) (source.Fetched, err
 	return source.Fetched{}, nil
 }
 
+// fakeSearchAdapter 仅用于测试 GET /api/settings 的 capabilities.search 输出。
+type fakeSearchAdapter struct {
+	fakeAuthAdapter
+}
+
+var _ source.Searcher = fakeSearchAdapter{}
+
+func (a fakeSearchAdapter) SearchWorks(context.Context, string) ([]source.SearchWork, error) {
+	return nil, nil
+}
+
+func (a fakeSearchAdapter) ResolveCollectionByWork(context.Context, string) ([]source.CollectionCandidate, error) {
+	return nil, nil
+}
+
+func (a fakeSearchAdapter) ListWorkEpisodes(context.Context, string) ([]source.WorkEpisode, error) {
+	return nil, nil
+}
+
+func (a fakeSearchAdapter) ResolveTarget(string) (source.Ref, error) {
+	return nil, nil
+}
+
 func TestSettings(t *testing.T) {
 	defaults := config.Defaults()
 	const apiKey = "0123456789abcdef-api-key"
 	const sessdata = "1a2b3c4d%2C1790000000%2Cabcde*a1"
+	const dandanAppID = "dandan-test-app-id"
+	const dandanAppSecret = "dandan-test-app-secret"
 	const defaultDanmakuFile = `,"danmakuFile":{"extensions":[".xml",".json"]}`
 
 	tests := []struct {
@@ -91,14 +116,14 @@ func TestSettings(t *testing.T) {
 			registry: source.NewRegistry(
 				&testenv.FakeCollector{DisplayName: "合集假源"},
 				&testenv.FakeLinkAdapter{AdapterID: "linkonly", DisplayName: "仅单集假源"},
-				fakeAuthAdapter{id: "authed", name: "已配置凭据源", auth: &source.AuthStatus{Configured: true}},
+				fakeSearchAdapter{id: "searcher", name: "搜索假源", auth: &source.AuthStatus{Configured: true}},
 				fakeAuthAdapter{id: "unauthed", name: "未配置凭据源", auth: &source.AuthStatus{Configured: false, Detail: "可能受限"}},
 			),
 			wantData: `{"dandanplayToken":null,"catalogSource":null,"syncInterval":0,"sources":[` +
-				`{"id":"fake","name":"合集假源","capabilities":{"link":false,"collectionLink":true},"auth":null},` +
-				`{"id":"linkonly","name":"仅单集假源","capabilities":{"link":true,"collectionLink":false},"auth":null},` +
-				`{"id":"authed","name":"已配置凭据源","capabilities":{"link":false,"collectionLink":false},"auth":{"configured":true}},` +
-				`{"id":"unauthed","name":"未配置凭据源","capabilities":{"link":false,"collectionLink":false},"auth":{"configured":false,"detail":"可能受限"}}` +
+				`{"id":"fake","name":"合集假源","capabilities":{"link":false,"collectionLink":true,"search":false},"auth":null},` +
+				`{"id":"linkonly","name":"仅单集假源","capabilities":{"link":true,"collectionLink":false,"search":false},"auth":null},` +
+				`{"id":"searcher","name":"搜索假源","capabilities":{"link":false,"collectionLink":false,"search":true},"auth":{"configured":true}},` +
+				`{"id":"unauthed","name":"未配置凭据源","capabilities":{"link":false,"collectionLink":false,"search":false},"auth":{"configured":false,"detail":"可能受限"}}` +
 				`]}`,
 		},
 	}
@@ -112,7 +137,13 @@ func TestSettings(t *testing.T) {
 					Sync:           tt.sync,
 					Follow:         defaults.Follow,
 					ScheduledFetch: defaults.ScheduledFetch,
-					Sources:        config.Sources{Bilibili: tt.bilibili},
+					Sources: config.Sources{
+						Bilibili: tt.bilibili,
+						Dandanplay: config.DandanplaySource{
+							AppID:     dandanAppID,
+							AppSecret: dandanAppSecret,
+						},
+					},
 				}, tt.registry),
 			}, nil)
 
@@ -131,6 +162,9 @@ func TestSettings(t *testing.T) {
 			}
 			if strings.Contains(body, sessdata) {
 				t.Errorf("响应里出现了 SESSDATA：%s", body)
+			}
+			if strings.Contains(body, dandanAppID) || strings.Contains(body, dandanAppSecret) {
+				t.Errorf("响应里出现了弹弹play 凭据：%s", body)
 			}
 		})
 	}

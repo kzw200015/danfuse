@@ -33,9 +33,10 @@ type Config struct {
 
 // Sources 远端弹幕源适配器的配置。
 type Sources struct {
-	Bilibili Bilibili `mapstructure:"bilibili"`
-	Bahamut  Bahamut  `mapstructure:"bahamut"`
-	Animeko  Animeko  `mapstructure:"animeko"`
+	Bilibili   Bilibili         `mapstructure:"bilibili"`
+	Bahamut    Bahamut          `mapstructure:"bahamut"`
+	Animeko    Animeko          `mapstructure:"animeko"`
+	Dandanplay DandanplaySource `mapstructure:"dandanplay"`
 }
 
 type Server struct {
@@ -145,6 +146,22 @@ type Animeko struct {
 	// BaseURL Animeko 服务端基地址（可切换大陆镜像或自建服务端），加载时去掉末尾的 /。
 	BaseURL string `mapstructure:"base_url"`
 	// RateLimit 全局请求最小间隔（所有绑定、季绑定共用），必须大于 0。
+	RateLimit time.Duration `mapstructure:"rate_limit"`
+	// Proxy 可选的按源独立代理地址（支持 http://、https://、socks5://、socks5h://）；留空时沿用系统代理环境变量。不写日志。
+	Proxy string `mapstructure:"proxy"`
+}
+
+// DandanplaySource 弹弹play 远端弹幕源适配器（区别于对外提供弹弹 API 的顶层 Dandanplay 配置）。
+type DandanplaySource struct {
+	// AppID 弹弹play 开放平台 AppId，仅用于请求头鉴权，不写日志、不入库。
+	AppID string `mapstructure:"app_id"`
+	// AppSecret 弹弹play 开放平台 AppSecret，仅用于签名鉴权，不写日志、不入库。
+	AppSecret string `mapstructure:"app_secret"`
+	// WithRelated 拉取弹幕时是否同时拉取关联的第三方平台弹幕（默认开启）。
+	WithRelated bool `mapstructure:"with_related"`
+	// BaseURL 弹弹play Open API 基地址（可切换反代），加载时去掉末尾的 /。
+	BaseURL string `mapstructure:"base_url"`
+	// RateLimit 全局请求最小间隔（所有绑定、季绑定与搜索共用），必须大于 0。
 	RateLimit time.Duration `mapstructure:"rate_limit"`
 	// Proxy 可选的按源独立代理地址（支持 http://、https://、socks5://、socks5h://）；留空时沿用系统代理环境变量。不写日志。
 	Proxy string `mapstructure:"proxy"`
@@ -272,6 +289,13 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("sources.animeko.rate_limit", 200*time.Millisecond)
 	v.SetDefault("sources.animeko.proxy", "")
 
+	v.SetDefault("sources.dandanplay.app_id", "")
+	v.SetDefault("sources.dandanplay.app_secret", "")
+	v.SetDefault("sources.dandanplay.with_related", true)
+	v.SetDefault("sources.dandanplay.base_url", "https://api.dandanplay.net")
+	v.SetDefault("sources.dandanplay.rate_limit", 200*time.Millisecond)
+	v.SetDefault("sources.dandanplay.proxy", "")
+
 	v.SetDefault("danmaku_file.max_files", 50)
 	v.SetDefault("danmaku_file.max_file_mb", 10)
 	v.SetDefault("danmaku_file.max_upload_mb", 50)
@@ -290,6 +314,10 @@ func (c *Config) normalize() {
 	c.Sources.Bahamut.Proxy = strings.TrimSpace(c.Sources.Bahamut.Proxy)
 	c.Sources.Animeko.BaseURL = strings.TrimRight(strings.TrimSpace(c.Sources.Animeko.BaseURL), "/")
 	c.Sources.Animeko.Proxy = strings.TrimSpace(c.Sources.Animeko.Proxy)
+	c.Sources.Dandanplay.AppID = strings.TrimSpace(c.Sources.Dandanplay.AppID)
+	c.Sources.Dandanplay.AppSecret = strings.TrimSpace(c.Sources.Dandanplay.AppSecret)
+	c.Sources.Dandanplay.BaseURL = strings.TrimRight(strings.TrimSpace(c.Sources.Dandanplay.BaseURL), "/")
+	c.Sources.Dandanplay.Proxy = strings.TrimSpace(c.Sources.Dandanplay.Proxy)
 	jf := &c.CatalogSource.Jellyfin
 	jf.URL = strings.TrimRight(strings.TrimSpace(jf.URL), "/")
 	jf.PublicURL = strings.TrimRight(strings.TrimSpace(jf.PublicURL), "/")
@@ -468,6 +496,15 @@ func (c *Config) validateSources() error {
 		return errors.New("config: sources.animeko.rate_limit must be positive")
 	}
 	if err := validateProxyURL("sources.animeko.proxy", c.Sources.Animeko.Proxy); err != nil {
+		return err
+	}
+	if err := validateHTTPURL("sources.dandanplay.base_url", c.Sources.Dandanplay.BaseURL); err != nil {
+		return err
+	}
+	if c.Sources.Dandanplay.RateLimit <= 0 {
+		return errors.New("config: sources.dandanplay.rate_limit must be positive")
+	}
+	if err := validateProxyURL("sources.dandanplay.proxy", c.Sources.Dandanplay.Proxy); err != nil {
 		return err
 	}
 	return nil

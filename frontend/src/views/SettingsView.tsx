@@ -171,6 +171,7 @@ function RemoteSourceSection({ source }: { source: SourceSettings }) {
   const caps = [
     source.capabilities.link && '单集链接',
     source.capabilities.collectionLink && '合集链接',
+    source.capabilities.search && '搜索',
   ].filter((c): c is string => Boolean(c))
 
   const check = useMutation({

@@ -15,6 +15,8 @@ var (
 	ErrAdapterNotFound = errors.New("source: adapter not found")
 	// ErrAuthCheckUnsupported 适配器不支持按需凭据检测时返回。
 	ErrAuthCheckUnsupported = errors.New("source: adapter does not support auth check")
+	// ErrSearchUnsupported 适配器不支持搜索能力时返回。
+	ErrSearchUnsupported = errors.New("source: adapter does not support search")
 )
 
 var shareURLPattern = regexp.MustCompile(`https?://[^\s<>"'\]）】》」』，。！？；：、]+`)
@@ -42,6 +44,7 @@ func extractURL(raw string) (string, bool) {
 type Capabilities struct {
 	Link           bool
 	CollectionLink bool
+	Search         bool
 }
 
 // Descriptor 已注册源适配器的静态描述与当前凭据状态。
@@ -90,6 +93,19 @@ func (r *Registry) GetCollection(id string) (CollectionAdapter, error) {
 	return ca, nil
 }
 
+// GetSearcher 按适配器 ID 取支持搜索能力的适配器；未注册返回 ErrAdapterNotFound，不支持返回 ErrSearchUnsupported。
+func (r *Registry) GetSearcher(id string) (Searcher, error) {
+	a, err := r.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	s, ok := a.(Searcher)
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrSearchUnsupported, id)
+	}
+	return s, nil
+}
+
 // ParseLink 依次交给实现 LinkResolver 的适配器，返回第一个认识这个链接的适配器和规范化的 ref。
 // 原文都不认识时，尝试从分享文本提取首个 HTTP(S) URL 再询问一次。
 // 适配器返回 ErrUnrecognized 以外的错误时直接返回；都不认识时返回 Kind 为 InvalidLink 的 *Error（"无法识别的链接"）。
@@ -136,6 +152,7 @@ func (r *Registry) Descriptors() []Descriptor {
 	for _, a := range r.adapters {
 		_, canLink := a.(LinkResolver)
 		_, canCollection := a.(CollectionAdapter)
+		_, canSearch := a.(Searcher)
 		_, checkable := a.(AuthChecker)
 		var auth *AuthStatus
 		if reporter, ok := a.(AuthReporter); ok {
@@ -151,6 +168,7 @@ func (r *Registry) Descriptors() []Descriptor {
 			Capabilities: Capabilities{
 				Link:           canLink,
 				CollectionLink: canCollection,
+				Search:         canSearch,
 			},
 			Auth: auth,
 		})

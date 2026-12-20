@@ -409,7 +409,7 @@ describe('绑定', () => {
           {
             id: 'only-col',
             name: '仅合集',
-            capabilities: { link: false, collectionLink: true },
+            capabilities: { link: false, collectionLink: true, search: false },
             auth: null,
           },
         ],

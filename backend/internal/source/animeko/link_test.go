@@ -113,8 +113,8 @@ func TestDescribeAndDescribeCollection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Describe error = %v", err)
 	}
-	if d.URL != "https://bgm.tv/ep/1227087" || d.Label != "Animeko ep1227087" {
-		t.Errorf("Describe = %+v", d)
+	if d.URL != "" || d.Label != "Animeko ep1227087" {
+		t.Errorf("Describe = %+v, want empty URL and label Animeko ep1227087", d)
 	}
 	if _, err := a.Describe(source.Ref(`{"episodeId":0}`)); err == nil {
 		t.Error("Describe invalid ref should error")
@@ -125,8 +125,8 @@ func TestDescribeAndDescribeCollection(t *testing.T) {
 		wantURL   string
 		wantLabel string
 	}{
-		{`{"subjectId":400602,"type":"MAIN"}`, "https://bgm.tv/subject/400602", "Animeko 本篇"},
-		{`{"subjectId":400602,"type":"SPECIAL"}`, "https://bgm.tv/subject/400602", "Animeko 特别篇"},
+		{`{"subjectId":400602,"type":"MAIN"}`, "", "Animeko 本篇"},
+		{`{"subjectId":400602,"type":"SPECIAL"}`, "", "Animeko 特别篇"},
 	} {
 		cd, err := a.DescribeCollection(source.CollectionRef(tt.ref))
 		if err != nil {

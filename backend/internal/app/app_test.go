@@ -91,30 +91,41 @@ func TestRunStopsBackgroundWhenServerFails(t *testing.T) {
 	})
 }
 
-// TestNewRegistersBilibiliWithoutSessdata 未配置 SESSDATA 时 app.New 仍正常注册 B 站适配器，
-// 并通过 GET /api/settings 下发其能力与未配置凭据状态。
+// TestNewRegistersBilibiliWithoutSessdata 未配置凭据时 app.New 仍正常注册全部远端源适配器（含 B 站与弹弹play），
+// 并通过 GET /api/settings 下发其能力（含 search）与凭据状态，绝不泄露凭据原值。
 func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
-		name     string
-		sessdata string
-		wantAuth string
+		name           string
+		sessdata       string
+		dandanAppID    string
+		dandanSecret   string
+		wantBiliAuth   string
+		wantDandanAuth string
 	}{
 		{
-			name:     "未配置 SESSDATA",
-			sessdata: "",
-			wantAuth: `{"configured":false,"detail":"以未登录的身份拉取，弹幕可能不全","checkable":true}`,
+			name:           "未配置凭据",
+			sessdata:       "",
+			dandanAppID:    "",
+			dandanSecret:   "",
+			wantBiliAuth:   `{"configured":false,"detail":"以未登录的身份拉取，弹幕可能不全","checkable":true}`,
+			wantDandanAuth: `{"configured":false,"detail":"需要配置 AppId 和 AppSecret","checkable":true}`,
 		},
 		{
-			name:     "已配置 SESSDATA",
-			sessdata: "1a2b3c4d",
-			wantAuth: `{"configured":true,"checkable":true}`,
+			name:           "已配置凭据",
+			sessdata:       "1a2b3c4d",
+			dandanAppID:    "demo_app_id",
+			dandanSecret:   "demo_app_secret",
+			wantBiliAuth:   `{"configured":true,"checkable":true}`,
+			wantDandanAuth: `{"configured":true,"checkable":true}`,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.Defaults()
 			cfg.Sources.Bilibili.Sessdata = tt.sessdata
+			cfg.Sources.Dandanplay.AppID = tt.dandanAppID
+			cfg.Sources.Dandanplay.AppSecret = tt.dandanSecret
 			a := New(&cfg, slog.New(slog.DiscardHandler), nil, nil)
 			h, ok := a.server.(http.Handler)
 			if !ok {
@@ -136,18 +147,23 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 					"sources": [{
 						"id": "bilibili",
 						"name": "B 站",
-						"capabilities": {"link": true, "collectionLink": true},
-						"auth": ` + tt.wantAuth + `
+						"capabilities": {"link": true, "collectionLink": true, "search": false},
+						"auth": ` + tt.wantBiliAuth + `
 					}, {
 						"id": "bahamut",
 						"name": "动画疯",
-						"capabilities": {"link": true, "collectionLink": true},
+						"capabilities": {"link": true, "collectionLink": true, "search": false},
 						"auth": null
 					}, {
 						"id": "animeko",
 						"name": "Animeko",
-						"capabilities": {"link": true, "collectionLink": true},
+						"capabilities": {"link": true, "collectionLink": true, "search": false},
 						"auth": null
+					}, {
+						"id": "dandanplay",
+						"name": "弹弹play",
+						"capabilities": {"link": false, "collectionLink": true, "search": true},
+						"auth": ` + tt.wantDandanAuth + `
 					}],
 					"danmakuFile": {"extensions": [".xml", ".json"]},
 					"follow": {"scanInterval": 60, "checkInterval": 43200},
@@ -160,6 +176,15 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 			h.ServeHTTP(authRec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/sources/animeko/auth-check", nil))
 			if authRec.Code != http.StatusBadRequest {
 				t.Errorf("POST /api/sources/animeko/auth-check status = %d, want 400, body = %s", authRec.Code, authRec.Body)
+			}
+
+			if tt.dandanAppID == "" {
+				dandanCheckRec := httptest.NewRecorder()
+				h.ServeHTTP(dandanCheckRec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/sources/dandanplay/auth-check", nil))
+				if dandanCheckRec.Code != http.StatusOK {
+					t.Errorf("POST /api/sources/dandanplay/auth-check status = %d, want 200, body = %s", dandanCheckRec.Code, dandanCheckRec.Body)
+				}
+				testutil.AssertJSON(t, dandanCheckRec.Body.Bytes(), `{"code":0,"message":"ok","data":`+tt.wantDandanAuth+`}`)
 			}
 		})
 	}

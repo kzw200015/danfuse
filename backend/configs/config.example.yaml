@@ -82,6 +82,14 @@ sources:
     base_url: "https://api.animeko.org" # Animeko 服务端基地址（可切换镜像或自建服务端），末尾的 / 会被去掉
     rate_limit: 200ms # 全局请求最小间隔，所有绑定与季绑定共用，必须大于 0
     proxy: "" # 可选的独立代理（支持 http://、https://、socks5://、socks5h://），留空时沿用系统代理环境变量；不写日志
+  # 弹弹play：通过开放平台凭据搜索番剧、贴 Bangumi 作品链接创建季绑定与单集绑定并拉取弹幕。
+  dandanplay:
+    app_id: "" # 弹弹play 开放平台 AppId，仅用于请求头鉴权，不写日志、不入库
+    app_secret: "" # 弹弹play 开放平台 AppSecret，仅用于签名鉴权，不写日志、不入库
+    with_related: true # 拉取弹幕时是否同时包含关联的第三方平台弹幕
+    base_url: "https://api.dandanplay.net" # 弹弹play Open API 基地址（可切换反代），末尾的 / 会被去掉
+    rate_limit: 200ms # 全局请求最小间隔，所有绑定、季绑定与搜索共用，必须大于 0
+    proxy: "" # 可选的独立代理（支持 http://、https://、socks5://、socks5h://），留空时沿用系统代理环境变量；不写日志
 
 # 上传弹幕文件的上限，按一次上传计；一个绑定累计追加的文件不设上限。
 # 调大时注意反向代理的请求体上限（例如 nginx 的 client_max_body_size）和超时。

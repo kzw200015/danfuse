@@ -30,6 +30,7 @@ export interface ScheduledFetchSettings {
 export interface SourceCapabilities {
   link: boolean
   collectionLink: boolean
+  search: boolean
 }
 
 /** 远端弹幕源的凭据健康状态 */

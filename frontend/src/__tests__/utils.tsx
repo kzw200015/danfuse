@@ -87,7 +87,7 @@ export function settings(patch: Partial<Settings> = {}): Settings {
       {
         id: 'bilibili',
         name: 'B 站',
-        capabilities: { link: true, collectionLink: true },
+        capabilities: { link: true, collectionLink: true, search: false },
         auth: {
           configured: false,
           detail: '以未登录的身份拉取，弹幕可能不全',

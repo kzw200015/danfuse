@@ -368,7 +368,7 @@ describe('体验优化端到端交互', () => {
           {
             id: 'bilibili',
             name: 'B 站',
-            capabilities: { link: true, collectionLink: true },
+            capabilities: { link: true, collectionLink: true, search: false },
             auth: { configured: true, checkable: true },
           },
         ],

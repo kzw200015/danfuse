@@ -287,7 +287,7 @@ describe('季面板', () => {
           {
             id: 'only-link',
             name: '仅单集',
-            capabilities: { link: true, collectionLink: false },
+            capabilities: { link: true, collectionLink: false, search: false },
             auth: null,
           },
         ],

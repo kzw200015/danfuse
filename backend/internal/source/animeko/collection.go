@@ -55,7 +55,7 @@ func (a *Adapter) fetchSubject(ctx context.Context, subjectID int64) (subjectRes
 	return sub, nil
 }
 
-// DescribeCollection 生成 Animeko 合集的展示链接和标签。
+// DescribeCollection 生成 Animeko 合集的展示标签；Animeko 无独立作品网页，不附带外链（见 ADR 0016）。
 func (a *Adapter) DescribeCollection(r source.CollectionRef) (source.Display, error) {
 	v, err := decodeCollectionRef(r)
 	if err != nil {
@@ -65,10 +65,7 @@ func (a *Adapter) DescribeCollection(r source.CollectionRef) (source.Display, er
 	if v.Type == collectionTypeSpecial {
 		label = "Animeko 特别篇"
 	}
-	return source.Display{
-		URL:   "https://bgm.tv/subject/" + strconv.FormatInt(v.SubjectID, 10),
-		Label: label,
-	}, nil
+	return source.Display{Label: label}, nil
 }
 
 // ParseCollectionLink 识别季面板粘贴的 Bangumi 作品页（/subject/{id}）或单集页（/ep/{id}）链接：

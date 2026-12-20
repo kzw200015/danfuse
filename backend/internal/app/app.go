@@ -36,6 +36,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/source/animeko"
 	"github.com/kzw200015/danfuse/backend/internal/source/bahamut"
 	"github.com/kzw200015/danfuse/backend/internal/source/bilibili"
+	"github.com/kzw200015/danfuse/backend/internal/source/dandanplay"
 	"github.com/kzw200015/danfuse/backend/web"
 )
 
@@ -62,6 +63,7 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 		bilibili.New(cfg.Sources.Bilibili, log),
 		bahamut.New(cfg.Sources.Bahamut, log),
 		animeko.New(cfg.Sources.Animeko, log),
+		dandanplay.New(cfg.Sources.Dandanplay, log),
 	)
 	catalogSource := newCatalogSource(cfg.CatalogSource)
 

@@ -29,6 +29,7 @@ func NewHandler(cfg *config.Config, sources *source.Registry) *Handler {
 type sourceCapabilitiesSettings struct {
 	Link           bool `json:"link"`
 	CollectionLink bool `json:"collectionLink"`
+	Search         bool `json:"search"`
 }
 
 type sourceAuthSettings struct {

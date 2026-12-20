@@ -123,6 +123,29 @@ func (l *fakeLinker) DescribeCollection(CollectionRef) (Display, error) {
 	return Display{}, nil
 }
 
+// fakeSearcher 实现 Searcher 的最小适配器。
+type fakeSearcher struct {
+	fakeAdapter
+}
+
+var _ Searcher = (*fakeSearcher)(nil)
+
+func (s *fakeSearcher) SearchWorks(context.Context, string) ([]SearchWork, error) {
+	return nil, nil
+}
+
+func (s *fakeSearcher) ResolveCollectionByWork(context.Context, string) ([]CollectionCandidate, error) {
+	return nil, nil
+}
+
+func (s *fakeSearcher) ListWorkEpisodes(context.Context, string) ([]WorkEpisode, error) {
+	return nil, nil
+}
+
+func (s *fakeSearcher) ResolveTarget(string) (Ref, error) {
+	return nil, nil
+}
+
 func TestRegistryGetAndGetCollection(t *testing.T) {
 	plain := &fakeAdapter{id: "plain"}
 	linkOnly := newFakeLinkOnly("linkonly")
@@ -148,6 +171,22 @@ func TestRegistryGetAndGetCollection(t *testing.T) {
 	}
 	if got, err := r.GetCollection("other"); err == nil || !strings.Contains(err.Error(), `"other"`) || got != nil {
 		t.Errorf("GetCollection(\"other\") = (%v, %v), want unknown adapter error", got, err)
+	}
+}
+
+func TestRegistryGetSearcher(t *testing.T) {
+	plain := &fakeAdapter{id: "plain"}
+	searcher := &fakeSearcher{id: "searcher", name: "搜索源"}
+	r := NewRegistry(plain, searcher)
+
+	if got, err := r.GetSearcher("searcher"); err != nil || got != searcher {
+		t.Errorf("GetSearcher(\"searcher\") = (%v, %v), want (%v, nil)", got, err, searcher)
+	}
+	if got, err := r.GetSearcher("plain"); !errors.Is(err, ErrSearchUnsupported) || got != nil {
+		t.Errorf("GetSearcher(\"plain\") = (%v, %v), want (nil, ErrSearchUnsupported)", got, err)
+	}
+	if got, err := r.GetSearcher("missing"); !errors.Is(err, ErrAdapterNotFound) || got != nil {
+		t.Errorf("GetSearcher(\"missing\") = (%v, %v), want (nil, ErrAdapterNotFound)", got, err)
 	}
 }
 
@@ -232,21 +271,25 @@ func TestRegistryDescriptors(t *testing.T) {
 		unauthed := &fakeAuthAdapter{auth: &AuthStatus{Configured: false, Detail: "缺少 Token"}}
 		unauthed.id, unauthed.name = "unauthed", "未配置"
 
+		searcher := &fakeSearcher{id: "search", name: "可搜源"}
+
 		r := NewRegistry(
-			&fakeAdapter{id: "plain", name: "纯搜索源"},
+			&fakeAdapter{id: "plain", name: "纯源"},
 			newFakeLinkOnly("linkonly"),
 			newFakeLinker("full"),
+			searcher,
 			noAuth,
 			authed,
 			unauthed,
 		)
 		want := []Descriptor{
-			{ID: "plain", Name: "纯搜索源", Capabilities: Capabilities{Link: false, CollectionLink: false}, Auth: nil},
-			{ID: "linkonly", Name: "linkonly", Capabilities: Capabilities{Link: true, CollectionLink: false}, Auth: nil},
-			{ID: "full", Name: "full", Capabilities: Capabilities{Link: true, CollectionLink: true}, Auth: nil},
-			{ID: "noauth", Name: "无需凭据", Capabilities: Capabilities{Link: false, CollectionLink: false}, Auth: nil},
-			{ID: "authed", Name: "已配置", Capabilities: Capabilities{Link: false, CollectionLink: false}, Auth: &AuthStatus{Configured: true}},
-			{ID: "unauthed", Name: "未配置", Capabilities: Capabilities{Link: false, CollectionLink: false}, Auth: &AuthStatus{Configured: false, Detail: "缺少 Token"}},
+			{ID: "plain", Name: "纯源", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: false}, Auth: nil},
+			{ID: "linkonly", Name: "linkonly", Capabilities: Capabilities{Link: true, CollectionLink: false, Search: false}, Auth: nil},
+			{ID: "full", Name: "full", Capabilities: Capabilities{Link: true, CollectionLink: true, Search: false}, Auth: nil},
+			{ID: "search", Name: "可搜源", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: true}, Auth: nil},
+			{ID: "noauth", Name: "无需凭据", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: false}, Auth: nil},
+			{ID: "authed", Name: "已配置", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: false}, Auth: &AuthStatus{Configured: true}},
+			{ID: "unauthed", Name: "未配置", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: false}, Auth: &AuthStatus{Configured: false, Detail: "缺少 Token"}},
 		}
 		got := r.Descriptors()
 		if diff := cmp.Diff(want, got); diff != "" {
