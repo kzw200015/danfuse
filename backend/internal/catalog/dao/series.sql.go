@@ -113,7 +113,7 @@ func (q *Queries) GetSeriesPoster(ctx context.Context, id int64) (GetSeriesPoste
 }
 
 const listEpisodesBySeries = `-- name: ListEpisodesBySeries :many
-SELECT e.id, e.season_id, e.number, e.title, e.duration, e.created_at, e.updated_at
+SELECT e.id, e.season_id, e.number, e.title, e.duration, e.created_at, e.updated_at, e.bangumi_episode_id
 FROM episodes e
 JOIN seasons se ON se.id = e.season_id
 WHERE se.series_id = $1
@@ -138,6 +138,7 @@ func (q *Queries) ListEpisodesBySeries(ctx context.Context, seriesID int64) ([]E
 			&i.Duration,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.BangumiEpisodeID,
 		); err != nil {
 			return nil, err
 		}
@@ -224,16 +225,17 @@ func (q *Queries) ListFileSetIDsBySeries(ctx context.Context, seriesID int64) ([
 }
 
 const listSeasonsBySeries = `-- name: ListSeasonsBySeries :many
-SELECT id, number, title
+SELECT id, number, title, bangumi_subject_id
 FROM seasons
 WHERE series_id = $1
 ORDER BY number
 `
 
 type ListSeasonsBySeriesRow struct {
-	ID     int64
-	Number int32
-	Title  *string
+	ID               int64
+	Number           int32
+	Title            *string
+	BangumiSubjectID *int64
 }
 
 // 剧详情、同步重算搜索列用：只选这几列，不取搜索列本身。
@@ -246,7 +248,12 @@ func (q *Queries) ListSeasonsBySeries(ctx context.Context, seriesID int64) ([]Li
 	var items []ListSeasonsBySeriesRow
 	for rows.Next() {
 		var i ListSeasonsBySeriesRow
-		if err := rows.Scan(&i.ID, &i.Number, &i.Title); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.Title,
+			&i.BangumiSubjectID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

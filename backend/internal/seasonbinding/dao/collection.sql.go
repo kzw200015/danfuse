@@ -206,30 +206,34 @@ func (q *Queries) SaveCollectionForm(ctx context.Context, arg SaveCollectionForm
 }
 
 const upsertSeasonBindingItems = `-- name: UpsertSeasonBindingItems :exec
-INSERT INTO season_binding_collection_items (season_binding_id, ref, "position", number, label)
+INSERT INTO season_binding_collection_items (season_binding_id, ref, "position", number, label, bangumi_episode_id)
 SELECT $1::bigint,
        unnest($2::text[])::jsonb,
        unnest($3::int[]),
        nullif(unnest($4::int[]), -1),
-       unnest($5::text[])
+       unnest($5::text[]),
+       nullif(unnest($6::bigint[]), -1)
 ON CONFLICT (season_binding_id, ref) DO UPDATE
-SET "position" = excluded."position",
-    number     = excluded.number,
-    label      = excluded.label
-WHERE (season_binding_collection_items."position", season_binding_collection_items.number, season_binding_collection_items.label)
-   IS DISTINCT FROM (excluded."position", excluded.number, excluded.label)
+SET "position"         = excluded."position",
+    number             = excluded.number,
+    label              = excluded.label,
+    bangumi_episode_id = excluded.bangumi_episode_id
+WHERE (season_binding_collection_items."position", season_binding_collection_items.number, season_binding_collection_items.label, season_binding_collection_items.bangumi_episode_id)
+   IS DISTINCT FROM (excluded."position", excluded.number, excluded.label, excluded.bangumi_episode_id)
 `
 
 type UpsertSeasonBindingItemsParams struct {
-	SeasonBindingID int64
-	Refs            []string
-	Positions       []int32
-	Numbers         []int32
-	Labels          []string
+	SeasonBindingID   int64
+	Refs              []string
+	Positions         []int32
+	Numbers           []int32
+	Labels            []string
+	BangumiEpisodeIds []int64
 }
 
 // 写入一次列出的结果，各数组按下标一一对应，ref 是 JSON 文本。number 是平台给的集号，为 -1 时存为 null
-// （按规则编号的合集、平台没给出整数集号的条目）。按 (季绑定, 弹幕源) upsert：已有的条目更新位置、集号与标签，
+// （按规则编号的合集、平台没给出整数集号的条目）；bangumi_episode_id 为 -1 时存为 null。
+// 按 (季绑定, 弹幕源) upsert：已有的条目更新位置、集号、标签与 Bangumi 剧集 ID，
 // 上次失败的原因保留。调用方保证 ref 不重复。同 InsertDanmaku，SELECT 列表里的多个 unnest 同步展开。
 func (q *Queries) UpsertSeasonBindingItems(ctx context.Context, arg UpsertSeasonBindingItemsParams) error {
 	_, err := q.db.Exec(ctx, upsertSeasonBindingItems,
@@ -238,6 +242,7 @@ func (q *Queries) UpsertSeasonBindingItems(ctx context.Context, arg UpsertSeason
 		arg.Positions,
 		arg.Numbers,
 		arg.Labels,
+		arg.BangumiEpisodeIds,
 	)
 	return err
 }

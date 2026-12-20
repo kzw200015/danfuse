@@ -64,7 +64,7 @@ func TestSeasonBindingAPI(t *testing.T) {
 			`{"link": " fakelist/s ", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": `+defaultPatterns+`}`, http.StatusCreated)
 		wantFields := []string{
 			"adapter", "bindingCount", "createdAt", "defaultOffset", "emptySlots", "episodePatterns", "failedItemCount", "finished", "follow", "id", "items", "kind", "lastCheckedAt", "lastError",
-			"link", "mappingFrom", "mappingTo", "numberedByRule", "pendingItemCount", "running", "seasonId", "sourceLabel", "sourceUrl", "status", "title",
+			"link", "mappingFrom", "mappingTo", "numberedByRule", "overrides", "pendingItemCount", "running", "seasonId", "sourceLabel", "sourceUrl", "status", "title",
 		}
 		if diff := cmp.Diff(wantFields, slices.Sorted(maps.Keys(decodeObject(t, data)))); diff != "" {
 			t.Errorf("季绑定的字段 (-want +got):\n%s", diff)
@@ -78,12 +78,12 @@ func TestSeasonBindingAPI(t *testing.T) {
 		testutil.AssertJSON(t, detail, `{
 			"id": 1, "seasonId": 1, "kind": "collection", "adapter": "fake", "link": "fakelist/s",
 			"sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
-			"title": "合集 s", "mappingFrom": 1, "mappingTo": 1, "defaultOffset": 0, "numberedByRule": false, "episodePatterns": `+defaultPatterns+`,
+			"title": "合集 s", "mappingFrom": 1, "mappingTo": 1, "overrides": [], "defaultOffset": 0, "numberedByRule": false, "episodePatterns": `+defaultPatterns+`,
 			"finished": false, "follow": true, "status": "active", "lastError": null, "running": false, "bindingCount": 2, "failedItemCount": 0, "pendingItemCount": 0,
 			"items": [
-				{"label": "s1", "number": 1, "episodeNumber": 1, "status": "keep", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},
-				{"label": "s2", "number": 2, "episodeNumber": 2, "status": "keep", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},
-				{"label": "ssp", "number": null, "episodeNumber": null, "status": "unmatched", "reason": "平台没有给出整数集号", "replaces": null,
+				{"entryKey": "{\"name\":\"s1\"}", "label": "s1", "number": 1, "episodeNumber": 1, "status": "keep", "matchSource": "auto", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},
+				{"entryKey": "{\"name\":\"s2\"}", "label": "s2", "number": 2, "episodeNumber": 2, "status": "keep", "matchSource": "auto", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},
+				{"entryKey": "{\"name\":\"ssp\"}", "label": "ssp", "number": null, "episodeNumber": null, "status": "unmatched", "matchSource": "", "reason": "平台没有给出整数集号", "replaces": null,
 				 "lastError": null, "lastErrorAt": null}
 			],
 			"emptySlots": []
@@ -224,11 +224,13 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 			"collectionKind": "list", "title": "合集 s", "sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
 			"finished": false, "numberedByRule": false, "current": false,
 			"items": [
-				{"label": "s1", "number": 1, "episodeNumber": 1, "status": "create", "reason": null, "replaces": null},
-				{"label": "s2", "number": 2, "episodeNumber": 2, "status": "create", "reason": null, "replaces": null},
-				{"label": "ssp", "number": null, "episodeNumber": null, "status": "unmatched", "reason": "集号「SP」不是整数", "replaces": null}
+				{"entryKey": "{\"name\":\"s1\"}", "label": "s1", "number": 1, "episodeNumber": 1, "status": "create", "matchSource": "auto", "reason": null, "replaces": null},
+				{"entryKey": "{\"name\":\"s2\"}", "label": "s2", "number": 2, "episodeNumber": 2, "status": "create", "matchSource": "auto", "reason": null, "replaces": null},
+				{"entryKey": "{\"name\":\"ssp\"}", "label": "ssp", "number": null, "episodeNumber": null, "status": "unmatched", "matchSource": "", "reason": "集号「SP」不是整数", "replaces": null}
 			],
 			"removed": [],
+			"overrides": [],
+			"hasPinConflict": false,
 			"summary": {"create": 2, "replace": 0, "remove": 0, "keep": 0}
 		}]}`)
 
@@ -243,12 +245,14 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 			"collectionKind": null, "title": "合集 s", "sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
 			"finished": false, "numberedByRule": false, "current": true,
 			"items": [
-				{"label": "s1", "number": 1, "episodeNumber": null, "status": "beforeStart", "reason": null, "replaces": null},
-				{"label": "s2", "number": 2, "episodeNumber": 1, "status": "replace", "reason": null,
+				{"entryKey": "{\"name\":\"s1\"}", "label": "s1", "number": 1, "episodeNumber": null, "status": "beforeStart", "matchSource": "", "reason": null, "replaces": null},
+				{"entryKey": "{\"name\":\"s2\"}", "label": "s2", "number": 2, "episodeNumber": 1, "status": "replace", "matchSource": "auto", "reason": null,
 				 "replaces": {"episodeNumber": 1, "bindingId": 5, "title": "弹幕源 s1", "dead": false}},
-				{"label": "ssp", "number": null, "episodeNumber": null, "status": "unmatched", "reason": "平台没有给出整数集号", "replaces": null}
+				{"entryKey": "{\"name\":\"ssp\"}", "label": "ssp", "number": null, "episodeNumber": null, "status": "unmatched", "matchSource": "", "reason": "平台没有给出整数集号", "replaces": null}
 			],
 			"removed": [{"episodeNumber": 2, "bindingId": 6, "title": "弹幕源 s2", "dead": false}],
+			"overrides": [],
+			"hasPinConflict": false,
 			"summary": {"create": 0, "replace": 1, "remove": 1, "keep": 0}
 		}]}`)
 		shiftedRefresh := `{"link": "fakelist/s", "refresh": true, "mappingFrom": 2, "mappingTo": 1, "episodePatterns": ` + patterns + `}`
@@ -257,12 +261,14 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 			"collectionKind": "list", "title": "合集 s", "sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
 			"finished": false, "numberedByRule": false, "current": true,
 			"items": [
-				{"label": "s1", "number": 1, "episodeNumber": null, "status": "beforeStart", "reason": null, "replaces": null},
-				{"label": "s2", "number": 2, "episodeNumber": 1, "status": "replace", "reason": null,
+				{"entryKey": "{\"name\":\"s1\"}", "label": "s1", "number": 1, "episodeNumber": null, "status": "beforeStart", "matchSource": "", "reason": null, "replaces": null},
+				{"entryKey": "{\"name\":\"s2\"}", "label": "s2", "number": 2, "episodeNumber": 1, "status": "replace", "matchSource": "auto", "reason": null,
 				 "replaces": {"episodeNumber": 1, "bindingId": 5, "title": "弹幕源 s1", "dead": false}},
-				{"label": "ssp", "number": null, "episodeNumber": null, "status": "unmatched", "reason": "集号「SP」不是整数", "replaces": null}
+				{"entryKey": "{\"name\":\"ssp\"}", "label": "ssp", "number": null, "episodeNumber": null, "status": "unmatched", "matchSource": "", "reason": "集号「SP」不是整数", "replaces": null}
 			],
 			"removed": [{"episodeNumber": 2, "bindingId": 6, "title": "弹幕源 s2", "dead": false}],
+			"overrides": [],
+			"hasPinConflict": false,
 			"summary": {"create": 0, "replace": 1, "remove": 1, "keep": 0}
 		}]}`)
 
@@ -332,11 +338,11 @@ func TestFolderSeasonBindingAPI(t *testing.T) {
 			"collectionKind": null, "title": "来自新世界", "sourceUrl": null, "sourceLabel": null, "finished": false,
 			"numberedByRule": true, "current": false,
 			"items": [
-				{"label": "来自新世界 / 01", "number": 1, "episodeNumber": 1, "status": "create", "reason": null, "replaces": null},
-				{"label": "来自新世界 / 02", "number": 2, "episodeNumber": 2, "status": "create", "reason": null, "replaces": null},
-				{"label": "来自新世界 / 花絮", "number": null, "episodeNumber": null, "status": "unmatched", "reason": "不符合集号规则", "replaces": null}
+				{"entryKey": "01", "label": "来自新世界 / 01", "number": 1, "episodeNumber": 1, "status": "create", "matchSource": "auto", "reason": null, "replaces": null},
+				{"entryKey": "02", "label": "来自新世界 / 02", "number": 2, "episodeNumber": 2, "status": "create", "matchSource": "auto", "reason": null, "replaces": null},
+				{"entryKey": "花絮", "label": "来自新世界 / 花絮", "number": null, "episodeNumber": null, "status": "unmatched", "matchSource": "", "reason": "不符合集号规则", "replaces": null}
 			],
-			"removed": [], "summary": {"create": 2, "replace": 0, "remove": 0, "keep": 0}
+			"removed": [], "overrides": [], "hasPinConflict": false, "summary": {"create": 2, "replace": 0, "remove": 0, "keep": 0}
 		}]}`)
 
 		// 创建：201 和详情，只有文件夹的字段；当场建出了绑定
@@ -345,7 +351,7 @@ func TestFolderSeasonBindingAPI(t *testing.T) {
 		detail := decodeObject(t, data)
 		wantFields := []string{
 			"bindingCount", "createdAt", "defaultOffset", "emptySlots", "entryCount", "episodePatterns", "id", "items", "kind",
-			"mappingFrom", "mappingTo", "seasonId", "title",
+			"mappingFrom", "mappingTo", "overrides", "seasonId", "title",
 		}
 		if diff := cmp.Diff(wantFields, slices.Sorted(maps.Keys(detail))); diff != "" {
 			t.Errorf("季绑定的字段 (-want +got):\n%s", diff)
@@ -353,14 +359,14 @@ func TestFolderSeasonBindingAPI(t *testing.T) {
 		popTime(t, detail, "createdAt")
 		testutil.AssertJSON(t, detail, `{
 			"id": 1, "seasonId": 1, "kind": "folder", "title": "来自新世界",
-			"episodePatterns": `+jsonString(seasonbinding.DefaultEpisodeRule().Patterns())+`, "mappingFrom": 1, "mappingTo": 1, "defaultOffset": 0,
+			"episodePatterns": `+jsonString(seasonbinding.DefaultEpisodeRule().Patterns())+`, "mappingFrom": 1, "mappingTo": 1, "overrides": [], "defaultOffset": 0,
 			"bindingCount": 2, "entryCount": 3,
 			"items": [
-				{"label": "来自新世界 / 01", "number": 1, "episodeNumber": 1, "status": "keep", "reason": null, "replaces": null,
+				{"entryKey": "01", "label": "来自新世界 / 01", "number": 1, "episodeNumber": 1, "status": "keep", "matchSource": "auto", "reason": null, "replaces": null,
 				 "lastError": null, "lastErrorAt": null},
-				{"label": "来自新世界 / 02", "number": 2, "episodeNumber": 2, "status": "keep", "reason": null, "replaces": null,
+				{"entryKey": "02", "label": "来自新世界 / 02", "number": 2, "episodeNumber": 2, "status": "keep", "matchSource": "auto", "reason": null, "replaces": null,
 				 "lastError": null, "lastErrorAt": null},
-				{"label": "来自新世界 / 花絮", "number": null, "episodeNumber": null, "status": "unmatched", "reason": "不符合集号规则",
+				{"entryKey": "花絮", "label": "来自新世界 / 花絮", "number": null, "episodeNumber": null, "status": "unmatched", "matchSource": "", "reason": "不符合集号规则",
 				 "replaces": null, "lastError": null, "lastErrorAt": null}
 			],
 			"emptySlots": []
@@ -666,6 +672,134 @@ func TestSeasonBindingOffsetAPI(t *testing.T) {
 		}
 		if slotOffsetMs != 12500 {
 			t.Errorf("越界拒绝后槽位偏移应保持 12500ms，got %v", slotOffsetMs)
+		}
+	})
+}
+
+// TestSeasonBindingOverridesAndBangumiMatchAPI 验证合集与文件夹接口对 overrides 与 Bangumi ID 精确匹配的 HTTP 契约：
+//   - 预览接口允许同层 pin 撞车并标冲突，创建/保存接口拒绝同层 pin 撞车与非法 overrides（400）；
+//   - 合集与文件夹均返回 entryKey、matchSource 与当前生效 overrides，保存自动清理过期覆盖。
+func TestSeasonBindingOverridesAndBangumiMatchAPI(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{
+				"bgm": {
+					Title: "三层匹配番",
+					Items: []source.CollectionItem{
+						{Ref: source.Ref(`{"name":"sp"}`), Unmatched: "集号「29.1」不是整数", Label: "SP 29.1", BangumiEpisodeID: 800101},
+						{Ref: source.Ref(`{"name":"e2"}`), Number: 2, Label: "第2话", BangumiEpisodeID: 800102},
+						{Ref: source.Ref(`{"name":"extra"}`), Unmatched: "集号「OVA」不是整数", Label: "OVA"},
+					},
+				},
+			},
+			Videos: testenv.FakeVideos("sp", "e2", "extra"),
+		}
+		srv := seasonBindingServer(t, pool, src)
+
+		// 1. 预览：同层 pin 撞车返回 200 并把两条都标 unmatched("手动指定的集号重复")
+		_, _, data := call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection/preview", `{
+			"link": "list/bgm", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": ["(\\d+)"],
+			"overrides": [
+				{"entryKey": "{\"name\":\"sp\"}", "action": "pin", "episode": 1},
+				{"entryKey": "{\"name\":\"extra\"}", "action": "pin", "episode": 1}
+			]
+		}`, http.StatusOK)
+		var preview struct {
+			Candidates []struct {
+				HasPinConflict bool `json:"hasPinConflict"`
+				Items          []struct {
+					EntryKey    string  `json:"entryKey"`
+					Status      string  `json:"status"`
+					MatchSource string  `json:"matchSource"`
+					Reason      *string `json:"reason"`
+				} `json:"items"`
+			} `json:"candidates"`
+		}
+		if err := json.Unmarshal(data, &preview); err != nil {
+			t.Fatal(err)
+		}
+		if !preview.Candidates[0].HasPinConflict {
+			t.Errorf("预览同层 pin 撞车时 hasPinConflict = false, want true")
+		}
+		if got := preview.Candidates[0].Items; got[0].Status != "unmatched" || got[0].Reason == nil || *got[0].Reason != "手动指定的集号重复" ||
+			got[2].Status != "unmatched" || got[2].Reason == nil || *got[2].Reason != "手动指定的集号重复" {
+			t.Errorf("预览同层 pin 撞车结果 = %+v", got)
+		}
+
+		// 2. 创建合集：允许 Bangumi ID 精确匹配（sp -> 第 1 集）+ ignore（e2）+ pin（extra -> 第 2 集）+ 自动清理过期覆盖
+		_, _, createdData := call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection", `{
+			"link": "list/bgm", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": ["(\\d+)"],
+			"overrides": [
+				{"entryKey": "{\"name\":\"e2\"}", "action": "ignore"},
+				{"entryKey": "{\"name\":\"extra\"}", "action": "pin", "episode": 2},
+				{"entryKey": "{\"name\":\"gone\"}", "action": "ignore"}
+			]
+		}`, http.StatusCreated)
+		synctest.Wait()
+		var created struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.Unmarshal(createdData, &created); err != nil {
+			t.Fatal(err)
+		}
+		_, _, detailData := call(t, srv, http.MethodGet, fmt.Sprintf("/api/season-bindings/%d", created.ID), "", http.StatusOK)
+		detailObj := decodeObject(t, detailData)
+		testutil.AssertJSON(t, detailObj["overrides"], `[
+			{"entryKey": "{\"name\":\"e2\"}", "action": "ignore"},
+			{"entryKey": "{\"name\":\"extra\"}", "action": "pin", "episode": 2}
+		]`)
+		testutil.AssertJSON(t, detailObj["items"], `[
+			{"entryKey": "{\"name\":\"sp\"}", "label": "SP 29.1", "number": null, "episodeNumber": 1, "status": "keep", "matchSource": "bangumiId", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},
+			{"entryKey": "{\"name\":\"e2\"}", "label": "第2话", "number": 2, "episodeNumber": null, "status": "ignored", "matchSource": "override", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},
+			{"entryKey": "{\"name\":\"extra\"}", "label": "OVA", "number": null, "episodeNumber": 2, "status": "keep", "matchSource": "override", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null}
+		]`)
+
+		// 3. 文件夹 multipart 创建与保存支持 overrides
+		files := []danmakufile.File{
+			danmakuXML("星海旅人/01.xml", "1"),
+			danmakuXML("星海旅人/花絮.xml", "2"),
+		}
+		_, folderData := sendMultipart(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/folder", files, map[string]string{
+			"form": `{` + folderRules(1) + `, "overrides": [{"entryKey": "01", "action": "ignore"}, {"entryKey": "花絮", "action": "pin", "episode": 2}]}`,
+		}, http.StatusCreated)
+		folderObj := decodeObject(t, folderData)
+		testutil.AssertJSON(t, folderObj["overrides"], `[
+			{"entryKey": "01", "action": "ignore"},
+			{"entryKey": "花絮", "action": "pin", "episode": 2}
+		]`)
+		testutil.AssertJSON(t, folderObj["items"], `[
+			{"entryKey": "01", "label": "星海旅人 / 01", "number": 1, "episodeNumber": null, "status": "ignored", "matchSource": "override", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},
+			{"entryKey": "花絮", "label": "星海旅人 / 花絮", "number": null, "episodeNumber": 2, "status": "keep", "matchSource": "override", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null}
+		]`)
+
+		// 4. 非法 overrides 与创建/保存时的同层 pin 撞车统一返回 400
+		assertAPIErrors(t, srv, []apiError{
+			{http.MethodPost, "/api/seasons/1/season-bindings/collection/preview", `{"link":"list/bgm","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"],"overrides":[{"entryKey":" ","action":"ignore"}]}`, http.StatusBadRequest, "条目覆盖的 entryKey 不能为空"},
+			{http.MethodPost, "/api/seasons/1/season-bindings/collection/preview", `{"link":"list/bgm","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"],"overrides":[{"entryKey":"a","action":"ignore"},{"entryKey":"a","action":"pin","episode":1}]}`, http.StatusBadRequest, "条目覆盖中存在重复的条目"},
+			{http.MethodPost, "/api/seasons/1/season-bindings/collection/preview", `{"link":"list/bgm","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"],"overrides":[{"entryKey":"a","action":"drop"}]}`, http.StatusBadRequest, "条目覆盖的 action 只能为 pin 或 ignore"},
+			{http.MethodPost, "/api/seasons/1/season-bindings/collection/preview", `{"link":"list/bgm","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"],"overrides":[{"entryKey":"a","action":"pin"}]}`, http.StatusBadRequest, "手动指定的本地集号必须是不小于 0 的整数"},
+			{http.MethodPost, "/api/seasons/1/season-bindings/collection/preview", `{"link":"list/bgm","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"],"overrides":[{"entryKey":"a","action":"pin","episode":-1}]}`, http.StatusBadRequest, "手动指定的本地集号必须是不小于 0 的整数"},
+			{http.MethodPost, "/api/seasons/1/season-bindings/collection/preview", `{"link":"list/bgm","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"],"overrides":[{"entryKey":"a","action":"ignore","episode":1}]}`, http.StatusBadRequest, "忽略条目不能指定本地集号"},
+			{http.MethodPost, "/api/seasons/1/season-bindings/collection", `{"link":"list/bgm","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"],"overrides":[{"entryKey":"a","action":"pin","episode":1},{"entryKey":"b","action":"pin","episode":1}]}`, http.StatusBadRequest, "手动指定的集号重复"},
+			{http.MethodPut, fmt.Sprintf("/api/season-bindings/%d/collection", created.ID), `{"link":"list/bgm","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"],"overrides":[{"entryKey":"{\"name\":\"sp\"}","action":"pin","episode":1},{"entryKey":"{\"name\":\"extra\"}","action":"pin","episode":1}]}`, http.StatusBadRequest, "手动指定的集号重复"},
+		})
+		// 编辑保存携带过期覆盖 pin:1 与有效覆盖 pin:1 时，应清理过期覆盖并正常保存
+		_, _, savedData := call(t, srv, http.MethodPut, fmt.Sprintf("/api/season-bindings/%d/collection", created.ID), `{
+			"link": "list/bgm", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": ["(\\d+)"],
+			"overrides": [
+				{"entryKey": "{\"name\":\"stale\"}", "action": "pin", "episode": 1},
+				{"entryKey": "{\"name\":\"extra\"}", "action": "pin", "episode": 1}
+			]
+		}`, http.StatusOK)
+		synctest.Wait()
+		testutil.AssertJSON(t, decodeObject(t, savedData)["overrides"], `[
+			{"entryKey": "{\"name\":\"extra\"}", "action": "pin", "episode": 1}
+		]`)
+		if msg, _ := sendMultipart(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/folder", files, map[string]string{
+			"form": `{` + folderRules(1) + `, "overrides": [{"entryKey": "01", "action": "pin", "episode": 1}, {"entryKey": "花絮", "action": "pin", "episode": 1}]}`,
+		}, http.StatusBadRequest); msg != "手动指定的集号重复" {
+			t.Errorf("文件夹创建同层 pin 撞车 message = %q, want 手动指定的集号重复", msg)
 		}
 	})
 }

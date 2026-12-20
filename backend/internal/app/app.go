@@ -33,6 +33,7 @@ import (
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	"github.com/kzw200015/danfuse/backend/internal/source"
+	"github.com/kzw200015/danfuse/backend/internal/source/animeko"
 	"github.com/kzw200015/danfuse/backend/internal/source/bahamut"
 	"github.com/kzw200015/danfuse/backend/internal/source/bilibili"
 	"github.com/kzw200015/danfuse/backend/web"
@@ -60,6 +61,7 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 	sources := source.NewRegistry(
 		bilibili.New(cfg.Sources.Bilibili, log),
 		bahamut.New(cfg.Sources.Bahamut, log),
+		animeko.New(cfg.Sources.Animeko, log),
 	)
 	catalogSource := newCatalogSource(cfg.CatalogSource)
 

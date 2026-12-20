@@ -31,12 +31,21 @@ func formMapping(sb dao.SeasonBinding) seasonbinding.Mapping {
 }
 
 // collectionEntries 合集的条目按 rule 编号并转为派生的输入：
-// seasonbinding.NumberItems 经 UniqueRefs 已规范化 Ref，可直接作为 Entry.Source（也能原样交给适配器 Fetch）。
+// seasonbinding.ParseItems 经 UniqueRefs 已规范化 Ref，可直接作为 Entry.Key 与 Entry.Source（也能原样交给适配器 Fetch）；
+// 不提前判重，由 Derive 在第 3 层仅对未被前两层消费的条目判自动集号重复。
 func collectionEntries(col source.Collection, rule seasonbinding.EpisodeRule) []Entry {
-	items := seasonbinding.NumberItems(col, rule)
+	items := seasonbinding.ParseItems(col, rule)
 	entries := make([]Entry, len(items))
 	for i, it := range items {
-		entries[i] = Entry{Source: string(it.Ref), Label: it.Label, Number: it.Number, Unmatched: it.Unmatched}
+		ref := string(it.Ref)
+		entries[i] = Entry{
+			Key:              ref,
+			Source:           ref,
+			Label:            it.Label,
+			Number:           it.Number,
+			Unmatched:        it.Unmatched,
+			BangumiEpisodeID: it.BangumiEpisodeID,
+		}
 	}
 	return entries
 }
@@ -44,12 +53,15 @@ func collectionEntries(col source.Collection, rule seasonbinding.EpisodeRule) []
 // noPlatformNumber 不按规则编号的合集（番剧），上次列出时平台没有给出整数集号的条目对不上的原因。
 const noPlatformNumber = "平台没有给出整数集号"
 
-// storedCollection 合集上次列出的结果（season_binding_collection_items，按位置排列）拼回 source.Collection，再交给 seasonbinding.NumberItems 编号：
+// storedCollection 合集上次列出的结果（season_binding_collection_items，按位置排列）拼回 source.Collection，再交给 seasonbinding.ParseItems 编号：
 // 按规则编号的合集由集号规则从标签认出，其余用保存的平台集号（为空时对不上）。
 func storedCollection(numberedByRule *bool, rows []dao.SeasonBindingCollectionItem) source.Collection {
 	col := source.Collection{NumberedByRule: numberedByRule != nil && *numberedByRule, Items: make([]source.CollectionItem, len(rows))}
 	for i, r := range rows {
 		it := source.CollectionItem{Ref: r.Ref, Label: r.Label}
+		if r.BangumiEpisodeID != nil {
+			it.BangumiEpisodeID = *r.BangumiEpisodeID
+		}
 		switch {
 		case col.NumberedByRule:
 		case r.Number == nil:
@@ -63,17 +75,17 @@ func storedCollection(numberedByRule *bool, rows []dao.SeasonBindingCollectionIt
 }
 
 // folderEntries 文件夹的条目转为派生的输入：按"季绑定标题 / 条目名称"（source.LabelSeparator，和多 P 投稿的"稿件标题 / 分 P 标题"一致）
-// 用集号规则认集号（seasonbinding.NumberLabels），派生的条目名称也是拼好的；弹幕源的身份见 formEntry.source。
-// title 为季绑定的标题：新建、换文件夹时为这次的文件夹名。
+// 用集号规则认集号（seasonbinding.ParseLabels），派生的条目名称也是拼好的；Entry.Key 为不含文件夹前缀的条目名称，
+// 弹幕源的身份见 formEntry.source。title 为季绑定的标题：新建、换文件夹时为这次的文件夹名。
 func folderEntries(title string, entries []formEntry, rule seasonbinding.EpisodeRule) []Entry {
 	labels := make([]string, len(entries))
 	for i, e := range entries {
 		labels[i] = title + source.LabelSeparator + e.label
 	}
-	numbered := seasonbinding.NumberLabels(labels, rule)
+	numbered := seasonbinding.ParseLabels(labels, rule)
 	out := make([]Entry, len(entries))
 	for i, it := range numbered {
-		out[i] = Entry{Source: entries[i].source(), Label: it.Label, Number: it.Number, Unmatched: it.Unmatched}
+		out[i] = Entry{Key: entries[i].label, Source: entries[i].source(), Label: it.Label, Number: it.Number, Unmatched: it.Unmatched}
 	}
 	return out
 }
@@ -125,6 +137,7 @@ func episodeSlotsBatch(ctx context.Context, q *dao.Queries, rows []dao.GetSeason
 		bySeason[r.SeasonID] = append(bySeason[r.SeasonID], dao.ListSeasonEpisodeBindingsRow{
 			ID:               r.ID,
 			Number:           r.Number,
+			BangumiEpisodeID: r.BangumiEpisodeID,
 			BindingID:        r.BindingID,
 			SeasonBindingID:  r.SeasonBindingID,
 			BindingAdapter:   r.BindingAdapter,
@@ -148,7 +161,11 @@ func assembleEpisodeSlots(rows []dao.ListSeasonEpisodeBindingsRow, seasonBinding
 		num := int(r.Number)
 		ep, ok := episodes[num]
 		if !ok {
-			ep = Episode{ID: r.ID}
+			var bangumiID int64
+			if r.BangumiEpisodeID != nil {
+				bangumiID = *r.BangumiEpisodeID
+			}
+			ep = Episode{ID: r.ID, BangumiEpisodeID: bangumiID}
 		}
 		if r.BindingID != nil {
 			if seasonBindingID != nil && r.SeasonBindingID != nil && *r.SeasonBindingID == *seasonBindingID {

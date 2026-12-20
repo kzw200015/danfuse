@@ -156,6 +156,15 @@ go test ./internal/source/bahamut -run TestLive -args -live -update   # 验证�
 
 - `-update` 会脱敏弹幕正文（替换为"彈幕1、彈幕2……"）与 `userid` 并拒绝录制异常错误响应；样本说明见 `internal/source/bahamut/live_test.go` 开头。
 
+**Animeko**：同样提供默认关闭的 live 模式，CI 不联网：
+
+```sh
+go test -v ./internal/source/animeko -run TestLive -args -live           # 只验证
+go test -v ./internal/source/animeko -run TestLive -args -live -update   # 验证，并重新录制 testdata/
+```
+
+- `-update` 会清空 `testdata/`，去掉 `senderId` 与 `origin`、脱敏弹幕正文（替换为"弹幕1、弹幕2……"）并截断样本条数，拒绝录制 404 等错误响应；样本说明见 `internal/source/animeko/live_test.go` 开头。
+
 ### 端到端环境
 
 [`e2e/`](e2e/) 用一个虚构的测试媒体库同时起 Jellyfin 10.11 和 12.1，再加上 PostgreSQL 18 和用本地源码构建的 danfuse，用来验收同步、抓取 Jellyfin 的测试样本、手工试用插件。需要 Docker（含 compose）、ffmpeg、curl、jq：

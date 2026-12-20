@@ -44,7 +44,8 @@ const (
 //
 // 文件划分：service.go 是 Service、错误、预览缓存与共用的取、锁；season_binding.go 是不分种类的操作（详情、剧详情里的列表、开关追更、
 // 按种类分派的立即补建、批量改偏移、删除）；collection.go、backfill.go 是合集（列出、创建、后台补建与追更），
-// folder.go 与 folder_upload.go 是文件夹与上传分组；派生在 derive.go（纯计算）与 derive_input.go（组装输入）；JSON 的形状在 view.go。
+// folder.go 与 folder_upload.go 是文件夹与上传分组；条目覆盖的校验、过滤与持久化在 override.go；
+// 派生在 derive.go（纯计算）与 derive_input.go（组装输入）；JSON 的形状在 view.go。
 //
 // 后台补建的生命周期同同步（catalog.SyncService）：App.Run 运行 Run(ctx)（循环是 background.Loop），补建都用 Run 的 ctx，
 // 不用 HTTP 请求的 ctx；ctx 取消时进行中的扫描和补建停下，Run 等它们返回，之后 main 才关闭连接池。

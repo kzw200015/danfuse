@@ -6,11 +6,17 @@ import type { Candidate, Item } from '@/api/season-bindings'
 import { catalogPath } from '../catalog'
 import {
   candidateText,
+  filterActiveOverrides,
+  findPinConflictEpisodes,
   itemStatusText,
+  matchSourceLabel,
   parseMappingNumber,
   previewStatusText,
+  removeOverride,
+  savedRules,
   seasonBindingTag,
   summaryTags,
+  upsertOverride,
 } from '../season-binding'
 
 describe('parseMappingNumber', () => {
@@ -39,6 +45,8 @@ const candidate = (collectionKind: string): Candidate => ({
   current: false,
   items: [derived({}), derived({})],
   removed: [],
+  overrides: [],
+  hasPinConflict: false,
   summary: { create: 2, replace: 0, remove: 0, keep: 0 },
 })
 
@@ -105,10 +113,12 @@ describe('seasonBindingTag', () => {
 
 /** 一个条目派生的结果，默认是对到第 3 集、新建的 */
 const derived = (patch: Partial<Item>): Item => ({
+  entryKey: 'k3',
   label: '条目',
   number: 3,
   episodeNumber: 3,
   status: 'create',
+  matchSource: 'auto',
   reason: null,
   replaces: null,
   ...patch,
@@ -127,6 +137,7 @@ describe('itemStatusText', () => {
     ],
     [derived({ status: 'beforeStart', number: 0, episodeNumber: null }), '在起点之前'],
     [derived({ status: 'noEpisode', episodeNumber: 13 }), '第 13 集 · 目录里没有这一集'],
+    [derived({ status: 'ignored', episodeNumber: null, matchSource: 'override' }), '已忽略'],
   ] as const)('%j', (d, want) => {
     expect(itemStatusText(d)).toBe(want)
   })
@@ -145,8 +156,63 @@ describe('previewStatusText', () => {
     ],
     [derived({ status: 'beforeStart', number: 0, episodeNumber: null }), '在起点之前'],
     [derived({ status: 'noEpisode', episodeNumber: 13 }), '第 13 集 · 目录里没有这一集'],
+    [derived({ status: 'ignored', episodeNumber: null, matchSource: 'override' }), '已忽略'],
   ])('%j', (d, want) => {
     expect(previewStatusText(d)).toBe(want)
+  })
+})
+
+describe('matchSourceLabel', () => {
+  it.each([
+    [derived({ matchSource: 'bangumiId' }), 'ID 精确匹配'],
+    [derived({ matchSource: 'override', status: 'create' }), '手动指定'],
+    [derived({ matchSource: 'override', status: 'unmatched', episodeNumber: null }), '手动指定'],
+    [derived({ matchSource: 'override', status: 'ignored', episodeNumber: null }), null],
+    [derived({ matchSource: 'auto' }), null],
+    [derived({ matchSource: '', status: 'unmatched', episodeNumber: null }), null],
+  ])('%j -> %j', (d, want) => {
+    expect(matchSourceLabel(d)).toBe(want)
+  })
+})
+
+describe('overrides helpers', () => {
+  it('upsertOverride 替换同 key 覆盖并保留其余，removeOverride 移除指定 key', () => {
+    const step1 = upsertOverride([], { entryKey: 'a', action: 'pin', episode: 1 })
+    const step2 = upsertOverride(step1, { entryKey: 'b', action: 'ignore' })
+    const step3 = upsertOverride(step2, { entryKey: 'a', action: 'pin', episode: 2 })
+    expect(step3).toEqual([
+      { entryKey: 'a', action: 'pin', episode: 2 },
+      { entryKey: 'b', action: 'ignore' },
+    ])
+    expect(removeOverride(step3, 'a')).toEqual([{ entryKey: 'b', action: 'ignore' }])
+  })
+
+  it('findPinConflictEpisodes 仅标出被两个及以上不同条目 pin 的本地集号', () => {
+    const conflicts = findPinConflictEpisodes([
+      { entryKey: 'a', action: 'pin', episode: 1 },
+      { entryKey: 'b', action: 'pin', episode: 1 },
+      { entryKey: 'c', action: 'pin', episode: 2 },
+      { entryKey: 'd', action: 'ignore' },
+    ])
+    expect([...conflicts]).toEqual([1])
+  })
+
+  it('filterActiveOverrides 仅保留存在于当前候选条目中的覆盖', () => {
+    const c = { items: [derived({ entryKey: 'a' }), derived({ entryKey: 'b' })] }
+    const overrides = [
+      { entryKey: 'stale', action: 'pin' as const, episode: 1 },
+      { entryKey: 'a', action: 'pin' as const, episode: 1 },
+      { entryKey: 'other-cand', action: 'ignore' as const },
+    ]
+    expect(filterActiveOverrides(overrides, c)).toEqual([
+      { entryKey: 'a', action: 'pin', episode: 1 },
+    ])
+    expect(filterActiveOverrides(overrides, undefined)).toEqual([])
+  })
+
+  it('savedRules 回填已保存的 overrides', () => {
+    const sb = seasonBinding(1, { overrides: [{ entryKey: 'a', action: 'ignore' }] })
+    expect(savedRules(sb).overrides).toEqual([{ entryKey: 'a', action: 'ignore' }])
   })
 })
 

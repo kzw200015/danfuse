@@ -8,6 +8,14 @@ export type SeasonBindingStatus = 'active' | 'dead'
  */
 export type SeasonBinding = CollectionSeasonBinding | FolderSeasonBinding
 
+/** 季绑定表单里针对单个条目的手动覆盖规则：指定本地集号（pin）或显式忽略（ignore） */
+export type EntryOverride =
+  | { entryKey: string; action: 'pin'; episode: number }
+  | { entryKey: string; action: 'ignore' }
+
+/** 条目命中本地集号（或被忽略/手动冲突）的匹配来源 */
+export type MatchSource = '' | 'override' | 'bangumiId' | 'auto'
+
 /** 两种季绑定都有的字段 */
 interface SeasonBindingBase {
   id: number
@@ -19,6 +27,8 @@ interface SeasonBindingBase {
   /** 集号对应：条目第 mappingFrom 集为本地第 mappingTo 集，之后一一顺延 */
   mappingFrom: number
   mappingTo: number
+  /** 条目覆盖（手动指定本地集号或忽略） */
+  overrides: EntryOverride[]
   /** 默认偏移（秒），新建或替换槽位绑定时继承 */
   defaultOffset: number
   /** 它建出的、现存的绑定数 */
@@ -93,15 +103,20 @@ export type ItemStatus =
   | 'unmatched'
   | 'beforeStart'
   | 'noEpisode'
+  | 'ignored'
 
 /** 一个条目（合集里的一个弹幕源，或文件夹里的一个子目录、顶层的一份文件）派生的结果 */
 export interface Item {
+  /** 稳定条目身份（合集为规范化 ref，文件夹为条目名称），用于定位条目覆盖 */
+  entryKey: string
   label: string
-  /** 序号：番剧为平台给的集号，其余为按集号规则认出的集号；对不上时为 null */
+  /** 序号：番剧为平台给的集号，其余为按集号规则认出的集号；认不出集号时为 null */
   number: number | null
-  /** 对到的本地集号；对不上、在起点之前时为 null */
+  /** 对到的本地集号；对不上、在起点之前、已忽略时为 null */
   episodeNumber: number | null
   status: ItemStatus
+  /** 匹配来源：override（条目覆盖）、bangumiId（外部 ID 精确匹配）、auto（自动集号匹配）或空 */
+  matchSource: MatchSource
   /** unmatched 时为对不上的原因 */
   reason: string | null
   /** replace 时为槽位里原来的绑定 */
@@ -148,6 +163,10 @@ export interface Candidate {
   items: Item[]
   /** 保存后删除的槽位 */
   removed: SlotView[]
+  /** 本组当前生效的条目覆盖 */
+  overrides: EntryOverride[]
+  /** 是否存在第 1 层同层手动指定集号冲突 */
+  hasPinConflict: boolean
   summary: Summary
 }
 
@@ -158,11 +177,12 @@ export interface Preview {
   fromSavedItems: boolean
 }
 
-/** 两种表单共有的部分：集号规则与集号对应 */
+/** 两种表单共有的部分：集号规则、集号对应与条目覆盖 */
 export interface EpisodeRuleForm {
   episodePatterns: string[]
   mappingFrom: number
   mappingTo: number
+  overrides?: EntryOverride[]
 }
 
 /** 合集的表单（预览）：贴的链接 */
@@ -266,6 +286,7 @@ function folderRequest(
       episodePatterns: form.episodePatterns,
       mappingFrom: form.mappingFrom,
       mappingTo: form.mappingTo,
+      ...(form.overrides && form.overrides.length > 0 ? { overrides: form.overrides } : {}),
     }),
   )
   files?.forEach((f) => data.append('files', f, f.webkitRelativePath))

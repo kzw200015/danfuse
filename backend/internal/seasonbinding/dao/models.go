@@ -21,11 +21,19 @@ type SeasonBinding struct {
 }
 
 type SeasonBindingCollectionItem struct {
+	SeasonBindingID  int64
+	Ref              []byte
+	Position         int32
+	Number           *int32
+	Label            string
+	LastError        *string
+	LastErrorAt      *time.Time
+	BangumiEpisodeID *int64
+}
+
+type SeasonBindingOverride struct {
 	SeasonBindingID int64
-	Ref             []byte
-	Position        int32
-	Number          *int32
-	Label           string
-	LastError       *string
-	LastErrorAt     *time.Time
+	EntryKey        string
+	Action          string
+	EpisodeNumber   *int32
 }

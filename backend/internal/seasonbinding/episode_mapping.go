@@ -2,9 +2,6 @@ package seasonbinding
 
 import "github.com/kzw200015/danfuse/backend/internal/source"
 
-// duplicateNumber 同一个合集或文件夹里序号相同的条目对不上的原因。
-const duplicateNumber = "集号重复"
-
 // Mapping 集号对应：合集第 From 集为本地第 To 集，之后一一顺延，序号小于 From 的不参与。都不小于 0。
 type Mapping struct {
 	From int

@@ -104,7 +104,7 @@ func (s *Source) items(ctx context.Context, listed []item, knownPosterTags map[s
 			case it.Type == typeMovie:
 				result = mapMovie(it)
 			default:
-				children, err := s.client.listItems(ctx, it.ID, typeSeason+","+typeEpisode)
+				children, err := s.client.listItems(ctx, it.ID, typeSeason+","+typeEpisode, "ProviderIds")
 				if err != nil {
 					yield(catalog.Item{}, failed(fmt.Sprintf("取「%s」的季和集失败", displayName(it)), err))
 					return

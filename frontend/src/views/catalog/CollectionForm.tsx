@@ -28,8 +28,15 @@ import { followRuleText } from '@/lib/follow'
 import { cn } from '@/lib/utils'
 
 import { isIntermediateOffset, MAX_OFFSET, parseOffset } from './catalog'
+import type { EpisodeOption } from './PreviewTable'
 import { candidateText, defaultRules, savedRules } from './season-binding'
-import { AddFormFrame, PreviewSection, RuleFields, useRuleDraft } from './SeasonBindingFormParts'
+import {
+  AddFormFrame,
+  PreviewSection,
+  RuleFields,
+  useCandidateOverrides,
+  useRuleDraft,
+} from './SeasonBindingFormParts'
 import { FormFrame, SourceLink } from './shared'
 
 /** 合集预览里正在等的提示：后端要识别链接、请求平台列出合集 */
@@ -42,16 +49,23 @@ const localWaitingText = '正在本地计算预览…'
  */
 export function AddCollectionForm({
   seasonId,
+  seasonNumber,
+  episodes,
+  initialLink,
   onClose,
 }: {
   seasonId: number
+  seasonNumber: number
+  episodes: EpisodeOption[]
+  initialLink?: string
   onClose: () => void
 }) {
   return (
     <AddFormFrame label="绑定合集" onClose={onClose}>
       {(patterns) => (
         <CollectionFormBody
-          target={{ kind: 'add', seasonId }}
+          target={{ kind: 'add', seasonId, seasonNumber, initialLink }}
+          episodes={episodes}
           initialRules={defaultRules(patterns)}
           onClose={onClose}
         />
@@ -61,20 +75,23 @@ export function AddCollectionForm({
 }
 
 /**
- * 合集的季绑定卡片里的编辑：预填保存的链接（若有）、集号规则、集号对应。
+ * 合集的季绑定卡片里的编辑：预填保存的链接（若有）、集号规则、集号对应、条目覆盖。
  * 链接未改时默认使用已保存条目在本地实时预览；需要拉取平台最新分集时点击"刷新合集"。
  */
 export function EditCollectionForm({
   binding,
+  episodes,
   onClose,
 }: {
   binding: CollectionSeasonBinding
+  episodes: EpisodeOption[]
   onClose: () => void
 }) {
   return (
     <FormFrame label="编辑季绑定">
       <CollectionFormBody
         target={{ kind: 'edit', binding }}
+        episodes={episodes}
         initialRules={savedRules(binding)}
         onClose={onClose}
       />
@@ -83,7 +100,7 @@ export function EditCollectionForm({
 }
 
 type CollectionTarget =
-  | { kind: 'add'; seasonId: number }
+  | { kind: 'add'; seasonId: number; seasonNumber: number; initialLink?: string }
   | { kind: 'edit'; binding: CollectionSeasonBinding }
 
 /**
@@ -91,16 +108,19 @@ type CollectionTarget =
  */
 function CollectionFormBody({
   target,
+  episodes,
   initialRules,
   onClose,
 }: {
   target: CollectionTarget
+  episodes: EpisodeOption[]
   initialRules: EpisodeRuleForm
   onClose: () => void
 }) {
   const defaultOffsetId = useId()
   const { data: settings } = useSettings()
-  const savedLink = target.kind === 'edit' ? (target.binding.link ?? '').trim() : ''
+  const savedLink =
+    target.kind === 'edit' ? (target.binding.link ?? '').trim() : (target.initialLink ?? '').trim()
   const [link, setLink] = useState(savedLink)
   // 提交预览的链接
   const [submitted, setSubmitted] = useState(savedLink)
@@ -133,7 +153,10 @@ function CollectionFormBody({
   const isFromSavedItems = Boolean(result.preview?.fromSavedItems)
   const isFastPreview = target.kind === 'edit' && submitted === savedLink && !result.forcing
   const candidates = result.preview?.candidates ?? []
-  const selected = selectCandidate(candidates, kind)
+  const selected = selectCandidate(candidates, kind, {
+    seasonNumber: target.kind === 'add' ? target.seasonNumber : undefined,
+    link: submitted,
+  })
   const effectiveFollow =
     target.kind === 'add' ? (followChoice ?? !(selected?.finished ?? false)) : target.binding.follow
 
@@ -151,11 +174,14 @@ function CollectionFormBody({
     },
   })
 
+  const candidateOverrides = useCandidateOverrides(rules, selected, episodes, save.isPending)
+
   const saveDisabledReason = linkDirty
     ? '链接已修改，请先点击「预览」确认新合集后再保存'
-    : target.kind === 'add' && parsedDefaultOffset === null
-      ? `默认偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间的秒数`
-      : null
+    : (candidateOverrides.pinConflictReason ??
+      (target.kind === 'add' && parsedDefaultOffset === null
+        ? `默认偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间的秒数`
+        : null))
 
   return (
     <>
@@ -165,6 +191,7 @@ function CollectionFormBody({
           e.preventDefault()
           const nextLink = link.trim()
           if (!nextLink) return
+          if (nextLink !== submitted) rules.resetOverrides()
           setKind(null)
           setFollowChoice(null)
           setSubmitted(nextLink)
@@ -300,6 +327,7 @@ function CollectionFormBody({
 
       <PreviewSection
         candidate={selected}
+        overrideControls={candidateOverrides.overrideControls}
         ready={input !== null}
         current={result.current}
         previewError={result.error}
@@ -309,9 +337,10 @@ function CollectionFormBody({
         saveError={save.error}
         saveDisabledReason={saveDisabledReason}
         onSave={() => {
-          if (!input || !selected || linkDirty) return
+          if (!submitted || !candidateOverrides.form || !selected || linkDirty) return
           save.mutate({
-            ...input,
+            link: submitted,
+            ...candidateOverrides.form,
             collectionKind: selected.collectionKind ?? undefined,
             ...(target.kind === 'add'
               ? {
@@ -328,8 +357,30 @@ function CollectionFormBody({
   )
 }
 
-/** 选中的候选：只有一个时就是它；否则是用户选的，没选时是保存的候选（编辑），都没有时为 undefined */
-function selectCandidate(candidates: Candidate[], kind: string | null) {
+/** 单集链接特征：粘贴单集链接时由后端把该单集所属分组排在候选首位，前端直接遵循首位默认选中 */
+const EPISODE_LINK_RE =
+  /(?:^|\/\/)(?:www\.)?(?:(?:bgm\.tv|bangumi\.tv|chii\.in)\/ep\/\d+|ani\.gamer\.com\.tw\/animevideo\.php\b)/i
+
+/**
+ * 选中的候选：
+ * - 单候选或用户已手选或编辑态保存的候选优先；
+ * - 新建态分组多候选（如 Animeko 本篇/特别篇、动画疯多分组）：贴单集链接遵循后端排好的首位，
+ *   否则第 0 季默认选中特别篇、正片季默认选中本篇（首位）；
+ * - 其余多候选（如 B 站稿件的多 P / 投稿合集）保持未选中，等待用户明确选择。
+ */
+function selectCandidate(
+  candidates: Candidate[],
+  kind: string | null,
+  options: { seasonNumber?: number; link?: string },
+) {
   if (candidates.length === 1) return candidates[0]
-  return candidates.find((c) => c.collectionKind === kind) ?? candidates.find((c) => c.current)
+  if (kind !== null) return candidates.find((c) => c.collectionKind === kind)
+  const current = candidates.find((c) => c.current)
+  if (current) return current
+  if (!candidates.some((c) => c.collectionKind === 'MAIN' || c.collectionKind === 'SPECIAL')) {
+    return undefined
+  }
+  if (options.link && EPISODE_LINK_RE.test(options.link)) return candidates[0]
+  const preferredKind = options.seasonNumber === 0 ? 'SPECIAL' : 'MAIN'
+  return candidates.find((c) => c.collectionKind === preferredKind) ?? candidates[0]
 }

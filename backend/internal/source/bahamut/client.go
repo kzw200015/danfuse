@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -41,18 +40,10 @@ type client struct {
 }
 
 func newClient(cfg config.Bahamut, logger *slog.Logger) *client {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	if cfg.Proxy != "" {
-		proxyURL, err := url.Parse(cfg.Proxy)
-		if err != nil {
-			panic(fmt.Sprintf("bahamut: invalid proxy URL: %v", err))
-		}
-		tr.Proxy = http.ProxyURL(proxyURL)
-	}
 	return &client{
 		http: &http.Client{
 			Timeout:   cfg.RequestTimeout,
-			Transport: tr,
+			Transport: source.NewTransport(cfg.Proxy),
 		},
 		limiter:    rate.NewLimiter(rate.Limit(cfg.RequestsPerSecond), cfg.Burst),
 		retryDelay: source.DefaultRetryDelay,

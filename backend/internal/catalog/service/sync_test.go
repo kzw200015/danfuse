@@ -193,6 +193,134 @@ func TestSyncMatchesTMDBID(t *testing.T) {
 	})
 }
 
+// TestSyncBangumiIDs 季与集的 Bangumi ID 单向同步覆盖：
+//   - 首次同步写入季与集的 Bangumi ID（空值存为 null，同季同集号后写覆盖先写）；
+//   - 再次同步字段未变化时不重写集行（updated_at 不变）；
+//   - 再次同步变化或置空时单向覆盖两列，剧/季/集 ID 保持不变。
+func TestSyncBangumiIDs(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		readBangumi := func() ([]string, map[int32]time.Time) {
+			t.Helper()
+			rows, err := pool.Query(t.Context(), `
+				SELECT format('%s S%s(%s) E%s(%s)', s.title, se.number, coalesce(se.bangumi_subject_id::text, '-'),
+				              e.number, coalesce(e.bangumi_episode_id::text, '-')),
+				       e.number, e.updated_at
+				FROM series s
+				JOIN seasons se ON se.series_id = s.id
+				JOIN episodes e ON e.season_id = se.id
+				ORDER BY s.id, se.number, e.number`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var summary []string
+			updatedAt := map[int32]time.Time{}
+			for rows.Next() {
+				var line string
+				var num int32
+				var ts time.Time
+				if err := rows.Scan(&line, &num, &ts); err != nil {
+					t.Fatal(err)
+				}
+				summary = append(summary, line)
+				updatedAt[num] = ts
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			return summary, updatedAt
+		}
+
+		s1 := catalog.Season{
+			Number:           1,
+			Title:            "第 1 季",
+			BangumiSubjectID: new(int64(1001)),
+			Episodes: []catalog.Episode{
+				{Number: 1, Title: "第1集", Duration: new(1420), BangumiEpisodeID: new(int64(9001))},
+				{Number: 2, Title: "第2集-旧", Duration: new(1420), BangumiEpisodeID: new(int64(9999))},
+				{Number: 2, Title: "第2集", Duration: new(1420), BangumiEpisodeID: new(int64(9002))}, // 同集号后写覆盖先写
+				{Number: 3, Title: "第3集", Duration: new(1420)},
+			},
+		}
+		movie := testenv.Movie("长夜灯塔", new(2020), 5400)
+		movie.Seasons[0].BangumiSubjectID = new(int64(2001))
+
+		src := &testenv.FakeCatalog{Items: []catalog.Item{
+			testenv.Item(testenv.TV("星海旅人", new(2019), s1)),
+			testenv.Item(movie),
+		}}
+		svc := testenv.StartSync(t, pool, src)
+
+		testenv.SyncOnce(t, svc)
+		beforeIDs := readCatalog(t, pool)
+		got, ts1 := readBangumi()
+		want1 := []string{
+			"星海旅人 S1(1001) E1(9001)",
+			"星海旅人 S1(1001) E2(9002)",
+			"星海旅人 S1(1001) E3(-)",
+			"长夜灯塔 S1(2001) E1(-)",
+		}
+		if diff := cmp.Diff(want1, got); diff != "" {
+			t.Errorf("首次同步 Bangumi ID (-want +got):\n%s", diff)
+		}
+
+		// 推进时间后以完全相同的数据再次同步：集未变化不重写（updated_at 不变）
+		time.Sleep(time.Minute)
+		testenv.SyncOnce(t, svc)
+		_, ts2 := readBangumi()
+		for _, num := range []int32{1, 2, 3} {
+			if !ts2[num].Equal(ts1[num]) {
+				t.Errorf("未变化的第 %d 集被重写：updated_at %v → %v", num, ts1[num], ts2[num])
+			}
+		}
+
+		// 单向覆盖：改季 ID、改第 1 集 ID、清第 2 集 ID、第 3 集不变、清电影第 1 季 ID
+		time.Sleep(time.Minute)
+		s1Updated := catalog.Season{
+			Number:           1,
+			Title:            "第 1 季",
+			BangumiSubjectID: new(int64(1002)),
+			Episodes: []catalog.Episode{
+				{Number: 1, Title: "第1集", Duration: new(1420), BangumiEpisodeID: new(int64(9101))},
+				{Number: 2, Title: "第2集", Duration: new(1420), BangumiEpisodeID: nil},
+				{Number: 3, Title: "第3集", Duration: new(1420)},
+			},
+		}
+		movieUpdated := testenv.Movie("长夜灯塔", new(2020), 5400)
+		src.Items = []catalog.Item{
+			testenv.Item(testenv.TV("星海旅人", new(2019), s1Updated)),
+			testenv.Item(movieUpdated),
+		}
+		run := testenv.SyncOnce(t, svc)
+		if got, want := runCounts(run), "succeeded 2/2 新增剧 0 季 0 集 0"; got != want {
+			t.Errorf("单向覆盖同步：%s, want %s", got, want)
+		}
+		got, ts3 := readBangumi()
+		want3 := []string{
+			"星海旅人 S1(1002) E1(9101)",
+			"星海旅人 S1(1002) E2(-)",
+			"星海旅人 S1(1002) E3(-)",
+			"长夜灯塔 S1(-) E1(-)",
+		}
+		if diff := cmp.Diff(want3, got); diff != "" {
+			t.Errorf("单向覆盖后 Bangumi ID (-want +got):\n%s", diff)
+		}
+		if ts3[2].Equal(ts1[2]) {
+			t.Errorf("清空第 2 集 Bangumi ID 后 updated_at 未更新")
+		}
+		if !ts3[3].Equal(ts1[3]) {
+			t.Errorf("第 3 集未变化却被重写：updated_at %v → %v", ts1[3], ts3[3])
+		}
+		afterIDs := readCatalog(t, pool)
+		for i := range afterIDs {
+			if afterIDs[i].ids != beforeIDs[i].ids {
+				t.Errorf("单向覆盖后 ID 变了：%v → %v", beforeIDs[i].ids, afterIDs[i].ids)
+			}
+		}
+	})
+}
+
 func TestSyncDuplicateKeysLastWins(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {

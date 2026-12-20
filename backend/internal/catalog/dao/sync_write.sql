@@ -63,32 +63,36 @@ WHERE id = sqlc.arg(id);
 -- name: UpsertSeason :one
 -- 按自然键 (series_id, number) 写入一季：匹配上就用目录源的数据覆盖键以外的字段，匹配不上就新增。
 -- created 表示这一行是这次新增的：新插入的行 xmax 为 0，ON CONFLICT DO UPDATE 更新过的行不为 0。
-INSERT INTO seasons (series_id, number, title, search_title, created_at, updated_at)
-VALUES (sqlc.arg(series_id), sqlc.arg(number), sqlc.arg(title), sqlc.arg(search_title), sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz)
+INSERT INTO seasons (series_id, number, title, search_title, bangumi_subject_id, created_at, updated_at)
+VALUES (sqlc.arg(series_id), sqlc.arg(number), sqlc.arg(title), sqlc.arg(search_title), sqlc.arg(bangumi_subject_id), sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz)
 ON CONFLICT (series_id, number) DO UPDATE
-SET title        = excluded.title,
-    search_title = excluded.search_title,
-    updated_at   = excluded.updated_at
+SET title              = excluded.title,
+    search_title       = excluded.search_title,
+    bangumi_subject_id = excluded.bangumi_subject_id,
+    updated_at         = excluded.updated_at
 RETURNING id, (xmax = 0)::boolean AS created;
 
 -- name: UpsertEpisodes :one
--- 一条语句写入一季的集，按自然键 (season_id, number) 匹配：匹配上且标题或时长变了就覆盖，没变的不重写；匹配不上就新增。
+-- 一条语句写入一季的集，按自然键 (season_id, number) 匹配：匹配上且标题、时长或 Bangumi ID 变了就覆盖，没变的不重写；匹配不上就新增。
 -- created_at 与 updated_at 均由应用传入，避免与追更的 last_checked_at 混用数据库与应用两套时钟。
--- 返回新增的集数（新插入的行 xmax 为 0）。标题空串、时长 -1 存为 null。
+-- 返回新增的集数（新插入的行 xmax 为 0）。标题空串、时长 -1、Bangumi ID -1 存为 null。
 -- 同一批里集号不能重复（ON CONFLICT DO UPDATE 不能在一条语句里改同一行两次），调用方先去重。
 WITH written AS (
-    INSERT INTO episodes (season_id, number, title, duration, created_at, updated_at)
+    INSERT INTO episodes (season_id, number, title, duration, bangumi_episode_id, created_at, updated_at)
     SELECT @season_id::bigint,
            unnest(@numbers::int[]),
            nullif(unnest(@titles::text[]), ''),
            nullif(unnest(@durations::int[]), -1),
+           nullif(unnest(@bangumi_episode_ids::bigint[]), -1),
            @now::timestamptz,
            @now::timestamptz
     ON CONFLICT (season_id, number) DO UPDATE
-    SET title      = excluded.title,
-        duration   = excluded.duration,
-        updated_at = excluded.updated_at
-    WHERE (episodes.title, episodes.duration) IS DISTINCT FROM (excluded.title, excluded.duration)
+    SET title              = excluded.title,
+        duration           = excluded.duration,
+        bangumi_episode_id = excluded.bangumi_episode_id,
+        updated_at         = excluded.updated_at
+    WHERE (episodes.title, episodes.duration, episodes.bangumi_episode_id)
+        IS DISTINCT FROM (excluded.title, excluded.duration, excluded.bangumi_episode_id)
     RETURNING xmax = 0 AS created
 )
 SELECT count(*) FILTER (WHERE created)::int

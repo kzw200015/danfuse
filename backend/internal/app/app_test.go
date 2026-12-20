@@ -143,6 +143,11 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 						"name": "动画疯",
 						"capabilities": {"link": true, "collectionLink": true},
 						"auth": null
+					}, {
+						"id": "animeko",
+						"name": "Animeko",
+						"capabilities": {"link": true, "collectionLink": true},
+						"auth": null
 					}],
 					"danmakuFile": {"extensions": [".xml", ".json"]},
 					"follow": {"scanInterval": 60, "checkInterval": 43200},
@@ -150,6 +155,12 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 				}
 			}`
 			testutil.AssertJSON(t, rec.Body.Bytes(), want)
+
+			authRec := httptest.NewRecorder()
+			h.ServeHTTP(authRec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/sources/animeko/auth-check", nil))
+			if authRec.Code != http.StatusBadRequest {
+				t.Errorf("POST /api/sources/animeko/auth-check status = %d, want 400, body = %s", authRec.Code, authRec.Body)
+			}
 		})
 	}
 }

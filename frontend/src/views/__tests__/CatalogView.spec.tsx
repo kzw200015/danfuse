@@ -63,13 +63,17 @@ const tv: SeriesDetail = {
       id: 10,
       number: 0,
       title: null,
+      bangumiSubjectId: null,
       seasonBindings: [],
-      episodes: [{ id: 100, number: 1, title: '番外', duration: 600, bindings: [] }],
+      episodes: [
+        { id: 100, number: 1, title: '番外', duration: 600, bangumiEpisodeId: null, bindings: [] },
+      ],
     },
     {
       id: 11,
       number: 1,
       title: '远航篇',
+      bangumiSubjectId: null,
       seasonBindings: [],
       episodes: [
         {
@@ -77,12 +81,13 @@ const tv: SeriesDetail = {
           number: 1,
           title: '启程',
           duration: 1420,
+          bangumiEpisodeId: null,
           bindings: [
             binding(1, { duration: 1427 }),
             binding(2, { status: 'dead', duration: 1418, danmakuCount: 0 }),
           ],
         },
-        { id: 111, number: 2, title: null, duration: null, bindings: [] },
+        { id: 111, number: 2, title: null, duration: null, bangumiEpisodeId: null, bindings: [] },
       ],
     },
   ],
@@ -127,6 +132,14 @@ describe('CatalogView', () => {
     expect(screen.getByRole('link', { name: '动画疯' })).toHaveAttribute(
       'href',
       'https://ani.gamer.com.tw/search.php?keyword=%E6%98%9F%E6%B5%B7%E6%97%85%E4%BA%BA',
+    )
+    expect(screen.getByRole('link', { name: 'Bangumi' })).toHaveAttribute(
+      'href',
+      'https://bgm.tv/subject_search/%E6%98%9F%E6%B5%B7%E6%97%85%E4%BA%BA?cat=2',
+    )
+    expect(screen.getByRole('link', { name: '原名搜 Bangumi' })).toHaveAttribute(
+      'href',
+      'https://bgm.tv/subject_search/Star%20Voyager?cat=2',
     )
     expect(screen.getByRole('link', { name: 'Jellyfin' })).toHaveAttribute(
       'href',
@@ -389,6 +402,7 @@ describe('绑定', () => {
   })
 
   it('无源支持 link 能力时隐藏"绑定链接"入口，但保留剧头 B 站快捷搜索与文件上传', async () => {
+    all[0]!.seasons[1]!.episodes[1]!.bangumiEpisodeId = 800102
     vi.mocked(getSettings).mockResolvedValue(
       settings({
         sources: [
@@ -407,6 +421,11 @@ describe('绑定', () => {
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: '绑定链接' })).not.toBeInTheDocument(),
     )
+    expect(screen.getByRole('link', { name: 'Bangumi #800102' })).toHaveAttribute(
+      'href',
+      'https://bgm.tv/ep/800102',
+    )
+    expect(screen.queryByRole('button', { name: '从 Bangumi 绑定' })).not.toBeInTheDocument()
     expect(
       screen.getByText('还没有绑定。点右上角"上传弹幕文件"，弹幕会立即保存。'),
     ).toBeInTheDocument()
@@ -417,6 +436,65 @@ describe('绑定', () => {
     expect(screen.getByRole('link', { name: '动画疯' })).toHaveAttribute(
       'href',
       'https://ani.gamer.com.tw/search.php?keyword=%E6%98%9F%E6%B5%B7%E6%97%85%E4%BA%BA',
+    )
+    expect(screen.getByRole('link', { name: 'Bangumi' })).toHaveAttribute(
+      'href',
+      'https://bgm.tv/subject_search/%E6%98%9F%E6%B5%B7%E6%97%85%E4%BA%BA?cat=2',
+    )
+    expect(screen.getByRole('link', { name: '原名搜 Bangumi' })).toHaveAttribute(
+      'href',
+      'https://bgm.tv/subject_search/Star%20Voyager?cat=2',
+    )
+  })
+
+  it('集有 Bangumi Episode ID 时展示直达外链，点"从 Bangumi 绑定"预填到绑定链接表单并由用户手动提交', async () => {
+    all[0]!.seasons[1]!.episodes[1]!.bangumiEpisodeId = 800102
+    const created = binding(9, {
+      adapter: 'animeko',
+      sourceUrl: 'https://bgm.tv/ep/800102',
+      sourceLabel: 'Animeko',
+      danmakuCount: 42,
+    })
+    vi.mocked(createBinding).mockImplementation(async () => {
+      all[0]!.seasons[1]!.episodes[1]!.bindings.push(created)
+      return created
+    })
+    renderRoutes('/catalog/1/11/111')
+
+    const epLink = await screen.findByRole('link', { name: 'Bangumi #800102' })
+    expect(epLink).toHaveAttribute('href', 'https://bgm.tv/ep/800102')
+
+    // 先展开空表单，再点快捷按钮应刷新填入 Bangumi 单集链接
+    fireEvent.click(screen.getByRole('button', { name: '绑定链接' }))
+    const emptyForm = within(await screen.findByRole('region', { name: '绑定链接' }))
+    expect(emptyForm.getByRole('textbox', { name: '弹幕源链接' })).toHaveValue('')
+
+    fireEvent.click(screen.getByRole('button', { name: '从 Bangumi 绑定' }))
+    const prefilledForm = within(await screen.findByRole('region', { name: '绑定链接' }))
+    expect(prefilledForm.getByRole('textbox', { name: '弹幕源链接' })).toHaveValue(
+      'https://bgm.tv/ep/800102',
+    )
+    expect(createBinding).not.toHaveBeenCalled()
+
+    // 用户手动点"绑定"才提交
+    fireEvent.click(prefilledForm.getByRole('button', { name: '绑定' }))
+    await waitFor(() => expect(createBinding).toHaveBeenCalledWith(111, 'https://bgm.tv/ep/800102'))
+  })
+
+  it('集没有 Bangumi Episode ID 时不展示外链和快捷按钮', async () => {
+    renderRoutes('/catalog/1/11/111')
+    expect(await screen.findByRole('heading', { name: '第 2 集' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Bangumi #/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '从 Bangumi 绑定' })).not.toBeInTheDocument()
+  })
+
+  it('电影有 Bangumi Subject ID 时在剧头展示直达条目外链', async () => {
+    all[1]!.seasons[0]!.bangumiSubjectId = 400201
+    renderRoutes('/catalog/2')
+
+    expect(await screen.findByRole('link', { name: 'Bangumi #400201' })).toHaveAttribute(
+      'href',
+      'https://bgm.tv/subject/400201',
     )
   })
 
@@ -1737,9 +1815,17 @@ describe('手机端季页分段 Tab、多季滚动与路由语义统一', () => 
         id: 10 + n,
         number: n,
         title: null,
+        bangumiSubjectId: null,
         seasonBindings: [],
         episodes: [
-          { id: 100 + n * 10, number: 1, title: `第${n}季首集`, duration: 1400, bindings: [] },
+          {
+            id: 100 + n * 10,
+            number: 1,
+            title: `第${n}季首集`,
+            duration: 1400,
+            bangumiEpisodeId: null,
+            bindings: [],
+          },
         ],
       })
     }

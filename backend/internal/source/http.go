@@ -3,10 +3,14 @@ package source
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -25,6 +29,46 @@ const (
 
 // ErrResponseTooLarge 远端响应体超过限制。
 var ErrResponseTooLarge = errors.New("response too large")
+
+// NewTransport 克隆默认 http.Transport；proxy 非空时设置为固定代理（非法代理 URL 会 panic，正常启动由 config.Load 拦截）。
+func NewTransport(proxy string) *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if proxy != "" {
+		proxyURL, err := url.Parse(proxy)
+		if err != nil {
+			panic(fmt.Sprintf("source: invalid proxy URL: %v", err))
+		}
+		tr.Proxy = http.ProxyURL(proxyURL)
+	}
+	return tr
+}
+
+// ParseWebURL 解析面向用户的网页链接：允许省略协议头（自动补 https://），
+// 仅当协议为 http/https 且主机名在 hosts 白名单内（大小写不敏感）时返回解析结果。
+func ParseWebURL(raw string, hosts ...string) (*url.URL, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil, false
+	}
+	matchesHost := func(host string) bool {
+		return slices.ContainsFunc(hosts, func(h string) bool { return strings.EqualFold(host, h) })
+	}
+	if !strings.Contains(s, "://") {
+		host, _, ok := strings.Cut(s, "/")
+		if !ok || !matchesHost(host) {
+			return nil, false
+		}
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || !matchesHost(u.Hostname()) {
+		return nil, false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, false
+	}
+	return u, true
+}
 
 // WaitLimiter 等待全局令牌桶放行；等待超过 slowLimiterWait 时记录一条 debug 日志。
 func WaitLimiter(ctx context.Context, limiter *rate.Limiter, logger *slog.Logger, logMsg string) error {

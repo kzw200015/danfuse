@@ -43,39 +43,6 @@ func unmatched(label, reason string) source.CollectionItem {
 	return source.CollectionItem{Ref: source.Ref(`"` + label + `"`), Unmatched: reason, Label: label}
 }
 
-func TestMarkDuplicateNumbers(t *testing.T) {
-	tests := []struct {
-		name  string
-		items []source.CollectionItem
-		want  []source.CollectionItem
-	}{
-		{"没有重复", []source.CollectionItem{numbered("a", 1), numbered("b", 2)}, []source.CollectionItem{numbered("a", 1), numbered("b", 2)}},
-		{
-			"两条同号：两条都对不上，与位置无关",
-			[]source.CollectionItem{numbered("a", 1), numbered("b", 3), numbered("c", 2), numbered("d", 3)},
-			[]source.CollectionItem{numbered("a", 1), unmatched("b", "集号重复"), numbered("c", 2), unmatched("d", "集号重复")},
-		},
-		{
-			"已经对不上的条目不参与判定，原因不变",
-			[]source.CollectionItem{unmatched("a", "集号「SP」不是整数"), unmatched("b", "集号「SP」不是整数"), numbered("c", 0)},
-			[]source.CollectionItem{unmatched("a", "集号「SP」不是整数"), unmatched("b", "集号「SP」不是整数"), numbered("c", 0)},
-		},
-		{"空列表", nil, []source.CollectionItem{}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			in := append([]source.CollectionItem(nil), tt.items...)
-			got := NumberItems(source.Collection{Items: tt.items}, EpisodeRule{})
-			if diff := cmp.Diff(tt.want, got); diff != "" {
-				t.Errorf("NumberItems() (-want +got):\n%s", diff)
-			}
-			if diff := cmp.Diff(in, tt.items); diff != "" {
-				t.Errorf("改动了传入的切片 (-before +after):\n%s", diff)
-			}
-		})
-	}
-}
-
 func TestUniqueRefs(t *testing.T) {
 	tests := []struct {
 		name  string

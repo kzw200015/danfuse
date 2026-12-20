@@ -13,7 +13,7 @@ type CollectionAdapter interface {
 	// 是本平台的但不能作为合集绑定的，返回 Kind 为 InvalidLink 的 *Error，提示由适配器写。可能联网。
 	ParseCollectionLink(ctx context.Context, link string) ([]CollectionCandidate, error)
 	// ListCollection 按合集 ref 列出合集的标题、是否完结（取不到时为否）和全部条目，条目按合集里的顺序排列。
-	// 合集不存在时返回 Kind 为 NotFound 的 *Error。重复的 ref 和序号不在这里处理，见 seasonbinding.NumberItems。
+	// 合集不存在时返回 Kind 为 NotFound 的 *Error。重复的 ref 由 seasonbinding.ParseItems 处理，重号由季绑定派生第 3 层处理。
 	ListCollection(ctx context.Context, ref CollectionRef) (Collection, error)
 	// DescribeCollection 由合集 ref 生成展示用的链接和标签，纯计算，不联网。Display.URL 允许为空串。
 	DescribeCollection(ref CollectionRef) (Display, error)
@@ -37,7 +37,7 @@ type CollectionCandidate struct {
 type Collection struct {
 	Title    string
 	Finished bool // 平台上已完结；取不到时为否
-	// NumberedByRule 条目的序号由季绑定的集号规则从标签认出（见 seasonbinding.NumberItems），适配器不填 Number、Unmatched；
+	// NumberedByRule 条目的序号由季绑定的集号规则从标签认出（见 seasonbinding.ParseItems），适配器不填 Number、Unmatched；
 	// 为否时序号由适配器给出（例如番剧的集号）
 	NumberedByRule bool
 	Items          []CollectionItem
@@ -45,10 +45,11 @@ type Collection struct {
 
 // CollectionItem 合集里的一个条目，即一个弹幕源。
 type CollectionItem struct {
-	Ref       Ref    // 弹幕源 ref，与单集绑定同一套格式，手动绑过的同一个弹幕源能被认出来
-	Number    int    // 合集序号，Unmatched 为空时才有意义
-	Unmatched string // 非空表示对不上，内容是原因，例如"集号「SP」不是整数"
-	Label     string // 展示标签，也是集号规则认集号的名称；条目有两级标题时为"上级 / 下级"（LabelSeparator），越靠后越具体
+	Ref              Ref    // 弹幕源 ref，与单集绑定同一套格式，手动绑过的同一个弹幕源能被认出来
+	Number           int    // 合集序号，Unmatched 为空时才有意义
+	Unmatched        string // 非空表示对不上，内容是原因，例如"集号「SP」不是整数"
+	Label            string // 展示标签，也是集号规则认集号的名称；条目有两级标题时为"上级 / 下级"（LabelSeparator），越靠后越具体
+	BangumiEpisodeID int64  // 可选：条目在 Bangumi 上的剧集编号，0 表示无
 }
 
 // NotInteger 认出的集号 s 不是整数时条目对不上的原因。

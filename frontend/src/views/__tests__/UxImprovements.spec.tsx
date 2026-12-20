@@ -65,6 +65,7 @@ function makeSeries(): SeriesDetail {
         id: 11,
         number: 1,
         title: '第一季',
+        bangumiSubjectId: null,
         seasonBindings: [
           seasonBinding(1, {
             finished: true,
@@ -78,6 +79,7 @@ function makeSeries(): SeriesDetail {
             number: 1,
             title: '启程',
             duration: 1420,
+            bangumiEpisodeId: null,
             bindings: [
               binding(1, {
                 offset: -5,
@@ -87,7 +89,14 @@ function makeSeries(): SeriesDetail {
               fileBinding(2, { title: '手传弹幕' }),
             ],
           },
-          { id: 111, number: 2, title: '重逢', duration: 1420, bindings: [] },
+          {
+            id: 111,
+            number: 2,
+            title: '重逢',
+            duration: 1420,
+            bangumiEpisodeId: null,
+            bindings: [],
+          },
         ],
       },
     ],
@@ -147,15 +156,19 @@ describe('体验优化端到端交互', () => {
           current: true,
           items: [
             {
+              entryKey: 'k1',
               label: '第1话',
               number: 1,
               episodeNumber: 1,
               status: 'keep',
+              matchSource: 'auto',
               reason: null,
               replaces: null,
             },
           ],
           removed: [],
+          overrides: [],
+          hasPinConflict: false,
           summary: { create: 0, replace: 0, remove: 0, keep: 1 },
         },
       ],
@@ -231,10 +244,12 @@ describe('体验优化端到端交互', () => {
       ...seasonBinding(1),
       items: [
         {
+          entryKey: 'k1',
           label: '第1话',
           number: 1,
           episodeNumber: 1,
           status: 'keep',
+          matchSource: 'auto',
           reason: null,
           replaces: null,
           lastError: null,
@@ -487,15 +502,19 @@ describe('体验优化端到端交互', () => {
           current: false,
           items: [
             {
+              entryKey: 'k1',
               label: '第1话',
               number: 1,
               episodeNumber: 1,
               status: 'create',
+              matchSource: 'auto',
               reason: null,
               replaces: null,
             },
           ],
           removed: [],
+          overrides: [],
+          hasPinConflict: false,
           summary: { create: 1, replace: 0, remove: 0, keep: 0 },
         },
       ],

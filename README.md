@@ -165,6 +165,9 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 | `sources.bahamut.burst` | `DANFUSE_SOURCES_BAHAMUT_BURST` | `5` | 空闲之后最多连发几个动画疯请求，不受 `requests_per_second` 限制，至少 `1` |
 | `sources.bahamut.request_timeout` | `DANFUSE_SOURCES_BAHAMUT_REQUEST_TIMEOUT` | `10s` | 请求动画疯时单个请求的超时，超时后照常重试；整次拉取另有约 25 秒的总时限 |
 | `sources.bahamut.proxy` | `DANFUSE_SOURCES_BAHAMUT_PROXY` | 空 | 可选。动画疯独立代理地址，支持 `http://`、`https://`、`socks5://`、`socks5h://`；留空时沿用系统代理环境变量；不写日志 |
+| `sources.animeko.base_url` | `DANFUSE_SOURCES_ANIMEKO_BASE_URL` | `https://api.animeko.org` | Animeko 服务端基地址（可切换镜像或自建服务端），`http://` 或 `https://` 开头，不能带查询串或片段；末尾的 `/` 会被去掉 |
+| `sources.animeko.rate_limit` | `DANFUSE_SOURCES_ANIMEKO_RATE_LIMIT` | `200ms` | 请求 Animeko 的全局最小间隔，所有 Animeko 绑定、季绑定共用，必须大于 0 |
+| `sources.animeko.proxy` | `DANFUSE_SOURCES_ANIMEKO_PROXY` | 空 | 可选。Animeko 独立代理地址，支持 `http://`、`https://`、`socks5://`、`socks5h://`；留空时沿用系统代理环境变量；不写日志 |
 | `danmaku_file.max_files` | `DANFUSE_DANMAKU_FILE_MAX_FILES` | `50` | 上传弹幕文件时一次最多几份 |
 | `danmaku_file.max_file_mb` | `DANFUSE_DANMAKU_FILE_MAX_FILE_MB` | `10` | 上传弹幕文件时单份的上限，单位 MB |
 | `danmaku_file.max_upload_mb` | `DANFUSE_DANMAKU_FILE_MAX_UPLOAD_MB` | `50` | 上传弹幕文件时一次合计的上限，单位 MB。调大时注意反向代理的请求体上限（例如 nginx 的 `client_max_body_size`） |
@@ -173,7 +176,7 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 
 - `catalog_source.kind` 为 `jellyfin` 时，`url`、`api_key`、`libraries` 都必须填写；`sync.interval` 大于 0 时必须配置目录源。
 - 例如，`url` 填 `http://jellyfin:8096`，`public_url` 填 `https://media.example.com/jellyfin`。
-- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法，`log.buffer_size` 小于 1；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池参数非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout`、`sources.bahamut.requests_per_second`、`sources.bahamut.request_timeout` 不大于 0，`sources.bilibili.burst`、`sources.bilibili.fetch_concurrency`、`sources.bahamut.burst` 小于 1，`sources.bahamut.proxy` 不是合法的 `http(s)`/`socks5` 代理地址；上传弹幕文件的五个上限有小于 1 的。
+- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法，`log.buffer_size` 小于 1；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池参数非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout`、`sources.bahamut.requests_per_second`、`sources.bahamut.request_timeout` 不大于 0，`sources.bilibili.burst`、`sources.bilibili.fetch_concurrency`、`sources.bahamut.burst` 小于 1，`sources.bahamut.proxy` 或 `sources.animeko.proxy` 不是合法的 `http(s)`/`socks5` 代理地址，`sources.animeko.base_url` 不是合法的 `http(s)` 地址（或含查询串/片段），`sources.animeko.rate_limit` 不大于 0；上传弹幕文件的五个上限有小于 1 的。
 - 启动时不连接 Jellyfin，两个服务的启动顺序互不影响；媒体库存不存在、类型对不对在每次同步时检查，有问题的会出现在同步记录的警告里。
 - **SESSDATA**：在浏览器里登录 B 站，从开发者工具的 Cookie 里找到 `SESSDATA`，原样复制它的值（里面的逗号显示为 `%2C`，不要还原），不能含空格、逗号、分号、引号和反斜杠。它可能会过期，可在「设置」页点击"检测凭据"查看登录态是否有效（拉取遇到登录失效时也会自动标为疑似失效并在导航入口显示红点提醒），换上新值后重启生效。没有配置时以未登录的身份拉取，弹幕可能不全。
 - Jellyfin 的 API key、SESSDATA 和 token 都不会写进日志；API key 和 SESSDATA 不入库，「设置」页仅显示凭据是否已配置。
@@ -579,6 +582,12 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 - 动画疯不提供秒级视频时长，绑定卡片会省略时长对比，需要时手动调[偏移](#偏移)。
 - 动画疯合集的集号由平台直接给出；遇到 `12.5`、`OVA`、`SP` 这类非整数条目时显示为"对不上"，需要时在对应集的集面板手动贴单集链接绑定。
 - 动画疯弹幕多为繁体中文，可在「设置」页里切换[简繁转换](#简繁转换)（可遵循客户端 `chConvert` 参数，也可强制转简体）。
+
+### Animeko
+
+- 无需登录即可通过 Bangumi 链接（`bgm.tv`、`bangumi.tv`、`chii.in` 的 `/ep/{id}` 与 `/subject/{id}`）拉取 Animeko 社区自有弹幕（不拉取第三方弹弹play 聚合池）；可通过 `sources.animeko.base_url` 切换镜像或自建服务端，通过 `sources.animeko.proxy` 单独指定代理。
+- 季面板粘贴作品链接会自动拆出非空的本篇与特别篇候选（第 0 季默认选中特别篇、正片季默认选中本篇），粘贴单集链接优先选中该集所属分组；续季番剧默认按本季内集号对齐本地集号。
+- 弹弹 API 输出 Animeko 弹幕时附带 `[Animeko]` 来源前缀。
 
 ## 开发
 

@@ -139,11 +139,12 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 
 		for i, season := range series.Seasons {
 			seasonRow, err := q.UpsertSeason(ctx, dao.UpsertSeasonParams{
-				SeriesID:    seriesRow.ID,
-				Number:      int32(season.Number),
-				Title:       nullIfEmpty(season.Title),
-				SearchTitle: seasonSearchTitles[i],
-				Now:         now,
+				SeriesID:         seriesRow.ID,
+				Number:           int32(season.Number),
+				Title:            nullIfEmpty(season.Title),
+				SearchTitle:      seasonSearchTitles[i],
+				BangumiSubjectID: season.BangumiSubjectID,
+				Now:              now,
 			})
 			if err != nil {
 				return fmt.Errorf("upsert season %d: %w", season.Number, err)
@@ -177,21 +178,34 @@ func upsertEpisodes(ctx context.Context, q *dao.Queries, seasonID int64, episode
 	if len(episodes) == 0 {
 		return 0, nil
 	}
-	p := dao.UpsertEpisodesParams{SeasonID: seasonID, Now: now}
-	index := make(map[int]int, len(episodes)) // 集号 → 在参数数组里的下标
+	n := len(episodes)
+	p := dao.UpsertEpisodesParams{
+		SeasonID:          seasonID,
+		Now:               now,
+		Numbers:           make([]int32, 0, n),
+		Titles:            make([]string, 0, n),
+		Durations:         make([]int32, 0, n),
+		BangumiEpisodeIds: make([]int64, 0, n),
+	}
+	index := make(map[int]int, n) // 集号 → 在参数数组里的下标
 	for _, ep := range episodes {
 		duration := int32(-1) // 存为 null
 		if ep.Duration != nil {
 			duration = int32(*ep.Duration)
 		}
+		bangumiEpisodeID := int64(-1) // 存为 null
+		if ep.BangumiEpisodeID != nil {
+			bangumiEpisodeID = *ep.BangumiEpisodeID
+		}
 		if i, ok := index[ep.Number]; ok {
-			p.Titles[i], p.Durations[i] = ep.Title, duration
+			p.Titles[i], p.Durations[i], p.BangumiEpisodeIds[i] = ep.Title, duration, bangumiEpisodeID
 			continue
 		}
 		index[ep.Number] = len(p.Numbers)
 		p.Numbers = append(p.Numbers, int32(ep.Number))
 		p.Titles = append(p.Titles, ep.Title)
 		p.Durations = append(p.Durations, duration)
+		p.BangumiEpisodeIds = append(p.BangumiEpisodeIds, bangumiEpisodeID)
 	}
 	return q.UpsertEpisodes(ctx, p)
 }

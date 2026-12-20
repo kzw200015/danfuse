@@ -46,6 +46,7 @@ func (f *collectionForm) form() service.CollectionForm {
 		CollectionKind:  f.CollectionKind,
 		Mapping:         f.mapping,
 		Rule:            f.rule,
+		Overrides:       f.overrides,
 		Follow:          f.Follow,
 		Refresh:         f.Refresh,
 		DefaultOffsetMs: f.defaultOffsetMs,

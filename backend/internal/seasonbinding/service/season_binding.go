@@ -26,7 +26,11 @@ func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
 		}
 		return Detail{}, fmt.Errorf("get season binding %d: %w", id, err)
 	}
-	view, err := s.view(row)
+	overrides, err := loadOverrides(ctx, s.q, row.SeasonBinding.ID)
+	if err != nil {
+		return Detail{}, err
+	}
+	view, err := s.view(row, overrides)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -59,7 +63,7 @@ func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
 	if err != nil {
 		return Detail{}, err
 	}
-	r := Derive(entries, formMapping(sb), episodes)
+	r := Derive(entries, formMapping(sb), episodes, overridesToMap(overrides))
 	items := itemViews(r.Items)
 	itemErrByRef := make(map[string]ItemError, len(itemRows))
 	for _, ir := range itemRows {
@@ -97,10 +101,21 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 		return nil, fmt.Errorf("list season bindings of series %d: %w", seriesID, err)
 	}
 	views := make(map[int64][]View) // 季 ID → 这一季的季绑定
+	var overridesBySB map[int64][]Override
+	if len(rows) > 0 {
+		allIDs := make([]int64, len(rows))
+		for i, r := range rows {
+			allIDs[i] = r.SeasonBinding.ID
+		}
+		overridesBySB, err = loadOverridesBatch(ctx, s.q, allIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var collectionRows []dao.GetSeasonBindingSummaryRow
 	for _, row := range rows {
 		summaryRow := dao.GetSeasonBindingSummaryRow(row)
-		v, err := s.view(summaryRow)
+		v, err := s.view(summaryRow, overridesBySB[row.SeasonBinding.ID])
 		if err != nil {
 			return nil, err
 		}
@@ -110,7 +125,7 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 		views[row.SeasonBinding.SeasonID] = append(views[row.SeasonBinding.SeasonID], v)
 	}
 	if len(collectionRows) > 0 {
-		pendingByID, err := s.countPendingCollectionItemsBatch(ctx, collectionRows)
+		pendingByID, err := s.countPendingCollectionItemsBatch(ctx, collectionRows, overridesBySB)
 		if err != nil {
 			return nil, err
 		}
@@ -127,7 +142,7 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 }
 
 // countPendingCollectionItemsBatch 批量计算多个合集季绑定当前待补建（新建或替换）的条目数，与 Get 详情口径完全一致。
-func (s *Service) countPendingCollectionItemsBatch(ctx context.Context, rows []dao.GetSeasonBindingSummaryRow) (map[int64]int32, error) {
+func (s *Service) countPendingCollectionItemsBatch(ctx context.Context, rows []dao.GetSeasonBindingSummaryRow, overridesBySB map[int64][]Override) (map[int64]int32, error) {
 	sbIDs := make([]int64, len(rows))
 	for i, r := range rows {
 		sbIDs[i] = r.SeasonBinding.ID
@@ -173,7 +188,7 @@ func (s *Service) countPendingCollectionItemsBatch(ctx context.Context, rows []d
 		if len(items) == 0 {
 			continue
 		}
-		res := Derive(collectionEntries(storedCollection(row.NumberedByRule, items), rule), formMapping(sb), episodesBySB[sb.ID])
+		res := Derive(collectionEntries(storedCollection(row.NumberedByRule, items), rule), formMapping(sb), episodesBySB[sb.ID], overridesToMap(overridesBySB[sb.ID]))
 		pendingByID[sb.ID] = countPending(res.Items)
 	}
 	return pendingByID, nil

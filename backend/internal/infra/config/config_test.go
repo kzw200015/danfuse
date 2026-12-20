@@ -167,6 +167,9 @@ func TestLoadTunablesFromEnv(t *testing.T) {
 		"SOURCES_BAHAMUT_BURST":                  "3",
 		"SOURCES_BAHAMUT_REQUEST_TIMEOUT":        "15s",
 		"SOURCES_BAHAMUT_PROXY":                  " socks5://127.0.0.1:1080 ",
+		"SOURCES_ANIMEKO_BASE_URL":               " https://danmaku-cn.myani.org/ ",
+		"SOURCES_ANIMEKO_RATE_LIMIT":             "500ms",
+		"SOURCES_ANIMEKO_PROXY":                  " http://127.0.0.1:7890 ",
 		"DANMAKU_FILE_MAX_FILES":                 "200",
 		"DANMAKU_FILE_MAX_FILE_MB":               "64",
 		"DANMAKU_FILE_MAX_UPLOAD_MB":             "256",
@@ -205,6 +208,9 @@ func TestLoadTunablesFromEnv(t *testing.T) {
 	if want := (Bahamut{RequestsPerSecond: 1.5, Burst: 3, RequestTimeout: 15 * time.Second, Proxy: "socks5://127.0.0.1:1080"}); cfg.Sources.Bahamut != want {
 		t.Errorf("sources.bahamut = %+v, want %+v", cfg.Sources.Bahamut, want)
 	}
+	if want := (Animeko{BaseURL: "https://danmaku-cn.myani.org", RateLimit: 500 * time.Millisecond, Proxy: "http://127.0.0.1:7890"}); cfg.Sources.Animeko != want {
+		t.Errorf("sources.animeko = %+v, want %+v", cfg.Sources.Animeko, want)
+	}
 	if want := (DanmakuFile{MaxFiles: 200, MaxFileMB: 64, MaxUploadMB: 256, SeasonMaxFiles: 800, SeasonMaxUploadMB: 512}); cfg.DanmakuFile != want {
 		t.Errorf("danmaku_file = %+v, want %+v", cfg.DanmakuFile, want)
 	}
@@ -231,6 +237,10 @@ func TestLoadAccepts(t *testing.T) {
 		{"SOURCES_BAHAMUT_PROXY", "https://user:pass@proxy.example.com:8443", func(c *Config) any { return c.Sources.Bahamut.Proxy }, "https://user:pass@proxy.example.com:8443"},
 		{"SOURCES_BAHAMUT_PROXY", "socks5://127.0.0.1:1080", func(c *Config) any { return c.Sources.Bahamut.Proxy }, "socks5://127.0.0.1:1080"},
 		{"SOURCES_BAHAMUT_PROXY", "socks5h://127.0.0.1:1080", func(c *Config) any { return c.Sources.Bahamut.Proxy }, "socks5h://127.0.0.1:1080"},
+		{"SOURCES_ANIMEKO_BASE_URL", "https://api.animeko.org/", func(c *Config) any { return c.Sources.Animeko.BaseURL }, "https://api.animeko.org"},
+		{"SOURCES_ANIMEKO_BASE_URL", " http://127.0.0.1:9000/custom/ ", func(c *Config) any { return c.Sources.Animeko.BaseURL }, "http://127.0.0.1:9000/custom"},
+		{"SOURCES_ANIMEKO_PROXY", "", func(c *Config) any { return c.Sources.Animeko.Proxy }, ""},
+		{"SOURCES_ANIMEKO_PROXY", "socks5h://127.0.0.1:1080", func(c *Config) any { return c.Sources.Animeko.Proxy }, "socks5h://127.0.0.1:1080"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
@@ -331,6 +341,17 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"bahamut proxy 协议不支持", map[string]string{"SOURCES_BAHAMUT_PROXY": "ftp://127.0.0.1:21"}, "sources.bahamut.proxy"},
 		{"bahamut proxy 无主机", map[string]string{"SOURCES_BAHAMUT_PROXY": "http://"}, "sources.bahamut.proxy"},
 		{"bahamut proxy 无协议", map[string]string{"SOURCES_BAHAMUT_PROXY": "127.0.0.1:7890"}, "sources.bahamut.proxy"},
+		{"animeko base_url 为空", map[string]string{"SOURCES_ANIMEKO_BASE_URL": " "}, "sources.animeko.base_url"},
+		{"animeko base_url 不是 http(s)", map[string]string{"SOURCES_ANIMEKO_BASE_URL": "ftp://api.animeko.org"}, "sources.animeko.base_url"},
+		{"animeko base_url 无主机", map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://"}, "sources.animeko.base_url"},
+		{"animeko base_url 带查询串", map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://api.animeko.org/?a=1"}, "query or fragment"},
+		{"animeko base_url 带空查询串", map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://api.animeko.org?"}, "query or fragment"},
+		{"animeko base_url 带片段", map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://api.animeko.org/#top"}, "query or fragment"},
+		{"animeko rate_limit 为 0", map[string]string{"SOURCES_ANIMEKO_RATE_LIMIT": "0"}, "sources.animeko.rate_limit"},
+		{"animeko rate_limit 为负", map[string]string{"SOURCES_ANIMEKO_RATE_LIMIT": "-100ms"}, "sources.animeko.rate_limit"},
+		{"animeko proxy 协议不支持", map[string]string{"SOURCES_ANIMEKO_PROXY": "ftp://127.0.0.1:21"}, "sources.animeko.proxy"},
+		{"animeko proxy 无主机", map[string]string{"SOURCES_ANIMEKO_PROXY": "http://"}, "sources.animeko.proxy"},
+		{"animeko proxy 无协议", map[string]string{"SOURCES_ANIMEKO_PROXY": "127.0.0.1:7890"}, "sources.animeko.proxy"},
 		{"max_files 为 0", map[string]string{"DANMAKU_FILE_MAX_FILES": "0"}, "danmaku_file"},
 		{"max_file_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_FILE_MB": "0"}, "danmaku_file"},
 		{"max_upload_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_UPLOAD_MB": "0"}, "danmaku_file"},
@@ -530,17 +551,27 @@ func TestLoadLegacyBilibiliEnvGuard(t *testing.T) {
 	})
 }
 
-func TestLoadRejectsInvalidBahamutProxyWithoutLeakingCredentials(t *testing.T) {
+func TestLoadRejectsInvalidProxyWithoutLeakingCredentials(t *testing.T) {
 	const secret = "s3cr3t_proxy_pass"
-	setEnv(t, map[string]string{
-		"DATABASE_DSN":          dsn,
-		"SOURCES_BAHAMUT_PROXY": "ftp://user:" + secret + "@proxy.example.com:21",
-	})
-	_, err := Load("")
-	if err == nil || !strings.Contains(err.Error(), "sources.bahamut.proxy") {
-		t.Fatalf("err = %v, want mentioning sources.bahamut.proxy", err)
-	}
-	if strings.Contains(err.Error(), secret) {
-		t.Errorf("err = %v must not leak proxy credentials", err)
+	for _, tt := range []struct {
+		envKey  string
+		wantKey string
+	}{
+		{"SOURCES_BAHAMUT_PROXY", "sources.bahamut.proxy"},
+		{"SOURCES_ANIMEKO_PROXY", "sources.animeko.proxy"},
+	} {
+		t.Run(tt.wantKey, func(t *testing.T) {
+			setEnv(t, map[string]string{
+				"DATABASE_DSN": dsn,
+				tt.envKey:      "ftp://user:" + secret + "@proxy.example.com:21",
+			})
+			_, err := Load("")
+			if err == nil || !strings.Contains(err.Error(), tt.wantKey) {
+				t.Fatalf("err = %v, want mentioning %s", err, tt.wantKey)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("err = %v must not leak proxy credentials", err)
+			}
+		})
 	}
 }

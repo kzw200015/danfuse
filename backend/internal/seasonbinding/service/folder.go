@@ -25,10 +25,11 @@ var errNotFolder = apierr.ErrBadRequest.WithMessage("这不是文件夹的季绑
 // 按全局偏序获取事务级咨询锁（新建拿结构共享锁，保存/补建拿结构排他锁与季绑定锁，不拿租约），写表单，派生，删掉要删的槽位，再按条目建出文件绑定。
 // 有上传的文件时，先在事务之外分成条目、逐份解析，有一份失败就整次 422，什么都不保存。
 
-// FolderForm 文件夹的表单里条目以外的部分：集号对应、集号规则。
+// FolderForm 文件夹的表单里条目以外的部分：集号对应、集号规则、条目覆盖。
 type FolderForm struct {
-	Mapping seasonbinding.Mapping
-	Rule    seasonbinding.EpisodeRule
+	Mapping   seasonbinding.Mapping
+	Rule      seasonbinding.EpisodeRule
+	Overrides []Override
 }
 
 // PickedFolder 预览时选的文件夹：文件夹名，与各条目的名称和文件哈希（代替文件本身）。
@@ -47,6 +48,9 @@ type EntryHashes struct {
 // 对到集的条目当场建出文件绑定，返回详情。files 的 Name 是以文件夹名开头的相对路径。
 // 季不存在为 404，保存前被删除为 404"这一季已被删除"；文件夹的结构不对为 400，有一份文件解析失败为 422。
 func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danmakufile.File, f FolderForm) (Detail, error) {
+	if err := ValidateOverrides(f.Overrides, false); err != nil {
+		return Detail{}, err
+	}
 	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Detail{}, err
 	}
@@ -86,7 +90,12 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 		if err != nil {
 			return err
 		}
-		r := Derive(folderEntries(sb.Title, entries, f.Rule), f.Mapping, episodes)
+		fEntries := folderEntries(sb.Title, entries, f.Rule)
+		cleaned := filterOverrides(f.Overrides, fEntries)
+		if err := insertOverrides(ctx, q, sb.ID, cleaned); err != nil {
+			return err
+		}
+		r := Derive(fEntries, f.Mapping, episodes, overridesToMap(cleaned))
 		entries, err = writeEntries(ctx, tx, q, s.bindings, sb.ID, nil, entries, upload.entries)
 		if err != nil {
 			return err
@@ -108,6 +117,10 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 // 派生之后删掉没有条目的槽位，替换、新建槽位。每次保存都走这一套，不比较表单改没改。
 // 不存在时 404（保存前季或季绑定被删除也是），合集的季绑定 400；文件夹的结构不对为 400，有一份文件解析失败为 422。
 func (s *Service) SaveFolder(ctx context.Context, id int64, files []danmakufile.File, f FolderForm) (Detail, error) {
+	// 编辑保存可能带入旧文件夹留下的过期覆盖：入口先校验格式与重复 entryKey，事务内过滤掉过期项后再判同层 pin 冲突。
+	if err := ValidateOverrides(f.Overrides, true); err != nil {
+		return Detail{}, err
+	}
 	if _, err := s.getFolder(ctx, id); err != nil {
 		return Detail{}, err
 	}
@@ -140,7 +153,7 @@ func (s *Service) SaveFolder(ctx context.Context, id int64, files []danmakufile.
 		if err != nil {
 			return fmt.Errorf("update folder season binding %d: %w", id, err)
 		}
-		res, err = s.applyFolder(ctx, tx, saved, upload, true)
+		res, err = s.applyFolder(ctx, tx, saved, upload, &f.Overrides, true)
 		return err
 	})
 	if err != nil {
@@ -158,7 +171,7 @@ func (s *Service) backfillFolder(ctx context.Context, id int64) error {
 		if err != nil {
 			return err
 		}
-		res, err = s.applyFolder(ctx, tx, locked, nil, false)
+		res, err = s.applyFolder(ctx, tx, locked, nil, nil, false)
 		return err
 	})
 	if err != nil {
@@ -170,6 +183,9 @@ func (s *Service) backfillFolder(ctx context.Context, id int64) error {
 
 // PreviewNewFolder 预览新建文件夹的季绑定：标题为这次的文件夹名，条目都是新的。不保存任何东西；季不存在为 404。
 func (s *Service) PreviewNewFolder(ctx context.Context, seasonID int64, p PickedFolder, f FolderForm) (Preview, error) {
+	if err := ValidateOverrides(f.Overrides, true); err != nil {
+		return Preview{}, err
+	}
 	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Preview{}, err
 	}
@@ -181,12 +197,16 @@ func (s *Service) PreviewNewFolder(ctx context.Context, seasonID int64, p Picked
 	if err != nil {
 		return Preview{}, err
 	}
-	return folderPreview(p.Folder, Derive(folderEntries(p.Folder, entries, f.Rule), f.Mapping, episodes), false), nil
+	fEntries := folderEntries(p.Folder, entries, f.Rule)
+	return folderPreview(p.Folder, Derive(fEntries, f.Mapping, episodes, overridesToMap(f.Overrides)), filterOverrides(f.Overrides, fEntries), false), nil
 }
 
 // PreviewFolderEdit 预览保存文件夹的季绑定：p 为 nil 时不换文件夹，按保存的条目和标题算；否则按新的文件夹名，
 // 新条目按名称和文件哈希对上保存的条目。removed 是保存后删除的槽位。不保存任何东西；不存在时 404，合集的季绑定 400。
 func (s *Service) PreviewFolderEdit(ctx context.Context, id int64, p *PickedFolder, f FolderForm) (Preview, error) {
+	if err := ValidateOverrides(f.Overrides, true); err != nil {
+		return Preview{}, err
+	}
 	row, err := s.getFolder(ctx, id)
 	if err != nil {
 		return Preview{}, err
@@ -207,12 +227,13 @@ func (s *Service) PreviewFolderEdit(ctx context.Context, id int64, p *PickedFold
 	if err != nil {
 		return Preview{}, err
 	}
-	return folderPreview(title, Derive(folderEntries(title, entries, f.Rule), f.Mapping, episodes), true), nil
+	fEntries := folderEntries(title, entries, f.Rule)
+	return folderPreview(title, Derive(fEntries, f.Mapping, episodes, overridesToMap(f.Overrides)), filterOverrides(f.Overrides, fEntries), true), nil
 }
 
 // folderPreview 文件夹的预览只有一组，没有合集的字段；文件夹的条目都按集号规则编号。current 为编辑时，标出这一组是保存的。
-func folderPreview(title string, r Result, current bool) Preview {
-	c := newCandidate(r)
+func folderPreview(title string, r Result, overrides []Override, current bool) Preview {
+	c := newCandidate(r, overrides)
 	c.Title, c.NumberedByRule, c.Current = title, true, current
 	return Preview{Candidates: []Candidate{c}}
 }
@@ -238,7 +259,7 @@ func (s *Service) logFolder(ctx context.Context, msg string, id int64, r folderR
 //  3. 先删槽位（DeleteSlotsInTx，调用方已持结构排他锁与季绑定锁）：被替换的，以及 deleteEmpty 时没有条目的。
 //  4. 换文件夹时写条目（删没对上的并回收 file_set、沿用的改位置、新的建 file_set 并插入）；不换文件夹时读出需要建槽位的库内文件。
 //  5. 替换、新建槽位（CreateFileSlotInTx）；集已被删除时跳过。
-func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBinding, upload *uploadedFolder, deleteEmpty bool) (folderResult, error) {
+func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBinding, upload *uploadedFolder, newOverrides *[]Override, deleteEmpty bool) (folderResult, error) {
 	q := s.q.WithTx(tx)
 	rule, err := formRule(sb)
 	if err != nil {
@@ -254,11 +275,27 @@ func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBindi
 			return folderResult{}, err
 		}
 	}
+	fEntries := folderEntries(sb.Title, entries, rule)
+	var overrides []Override
+	if newOverrides != nil {
+		overrides = filterOverrides(*newOverrides, fEntries)
+		if err := validatePinConflicts(overrides); err != nil {
+			return folderResult{}, err
+		}
+		if err := replaceOverrides(ctx, q, sb.ID, overrides); err != nil {
+			return folderResult{}, err
+		}
+	} else {
+		overrides, err = loadOverrides(ctx, q, sb.ID)
+		if err != nil {
+			return folderResult{}, err
+		}
+	}
 	episodes, err := episodeSlots(ctx, q, sb.SeasonID, &sb.ID, "")
 	if err != nil {
 		return folderResult{}, err
 	}
-	r := Derive(folderEntries(sb.Title, entries, rule), formMapping(sb), episodes)
+	r := Derive(fEntries, formMapping(sb), episodes, overridesToMap(overrides))
 
 	var (
 		slots   []int64 // 要删的槽位所在的集

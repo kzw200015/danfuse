@@ -1,0 +1,127 @@
+{
+  "id": 400602,
+  "name": "葬送のフリーレン",
+  "nameCn": "葬送的芙莉莲",
+  "episodes": [
+    {
+      "episodeId": 1284026,
+      "subjectId": 400602,
+      "sort": "0",
+      "ep": "",
+      "type": "ED",
+      "name": "bliss",
+      "nameCn": "",
+      "duration": ""
+    },
+    {
+      "episodeId": 1227087,
+      "subjectId": 400602,
+      "sort": "1",
+      "ep": "1",
+      "type": "MAIN",
+      "name": "冒険の終わり",
+      "nameCn": "冒险结束",
+      "duration": "00:26:00"
+    },
+    {
+      "episodeId": 1284025,
+      "subjectId": 400602,
+      "sort": "1",
+      "ep": "",
+      "type": "ED",
+      "name": "Anytime Anywhere (ver. 1)",
+      "nameCn": "",
+      "duration": ""
+    },
+    {
+      "episodeId": 1284023,
+      "subjectId": 400602,
+      "sort": "1",
+      "ep": "",
+      "type": "OP",
+      "name": "勇者",
+      "nameCn": "",
+      "duration": ""
+    },
+    {
+      "episodeId": 1555467,
+      "subjectId": 400602,
+      "sort": "1",
+      "ep": "",
+      "type": "SPECIAL",
+      "name": "葬送のフリーレン×ZIP！待望のアニメ化！魅力解剖SP",
+      "nameCn": "",
+      "duration": "30:00"
+    },
+    {
+      "episodeId": 1227088,
+      "subjectId": 400602,
+      "sort": "2",
+      "ep": "2",
+      "type": "MAIN",
+      "name": "別に魔法じゃなくたって…",
+      "nameCn": "不见得一定是靠魔法…",
+      "duration": "00:26:00"
+    },
+    {
+      "episodeId": 1253227,
+      "subjectId": 400602,
+      "sort": "2",
+      "ep": "",
+      "type": "SPECIAL",
+      "name": "葬送のフリーレン ～フリーレンが見たくなる魔法～",
+      "nameCn": "",
+      "duration": ""
+    },
+    {
+      "episodeId": 1284024,
+      "subjectId": 400602,
+      "sort": "2",
+      "ep": "",
+      "type": "OP",
+      "name": "晴る",
+      "nameCn": "",
+      "duration": ""
+    },
+    {
+      "episodeId": 1287764,
+      "subjectId": 400602,
+      "sort": "2",
+      "ep": "",
+      "type": "ED",
+      "name": "Anytime Anywhere (ver. 2)",
+      "nameCn": "",
+      "duration": ""
+    },
+    {
+      "episodeId": 1227089,
+      "subjectId": 400602,
+      "sort": "3",
+      "ep": "3",
+      "type": "MAIN",
+      "name": "人を殺す魔法",
+      "nameCn": "杀人魔法",
+      "duration": "00:24:30"
+    },
+    {
+      "episodeId": 1581776,
+      "subjectId": 400602,
+      "sort": "3",
+      "ep": "",
+      "type": "SPECIAL",
+      "name": "葬送のフリーレン ～トークの魔法～ 特別版",
+      "nameCn": "",
+      "duration": ""
+    },
+    {
+      "episodeId": 1227090,
+      "subjectId": 400602,
+      "sort": "4",
+      "ep": "4",
+      "type": "MAIN",
+      "name": "魂の眠る地",
+      "nameCn": "灵魂长眠之地",
+      "duration": "00:26:00"
+    }
+  ]
+}

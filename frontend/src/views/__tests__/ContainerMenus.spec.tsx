@@ -56,6 +56,7 @@ function makeSeries(): SeriesDetail {
         id: 11,
         number: 1,
         title: '远航篇',
+        bangumiSubjectId: null,
         seasonBindings: [seasonBinding(1), folderSeasonBinding(2)],
         episodes: [
           {
@@ -63,6 +64,7 @@ function makeSeries(): SeriesDetail {
             number: 1,
             title: '启程',
             duration: 1420,
+            bangumiEpisodeId: null,
             bindings: [
               binding(1),
               binding(2, { status: 'dead', danmakuCount: 0, seasonBindingId: 1 }),
@@ -70,15 +72,25 @@ function makeSeries(): SeriesDetail {
               fileBinding(4, { title: '季目录弹幕', seasonBindingId: 2 }),
             ],
           },
-          { id: 111, number: 2, title: '重逢', duration: 1420, bindings: [] },
+          {
+            id: 111,
+            number: 2,
+            title: '重逢',
+            duration: 1420,
+            bangumiEpisodeId: null,
+            bindings: [],
+          },
         ],
       },
       {
         id: 12,
         number: 2,
         title: '空季',
+        bangumiSubjectId: null,
         seasonBindings: [],
-        episodes: [{ id: 120, number: 1, title: null, duration: 1420, bindings: [] }],
+        episodes: [
+          { id: 120, number: 1, title: null, duration: 1420, bangumiEpisodeId: null, bindings: [] },
+        ],
       },
     ],
   }
@@ -383,6 +395,8 @@ describe('季绑定卡片收敛菜单与确认闭环', () => {
           current: true,
           items: [],
           removed: [],
+          overrides: [],
+          hasPinConflict: false,
           summary: { create: 0, replace: 0, remove: 0, keep: 0 },
         },
       ],

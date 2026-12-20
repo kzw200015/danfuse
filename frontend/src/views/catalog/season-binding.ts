@@ -1,5 +1,6 @@
 import type {
   Candidate,
+  EntryOverride,
   EpisodeRuleForm,
   Item,
   SeasonBinding,
@@ -41,6 +42,8 @@ function statusText(item: Item) {
       return '在起点之前'
     case 'noEpisode':
       return '目录里没有这一集'
+    case 'ignored':
+      return '已忽略'
   }
 }
 
@@ -129,12 +132,54 @@ export function defaultRules(episodePatterns: string[]): EpisodeRuleForm {
   return { episodePatterns, mappingFrom: 1, mappingTo: 1 }
 }
 
-/** 编辑季绑定时集号规则、集号对应的初始值：季绑定保存的 */
+/** 非自动匹配来源的徽标文案；常规自动匹配和已忽略（状态文案本身已写明）返回 null */
+export function matchSourceLabel(item: Item): string | null {
+  if (item.matchSource === 'bangumiId') return 'ID 精确匹配'
+  if (item.matchSource === 'override' && item.status !== 'ignored') return '手动指定'
+  return null
+}
+
+/** 替换同 entryKey 的覆盖，不存在则追加 */
+export function upsertOverride(overrides: EntryOverride[], next: EntryOverride): EntryOverride[] {
+  const idx = overrides.findIndex((o) => o.entryKey === next.entryKey)
+  if (idx < 0) return [...overrides, next]
+  return overrides.map((o, i) => (i === idx ? next : o))
+}
+
+/** 移除指定 entryKey 的条目覆盖 */
+export function removeOverride(overrides: EntryOverride[], entryKey: string): EntryOverride[] {
+  return overrides.filter((o) => o.entryKey !== entryKey)
+}
+
+/** 只保留 entryKey 存在于当前预览候选条目中的覆盖，隔离已消失的过期条目与其他候选 */
+export function filterActiveOverrides(
+  overrides: EntryOverride[],
+  candidate: Pick<Candidate, 'items'> | undefined,
+): EntryOverride[] {
+  if (!candidate || overrides.length === 0) return []
+  const validKeys = new Set(candidate.items.map((it) => it.entryKey))
+  return overrides.filter((ov) => validKeys.has(ov.entryKey))
+}
+
+/** 找出被两个及以上不同条目手动指定（pin）的本地集号集合，用于标红冲突并禁用保存 */
+export function findPinConflictEpisodes(overrides: EntryOverride[]): Set<number> {
+  const seen = new Set<number>()
+  const conflicts = new Set<number>()
+  for (const ov of overrides) {
+    if (ov.action !== 'pin') continue
+    if (seen.has(ov.episode)) conflicts.add(ov.episode)
+    else seen.add(ov.episode)
+  }
+  return conflicts
+}
+
+/** 编辑季绑定时集号规则、集号对应、条目覆盖的初始值：季绑定保存的 */
 export function savedRules(sb: SeasonBinding): EpisodeRuleForm {
   return {
     episodePatterns: sb.episodePatterns,
     mappingFrom: sb.mappingFrom,
     mappingTo: sb.mappingTo,
+    overrides: sb.overrides,
   }
 }
 
@@ -154,10 +199,10 @@ export function mappingHint(prefix: string) {
 }
 
 /** 集号对应的上限：与后端的 int 一致，九位数以内 */
-const maxMappingDigits = 9
+const mappingNumberRe = /^\d{1,9}$/
 
 /** 集号对应输入框里的数字：不小于 0 的整数，否则为 null（空的、负数、小数、太大的都不算），在前端拦下，不发请求 */
 export function parseMappingNumber(text: string) {
   const s = text.trim()
-  return new RegExp(`^\\d{1,${maxMappingDigits}}$`).test(s) ? Number(s) : null
+  return mappingNumberRe.test(s) ? Number(s) : null
 }

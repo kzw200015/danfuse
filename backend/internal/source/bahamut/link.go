@@ -2,7 +2,6 @@ package bahamut
 
 import (
 	"fmt"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -26,21 +25,8 @@ const webHost = "ani.gamer.com.tw"
 // parseLink 解析动画疯单集页或作品页链接。非动画疯域名返回 source.ErrUnrecognized 交给其他适配器；
 // 动画疯域名下缺少合法正整数 sn 或不是支持的页面返回 InvalidLink。
 func parseLink(raw string) (target, error) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return target{}, source.ErrUnrecognized
-	}
-	if !strings.Contains(s, "://") {
-		if !strings.HasPrefix(strings.ToLower(s), webHost+"/") {
-			return target{}, source.ErrUnrecognized
-		}
-		s = "https://" + s
-	}
-	u, err := url.Parse(s)
-	if err != nil || !strings.EqualFold(u.Hostname(), webHost) {
-		return target{}, source.ErrUnrecognized
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
+	u, ok := source.ParseWebURL(raw, webHost)
+	if !ok {
 		return target{}, source.ErrUnrecognized
 	}
 
