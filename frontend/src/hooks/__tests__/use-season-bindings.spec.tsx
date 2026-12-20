@@ -287,4 +287,54 @@ describe('useSeasonBindingPreview', () => {
     await advance(previewDebounce)
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
+
+  it('同一表单内来回切源时复用已预览的缓存（无空白闪烁、不重发请求），卸载后缓存清理', async () => {
+    vi.useFakeTimers()
+    const previewAnimeko = makePreview('animeko')
+    const previewDandan = makePreview('dandanplay')
+    const fetcher = vi.fn<(input: { adapter: string; v: string }) => Promise<Preview>>(
+      async (input) => (input.adapter === 'animeko' ? previewAnimeko : previewDandan),
+    )
+    const wrapper = createQueryWrapper()
+
+    const { result, rerender, unmount } = renderHook(
+      ({ prefix, input }: { prefix: string; input: { adapter: string; v: string } }) =>
+        useSeasonBindingPreview(['test-preview', prefix], fetcher, input),
+      {
+        initialProps: { prefix: 'link:animeko:1', input: { adapter: 'animeko', v: '1' } },
+        wrapper,
+      },
+    )
+
+    await flushQuery()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(result.current.preview).toBe(previewAnimeko)
+
+    // 首次切到弹弹play：发起 1 次请求
+    rerender({ prefix: 'link:dandanplay:1', input: { adapter: 'dandanplay', v: '1' } })
+    expect(result.current.preview).toBeUndefined()
+    await flushQuery()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(result.current.preview).toBe(previewDandan)
+
+    // 切回 Animeko：同帧直接命中本表单缓存，不闪烁也不重复请求
+    rerender({ prefix: 'link:animeko:1', input: { adapter: 'animeko', v: '1' } })
+    expect(result.current.preview).toBe(previewAnimeko)
+    expect(result.current.current).toBe(true)
+    await advance(previewDebounce)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+
+    // 卸载表单后重新打开：缓存已清，重新请求
+    unmount()
+    renderHook(
+      () =>
+        useSeasonBindingPreview(['test-preview', 'link:animeko:1'], fetcher, {
+          adapter: 'animeko',
+          v: '1',
+        }),
+      { wrapper },
+    )
+    await flushQuery()
+    expect(fetcher).toHaveBeenCalledTimes(3)
+  })
 })

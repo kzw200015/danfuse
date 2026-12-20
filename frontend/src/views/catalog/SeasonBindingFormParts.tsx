@@ -227,12 +227,20 @@ export function PreviewSection({
 
   return (
     <div className="grid gap-2">
-      {waiting && (
-        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-          <Loader2Icon className="size-3 animate-spin" />
-          {waitingText}
-        </span>
-      )}
+      {waiting &&
+        (candidate ? (
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <Loader2Icon className="size-3 animate-spin" />
+            {waitingText}
+          </span>
+        ) : (
+          <div className="flex min-h-32 items-center justify-center rounded-md border border-dashed bg-background/40 px-4 py-6">
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Loader2Icon className="size-3.5 animate-spin" />
+              {waitingText}
+            </span>
+          </div>
+        ))}
       {previewError && <ErrorNote>{previewError.message}</ErrorNote>}
       {candidate && (
         <section aria-label="预览" className="grid gap-2">

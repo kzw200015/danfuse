@@ -151,23 +151,27 @@ export default function SeriesList({
             </Tip>
           )}
         </div>
-        <nav aria-label="分类" className="flex gap-1 px-2 pb-2">
-          {seriesCategories.map((c) => {
-            const selected = c.value === category
-            return (
-              <Link
-                key={c.value}
-                to={{ pathname, search: categorySearch(searchParams, c.value) }}
-                aria-current={selected ? 'true' : undefined}
-                className={buttonVariants({
-                  size: 'xs',
-                  variant: selected ? 'secondary' : 'ghost',
-                })}
-              >
-                {c.label}
-              </Link>
-            )
-          })}
+        <nav aria-label="分类" className="px-2 pb-2">
+          <div className="grid grid-cols-3 rounded-lg bg-muted p-0.5">
+            {seriesCategories.map((c) => {
+              const selected = c.value === category
+              return (
+                <Link
+                  key={c.value}
+                  to={{ pathname, search: categorySearch(searchParams, c.value) }}
+                  aria-current={selected ? 'true' : undefined}
+                  className={cn(
+                    'inline-flex h-6 items-center justify-center rounded-md text-xs font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 coarse:h-8',
+                    selected
+                      ? 'bg-background text-foreground shadow-xs dark:bg-input/60'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {c.label}
+                </Link>
+              )
+            })}
+          </div>
         </nav>
       </div>
       {(activeFilterChips.length > 0 || sort !== 'premiere') && (
