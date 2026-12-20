@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -268,8 +269,8 @@ func TestListSeriesStats(t *testing.T) {
 		}
 		if _, err := pool.Exec(t.Context(), `
 			INSERT INTO season_binding_collection_items (season_binding_id, ref, "position", number, label, last_error, last_error_at)
-			VALUES ($1, '{"ep":1}'::jsonb, 1, 1, '第1集', '拉取超时', now())
-		`, sbActiveFail); err != nil {
+			VALUES ($1, '{"ep":1}'::jsonb, 1, 1, '第1集', '拉取超时', $2)
+		`, sbActiveFail, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 

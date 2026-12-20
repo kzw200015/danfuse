@@ -198,8 +198,6 @@ async function openCollectionForm(link: string) {
   return form
 }
 
-/** 季面板右上角"导出 XML"的提示 */
-
 describe('季面板', () => {
   it('右上角两个添加按钮：表单在卡片列表上方展开，可直接切换另一种表单；取消后收起', async () => {
     renderRoutes('/catalog/1/11')
@@ -884,8 +882,17 @@ describe('季绑定卡片', () => {
     Object.assign(serverBinding(1), { status: 'dead', lastError: '番剧不存在、已下架或不可见' })
     renderRoutes('/catalog/1/11')
 
-    const sb = await card('星海旅人 第一季')
-    expect(sb.getByText('失效')).toBeInTheDocument()
+    const article = await screen.findByRole('article', { name: '星海旅人 第一季' })
+    expect(article).not.toHaveClass('border-destructive/40')
+    const sb = within(article)
+    const deadBtn = sb.getByRole('button', { name: '失效' })
+    expect(deadBtn).toBeInTheDocument()
+    fireEvent.click(deadBtn)
+    expect(
+      await screen.findByText(
+        '上次检查时合集已不存在或已下架；已经建出的绑定不受影响，追更开着时照常检查，恢复后自动变回正常',
+      ),
+    ).toBeInTheDocument()
     expect(sb.getByRole('link', { name: '星海旅人 第一季' })).toHaveAttribute(
       'href',
       'https://www.bilibili.com/bangumi/play/ss41410',
@@ -894,10 +901,42 @@ describe('季绑定卡片', () => {
     expect(sb.getByText('合集第 1 集 = 本地第 1 集')).toBeInTheDocument()
     expect(sb.getByText('建出 1 个绑定')).toBeInTheDocument()
     expect(sb.getByText(/^上次检查 /)).toBeInTheDocument()
-    expect(sb.getByText('源已失效：番剧不存在、已下架或不可见')).toBeInTheDocument()
+    const deadReason = sb.getByText('源已失效：番剧不存在、已下架或不可见')
+    expect(deadReason).toHaveClass('text-muted-foreground')
     expect(sb.getByRole('switch', { name: '追更' })).toBeChecked()
     expect(sb.queryByText(/已完结/)).not.toBeInTheDocument()
     expect(getSeasonBinding).not.toHaveBeenCalled()
+  })
+
+  it('合集检查失败分层：追更开启时琥珀色提示，追更关闭时降为次要灰字历史留痕，且均无红框', async () => {
+    Object.assign(serverBinding(1), {
+      status: 'active',
+      follow: true,
+      lastError: '请求被限流',
+      failedItemCount: 2,
+    })
+    addBinding(
+      seasonBinding(2, {
+        title: '已关追更合集',
+        status: 'active',
+        follow: false,
+        lastError: '历史网络超时',
+      }),
+    )
+    renderRoutes('/catalog/1/11')
+
+    const followingArticle = await screen.findByRole('article', { name: '星海旅人 第一季' })
+    expect(followingArticle).not.toHaveClass('border-destructive/40')
+    const followingCard = within(followingArticle)
+    expect(followingCard.getByText('正常')).toBeInTheDocument()
+    expect(followingCard.getByText('2 项补建失败')).toHaveClass('text-amber-700')
+    expect(followingCard.getByText('上次检查：请求被限流')).toHaveClass('text-amber-700')
+
+    const unfollowedArticle = screen.getByRole('article', { name: '已关追更合集' })
+    expect(unfollowedArticle).not.toHaveClass('border-destructive/40')
+    expect(within(unfollowedArticle).getByText('上次检查：历史网络超时')).toHaveClass(
+      'text-muted-foreground',
+    )
   })
 
   it('文件夹：条目数、集号对应、上传时间，同样能编辑、立即补建、删除、展开条目表；没有追更和上次检查', async () => {
@@ -918,7 +957,7 @@ describe('季绑定卡片', () => {
     expect(getSeasonBinding).not.toHaveBeenCalled()
   })
 
-  it('展开条目表：逐条显示状态，上次失败的标红写出原因；没有条目、绑定还留着的槽位用黄色提示列出', async () => {
+  it('展开条目表：逐条显示状态，上次失败的以琥珀色写出原因；没有条目、绑定还留着的槽位用黄色提示列出', async () => {
     parts[1] = {
       items: [
         item('第1话', 1, { status: 'keep' }),

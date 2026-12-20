@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { binding, seasonBinding } from '@/__tests__/utils'
 import type { Binding, BindingStatus } from '@/api/bindings'
-import type { CollectionSeasonBinding } from '@/api/season-bindings'
 import type { Episode, Season, SeriesDetail, SeriesSummary, SeriesType } from '@/api/series'
 import {
   appendFilesMessage,
@@ -69,61 +69,6 @@ function season(id: number, number: number, episodeIds: number[] = []): Season {
       bangumiEpisodeId: null,
       bindings: [],
     })),
-  }
-}
-
-function remoteBinding(
-  id: number,
-  status: BindingStatus,
-  lastError: string | null = null,
-): Binding {
-  return {
-    id,
-    kind: 'remote',
-    adapter: 'bilibili',
-    sourceUrl: null,
-    sourceLabel: 'B 站投稿',
-    seasonBindingId: null,
-    title: `源 ${id}`,
-    duration: null,
-    offset: 0,
-    danmakuCount: 1,
-    maxTimeMs: 0,
-    contentVersion: 1,
-    status,
-    lastFetchedAt: '2026-01-01T00:00:00Z',
-    fetchAttemptedAt: '2026-01-01T00:00:00Z',
-    lastError,
-  }
-}
-
-function collectionBinding(patch: Partial<CollectionSeasonBinding> = {}): CollectionSeasonBinding {
-  return {
-    id: 1,
-    seasonId: 1,
-    kind: 'collection',
-    title: '合集',
-    mappingFrom: 1,
-    mappingTo: 1,
-    episodePatterns: [],
-    overrides: [],
-    defaultOffset: 0,
-    bindingCount: 0,
-    createdAt: '2026-01-01T00:00:00Z',
-    adapter: 'bilibili',
-    link: null,
-    sourceUrl: null,
-    sourceLabel: 'B 站番剧',
-    numberedByRule: false,
-    finished: false,
-    follow: true,
-    status: 'active',
-    lastError: null,
-    lastCheckedAt: null,
-    running: false,
-    failedItemCount: 0,
-    pendingItemCount: 0,
-    ...patch,
   }
 }
 
@@ -573,8 +518,8 @@ describe('seasonStatusSummary', () => {
             duration: null,
             bangumiEpisodeId: null,
             bindings: [
-              remoteBinding(1, 'dead', '视频不存在'),
-              remoteBinding(2, 'active', '请求被限流'),
+              binding(1, { status: 'dead', lastError: '视频不存在' }),
+              binding(2, { status: 'active', lastError: '请求被限流' }),
             ],
           },
         ],
@@ -586,7 +531,7 @@ describe('seasonStatusSummary', () => {
       name: '合集失效即使开着追更且带 lastError 也不计入失败数',
       patch: {
         seasonBindings: [
-          collectionBinding({ status: 'dead', follow: true, lastError: '合集不存在或已删除' }),
+          seasonBinding(1, { status: 'dead', follow: true, lastError: '合集不存在或已删除' }),
         ],
       },
       wantFailureCount: 0,
@@ -596,7 +541,7 @@ describe('seasonStatusSummary', () => {
       name: '已关闭追更的合集历史检查失败不计入失败数',
       patch: {
         seasonBindings: [
-          collectionBinding({ status: 'active', follow: false, lastError: '请求被限流' }),
+          seasonBinding(1, { status: 'active', follow: false, lastError: '请求被限流' }),
         ],
       },
       wantFailureCount: 0,
@@ -606,15 +551,13 @@ describe('seasonStatusSummary', () => {
       name: '追更开启的活跃合集检查失败与条目补建失败合并计入',
       patch: {
         seasonBindings: [
-          collectionBinding({
-            id: 1,
+          seasonBinding(1, {
             status: 'active',
             follow: true,
             lastError: '网络超时',
             failedItemCount: 2,
           }),
-          collectionBinding({
-            id: 2,
+          seasonBinding(2, {
             status: 'active',
             follow: false,
             lastError: '历史错误',

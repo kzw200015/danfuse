@@ -12,6 +12,7 @@ import { getSettings, type Settings } from '@/api/settings'
 import { getLatestSyncRun, getSyncRun, listSyncRuns, type SyncRunDetail } from '@/api/sync'
 import { seriesKeys } from '@/hooks/use-series'
 import { routes } from '@/router/routes'
+import { seasonStatusSummary } from '@/views/catalog/catalog'
 
 /** 每个用例新建的 QueryClient，与应用的一样失败不重试 */
 export function newQueryClient() {
@@ -268,17 +269,7 @@ function summarize({ seasons, ...series }: SeriesDetail): SeriesSummary {
         0,
       ),
     seasonBindingFailureCount: seasons.reduce(
-      (sum, se) =>
-        sum +
-        se.seasonBindings.reduce(
-          (acc, sb) =>
-            sb.kind === 'collection'
-              ? acc +
-                (sb.status === 'active' && sb.follow && sb.lastError !== null ? 1 : 0) +
-                sb.failedItemCount
-              : acc,
-          0,
-        ),
+      (sum, se) => sum + seasonStatusSummary(se).failureCount,
       0,
     ),
     following: seasons.some((se) =>

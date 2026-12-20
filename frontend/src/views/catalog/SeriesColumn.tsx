@@ -261,7 +261,6 @@ export default function SeriesColumn({
                 <Tip content="查看整季">
                   <Link
                     to={path(series.id, season.id)}
-                    aria-label="查看整季"
                     aria-current={seasonPanelOpen ? 'true' : undefined}
                     className={cn(
                       'flex items-center gap-2 px-3 py-2 text-xs hover:bg-muted/60',

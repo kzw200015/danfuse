@@ -104,7 +104,13 @@ beforeEach(() => {
 
 const seasonNav = () => within(screen.getByRole('navigation', { name: '季' }))
 
-/** 集面板右上角"导出弹幕"的提示，用它和绑定卡片上的"导出 XML"区分 */
+/** 模拟桌面鼠标移入并静止，触发 Base UI Tooltip */
+function hoverTip(el: Element) {
+  fireEvent.pointerEnter(el, { pointerType: 'mouse' })
+  fireEvent.mouseEnter(el)
+  fireEvent.mouseMove(el)
+}
+
 /** 点删除剧、季或集的按钮，在确认框里确认 */
 async function confirmDelete(button: string) {
   fireEvent.click(await screen.findByRole('button', { name: button }))
@@ -153,7 +159,7 @@ describe('CatalogView', () => {
     expect(screen.getByRole('link', { name: /启程/ })).toHaveAttribute('href', '/catalog/1/11/110')
     expect(screen.getByRole('link', { name: /23:40/ })).toBeInTheDocument()
 
-    expect(screen.getByRole('link', { name: '查看整季' })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByRole('link', { name: /整季/ })).toHaveAttribute('aria-current', 'true')
     expect(screen.getByRole('heading', { name: /^第 1 季/ })).toHaveTextContent('第 1 季远航篇')
     expect(screen.getByText(/季 ID 11/)).toBeInTheDocument()
   })
@@ -171,12 +177,12 @@ describe('CatalogView', () => {
     fireEvent.click(await screen.findByRole('link', { name: /启程/ }))
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/1/11/110'))
-    expect(screen.getByRole('link', { name: '查看整季' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('link', { name: /整季/ })).not.toHaveAttribute('aria-current')
     expect(screen.getByText('星海旅人 › 第 1 季')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '第 1 集启程' })).toBeInTheDocument()
     expect(screen.getByText('时长 23:40 · 集 ID 110')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('link', { name: '查看整季' }))
+    fireEvent.click(screen.getByRole('link', { name: /整季/ }))
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/catalog/1/11'))
     expect(screen.getByText(/季 ID 11/)).toBeInTheDocument()
@@ -358,9 +364,7 @@ describe('绑定', () => {
     const ep1 = within(screen.getByRole('link', { name: /启程/ }))
     const countBadge = ep1.getByText('2')
     expect(countBadge).not.toHaveAttribute('title')
-    fireEvent.pointerEnter(countBadge, { pointerType: 'mouse' })
-    fireEvent.mouseEnter(countBadge)
-    fireEvent.mouseMove(countBadge)
+    hoverTip(countBadge)
     expect(await screen.findByText('2 个绑定，含 1 个已失效')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /^2/ })).toHaveTextContent(/^2——$/)
 
@@ -424,12 +428,29 @@ describe('绑定', () => {
     expect(await aside.findByText('2 失败')).toBeInTheDocument()
     expect(aside.getByRole('link', { name: /长夜灯塔/ })).not.toHaveTextContent(/失败|失效/)
 
-    // 绑定卡片原因行：临时失败为「上次拉取失败」，失效为「源已失效」
-    const transientCard = within(await screen.findByRole('article', { name: '临时失败源' }))
+    // 多季 Tab：仅对追更中（绿点）与补建/检查失败（琥珀点）展示指示点，未绑完不再画圆点，全无红点
+    const s1Tab = seasonNav().getByRole('link', { name: 'S1' })
+    expect(s1Tab.querySelector('.bg-destructive')).toBeNull()
+    expect(s1Tab.querySelector('.bg-amber-500')).not.toBeNull()
+    expect(s1Tab.querySelector('.bg-emerald-600')).not.toBeNull()
+    hoverTip(s1Tab)
+    expect(
+      await screen.findByText('第 1 季 · 已绑 1/2 · 追更中 · 2 处补建/检查失败'),
+    ).toBeInTheDocument()
+
+    const spTab = seasonNav().getByRole('link', { name: '特别篇' })
+    expect(spTab.querySelectorAll('span')).toHaveLength(0)
+
+    // 绑定卡片原因行与边框：无整卡红框，临时失败为「上次拉取失败」，失效为「源已失效」
+    const transientArticle = await screen.findByRole('article', { name: '临时失败源' })
+    expect(transientArticle).not.toHaveClass('border-destructive/40')
+    const transientCard = within(transientArticle)
     expect(transientCard.getByText('正常')).toBeInTheDocument()
     expect(transientCard.getByText('上次拉取失败：请求被限流')).toBeInTheDocument()
 
-    const deadCard = within(screen.getByRole('article', { name: '已下架源' }))
+    const deadArticle = screen.getByRole('article', { name: '已下架源' })
+    expect(deadArticle).not.toHaveClass('border-destructive/40')
+    const deadCard = within(deadArticle)
     expect(deadCard.getByRole('button', { name: '失效' })).toBeInTheDocument()
     expect(deadCard.getByText('源已失效：视频不存在')).toBeInTheDocument()
 
@@ -637,18 +658,14 @@ describe('绑定', () => {
         name: '星海旅人 第一季',
       })
       expect(linkTag).not.toHaveAttribute('title')
-      fireEvent.pointerEnter(linkTag, { pointerType: 'mouse' })
-      fireEvent.mouseEnter(linkTag)
-      fireEvent.mouseMove(linkTag)
+      hoverTip(linkTag)
       expect(
         await screen.findByText('由合集的季绑定「星海旅人 第一季」按集号对应建出'),
       ).toBeInTheDocument()
       // 地址栏里剧列表的分类跟着带过去，统一指向季路径
       expect(linkTag).toHaveAttribute('href', '/catalog/1/11?type=tv')
       const folderTag = (await card('20130709')).getByRole('link', { name: '来自新世界' })
-      fireEvent.pointerEnter(folderTag, { pointerType: 'mouse' })
-      fireEvent.mouseEnter(folderTag)
-      fireEvent.mouseMove(folderTag)
+      hoverTip(folderTag)
       expect(await screen.findByText('由文件夹的季绑定「来自新世界」建出')).toBeInTheDocument()
       expect((await card('弹幕源 1')).queryByText(/季绑定/)).not.toBeInTheDocument()
 
@@ -1239,7 +1256,7 @@ describe('删除剧、季、集', () => {
     expect(await screen.findByRole('heading', { name: '第 2 集' })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('link', { name: '查看整季' }))
+    fireEvent.click(screen.getByRole('link', { name: /整季/ }))
     await confirmDelete('删除这一季')
     expect(await screen.findByRole('alert')).toHaveTextContent('服务器内部错误')
     fireEvent.click(seasonNav().getByRole('link', { name: '特别篇' }))
