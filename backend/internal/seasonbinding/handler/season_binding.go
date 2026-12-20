@@ -13,17 +13,26 @@ import (
 
 const invalidMapping = "集号对应必须是不小于 0 的整数"
 
-// ruleForm 两种季绑定的表单（和预览）共有的部分：集号规则与集号对应。嵌进各自的请求结构体，在 Validate 里调用 parse。
-type ruleForm struct {
-	EpisodePatterns []string `json:"episodePatterns"` // 集号规则，必须传；管理界面先取默认规则
-	MappingFrom     *int32   `json:"mappingFrom"`
-	MappingTo       *int32   `json:"mappingTo"`
-
-	rule    seasonbinding.EpisodeRule
-	mapping seasonbinding.Mapping
+type overrideRequest struct {
+	EntryKey string `json:"entryKey"`
+	Action   string `json:"action"`
+	Episode  *int32 `json:"episode"`
 }
 
-// parse 校验并解析集号规则与集号对应：对应没传或小于 0 时 400，规则不合法时 400（提示由 seasonbinding.ParseEpisodeRule 给出）。
+// ruleForm 两种季绑定的表单（和预览）共有的部分：集号规则、集号对应与条目覆盖。嵌进各自的请求结构体，在 Validate 里调用 parse。
+type ruleForm struct {
+	EpisodePatterns []string          `json:"episodePatterns"` // 集号规则，必须传；管理界面先取默认规则
+	MappingFrom     *int32            `json:"mappingFrom"`
+	MappingTo       *int32            `json:"mappingTo"`
+	Overrides       []overrideRequest `json:"overrides"` // 可选条目覆盖
+
+	rule      seasonbinding.EpisodeRule
+	mapping   seasonbinding.Mapping
+	overrides []service.Override
+}
+
+// parse 校验并解析集号规则、集号对应与条目覆盖格式：对应没传或小于 0 时 400，规则或条目覆盖格式不合法时 400；
+// 同层 pin 撞车在预览阶段允许通过（由派生标出冲突），在创建/保存阶段由 service 拒绝并返回 400。
 func (f *ruleForm) parse() error {
 	if !validMapping(f.MappingFrom) || !validMapping(f.MappingTo) {
 		return request.InvalidParam(invalidMapping)
@@ -34,6 +43,24 @@ func (f *ruleForm) parse() error {
 		return request.InvalidParam(err.Error())
 	}
 	f.rule = rule
+	if len(f.Overrides) > 0 {
+		overrides := make([]service.Override, len(f.Overrides))
+		for i, ov := range f.Overrides {
+			var ep *int
+			if ov.Episode != nil {
+				ep = new(int(*ov.Episode))
+			}
+			overrides[i] = service.Override{
+				EntryKey: ov.EntryKey,
+				Action:   service.OverrideAction(strings.TrimSpace(ov.Action)),
+				Episode:  ep,
+			}
+		}
+		if err := service.ValidateOverrides(overrides, true); err != nil {
+			return err
+		}
+		f.overrides = overrides
+	}
 	return nil
 }
 

@@ -199,3 +199,29 @@ func TestNumberLabels(t *testing.T) {
 		t.Errorf("NumberLabels() (-want +got):\n%s", diff)
 	}
 }
+
+// TestParseItemsAndLabels 仅去重与编号、不提前标重号，让派生阶段在第 3 层按剩余未消费条目判重。
+func TestParseItemsAndLabels(t *testing.T) {
+	col := source.Collection{NumberedByRule: true, Items: []source.CollectionItem{
+		named("某番 / 01 上"), named("某番 / 01 下"), named("某番 / SP"),
+	}}
+	gotItems := ParseItems(col, DefaultEpisodeRule())
+	wantItems := []source.CollectionItem{
+		numbered("某番 / 01 上", 1),
+		numbered("某番 / 01 下", 1),
+		unmatched("某番 / SP", "不符合集号规则"),
+	}
+	if diff := cmp.Diff(wantItems, gotItems); diff != "" {
+		t.Errorf("ParseItems() (-want +got):\n%s", diff)
+	}
+
+	gotLabels := ParseLabels([]string{"某番 / 02", "某番 / 02", "某番 / SP"}, DefaultEpisodeRule())
+	wantLabels := []NumberedLabel{
+		{Label: "某番 / 02", Number: 2},
+		{Label: "某番 / 02", Number: 2},
+		{Label: "某番 / SP", Unmatched: "不符合集号规则"},
+	}
+	if diff := cmp.Diff(wantLabels, gotLabels); diff != "" {
+		t.Errorf("ParseLabels() (-want +got):\n%s", diff)
+	}
+}

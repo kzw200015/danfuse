@@ -182,6 +182,7 @@ type backfillRound struct {
 	unmatched    int   // 对不上的条目
 	beforeStart  int   // 序号在集号对应的起点之前的条目
 	noEpisode    int   // 目录里没有对到的集的条目
+	ignored      int   // 被条目覆盖显式忽略的条目
 	failed       int   // 拉取失败的条目
 	danmakuAdded int64 // 建出的绑定新增的弹幕条数
 
@@ -254,6 +255,7 @@ func (s *Service) backfill(lease *database.Lease, id int64, trigger string, due 
 		slog.Int("unmatched", r.unmatched),
 		slog.Int("before_start", r.beforeStart),
 		slog.Int("no_episode", r.noEpisode),
+		slog.Int("ignored", r.ignored),
 		slog.Int("failed", r.failed),
 		slog.Int64("danmaku_added", r.danmakuAdded),
 		slog.Bool("rate_limited", r.rateLimited),
@@ -326,11 +328,15 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *
 		if err != nil {
 			return err
 		}
+		overrides, err := loadOverrides(ctx, q, form.ID)
+		if err != nil {
+			return err
+		}
 		episodes, err := episodeSlots(ctx, q, form.SeasonID, &form.ID, adapter.ID())
 		if err != nil {
 			return err
 		}
-		plan = Derive(collectionEntries(col, rule), formMapping(form), episodes)
+		plan = Derive(collectionEntries(col, rule), formMapping(form), episodes, overridesToMap(overrides))
 		return nil
 	})
 	if err != nil {
@@ -348,6 +354,8 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *
 			r.beforeStart++
 		case StatusNoEpisode:
 			r.noEpisode++
+		case StatusIgnored:
+			r.ignored++
 		case StatusCreate, StatusReplace:
 			if err := s.backfillItem(lease, r, adapter, it); err != nil || r.rateLimited {
 				return err

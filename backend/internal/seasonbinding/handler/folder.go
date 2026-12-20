@@ -92,7 +92,7 @@ func (h *Handler) PreviewNewFolder(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	preview, err := h.svc.PreviewNewFolder(r.Context(), seasonID, *req.picked, service.FolderForm{Mapping: req.mapping, Rule: req.rule})
+	preview, err := h.svc.PreviewNewFolder(r.Context(), seasonID, *req.picked, service.FolderForm{Mapping: req.mapping, Rule: req.rule, Overrides: req.overrides})
 	if err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func (h *Handler) PreviewFolderEdit(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	preview, err := h.svc.PreviewFolderEdit(r.Context(), id, req.picked, service.FolderForm{Mapping: req.mapping, Rule: req.rule})
+	preview, err := h.svc.PreviewFolderEdit(r.Context(), id, req.picked, service.FolderForm{Mapping: req.mapping, Rule: req.rule, Overrides: req.overrides})
 	if err != nil {
 		return err
 	}
@@ -138,7 +138,7 @@ func parseFolderForm(form string) (service.FolderForm, error) {
 	if err := rules.parse(); err != nil {
 		return service.FolderForm{}, err
 	}
-	return service.FolderForm{Mapping: rules.mapping, Rule: rules.rule}, nil
+	return service.FolderForm{Mapping: rules.mapping, Rule: rules.rule, Overrides: rules.overrides}, nil
 }
 
 // CreateFolder POST /api/seasons/{id}/season-bindings/folder（multipart：files 的文件名是以文件夹名开头的相对路径，form 见 parseFolderForm）

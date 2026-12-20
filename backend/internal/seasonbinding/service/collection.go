@@ -24,12 +24,13 @@ var (
 	errSaveWhileBackfill = apierr.ErrConflict.WithMessage("正在补建或保存，稍后再试")
 )
 
-// CollectionForm 合集的表单：贴的链接、选的候选、集号对应、集号规则。
+// CollectionForm 合集的表单：贴的链接、选的候选、集号对应、集号规则、条目覆盖。
 type CollectionForm struct {
 	Link            string // 原样保存，编辑时预填
 	CollectionKind  string // 选哪个候选；链接只有一个候选时可以为空；预览列出全部候选，不看它
 	Mapping         seasonbinding.Mapping
 	Rule            seasonbinding.EpisodeRule // 集号规则；合集不按规则编号时也照样保存，不起作用
+	Overrides       []Override                // 条目覆盖（手动指定本地集号或忽略）
 	Follow          *bool                     // 新建时可选指定是否开启追更；nil 时默认开启（true）
 	Refresh         bool                      // 编辑预览时强制请求远端平台列出最新合集；默认 false 优先复用本地已保存条目
 	DefaultOffsetMs int32                     // 新建时可选默认偏移（毫秒）
@@ -41,6 +42,9 @@ type CollectionForm struct {
 func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f CollectionForm) (Detail, error) {
 	if !danmaku.ValidOffsetMs(f.DefaultOffsetMs) {
 		return Detail{}, apierr.ErrBadRequest.WithMessage("默认偏移超出正负一天范围")
+	}
+	if err := ValidateOverrides(f.Overrides, false); err != nil {
+		return Detail{}, err
 	}
 	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Detail{}, err
@@ -87,7 +91,11 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 		}); err != nil {
 			return fmt.Errorf("insert season binding collection of season binding %d: %w", id, err)
 		}
-		return saveItems(ctx, q, id, r.col)
+		if err := saveItems(ctx, q, id, r.col); err != nil {
+			return err
+		}
+		cleaned := filterOverrides(f.Overrides, entryKeySet(collectionEntries(r.col, f.Rule)))
+		return replaceOverrides(ctx, q, id, cleaned)
 	})
 	if err != nil {
 		return Detail{}, err
@@ -106,6 +114,9 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 //
 // 不存在为 404（保存前季或季绑定被删除也是），文件夹的季绑定为 400。
 func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm) (Detail, error) {
+	if err := ValidateOverrides(f.Overrides, false); err != nil {
+		return Detail{}, err
+	}
 	sb, err := s.getCollection(ctx, id)
 	if err != nil {
 		return Detail{}, err
@@ -166,11 +177,16 @@ func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, id int64, f C
 	if err := saveItems(ctx, q, id, r.col); err != nil {
 		return 0, err
 	}
+	entries := collectionEntries(r.col, f.Rule)
+	cleaned := filterOverrides(f.Overrides, entryKeySet(entries))
+	if err := replaceOverrides(ctx, q, id, cleaned); err != nil {
+		return 0, err
+	}
 	episodes, err := episodeSlots(ctx, q, locked.SeasonID, &id, r.adapter.ID())
 	if err != nil {
 		return 0, err
 	}
-	episodeIDs := Derive(collectionEntries(r.col, f.Rule), f.Mapping, episodes).emptyEpisodeIDs()
+	episodeIDs := Derive(entries, f.Mapping, episodes, overridesToMap(cleaned)).emptyEpisodeIDs()
 	if len(episodeIDs) == 0 {
 		return 0, nil
 	}
@@ -188,6 +204,9 @@ type collectionPreviewTarget struct {
 // 每个候选一组。未要求刷新（!f.Refresh）时复用近期同链接的短时预览缓存，调规则与集号对应不反复请求远端。
 // 不看 f.CollectionKind，不写库。季不存在为 404，其余错误见 listCandidates。
 func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f CollectionForm) (Preview, error) {
+	if err := ValidateOverrides(f.Overrides, true); err != nil {
+		return Preview{}, err
+	}
 	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Preview{}, err
 	}
@@ -207,6 +226,9 @@ func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f Co
 //
 // 不写库。季绑定不存在为 404，文件夹的季绑定为 400，其余错误见 listCandidates。
 func (s *Service) PreviewCollectionEdit(ctx context.Context, id int64, f CollectionForm) (Preview, error) {
+	if err := ValidateOverrides(f.Overrides, true); err != nil {
+		return Preview{}, err
+	}
 	sb, err := s.getCollection(ctx, id)
 	if err != nil {
 		return Preview{}, err
@@ -257,7 +279,8 @@ func (s *Service) previewCollectionLocal(ctx context.Context, sb dao.GetSeasonBi
 	if sb.Finished != nil {
 		col.Finished = *sb.Finished
 	}
-	c := newCandidate(Derive(collectionEntries(col, f.Rule), f.Mapping, episodes))
+	entries := collectionEntries(col, f.Rule)
+	c := newCandidate(Derive(entries, f.Mapping, episodes, overridesToMap(f.Overrides)), activeOverrideViews(entries, f.Overrides))
 	fillCandidateMeta(&c, col, d, true)
 	return Preview{Candidates: []Candidate{c}, FromSavedItems: true}, true, nil
 }
@@ -349,7 +372,8 @@ func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidat
 		if err != nil {
 			return Preview{}, fmt.Errorf("describe collection %s: %w", l.Ref, err)
 		}
-		c := newCandidate(Derive(collectionEntries(l.col, f.Rule), f.Mapping, episodes))
+		entries := collectionEntries(l.col, f.Rule)
+		c := newCandidate(Derive(entries, f.Mapping, episodes, overridesToMap(f.Overrides)), activeOverrideViews(entries, f.Overrides))
 		c.CollectionKind = new(l.Kind)
 		isCurrent := current != nil && source.CanonicalRef(source.Ref(l.Ref)) == currentCanonical
 		fillCandidateMeta(&c, l.col, d, isCurrent)
@@ -426,17 +450,27 @@ func chooseCandidate(candidates []source.CollectionCandidate, kind string, curre
 // 对不上的条目存为 null，读取时再按季绑定的集号规则编号（见 storedCollection）。
 func saveItems(ctx context.Context, q *dao.Queries, id int64, col source.Collection) error {
 	p := dao.UpsertSeasonBindingItemsParams{
-		SeasonBindingID: id, Refs: []string{}, Positions: []int32{}, Numbers: []int32{}, Labels: []string{},
+		SeasonBindingID:   id,
+		Refs:              []string{},
+		Positions:         []int32{},
+		Numbers:           []int32{},
+		Labels:            []string{},
+		BangumiEpisodeIds: []int64{},
 	}
 	for _, it := range seasonbinding.UniqueRefs(col.Items) {
 		number := int32(-1) // 存为 null
 		if !col.NumberedByRule && it.Unmatched == "" {
 			number = int32(it.Number)
 		}
+		bangumiID := int64(-1) // 存为 null
+		if it.BangumiEpisodeID > 0 {
+			bangumiID = it.BangumiEpisodeID
+		}
 		p.Refs = append(p.Refs, string(it.Ref))
 		p.Positions = append(p.Positions, int32(len(p.Refs)))
 		p.Numbers = append(p.Numbers, number)
 		p.Labels = append(p.Labels, it.Label)
+		p.BangumiEpisodeIds = append(p.BangumiEpisodeIds, bangumiID)
 	}
 	if err := q.DeleteStaleSeasonBindingItems(ctx, dao.DeleteStaleSeasonBindingItemsParams{SeasonBindingID: id, Refs: p.Refs}); err != nil {
 		return fmt.Errorf("delete stale items of season binding %d: %w", id, err)

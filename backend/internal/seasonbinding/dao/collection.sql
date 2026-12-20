@@ -11,20 +11,23 @@ VALUES (@season_binding_id, 'collection', @adapter::text, @ref::jsonb, sqlc.narg
 
 -- name: UpsertSeasonBindingItems :exec
 -- 写入一次列出的结果，各数组按下标一一对应，ref 是 JSON 文本。number 是平台给的集号，为 -1 时存为 null
--- （按规则编号的合集、平台没给出整数集号的条目）。按 (季绑定, 弹幕源) upsert：已有的条目更新位置、集号与标签，
+-- （按规则编号的合集、平台没给出整数集号的条目）；bangumi_episode_id 为 -1 时存为 null。
+-- 按 (季绑定, 弹幕源) upsert：已有的条目更新位置、集号、标签与 Bangumi 剧集 ID，
 -- 上次失败的原因保留。调用方保证 ref 不重复。同 InsertDanmaku，SELECT 列表里的多个 unnest 同步展开。
-INSERT INTO season_binding_collection_items (season_binding_id, ref, "position", number, label)
+INSERT INTO season_binding_collection_items (season_binding_id, ref, "position", number, label, bangumi_episode_id)
 SELECT @season_binding_id::bigint,
        unnest(@refs::text[])::jsonb,
        unnest(@positions::int[]),
        nullif(unnest(@numbers::int[]), -1),
-       unnest(@labels::text[])
+       unnest(@labels::text[]),
+       nullif(unnest(@bangumi_episode_ids::bigint[]), -1)
 ON CONFLICT (season_binding_id, ref) DO UPDATE
-SET "position" = excluded."position",
-    number     = excluded.number,
-    label      = excluded.label
-WHERE (season_binding_collection_items."position", season_binding_collection_items.number, season_binding_collection_items.label)
-   IS DISTINCT FROM (excluded."position", excluded.number, excluded.label);
+SET "position"         = excluded."position",
+    number             = excluded.number,
+    label              = excluded.label,
+    bangumi_episode_id = excluded.bangumi_episode_id
+WHERE (season_binding_collection_items."position", season_binding_collection_items.number, season_binding_collection_items.label, season_binding_collection_items.bangumi_episode_id)
+   IS DISTINCT FROM (excluded."position", excluded.number, excluded.label, excluded.bangumi_episode_id);
 
 -- name: DeleteStaleSeasonBindingItems :exec
 -- 删掉合集里已经没有的条目。refs 是这次列出的全部 ref（JSON 文本），按 jsonb 比较。
