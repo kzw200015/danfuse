@@ -303,7 +303,7 @@ func TestDerive(t *testing.T) {
 				{Entry: service.Entry{Key: "bgm1", Source: "bgm1", Label: "第10话", Number: 10, BangumiEpisodeID: 9001}, Status: service.StatusUnmatched, Reason: "第 1 集已被手动指定"},
 				{Entry: service.Entry{Key: "auto1", Source: "auto1", Label: "第1话", Number: 1}, Status: service.StatusUnmatched, Reason: "第 1 集已被手动指定"},
 				{Entry: service.Entry{Key: "bgm2", Source: "bgm2", Label: "第20话", Number: 20, BangumiEpisodeID: 9002}, Status: service.StatusCreate, MatchSource: service.MatchSourceBangumiID, Episode: 2, EpisodeID: 102},
-				{Entry: service.Entry{Key: "auto2", Source: "auto2", Label: "第2话", Number: 2}, Status: service.StatusUnmatched, Reason: "第 2 集已被精确匹配"},
+				{Entry: service.Entry{Key: "auto2", Source: "auto2", Label: "第2话", Number: 2}, Status: service.StatusUnmatched, Reason: "第 2 集已被 Bangumi 匹配"},
 			}},
 		},
 		{

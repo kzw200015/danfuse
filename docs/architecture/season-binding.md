@@ -60,7 +60,7 @@
   3. **第 3 层 — 自动集号对应（兜底，`matchSource = "auto"`）**：
      - 仅处理前两层未决定的条目（已被第 1 层忽略/手动指定或第 2 层精确匹配消费的条目不再与剩余条目互判自动集号重复）；
      - 无有效整数集号 → `unmatched`（原因原样输出）；剩余条目同序号重复 → `unmatched`（`"集号重复"`）；序号在起点之前 → `beforeStart`；
-     - 按 `Mapping` 算出本地集号 `N` 后，若已被第 1 层或第 2 层占用，标 `unmatched`（`"第 N 集已被手动指定"` / `"第 N 集已被精确匹配"`）；否则锁定 `N`。
+     - 按 `Mapping` 算出本地集号 `N` 后，若已被第 1 层或第 2 层占用，标 `unmatched`（`"第 N 集已被手动指定"` / `"第 N 集已被 Bangumi 匹配"`）；否则锁定 `N`。
   4. **统一槽位比对**：所有锁定目标本地集号 `N` 的条目统一判断：目录里没有该集 → `noEpisode`；`Occupied` 含该弹幕源 → `alreadyBound`（槽位不动，不算空）；槽位空 → `create`；同源 → `keep`；不同源 → `replace`（`Item.Replaces` 为原槽位）。
 - `Result.Empty` 是没有条目对到的槽位，按集号排列：保存表单时删除，补建时留着。
 - 汇总（新建、替换、删除、保留各几个）由 `newCandidate` 从 `Items` 和 `Empty` 数出。
@@ -213,7 +213,7 @@ DELETE /api/season-bindings/:id
   - 文件夹选好后由 `groupFolderFiles(files, extensions)`（扩展名取自 `settings.danmakuFile.extensions`）分组（条目名称不带文件夹名，文件夹名单独返回），`hashEntries` 算出各份文件的 SHA-256 发给预览。没有 `crypto.subtle`（用 http://局域网 IP 打开）时用 `@noble/hashes` 兜底。
 - 共用的部分在 `SeasonBindingFormParts.tsx`，只接收预览结果和保存：
   - `RuleFields` 是集号规则与集号对应的输入框，`useRuleDraft` 同时管理集号规则、集号对应与条目覆盖（`overrides`）及同层手动指定撞车检测（`pinConflictEpisodes`），编辑态从 `binding.overrides` 回填；
-  - `PreviewSection` 是汇总标签（`summaryTags`）、`PreviewTable`（展示匹配来源徽标「ID 精确匹配」「手动指定」与「已忽略」状态，行内提供「指定集号（含本季已有集快捷选择与非负整数输入） / 忽略 / 恢复默认」控件，同层手动指定撞车行标红并禁用保存；要删的槽位接在表尾）和带确认的保存。
+  - `PreviewSection` 是汇总标签（`summaryTags`）、`PreviewTable`（展示匹配来源徽标「Bangumi 匹配」「手动指定」与「已忽略」状态，行内提供「指定集号（含本季已有集快捷选择与非负整数输入） / 忽略 / 恢复默认」控件，同层手动指定撞车行标红并禁用保存；要删的槽位接在表尾）和带确认的保存。
 - `useSeasonBindingPreview`（`use-season-bindings.ts`）让预览随表单自动刷新：
   - 查询键是防抖（`previewDebounce`，600ms）后的输入，不缓存，重新预览时保留上一次的结果。
   - `current` 为 false（还没防抖完、正在预览、预览失败）时不能保存；保存不比较表单改没改。

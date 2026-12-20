@@ -134,7 +134,7 @@ export function defaultRules(episodePatterns: string[]): EpisodeRuleForm {
 
 /** 非自动匹配来源的徽标文案；常规自动匹配和已忽略（状态文案本身已写明）返回 null */
 export function matchSourceLabel(item: Item): string | null {
-  if (item.matchSource === 'bangumiId') return 'ID 精确匹配'
+  if (item.matchSource === 'bangumiId') return 'Bangumi 匹配'
   if (item.matchSource === 'override' && item.status !== 'ignored') return '手动指定'
   return null
 }

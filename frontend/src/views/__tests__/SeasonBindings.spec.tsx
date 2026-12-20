@@ -1015,7 +1015,7 @@ describe('季绑定卡片', () => {
 })
 
 describe('三层匹配与行内条目覆盖', () => {
-  it('合集预览表展示 ID 精确匹配/手动指定/已忽略标识，支持指定本季集号、输入非负整数、忽略与恢复默认，同层撞车标红并禁用保存', async () => {
+  it('合集预览表展示 Bangumi 匹配/手动指定/已忽略标识，支持指定本季集号、输入非负整数、忽略与恢复默认，同层撞车标红并禁用保存', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.mocked(previewNewCollection).mockImplementation(async (_, form) => {
       const ovMap = new Map((form.overrides ?? []).map((o) => [o.entryKey, o]))
@@ -1093,7 +1093,7 @@ describe('三层匹配与行内条目覆盖', () => {
 
     // 1. 精确匹配标识清晰展示
     const rowBgm = within(table.getAllByRole('row')[1]!)
-    expect(rowBgm.getByText('ID 精确匹配')).toBeInTheDocument()
+    expect(rowBgm.getByText('Bangumi 匹配')).toBeInTheDocument()
 
     // 2. 给 SP 行通过本季已有集快捷列表指定到第 2 集 -> 防抖触发预览并显示「手动指定」
     const rowSp = within(table.getAllByRole('row')[2]!)
@@ -1273,7 +1273,7 @@ describe('三层匹配与行内条目覆盖', () => {
     )
   })
 
-  it('详情条目表展示 ID 精确匹配、手动指定与已忽略状态', async () => {
+  it('详情条目表展示 Bangumi 匹配、手动指定与已忽略状态', async () => {
     parts[1] = {
       items: [
         item('第1话', 1, { status: 'keep', matchSource: 'bangumiId' }),
@@ -1288,7 +1288,7 @@ describe('三层匹配与行内条目覆盖', () => {
 
     const table = within(await sb.findByRole('table', { name: '条目表' }))
     const rows = table.getAllByRole('row').slice(1)
-    expect(within(rows[0]!).getByText('ID 精确匹配')).toBeInTheDocument()
+    expect(within(rows[0]!).getByText('Bangumi 匹配')).toBeInTheDocument()
     expect(within(rows[1]!).getByText('手动指定')).toBeInTheDocument()
     expect(within(rows[2]!).getByText('已忽略')).toBeInTheDocument()
   })
