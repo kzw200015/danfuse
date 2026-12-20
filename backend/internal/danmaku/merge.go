@@ -51,7 +51,7 @@ func Merge(tracks []Track, blocklist Blocklist) []Danmaku {
 	}
 	type trackBatch struct {
 		bindingID int64
-		rank      uint8
+		rank      dedupSourceRank
 		items     []entry
 	}
 	total := 0
@@ -96,14 +96,14 @@ func Merge(tracks []Track, blocklist Blocklist) []Danmaku {
 
 	type dedupKey struct {
 		text  string
-		group uint8
+		group dedupModeGroup
 	}
 	kept := make(map[dedupKey][]entry) // (归一化繁转简正文, 位置组) → 已保留弹幕，按时间升序
 	keptEntries := make([]entry, 0, total)
 	for _, b := range batches {
 		byKey := make(map[dedupKey][]entry)
 		for _, e := range b.items {
-			k := dedupKey{e.text, modeGroup(e.Mode)}
+			k := dedupKey{e.dedupText, modeGroup(e.Mode)}
 			byKey[k] = append(byKey[k], e)
 		}
 		for k, cur := range byKey {
@@ -139,14 +139,16 @@ func compareEntryOrder(a, b entry) int {
 	)
 }
 
+type dedupSourceRank uint8
+
 const (
-	sourceRankNative     uint8 = 0 // 原生直连平台
-	sourceRankAggregator uint8 = 1 // 聚合平台（弹弹play）
-	sourceRankFile       uint8 = 2 // 无平台弹幕文件
+	sourceRankNative     dedupSourceRank = 0 // 原生直连平台
+	sourceRankAggregator dedupSourceRank = 1 // 聚合平台（弹弹play）
+	sourceRankFile       dedupSourceRank = 2 // 无平台弹幕文件
 )
 
 // sourceRank 跨源按文本去重时的来源保留优先级，越小优先级越高。
-func sourceRank(p Platform) uint8 {
+func sourceRank(p Platform) dedupSourceRank {
 	switch p {
 	case PlatformNone:
 		return sourceRankFile
@@ -212,27 +214,35 @@ func Correct(d Danmaku, offsetMs int32) (Danmaku, bool) {
 	return d, true
 }
 
-// entry 合并过程中的一条弹幕，记着它来自哪个绑定。
+// entry 合并过程中的一条弹幕，记着它来自哪个绑定以及跨源去重用的繁转简比较键。
 type entry struct {
 	Danmaku
 	bindingID int64
-	text      string // 归一化后的正文，屏蔽时算出，按文本去重时接着用
+	dedupText string // 经基础归一化后再做字形 t2s 得到的跨源去重比较键（不改写 Danmaku.Text）
 }
 
+type dedupModeGroup uint8
+
+const (
+	modeGroupScroll dedupModeGroup = 0 // 滚动与逆向滚动
+	modeGroupTop    dedupModeGroup = 1 // 顶部固定
+	modeGroupBottom dedupModeGroup = 2 // 底部固定
+)
+
 // modeGroup 跨源文本去重的位置分组：顶部与底部固定弹幕各自独立，滚动与逆向滚动归入同一流动组。
-func modeGroup(m Mode) uint8 {
+func modeGroup(m Mode) dedupModeGroup {
 	switch m {
 	case ModeTop:
-		return 1
+		return modeGroupTop
 	case ModeBottom:
-		return 2
+		return modeGroupBottom
 	default:
-		return 0
+		return modeGroupScroll
 	}
 }
 
-// normalize 按文本去重时比较的形式：NFKC，去掉所有空白，英文字母转小写。
-// 不做简繁统一，也不压缩重复字符。
+// normalize 基础文本归一化：NFKC，去掉所有空白，英文字母转小写。
+// 屏蔽词关键词直接使用此形式（不做简繁统一）；跨源文本去重在此基础上再叠加字形 t2s，均不压缩重复字符。
 func normalize(text string) string {
 	return strings.Map(func(r rune) rune {
 		switch {

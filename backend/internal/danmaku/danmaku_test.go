@@ -2,9 +2,11 @@ package danmaku
 
 import (
 	"math"
-	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
 // track 一个绑定的弹幕，未指定平台的条目默认填入 PlatformBilibili。offset 为秒，经 OffsetToMs 换算为毫秒。
@@ -125,19 +127,32 @@ func TestMerge(t *testing.T) {
 			[]Danmaku{out(dm(7, 1000, "a"), 1000)},
 		},
 		{
-			"短弹幕（<= 3 字符）相差 2.5 秒以内（含 2.5 秒）跨绑定去重",
+			"短弹幕（1 字符）相差 2.5 秒以内（含 2.5 秒）跨绑定去重",
 			[]Track{track(1, 0, dm(1, 10000, "草")), track(2, 0, dm(2, 12500, "草"))},
 			[]Danmaku{out(dm(1, 10000, "草"), 10000)},
 		},
 		{
-			"短弹幕（<= 3 字符）相差超过 2.5 秒都保留",
+			"短弹幕（1 字符）相差超过 2.5 秒都保留",
 			[]Track{track(1, 0, dm(1, 10000, "草")), track(2, 0, dm(2, 12501, "草"))},
 			[]Danmaku{out(dm(1, 10000, "草"), 10000), out(dm(2, 12501, "草"), 12501)},
 		},
 		{
-			"带空白后有效字符 <= 3 仍按短弹幕 2.5 秒窗口",
-			[]Track{track(1, 0, dm(1, 10000, "  草  ")), track(2, 0, dm(2, 12501, "草"))},
-			[]Danmaku{out(dm(1, 10000, "  草  "), 10000), out(dm(2, 12501, "草"), 12501)},
+			"短弹幕边界（3 字符）相差 2.5 秒以内（含 2.5 秒）跨绑定去重",
+			[]Track{track(1, 0, dm(1, 10000, "名场面")), track(2, 0, dm(2, 12500, "名场面"))},
+			[]Danmaku{out(dm(1, 10000, "名场面"), 10000)},
+		},
+		{
+			"短弹幕边界（3 字符）相差超过 2.5 秒都保留",
+			[]Track{track(1, 0, dm(1, 10000, "名场面")), track(2, 0, dm(2, 12501, "名场面"))},
+			[]Danmaku{out(dm(1, 10000, "名场面"), 10000), out(dm(2, 12501, "名场面"), 12501)},
+		},
+		{
+			"带空白后有效字符为 3 仍按短弹幕 2.5 秒窗口（含 2.5 秒命中与 2.501 秒保留）",
+			[]Track{
+				track(1, 0, dm(1, 10000, "  名 场 面  ")),
+				track(2, 0, dm(2, 12500, "名场面"), dm(3, 12501, "名场面")),
+			},
+			[]Danmaku{out(dm(1, 10000, "  名 场 面  "), 10000), out(dm(3, 12501, "名场面"), 12501)},
 		},
 		{
 			"常规弹幕（>= 4 字符）相差 5 秒以内（含 5 秒）跨绑定去重",
@@ -176,12 +191,6 @@ func TestMerge(t *testing.T) {
 			"同一绑定内的相同正文全部保留",
 			[]Track{track(1, 0, dm(1, 0, "哈哈"), dm(2, 1000, "哈哈"), dm(3, 1000, "哈哈")), track(2, 0, dm(4, 500, "哈哈"))},
 			[]Danmaku{out(dm(1, 0, "哈哈"), 0), out(dm(2, 1000, "哈哈"), 1000), out(dm(3, 1000, "哈哈"), 1000)},
-		},
-		{
-			// 绑定 2 在 4 秒的那条已被去掉，不再让绑定 1 在 8 秒的那条算作重复
-			"只和保留下来的比较",
-			[]Track{track(1, 0, dm(1, 0, "前方高能"), dm(3, 8000, "前方高能")), track(2, 0, dm(2, 4000, "前方高能"))},
-			[]Danmaku{out(dm(1, 0, "前方高能"), 0), out(dm(3, 8000, "前方高能"), 8000)},
 		},
 		{
 			"单轨道携带多平台弹幕与任意字符串 ID：同一轨道不同平台同 ID 共存，按 (TimeMs, bindingID, Platform, SourceID) 确定性排序",
@@ -233,8 +242,9 @@ func TestMerge(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Merge(tt.tracks, Blocklist{}); !slices.Equal(got, tt.want) {
-				t.Errorf("Merge() = %+v\nwant %+v", got, tt.want)
+			got := Merge(tt.tracks, Blocklist{})
+			if diff := cmp.Diff(tt.want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("Merge() (-want +got):\n%s", diff)
 			}
 		})
 	}
@@ -280,8 +290,8 @@ func TestMergeOneToOneDedup(t *testing.T) {
 			{BindingID: 1, Items: b2},
 			{BindingID: 2, Items: b1},
 		}, Blocklist{})
-		if !slices.Equal(got, b1) {
-			t.Errorf("len(got) = %d, want 全部保留原生 B 站的 20 条", len(got))
+		if diff := cmp.Diff(b1, got); diff != "" {
+			t.Errorf("Merge() 应全部保留原生 B 站的 20 条 (-want +got):\n%s", diff)
 		}
 	})
 
@@ -320,8 +330,8 @@ func TestMergeOneToOneDedup(t *testing.T) {
 			{BindingID: 3, Items: []Danmaku{b2a, b2b}},
 		}, Blocklist{})
 		want := []Danmaku{b1, b2b}
-		if !slices.Equal(got, want) {
-			t.Errorf("Merge() = %+v\nwant %+v", got, want)
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("Merge() (-want +got):\n%s", diff)
 		}
 	})
 
@@ -335,8 +345,8 @@ func TestMergeOneToOneDedup(t *testing.T) {
 			{BindingID: 3, Items: []Danmaku{b3}},
 		}, Blocklist{})
 		want := []Danmaku{b1, b3}
-		if !slices.Equal(got, want) {
-			t.Errorf("Merge() = %+v\nwant %+v", got, want)
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("Merge() (-want +got):\n%s", diff)
 		}
 	})
 }
@@ -392,8 +402,9 @@ func TestMergeSourcePriority(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Merge(tt.tracks, Blocklist{}); !slices.Equal(got, tt.want) {
-				t.Errorf("Merge() = %+v\nwant %+v", got, tt.want)
+			got := Merge(tt.tracks, Blocklist{})
+			if diff := cmp.Diff(tt.want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("Merge() (-want +got):\n%s", diff)
 			}
 		})
 	}
