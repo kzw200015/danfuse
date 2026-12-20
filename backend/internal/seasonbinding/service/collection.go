@@ -53,6 +53,15 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 	if err != nil {
 		return Detail{}, err
 	}
+	var cleaned []Override
+	if len(f.Overrides) > 0 {
+		items := seasonbinding.UniqueRefs(r.col.Items)
+		validKeys := make(map[string]bool, len(items))
+		for _, it := range items {
+			validKeys[string(it.Ref)] = true
+		}
+		cleaned = filterOverridesByKeys(f.Overrides, validKeys)
+	}
 
 	var id int64
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -94,8 +103,7 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 		if err := saveItems(ctx, q, id, r.col); err != nil {
 			return err
 		}
-		cleaned := filterOverrides(f.Overrides, entryKeySet(collectionEntries(r.col, f.Rule)))
-		return replaceOverrides(ctx, q, id, cleaned)
+		return insertOverrides(ctx, q, id, cleaned)
 	})
 	if err != nil {
 		return Detail{}, err
@@ -137,7 +145,7 @@ func (s *Service) SaveCollection(ctx context.Context, id int64, f CollectionForm
 		return Detail{}, err
 	}
 	entries := collectionEntries(r.col, f.Rule)
-	cleaned := filterOverrides(f.Overrides, entryKeySet(entries))
+	cleaned := filterOverrides(f.Overrides, entries)
 	if err := validatePinConflicts(cleaned); err != nil {
 		return Detail{}, err
 	}
@@ -284,7 +292,7 @@ func (s *Service) previewCollectionLocal(ctx context.Context, sb dao.GetSeasonBi
 		col.Finished = *sb.Finished
 	}
 	entries := collectionEntries(col, f.Rule)
-	c := newCandidate(Derive(entries, f.Mapping, episodes, overridesToMap(f.Overrides)), activeOverrideViews(entries, f.Overrides))
+	c := newCandidate(Derive(entries, f.Mapping, episodes, overridesToMap(f.Overrides)), filterOverrides(f.Overrides, entries))
 	fillCandidateMeta(&c, col, d, true)
 	return Preview{Candidates: []Candidate{c}, FromSavedItems: true}, true, nil
 }
@@ -370,6 +378,7 @@ func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidat
 	if current != nil {
 		currentCanonical = source.CanonicalRef(source.Ref(current))
 	}
+	overrideMap := overridesToMap(f.Overrides)
 	p := Preview{Candidates: make([]Candidate, len(listed))}
 	for i, l := range listed {
 		d, err := adapter.DescribeCollection(l.Ref)
@@ -377,7 +386,7 @@ func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidat
 			return Preview{}, fmt.Errorf("describe collection %s: %w", l.Ref, err)
 		}
 		entries := collectionEntries(l.col, f.Rule)
-		c := newCandidate(Derive(entries, f.Mapping, episodes, overridesToMap(f.Overrides)), activeOverrideViews(entries, f.Overrides))
+		c := newCandidate(Derive(entries, f.Mapping, episodes, overrideMap), filterOverrides(f.Overrides, entries))
 		c.CollectionKind = new(l.Kind)
 		isCurrent := current != nil && source.CanonicalRef(source.Ref(l.Ref)) == currentCanonical
 		fillCandidateMeta(&c, l.col, d, isCurrent)

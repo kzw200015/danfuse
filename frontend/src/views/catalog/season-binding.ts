@@ -163,15 +163,12 @@ export function filterActiveOverrides(
 
 /** 找出被两个及以上不同条目手动指定（pin）的本地集号集合，用于标红冲突并禁用保存 */
 export function findPinConflictEpisodes(overrides: EntryOverride[]): Set<number> {
-  const counts = new Map<number, number>()
-  for (const ov of overrides) {
-    if (ov.action === 'pin') {
-      counts.set(ov.episode, (counts.get(ov.episode) ?? 0) + 1)
-    }
-  }
+  const seen = new Set<number>()
   const conflicts = new Set<number>()
-  for (const [ep, n] of counts) {
-    if (n > 1) conflicts.add(ep)
+  for (const ov of overrides) {
+    if (ov.action !== 'pin') continue
+    if (seen.has(ov.episode)) conflicts.add(ov.episode)
+    else seen.add(ov.episode)
   }
   return conflicts
 }
@@ -202,10 +199,10 @@ export function mappingHint(prefix: string) {
 }
 
 /** 集号对应的上限：与后端的 int 一致，九位数以内 */
-const maxMappingDigits = 9
+const mappingNumberRe = /^\d{1,9}$/
 
 /** 集号对应输入框里的数字：不小于 0 的整数，否则为 null（空的、负数、小数、太大的都不算），在前端拦下，不发请求 */
 export function parseMappingNumber(text: string) {
   const s = text.trim()
-  return new RegExp(`^\\d{1,${maxMappingDigits}}$`).test(s) ? Number(s) : null
+  return mappingNumberRe.test(s) ? Number(s) : null
 }

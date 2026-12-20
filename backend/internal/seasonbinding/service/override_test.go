@@ -57,7 +57,7 @@ func TestCollectionOverridesLifecycle(t *testing.T) {
 		created := env.createWith(f)
 
 		assertStrings(t, "创建后绑定", env.bindings(), []string{"1 b 1", "2 sp 1"})
-		wantSaved := []service.OverrideView{
+		wantSaved := []service.Override{
 			{EntryKey: refA, Action: service.OverrideIgnore},
 			{EntryKey: refSP, Action: service.OverridePin, Episode: new(2)},
 		}
@@ -110,7 +110,7 @@ func TestCollectionOverridesLifecycle(t *testing.T) {
 		}
 		synctest.Wait()
 		assertStrings(t, "保存后绑定", env.bindings(), []string{"1 b 1", "2 a 1"})
-		wantAfterSave := []service.OverrideView{
+		wantAfterSave := []service.Override{
 			{EntryKey: refA, Action: service.OverridePin, Episode: new(2)},
 			{EntryKey: refB, Action: service.OverridePin, Episode: new(1)},
 		}
@@ -155,7 +155,7 @@ func TestFolderOverridesLifecycle(t *testing.T) {
 			t.Fatalf("CreateFolder: %v", err)
 		}
 		assertStrings(t, "创建后绑定", env.bindings(), []string{"2 花絮 1"})
-		want := []service.OverrideView{
+		want := []service.Override{
 			{EntryKey: "01", Action: service.OverrideIgnore},
 			{EntryKey: "花絮", Action: service.OverridePin, Episode: new(2)},
 		}
@@ -331,7 +331,7 @@ func TestSaveOverridesWithStalePinConflict(t *testing.T) {
 			t.Fatalf("SaveCollection(stale + active pin:2): %v", err)
 		}
 		synctest.Wait()
-		if diff := cmp.Diff([]service.OverrideView{{EntryKey: refA, Action: service.OverridePin, Episode: new(2)}}, savedCol.Overrides); diff != "" {
+		if diff := cmp.Diff([]service.Override{{EntryKey: refA, Action: service.OverridePin, Episode: new(2)}}, savedCol.Overrides); diff != "" {
 			t.Errorf("SaveCollection 保存后覆盖应清理过期项 (-want +got):\n%s", diff)
 		}
 		assertStrings(t, "合集保存后绑定", env.bindings(), []string{"2 a 1"})
@@ -358,7 +358,7 @@ func TestSaveOverridesWithStalePinConflict(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SaveFolder(stale + active pin:2): %v", err)
 		}
-		if diff := cmp.Diff([]service.OverrideView{{EntryKey: "01", Action: service.OverridePin, Episode: new(2)}}, savedFolder.Overrides); diff != "" {
+		if diff := cmp.Diff([]service.Override{{EntryKey: "01", Action: service.OverridePin, Episode: new(2)}}, savedFolder.Overrides); diff != "" {
 			t.Errorf("SaveFolder 保存后覆盖应清理过期项 (-want +got):\n%s", diff)
 		}
 
@@ -367,7 +367,7 @@ func TestSaveOverridesWithStalePinConflict(t *testing.T) {
 		conflictFolder.Overrides = []service.Override{pinOverride("01", 2), pinOverride("02", 2)}
 		_, err = env.svc.SaveFolder(t.Context(), folderID, nil, conflictFolder)
 		testutil.AssertAppError(t, err, http.StatusBadRequest, "手动指定的集号重复")
-		if diff := cmp.Diff([]service.OverrideView{{EntryKey: "01", Action: service.OverridePin, Episode: new(2)}}, env.get(folderID).Overrides); diff != "" {
+		if diff := cmp.Diff([]service.Override{{EntryKey: "01", Action: service.OverridePin, Episode: new(2)}}, env.get(folderID).Overrides); diff != "" {
 			t.Errorf("SaveFolder 冲突回滚后覆盖应保持不变 (-want +got):\n%s", diff)
 		}
 	})

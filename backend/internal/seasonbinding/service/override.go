@@ -19,16 +19,19 @@ const (
 	OverrideIgnore OverrideAction = "ignore"
 )
 
-// Override 季绑定表单里针对单个条目的手动覆盖规则。
+// Override 季绑定表单里针对单个条目的手动覆盖规则，同时用于详情与预览 JSON 输出。
 type Override struct {
-	EntryKey string
-	Action   OverrideAction
-	Episode  *int // pin 时非空且 >= 0；ignore 时为 nil
+	EntryKey string         `json:"entryKey"`
+	Action   OverrideAction `json:"action"`
+	Episode  *int           `json:"episode,omitempty"` // pin 时非空且 >= 0；ignore 时为 nil 并省略
 }
 
 // ValidateOverrides 校验条目覆盖列表的格式合法性；allowPinConflict 为 false 时同时拒绝不同条目 pin 到同一本地集号。
 // 校验失败返回 400。
 func ValidateOverrides(overrides []Override, allowPinConflict bool) error {
+	if len(overrides) == 0 {
+		return nil
+	}
 	seenKeys := make(map[string]bool, len(overrides))
 	for _, ov := range overrides {
 		if strings.TrimSpace(ov.EntryKey) == "" {
@@ -66,7 +69,7 @@ func validatePinConflicts(overrides []Override) error {
 			continue
 		}
 		if seenPinEpisodes[*ov.Episode] {
-			return apierr.ErrBadRequest.WithMessage("手动指定的集号重复")
+			return apierr.ErrBadRequest.WithMessage(reasonPinConflict)
 		}
 		seenPinEpisodes[*ov.Episode] = true
 	}
@@ -84,8 +87,19 @@ func overridesToMap(overrides []Override) map[string]Override {
 	return m
 }
 
-// filterOverrides 只保留 entryKey 在当前有效条目集合 validKeys 中的覆盖，按 entryKey 排序，用于保存表单时自动清理过期覆盖。
-func filterOverrides(overrides []Override, validKeys map[string]bool) []Override {
+// filterOverrides 只保留 entryKey 在当前有效条目 entries 中的覆盖，按 entryKey 排序，用于保存表单时自动清理过期覆盖。
+func filterOverrides(overrides []Override, entries []Entry) []Override {
+	if len(overrides) == 0 || len(entries) == 0 {
+		return nil
+	}
+	validKeys := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		validKeys[e.Key] = true
+	}
+	return filterOverridesByKeys(overrides, validKeys)
+}
+
+func filterOverridesByKeys(overrides []Override, validKeys map[string]bool) []Override {
 	if len(overrides) == 0 || len(validKeys) == 0 {
 		return nil
 	}
@@ -97,30 +111,6 @@ func filterOverrides(overrides []Override, validKeys map[string]bool) []Override
 	}
 	slices.SortFunc(filtered, func(a, b Override) int { return cmp.Compare(a.EntryKey, b.EntryKey) })
 	return filtered
-}
-
-func entryKeySet(entries []Entry) map[string]bool {
-	keys := make(map[string]bool, len(entries))
-	for _, e := range entries {
-		keys[e.Key] = true
-	}
-	return keys
-}
-
-func overrideViews(overrides []Override) []OverrideView {
-	views := make([]OverrideView, len(overrides))
-	for i, ov := range overrides {
-		var ep *int
-		if ov.Episode != nil {
-			ep = new(*ov.Episode)
-		}
-		views[i] = OverrideView{EntryKey: ov.EntryKey, Action: ov.Action, Episode: ep}
-	}
-	return views
-}
-
-func activeOverrideViews(entries []Entry, overrides []Override) []OverrideView {
-	return overrideViews(filterOverrides(overrides, entryKeySet(entries)))
 }
 
 func overrideFromRow(r dao.SeasonBindingOverride) Override {
@@ -155,11 +145,8 @@ func loadOverridesBatch(ctx context.Context, q *dao.Queries, seasonBindingIDs []
 	return out, nil
 }
 
-// replaceOverrides 在写入事务里替换季绑定的条目覆盖：先删后插避免交换手动指定集号时触发部分唯一索引冲突。
-func replaceOverrides(ctx context.Context, q *dao.Queries, seasonBindingID int64, overrides []Override) error {
-	if err := q.DeleteSeasonBindingOverrides(ctx, seasonBindingID); err != nil {
-		return fmt.Errorf("delete overrides of season binding %d: %w", seasonBindingID, err)
-	}
+// insertOverrides 在写入事务里批量写入季绑定的条目覆盖；空切片不发 SQL。
+func insertOverrides(ctx context.Context, q *dao.Queries, seasonBindingID int64, overrides []Override) error {
 	if len(overrides) == 0 {
 		return nil
 	}
@@ -182,4 +169,12 @@ func replaceOverrides(ctx context.Context, q *dao.Queries, seasonBindingID int64
 		return fmt.Errorf("insert overrides of season binding %d: %w", seasonBindingID, err)
 	}
 	return nil
+}
+
+// replaceOverrides 在写入事务里替换季绑定的条目覆盖：先删后插避免交换手动指定集号时触发部分唯一索引冲突。
+func replaceOverrides(ctx context.Context, q *dao.Queries, seasonBindingID int64, overrides []Override) error {
+	if err := q.DeleteSeasonBindingOverrides(ctx, seasonBindingID); err != nil {
+		return fmt.Errorf("delete overrides of season binding %d: %w", seasonBindingID, err)
+	}
+	return insertOverrides(ctx, q, seasonBindingID, overrides)
 }

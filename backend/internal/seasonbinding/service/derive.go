@@ -64,6 +64,7 @@ const (
 	reasonPinConflict          = "手动指定的集号重复"
 	reasonCatalogBangumiDup    = "目录中有多集使用相同的 Bangumi ID"
 	reasonCollectionBangumiDup = "Bangumi ID 重复"
+	reasonDuplicateNumber      = "集号重复"
 )
 
 // Item 一个条目派生的结果。
@@ -100,166 +101,27 @@ func (r Result) emptyEpisodeIDs() []int64 {
 	return ids
 }
 
-type lockedTarget struct {
-	ok      bool
-	episode int
-	source  MatchSource
-}
-
 // Derive 按三层优先级把条目对到本季各集，并与这个季绑定的槽位比较，算出每个条目的状态和没有条目对到的槽位：
 //  1. 第 1 层（条目覆盖）：ignore 直接输出 ignored；pin 锁定目标本地集号，同层 pin 撞车标 unmatched 并置 HasPinConflict。
 //  2. 第 2 层（外部 ID 精确匹配）：对未覆盖且带 BangumiEpisodeID 的条目，本季唯一命中时锁定；本季未命中流转第 3 层；
 //     目录或合集内同层重复标 unmatched；命中集已被第 1 层占用时标 unmatched 并明示让位原因。
 //  3. 第 3 层（自动集号对应）：仅对前两层未决定的条目做重复集号检测与 Mapping 线性顺延；
 //     算出集号已被第 1 或第 2 层占用时标 unmatched 并明示让位原因。
-//  4. 槽位比对：所有锁定目标集号的条目统一按 episodes 算出 noEpisode / alreadyBound / create / keep / replace。
 //
 // 纯函数。episodes 的键为集号，overrides 的键为 Entry.Key。
 func Derive(entries []Entry, m seasonbinding.Mapping, episodes map[int]Episode, overrides map[string]Override) Result {
 	n := len(entries)
 	items := make([]Item, n)
-	decided := make([]bool, n)
-	locked := make([]lockedTarget, n)
+	claimedBy := make(map[int]MatchSource, n) // 目标本地集号 → 占领该集号的匹配来源（含目录尚无的 pin 集号）
 
-	// --- 第 1 层：条目覆盖 ---
-	pinCounts := make(map[int]int)
-	for _, e := range entries {
-		if e.Key == "" {
-			continue
-		}
-		if ov, ok := overrides[e.Key]; ok && ov.Action == OverridePin && ov.Episode != nil {
-			pinCounts[*ov.Episode]++
-		}
-	}
-
-	var hasPinConflict bool
-	tier1Claimed := make(map[int]bool)
-	for i, e := range entries {
-		if e.Key == "" {
-			continue
-		}
-		ov, ok := overrides[e.Key]
-		if !ok {
-			continue
-		}
-		switch ov.Action {
-		case OverrideIgnore:
-			decided[i] = true
-			items[i] = Item{Entry: e, Status: StatusIgnored, MatchSource: MatchSourceOverride}
-		case OverridePin:
-			if ov.Episode == nil {
-				continue
-			}
-			decided[i] = true
-			target := *ov.Episode
-			if pinCounts[target] > 1 {
-				hasPinConflict = true
-				items[i] = Item{
-					Entry:       e,
-					Status:      StatusUnmatched,
-					MatchSource: MatchSourceOverride,
-					Reason:      reasonPinConflict,
-				}
-			} else {
-				tier1Claimed[target] = true
-				locked[i] = lockedTarget{ok: true, episode: target, source: MatchSourceOverride}
-			}
-		}
-	}
-
-	// --- 第 2 层：外部 ID 精确匹配（BangumiEpisodeID）---
-	epByBangumi := make(map[int64][]int)
-	for epNum, ep := range episodes {
-		if ep.BangumiEpisodeID > 0 {
-			epByBangumi[ep.BangumiEpisodeID] = append(epByBangumi[ep.BangumiEpisodeID], epNum)
-		}
-	}
-	entryBangumiCounts := make(map[int64]int)
-	for i, e := range entries {
-		if !decided[i] && e.BangumiEpisodeID > 0 {
-			entryBangumiCounts[e.BangumiEpisodeID]++
-		}
-	}
-
-	tier2Claimed := make(map[int]bool)
-	for i, e := range entries {
-		if decided[i] || e.BangumiEpisodeID <= 0 {
-			continue
-		}
-		epNums := epByBangumi[e.BangumiEpisodeID]
-		if len(epNums) == 0 {
-			// 本季没有任何集带有该 BangumiEpisodeID，流转至第 3 层自动匹配
-			continue
-		}
-		decided[i] = true
-		if len(epNums) > 1 {
-			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: reasonCatalogBangumiDup}
-			continue
-		}
-		if entryBangumiCounts[e.BangumiEpisodeID] > 1 {
-			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: reasonCollectionBangumiDup}
-			continue
-		}
-		target := epNums[0]
-		if tier1Claimed[target] {
-			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: fmt.Sprintf("第 %d 集已被手动指定", target)}
-			continue
-		}
-		tier2Claimed[target] = true
-		locked[i] = lockedTarget{ok: true, episode: target, source: MatchSourceBangumiID}
-	}
-
-	// --- 第 3 层：自动集号匹配 ---
-	// 仅对前两层未决定的条目判自动集号重复
-	autoNumCounts := make(map[int]int)
-	for i, e := range entries {
-		if !decided[i] && e.Unmatched == "" {
-			autoNumCounts[e.Number]++
-		}
-	}
-
-	for i, e := range entries {
-		if decided[i] {
-			continue
-		}
-		if e.Unmatched != "" {
-			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: e.Unmatched}
-			continue
-		}
-		if autoNumCounts[e.Number] > 1 {
-			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: seasonbinding.DuplicateNumber}
-			continue
-		}
-		target, ok := m.Episode(e.Number)
-		if !ok {
-			items[i] = Item{Entry: e, Status: StatusBeforeStart}
-			continue
-		}
-		if tier1Claimed[target] {
-			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: fmt.Sprintf("第 %d 集已被手动指定", target)}
-			continue
-		}
-		if tier2Claimed[target] {
-			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: fmt.Sprintf("第 %d 集已被精确匹配", target)}
-			continue
-		}
-		locked[i] = lockedTarget{ok: true, episode: target, source: MatchSourceAuto}
-	}
-
-	// --- 第 4 步：统一槽位比对 ---
-	claimed := make(map[int]bool, n)
-	for i, e := range entries {
-		if !locked[i].ok {
-			continue
-		}
-		target := locked[i].episode
-		src := locked[i].source
+	// assign 锁定条目到目标本地集号，并就地与本季槽位比对写入 items[i]。
+	assign := func(i int, e Entry, target int, src MatchSource) {
+		claimedBy[target] = src
 		ep, ok := episodes[target]
 		if !ok {
 			items[i] = Item{Entry: e, Status: StatusNoEpisode, MatchSource: src, Episode: target}
-			continue
+			return
 		}
-		claimed[target] = true
 		item := Item{Entry: e, MatchSource: src, Episode: target, EpisodeID: ep.ID}
 		switch {
 		case ep.Occupied[e.Source]:
@@ -275,9 +137,133 @@ func Derive(entries []Entry, m seasonbinding.Mapping, episodes map[int]Episode, 
 		items[i] = item
 	}
 
+	// --- 第 1 层：条目覆盖 ---
+	var hasPinConflict bool
+	if len(overrides) > 0 {
+		pinCounts := make(map[int]int, len(overrides))
+		for _, e := range entries {
+			if ov, ok := overrides[e.Key]; ok && ov.Action == OverridePin && ov.Episode != nil {
+				pinCounts[*ov.Episode]++
+			}
+		}
+		for i, e := range entries {
+			ov, ok := overrides[e.Key]
+			if !ok {
+				continue
+			}
+			switch ov.Action {
+			case OverrideIgnore:
+				items[i] = Item{Entry: e, Status: StatusIgnored, MatchSource: MatchSourceOverride}
+			case OverridePin:
+				if ov.Episode == nil {
+					continue
+				}
+				target := *ov.Episode
+				if pinCounts[target] > 1 {
+					hasPinConflict = true
+					items[i] = Item{
+						Entry:       e,
+						Status:      StatusUnmatched,
+						MatchSource: MatchSourceOverride,
+						Reason:      reasonPinConflict,
+					}
+				} else {
+					assign(i, e, target, MatchSourceOverride)
+				}
+			}
+		}
+	}
+
+	// --- 第 2 层：外部 ID 精确匹配（BangumiEpisodeID）---
+	type bangumiEp struct {
+		epNum int
+		dup   bool
+	}
+	var epByBangumi map[int64]bangumiEp
+	for epNum, ep := range episodes {
+		if ep.BangumiEpisodeID <= 0 {
+			continue
+		}
+		if epByBangumi == nil {
+			epByBangumi = make(map[int64]bangumiEp, len(episodes))
+		}
+		if prev, exists := epByBangumi[ep.BangumiEpisodeID]; exists {
+			prev.dup = true
+			epByBangumi[ep.BangumiEpisodeID] = prev
+		} else {
+			epByBangumi[ep.BangumiEpisodeID] = bangumiEp{epNum: epNum}
+		}
+	}
+	if len(epByBangumi) > 0 {
+		entryBangumiCounts := make(map[int64]int)
+		for i, e := range entries {
+			if items[i].Status == "" && e.BangumiEpisodeID > 0 {
+				entryBangumiCounts[e.BangumiEpisodeID]++
+			}
+		}
+		for i, e := range entries {
+			if items[i].Status != "" || e.BangumiEpisodeID <= 0 {
+				continue
+			}
+			matched, ok := epByBangumi[e.BangumiEpisodeID]
+			if !ok {
+				// 本季没有任何集带有该 BangumiEpisodeID，流转至第 3 层自动匹配
+				continue
+			}
+			if matched.dup {
+				items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: reasonCatalogBangumiDup}
+				continue
+			}
+			if entryBangumiCounts[e.BangumiEpisodeID] > 1 {
+				items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: reasonCollectionBangumiDup}
+				continue
+			}
+			if claimedBy[matched.epNum] == MatchSourceOverride {
+				items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: fmt.Sprintf("第 %d 集已被手动指定", matched.epNum)}
+				continue
+			}
+			assign(i, e, matched.epNum, MatchSourceBangumiID)
+		}
+	}
+
+	// --- 第 3 层：自动集号匹配 ---
+	// 仅对前两层未决定的条目判自动集号重复
+	autoNumCounts := make(map[int]int)
+	for i, e := range entries {
+		if items[i].Status == "" && e.Unmatched == "" {
+			autoNumCounts[e.Number]++
+		}
+	}
+	for i, e := range entries {
+		if items[i].Status != "" {
+			continue
+		}
+		if e.Unmatched != "" {
+			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: e.Unmatched}
+			continue
+		}
+		if autoNumCounts[e.Number] > 1 {
+			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: reasonDuplicateNumber}
+			continue
+		}
+		target, ok := m.Episode(e.Number)
+		if !ok {
+			items[i] = Item{Entry: e, Status: StatusBeforeStart}
+			continue
+		}
+		switch claimedBy[target] {
+		case MatchSourceOverride:
+			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: fmt.Sprintf("第 %d 集已被手动指定", target)}
+		case MatchSourceBangumiID:
+			items[i] = Item{Entry: e, Status: StatusUnmatched, Reason: fmt.Sprintf("第 %d 集已被精确匹配", target)}
+		default:
+			assign(i, e, target, MatchSourceAuto)
+		}
+	}
+
 	var empty []EmptySlot
 	for epNum, ep := range episodes {
-		if ep.Slot != nil && !claimed[epNum] {
+		if ep.Slot != nil && claimedBy[epNum] == MatchSourceNone {
 			empty = append(empty, EmptySlot{Episode: epNum, EpisodeID: ep.ID, Slot: *ep.Slot})
 		}
 	}

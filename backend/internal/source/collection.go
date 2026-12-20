@@ -13,7 +13,7 @@ type CollectionAdapter interface {
 	// 是本平台的但不能作为合集绑定的，返回 Kind 为 InvalidLink 的 *Error，提示由适配器写。可能联网。
 	ParseCollectionLink(ctx context.Context, link string) ([]CollectionCandidate, error)
 	// ListCollection 按合集 ref 列出合集的标题、是否完结（取不到时为否）和全部条目，条目按合集里的顺序排列。
-	// 合集不存在时返回 Kind 为 NotFound 的 *Error。重复的 ref 和序号不在这里处理，见 seasonbinding.NumberItems。
+	// 合集不存在时返回 Kind 为 NotFound 的 *Error。重复的 ref 由 seasonbinding.ParseItems 处理，重号由季绑定派生第 3 层处理。
 	ListCollection(ctx context.Context, ref CollectionRef) (Collection, error)
 	// DescribeCollection 由合集 ref 生成展示用的链接和标签，纯计算，不联网。Display.URL 允许为空串。
 	DescribeCollection(ref CollectionRef) (Display, error)
@@ -37,7 +37,7 @@ type CollectionCandidate struct {
 type Collection struct {
 	Title    string
 	Finished bool // 平台上已完结；取不到时为否
-	// NumberedByRule 条目的序号由季绑定的集号规则从标签认出（见 seasonbinding.NumberItems），适配器不填 Number、Unmatched；
+	// NumberedByRule 条目的序号由季绑定的集号规则从标签认出（见 seasonbinding.ParseItems），适配器不填 Number、Unmatched；
 	// 为否时序号由适配器给出（例如番剧的集号）
 	NumberedByRule bool
 	Items          []CollectionItem

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -33,7 +32,7 @@ func TestLive(t *testing.T) {
 	}
 
 	cfg := config.Defaults().Sources.Animeko
-	a := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a := New(cfg, slog.New(slog.DiscardHandler))
 
 	if *update {
 		if err := os.RemoveAll("testdata"); err != nil {

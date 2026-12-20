@@ -52,7 +52,7 @@ func TestParseEpisodeRule(t *testing.T) {
 	}
 }
 
-func TestNumberItems(t *testing.T) {
+func TestParseItems(t *testing.T) {
 	tests := []struct {
 		name     string
 		patterns []string // nil 为默认规则
@@ -60,16 +60,16 @@ func TestNumberItems(t *testing.T) {
 		want     []source.CollectionItem
 	}{
 		{
-			name: "不按规则编号的合集：序号照旧，只整理",
+			name: "不按规则编号的合集：序号照旧且保留重号交由派生第 3 层判重",
 			col: source.Collection{Items: []source.CollectionItem{
 				numbered("第1话", 1), numbered("第1话 另一个", 1), unmatched("SP", "集号「SP」不是整数"),
 			}},
 			want: []source.CollectionItem{
-				unmatched("第1话", "集号重复"), unmatched("第1话 另一个", "集号重复"), unmatched("SP", "集号「SP」不是整数"),
+				numbered("第1话", 1), numbered("第1话 另一个", 1), unmatched("SP", "集号「SP」不是整数"),
 			},
 		},
 		{
-			name: "先去掉重复的 ref，再判定重复的序号",
+			name: "先去掉重复的 ref",
 			col:  source.Collection{Items: []source.CollectionItem{numbered("a", 1), numbered("a", 1), numbered("b", 2)}},
 			want: []source.CollectionItem{numbered("a", 1), numbered("b", 2)},
 		},
@@ -150,10 +150,10 @@ func TestNumberItems(t *testing.T) {
 			want: []source.CollectionItem{numbered("某番 S02E07", 7), numbered("某番（第3话）", 3), numbered("某番 ＥＰ０５", 5)},
 		},
 		{
-			name:     "认出的集号重复时两条都对不上",
+			name:     "认出的集号重复时保留原集号（由派生第 3 层在消费覆盖与精确匹配后判重）",
 			patterns: []string{`(\d+)`},
 			col:      source.Collection{NumberedByRule: true, Items: []source.CollectionItem{named("1 上"), named("1 下"), named("2")}},
-			want:     []source.CollectionItem{unmatched("1 上", "集号重复"), unmatched("1 下", "集号重复"), numbered("2", 2)},
+			want:     []source.CollectionItem{numbered("1 上", 1), numbered("1 下", 1), numbered("2", 2)},
 		},
 		{
 			name: "按规则编号时适配器给的序号不算数",
@@ -172,9 +172,9 @@ func TestNumberItems(t *testing.T) {
 				}
 			}
 			in := append([]source.CollectionItem(nil), tt.col.Items...)
-			got := NumberItems(tt.col, r)
+			got := ParseItems(tt.col, r)
 			if diff := cmp.Diff(tt.want, got); diff != "" {
-				t.Errorf("NumberItems() (-want +got):\n%s", diff)
+				t.Errorf("ParseItems() (-want +got):\n%s", diff)
 			}
 			if len(in) > 0 {
 				if diff := cmp.Diff(in, tt.col.Items); diff != "" {
@@ -185,43 +185,17 @@ func TestNumberItems(t *testing.T) {
 	}
 }
 
-// TestNumberLabels 与 NumberItems 同一套匹配（规则本身见 TestNumberItems），但不去重：结果与名称一一对应，名称相同的也各自保留。
-func TestNumberLabels(t *testing.T) {
+// TestParseLabels 与 ParseItems 同一套匹配（规则本身见 TestParseItems），但不去重、不提前标重号：结果与名称一一对应。
+func TestParseLabels(t *testing.T) {
 	labels := []string{"某番 / 01", "某番 / 02", "某番 / 02", "某番 / SP"}
-	got := NumberLabels(labels, DefaultEpisodeRule())
+	got := ParseLabels(labels, DefaultEpisodeRule())
 	want := []NumberedLabel{
 		{Label: "某番 / 01", Number: 1},
-		{Label: "某番 / 02", Unmatched: "集号重复"},
-		{Label: "某番 / 02", Unmatched: "集号重复"},
+		{Label: "某番 / 02", Number: 2},
+		{Label: "某番 / 02", Number: 2},
 		{Label: "某番 / SP", Unmatched: "不符合集号规则"},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("NumberLabels() (-want +got):\n%s", diff)
-	}
-}
-
-// TestParseItemsAndLabels 仅去重与编号、不提前标重号，让派生阶段在第 3 层按剩余未消费条目判重。
-func TestParseItemsAndLabels(t *testing.T) {
-	col := source.Collection{NumberedByRule: true, Items: []source.CollectionItem{
-		named("某番 / 01 上"), named("某番 / 01 下"), named("某番 / SP"),
-	}}
-	gotItems := ParseItems(col, DefaultEpisodeRule())
-	wantItems := []source.CollectionItem{
-		numbered("某番 / 01 上", 1),
-		numbered("某番 / 01 下", 1),
-		unmatched("某番 / SP", "不符合集号规则"),
-	}
-	if diff := cmp.Diff(wantItems, gotItems); diff != "" {
-		t.Errorf("ParseItems() (-want +got):\n%s", diff)
-	}
-
-	gotLabels := ParseLabels([]string{"某番 / 02", "某番 / 02", "某番 / SP"}, DefaultEpisodeRule())
-	wantLabels := []NumberedLabel{
-		{Label: "某番 / 02", Number: 2},
-		{Label: "某番 / 02", Number: 2},
-		{Label: "某番 / SP", Unmatched: "不符合集号规则"},
-	}
-	if diff := cmp.Diff(wantLabels, gotLabels); diff != "" {
 		t.Errorf("ParseLabels() (-want +got):\n%s", diff)
 	}
 }

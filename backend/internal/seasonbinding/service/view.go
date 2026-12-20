@@ -16,12 +16,12 @@ type View struct {
 	Kind     string `json:"kind"`  // collection | folder
 	Title    string `json:"title"` // 合集的季绑定为合集标题，每次列出时更新；文件夹的季绑定为上传的文件夹名
 	// EpisodePatterns 集号规则：一组正则，取法见 seasonbinding.EpisodeRule
-	EpisodePatterns []string       `json:"episodePatterns"`
-	MappingFrom     int32          `json:"mappingFrom"` // 集号对应：条目第 mappingFrom 集为本地第 mappingTo 集
-	MappingTo       int32          `json:"mappingTo"`
-	Overrides       []OverrideView `json:"overrides"`     // 条目覆盖（手动指定本地集号或忽略），无覆盖时为空数组
-	DefaultOffset   float64        `json:"defaultOffset"` // 默认偏移（秒），新建或替换槽位绑定时继承
-	BindingCount    int32          `json:"bindingCount"`  // 它建出的、现存的绑定数
+	EpisodePatterns []string   `json:"episodePatterns"`
+	MappingFrom     int32      `json:"mappingFrom"` // 集号对应：条目第 mappingFrom 集为本地第 mappingTo 集
+	MappingTo       int32      `json:"mappingTo"`
+	Overrides       []Override `json:"overrides"`     // 条目覆盖（手动指定本地集号或忽略），无覆盖时为空数组
+	DefaultOffset   float64    `json:"defaultOffset"` // 默认偏移（秒），新建或替换槽位绑定时继承
+	BindingCount    int32      `json:"bindingCount"`  // 它建出的、现存的绑定数
 	// CreatedAt 创建时间：文件夹的季绑定为第一次上传的时间
 	CreatedAt time.Time `json:"createdAt"`
 
@@ -57,13 +57,6 @@ type Detail struct {
 	View
 	Items      []ItemView `json:"items"`
 	EmptySlots []SlotView `json:"emptySlots"`
-}
-
-// OverrideView 一条条目覆盖的 JSON（用于详情与预览响应）。
-type OverrideView struct {
-	EntryKey string         `json:"entryKey"`
-	Action   OverrideAction `json:"action"`
-	Episode  *int           `json:"episode,omitempty"` // pin 时为目标本地集号；ignore 时省略
 }
 
 // ItemView 一个条目派生的结果（Item 的 JSON），详情和预览共用。
@@ -111,11 +104,11 @@ type Candidate struct {
 	NumberedByRule bool    `json:"numberedByRule"`
 	Current        bool    `json:"current"` // 编辑时标出保存的候选
 
-	Items          []ItemView     `json:"items"`
-	Removed        []SlotView     `json:"removed"`        // 保存后删除的槽位
-	Overrides      []OverrideView `json:"overrides"`      // 本组当前生效的条目覆盖
-	HasPinConflict bool           `json:"hasPinConflict"` // 是否存在第 1 层同层手动指定集号冲突
-	Summary        Summary        `json:"summary"`
+	Items          []ItemView `json:"items"`
+	Removed        []SlotView `json:"removed"`        // 保存后删除的槽位
+	Overrides      []Override `json:"overrides"`      // 本组当前生效的条目覆盖
+	HasPinConflict bool       `json:"hasPinConflict"` // 是否存在第 1 层同层手动指定集号冲突
+	Summary        Summary    `json:"summary"`
 }
 
 // Summary 保存后各有几个：新建、替换、删除（没有条目的槽位）、保留。
@@ -127,9 +120,9 @@ type Summary struct {
 }
 
 // newCandidate 按派生的结果填好预览的一组里的条目、要删的槽位、生效的条目覆盖和汇总，其余字段由调用方填。
-func newCandidate(r Result, overrides []OverrideView) Candidate {
+func newCandidate(r Result, overrides []Override) Candidate {
 	if overrides == nil {
-		overrides = []OverrideView{}
+		overrides = []Override{}
 	}
 	c := Candidate{
 		Items:          itemViews(r.Items),
@@ -194,6 +187,9 @@ func slotView(episode int, s Slot) SlotView {
 
 // view 季绑定的 JSON。合集的季绑定的链接和标签交给它的适配器生成；文件夹的季绑定没有合集，不经过适配器。
 func (s *Service) view(row dao.GetSeasonBindingSummaryRow, overrides []Override) (View, error) {
+	if overrides == nil {
+		overrides = []Override{}
+	}
 	sb := row.SeasonBinding
 	v := View{
 		ID:              sb.ID,
@@ -203,7 +199,7 @@ func (s *Service) view(row dao.GetSeasonBindingSummaryRow, overrides []Override)
 		EpisodePatterns: sb.EpisodePatterns,
 		MappingFrom:     sb.MappingFrom,
 		MappingTo:       sb.MappingTo,
-		Overrides:       overrideViews(overrides),
+		Overrides:       overrides,
 		DefaultOffset:   danmaku.MsToOffset(sb.DefaultOffsetMs),
 		BindingCount:    row.BindingCount,
 		CreatedAt:       sb.CreatedAt,

@@ -396,11 +396,11 @@ func (c *Config) validateCatalogAndJobs() error {
 	case "":
 	case KindJellyfin:
 		jf := c.CatalogSource.Jellyfin
-		if err := validateJellyfinURL("url", jf.URL); err != nil {
+		if err := validateHTTPURL("catalog_source.jellyfin.url", jf.URL); err != nil {
 			return err
 		}
 		if jf.PublicURL != "" {
-			if err := validateJellyfinURL("public_url", jf.PublicURL); err != nil {
+			if err := validateHTTPURL("catalog_source.jellyfin.public_url", jf.PublicURL); err != nil {
 				return err
 			}
 		}
@@ -458,10 +458,8 @@ func (c *Config) validateSources() error {
 	if err := validateSourceRateLimit("sources.bahamut", c.Sources.Bahamut.RequestsPerSecond, c.Sources.Bahamut.Burst, c.Sources.Bahamut.RequestTimeout); err != nil {
 		return err
 	}
-	if c.Sources.Bahamut.Proxy != "" {
-		if err := validateProxyURL("sources.bahamut.proxy", c.Sources.Bahamut.Proxy); err != nil {
-			return err
-		}
+	if err := validateProxyURL("sources.bahamut.proxy", c.Sources.Bahamut.Proxy); err != nil {
+		return err
 	}
 	if err := validateHTTPURL("sources.animeko.base_url", c.Sources.Animeko.BaseURL); err != nil {
 		return err
@@ -469,10 +467,8 @@ func (c *Config) validateSources() error {
 	if c.Sources.Animeko.RateLimit <= 0 {
 		return errors.New("config: sources.animeko.rate_limit must be positive")
 	}
-	if c.Sources.Animeko.Proxy != "" {
-		if err := validateProxyURL("sources.animeko.proxy", c.Sources.Animeko.Proxy); err != nil {
-			return err
-		}
+	if err := validateProxyURL("sources.animeko.proxy", c.Sources.Animeko.Proxy); err != nil {
+		return err
 	}
 	return nil
 }
@@ -492,6 +488,9 @@ func validateSourceRateLimit(prefix string, rps float64, burst int, timeout time
 }
 
 func validateProxyURL(key, value string) error {
+	if value == "" {
+		return nil
+	}
 	u, err := url.Parse(value)
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("config: %s must be a valid http(s) or socks5 proxy URL", key)
@@ -502,10 +501,6 @@ func validateProxyURL(key, value string) error {
 	default:
 		return fmt.Errorf("config: %s must use http, https, socks5 or socks5h scheme", key)
 	}
-}
-
-func validateJellyfinURL(key, value string) error {
-	return validateHTTPURL("catalog_source.jellyfin."+key, value)
 }
 
 func validateHTTPURL(key, value string) error {

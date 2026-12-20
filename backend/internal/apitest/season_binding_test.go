@@ -695,12 +695,7 @@ func TestSeasonBindingOverridesAndBangumiMatchAPI(t *testing.T) {
 			},
 			Videos: testenv.FakeVideos("sp", "e2", "extra"),
 		}
-		seedCatalog(t, pool) // 季 1：集 1（bangumi_episode_id=800101），集 2（bangumi_episode_id=800102）
-		env := testenv.NewWithPool(t, pool, src)
-		testenv.RunInBackground(t, env.SeasonBindings)
-		srv := newServer(app.Handlers{
-			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, uploadLimits),
-		}, nil)
+		srv := seasonBindingServer(t, pool, src)
 
 		// 1. 预览：同层 pin 撞车返回 200 并把两条都标 unmatched("手动指定的集号重复")
 		_, _, data := call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection/preview", `{

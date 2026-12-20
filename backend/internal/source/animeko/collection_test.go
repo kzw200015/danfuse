@@ -1,7 +1,6 @@
 package animeko
 
 import (
-	"errors"
 	"net/http"
 	"testing"
 
@@ -170,10 +169,7 @@ func TestParseCollectionLinkAndListCollectionEdgeCases(t *testing.T) {
 			}`))},
 		})
 		_, err := ft.adapter().ParseCollectionLink(t.Context(), "https://bgm.tv/subject/1")
-		srcErr, ok := errors.AsType[*source.Error](err)
-		if !ok || srcErr.Kind != source.Upstream {
-			t.Fatalf("err = %v, want Upstream", err)
-		}
+		assertSourceErr(t, err, source.Upstream, "")
 	})
 
 	t.Run("作品 404 返回 NotFound", func(t *testing.T) {
@@ -182,10 +178,7 @@ func TestParseCollectionLinkAndListCollectionEdgeCases(t *testing.T) {
 			"/v2/subjects/999": {{status: http.StatusNotFound, body: []byte("Subject with id 999 not found")}},
 		})
 		_, err := ft.adapter().ParseCollectionLink(t.Context(), "https://bgm.tv/subject/999")
-		srcErr, ok := errors.AsType[*source.Error](err)
-		if !ok || srcErr.Kind != source.NotFound {
-			t.Fatalf("err = %v, want NotFound", err)
-		}
+		assertSourceErr(t, err, source.NotFound, "")
 	})
 
 	t.Run("ListCollection 正常返回指定分组与空分组归为 Upstream", func(t *testing.T) {
@@ -209,10 +202,7 @@ func TestParseCollectionLinkAndListCollectionEdgeCases(t *testing.T) {
 		}
 
 		_, err = ft.adapter().ListCollection(t.Context(), source.CollectionRef(`{"subjectId":118335,"type":"SPECIAL"}`))
-		srcErr, ok := errors.AsType[*source.Error](err)
-		if !ok || srcErr.Kind != source.Upstream {
-			t.Fatalf("ListCollection(empty SPECIAL) err = %v, want Upstream", err)
-		}
+		assertSourceErr(t, err, source.Upstream, "")
 	})
 }
 

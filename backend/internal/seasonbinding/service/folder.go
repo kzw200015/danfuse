@@ -91,8 +91,8 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 			return err
 		}
 		fEntries := folderEntries(sb.Title, entries, f.Rule)
-		cleaned := filterOverrides(f.Overrides, entryKeySet(fEntries))
-		if err := replaceOverrides(ctx, q, sb.ID, cleaned); err != nil {
+		cleaned := filterOverrides(f.Overrides, fEntries)
+		if err := insertOverrides(ctx, q, sb.ID, cleaned); err != nil {
 			return err
 		}
 		r := Derive(fEntries, f.Mapping, episodes, overridesToMap(cleaned))
@@ -198,7 +198,7 @@ func (s *Service) PreviewNewFolder(ctx context.Context, seasonID int64, p Picked
 		return Preview{}, err
 	}
 	fEntries := folderEntries(p.Folder, entries, f.Rule)
-	return folderPreview(p.Folder, Derive(fEntries, f.Mapping, episodes, overridesToMap(f.Overrides)), activeOverrideViews(fEntries, f.Overrides), false), nil
+	return folderPreview(p.Folder, Derive(fEntries, f.Mapping, episodes, overridesToMap(f.Overrides)), filterOverrides(f.Overrides, fEntries), false), nil
 }
 
 // PreviewFolderEdit 预览保存文件夹的季绑定：p 为 nil 时不换文件夹，按保存的条目和标题算；否则按新的文件夹名，
@@ -228,11 +228,11 @@ func (s *Service) PreviewFolderEdit(ctx context.Context, id int64, p *PickedFold
 		return Preview{}, err
 	}
 	fEntries := folderEntries(title, entries, f.Rule)
-	return folderPreview(title, Derive(fEntries, f.Mapping, episodes, overridesToMap(f.Overrides)), activeOverrideViews(fEntries, f.Overrides), true), nil
+	return folderPreview(title, Derive(fEntries, f.Mapping, episodes, overridesToMap(f.Overrides)), filterOverrides(f.Overrides, fEntries), true), nil
 }
 
 // folderPreview 文件夹的预览只有一组，没有合集的字段；文件夹的条目都按集号规则编号。current 为编辑时，标出这一组是保存的。
-func folderPreview(title string, r Result, overrides []OverrideView, current bool) Preview {
+func folderPreview(title string, r Result, overrides []Override, current bool) Preview {
 	c := newCandidate(r, overrides)
 	c.Title, c.NumberedByRule, c.Current = title, true, current
 	return Preview{Candidates: []Candidate{c}}
@@ -278,7 +278,7 @@ func (s *Service) applyFolder(ctx context.Context, tx pgx.Tx, sb dao.SeasonBindi
 	fEntries := folderEntries(sb.Title, entries, rule)
 	var overrides []Override
 	if newOverrides != nil {
-		overrides = filterOverrides(*newOverrides, entryKeySet(fEntries))
+		overrides = filterOverrides(*newOverrides, fEntries)
 		if err := validatePinConflicts(overrides); err != nil {
 			return folderResult{}, err
 		}

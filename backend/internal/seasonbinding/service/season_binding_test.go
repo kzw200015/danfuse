@@ -60,7 +60,7 @@ func TestCollectionDetail(t *testing.T) {
 		want := service.View{
 			ID: 1, SeasonID: 1, Kind: "collection", Title: "某番剧",
 			EpisodePatterns: seasonbinding.DefaultEpisodeRule().Patterns(), MappingFrom: 1, MappingTo: 1,
-			Overrides: []service.OverrideView{}, BindingCount: 2,
+			Overrides: []service.Override{}, BindingCount: 2,
 			CollectionView: &service.CollectionView{
 				Adapter: "fake", Link: new("list/s"), SourceURL: new("https://fake.test/list/s"), SourceLabel: "假合集 s",
 				Finished: true, Follow: true, Status: "active", LastCheckedAt: &start,

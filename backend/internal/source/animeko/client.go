@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -41,19 +40,11 @@ type client struct {
 }
 
 func newClient(cfg config.Animeko, logger *slog.Logger) *client {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	if cfg.Proxy != "" {
-		proxyURL, err := url.Parse(cfg.Proxy)
-		if err != nil {
-			panic(fmt.Sprintf("animeko: invalid proxy URL: %v", err))
-		}
-		tr.Proxy = http.ProxyURL(proxyURL)
-	}
 	return &client{
 		baseURL: strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"),
 		http: &http.Client{
 			Timeout:   requestTimeout,
-			Transport: tr,
+			Transport: source.NewTransport(cfg.Proxy),
 		},
 		limiter:    rate.NewLimiter(rate.Every(cfg.RateLimit), 1),
 		retryDelay: source.DefaultRetryDelay,

@@ -8,8 +8,6 @@ export type SeasonBindingStatus = 'active' | 'dead'
  */
 export type SeasonBinding = CollectionSeasonBinding | FolderSeasonBinding
 
-export type OverrideAction = 'pin' | 'ignore'
-
 /** 季绑定表单里针对单个条目的手动覆盖规则：指定本地集号（pin）或显式忽略（ignore） */
 export type EntryOverride =
   | { entryKey: string; action: 'pin'; episode: number }

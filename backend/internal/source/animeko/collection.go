@@ -1,6 +1,7 @@
 package animeko
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -101,21 +102,25 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 	if err != nil {
 		return nil, err
 	}
-	groups := splitEpisodes(sub.Episodes)
-	order := candidateOrder(groups, preferredType)
-	if len(order) == 0 {
-		return nil, sourceError(source.Upstream, fmt.Errorf("animeko: subject %d has no MAIN or SPECIAL episodes", subjectID))
+	types := [2]string{collectionTypeMain, collectionTypeSpecial}
+	if preferredType == collectionTypeSpecial {
+		types = [2]string{collectionTypeSpecial, collectionTypeMain}
 	}
-
-	out := make([]source.CollectionCandidate, len(order))
-	for i, typ := range order {
-		cRef := collectionRef{SubjectID: subjectID, Type: typ}
-		col := buildCollection(sub, subjectID, groups[typ])
-		out[i] = source.CollectionCandidate{
-			Kind:       typ,
-			Ref:        cRef.encode(),
-			Collection: &col,
+	out := make([]source.CollectionCandidate, 0, 2)
+	for _, typ := range types {
+		eps := filterEpisodes(sub.Episodes, typ)
+		if len(eps) == 0 {
+			continue
 		}
+		col := buildCollection(sub, subjectID, eps)
+		out = append(out, source.CollectionCandidate{
+			Kind:       typ,
+			Ref:        collectionRef{SubjectID: subjectID, Type: typ}.encode(),
+			Collection: &col,
+		})
+	}
+	if len(out) == 0 {
+		return nil, sourceError(source.Upstream, fmt.Errorf("animeko: subject %d has no MAIN or SPECIAL episodes", subjectID))
 	}
 	return out, nil
 }
@@ -130,7 +135,7 @@ func (a *Adapter) ListCollection(ctx context.Context, r source.CollectionRef) (s
 	if err != nil {
 		return source.Collection{}, err
 	}
-	eps := splitEpisodes(sub.Episodes)[v.Type]
+	eps := filterEpisodes(sub.Episodes, v.Type)
 	if len(eps) == 0 {
 		// 仅元数据接口 404 时才返 NotFound；分组为空归为 Upstream 防止误标失效
 		return source.Collection{}, sourceError(source.Upstream, fmt.Errorf("animeko: subject %d type %s empty", v.SubjectID, v.Type))
@@ -138,45 +143,21 @@ func (a *Adapter) ListCollection(ctx context.Context, r source.CollectionRef) (s
 	return buildCollection(sub, v.SubjectID, eps), nil
 }
 
-func splitEpisodes(all []episodeRecord) map[string][]episodeRecord {
-	groups := make(map[string][]episodeRecord, 2)
+func filterEpisodes(all []episodeRecord, typ string) []episodeRecord {
+	var eps []episodeRecord
 	for _, ep := range all {
-		if ep.EpisodeID <= 0 {
-			continue
-		}
-		if ep.Type == collectionTypeMain || ep.Type == collectionTypeSpecial {
-			groups[ep.Type] = append(groups[ep.Type], ep)
+		if ep.EpisodeID > 0 && ep.Type == typ {
+			eps = append(eps, ep)
 		}
 	}
-	return groups
-}
-
-func candidateOrder(groups map[string][]episodeRecord, preferred string) []string {
-	hasMain := len(groups[collectionTypeMain]) > 0
-	hasSpecial := len(groups[collectionTypeSpecial]) > 0
-	switch {
-	case hasMain && hasSpecial:
-		if preferred == collectionTypeSpecial {
-			return []string{collectionTypeSpecial, collectionTypeMain}
-		}
-		return []string{collectionTypeMain, collectionTypeSpecial}
-	case hasMain:
-		return []string{collectionTypeMain}
-	case hasSpecial:
-		return []string{collectionTypeSpecial}
-	default:
-		return nil
-	}
+	return eps
 }
 
 func buildCollection(sub subjectResponse, fallbackSubjectID int64, eps []episodeRecord) source.Collection {
 	title := subjectTitle(sub, fallbackSubjectID)
 	items := make([]source.CollectionItem, 0, len(eps))
 	for _, ep := range eps {
-		numStr := strings.TrimSpace(ep.Ep)
-		if numStr == "" {
-			numStr = strings.TrimSpace(ep.Sort)
-		}
+		numStr := cmp.Or(strings.TrimSpace(ep.Ep), strings.TrimSpace(ep.Sort))
 		item := source.CollectionItem{
 			Ref:              ref{EpisodeID: ep.EpisodeID}.encode(),
 			Label:            collectionItemLabel(title, numStr, ep),
@@ -198,10 +179,7 @@ func buildCollection(sub subjectResponse, fallbackSubjectID int64, eps []episode
 }
 
 func subjectTitle(sub subjectResponse, fallbackID int64) string {
-	if s := strings.TrimSpace(sub.NameCn); s != "" {
-		return s
-	}
-	if s := strings.TrimSpace(sub.Name); s != "" {
+	if s := cmp.Or(strings.TrimSpace(sub.NameCn), strings.TrimSpace(sub.Name)); s != "" {
 		return s
 	}
 	id := sub.ID
@@ -212,10 +190,7 @@ func subjectTitle(sub subjectResponse, fallbackID int64) string {
 }
 
 func collectionItemLabel(subjectTitle, numStr string, ep episodeRecord) string {
-	epName := strings.TrimSpace(ep.NameCn)
-	if epName == "" {
-		epName = strings.TrimSpace(ep.Name)
-	}
+	epName := cmp.Or(strings.TrimSpace(ep.NameCn), strings.TrimSpace(ep.Name))
 	var suffix string
 	switch {
 	case numStr != "" && epName != "":

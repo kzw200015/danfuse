@@ -53,7 +53,7 @@ func collectionEntries(col source.Collection, rule seasonbinding.EpisodeRule) []
 // noPlatformNumber 不按规则编号的合集（番剧），上次列出时平台没有给出整数集号的条目对不上的原因。
 const noPlatformNumber = "平台没有给出整数集号"
 
-// storedCollection 合集上次列出的结果（season_binding_collection_items，按位置排列）拼回 source.Collection，再交给 seasonbinding.NumberItems 编号：
+// storedCollection 合集上次列出的结果（season_binding_collection_items，按位置排列）拼回 source.Collection，再交给 seasonbinding.ParseItems 编号：
 // 按规则编号的合集由集号规则从标签认出，其余用保存的平台集号（为空时对不上）。
 func storedCollection(numberedByRule *bool, rows []dao.SeasonBindingCollectionItem) source.Collection {
 	col := source.Collection{NumberedByRule: numberedByRule != nil && *numberedByRule, Items: make([]source.CollectionItem, len(rows))}

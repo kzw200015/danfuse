@@ -322,3 +322,32 @@ export function SourceLink({
     </a>
   )
 }
+
+/** 季面板与集面板共用的 Bangumi 外链与「从 Bangumi 绑定」快捷按钮 */
+export function BangumiQuickLink({
+  id,
+  urlOf,
+  bindIcon,
+  onBind,
+}: {
+  id: number | null
+  urlOf: (id: number) => string
+  bindIcon: ReactNode
+  onBind?: (href: string) => void
+}) {
+  if (id === null) return null
+  const href = urlOf(id)
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <SourceLink href={href} className="font-normal whitespace-nowrap coarse:py-1">
+        Bangumi #{id}
+      </SourceLink>
+      {onBind && (
+        <Button type="button" variant="outline" size="xs" onClick={() => onBind(href)}>
+          {bindIcon}
+          从 Bangumi 绑定
+        </Button>
+      )}
+    </div>
+  )
+}

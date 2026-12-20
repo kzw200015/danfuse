@@ -2,7 +2,6 @@ package animeko
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -10,7 +9,7 @@ import (
 
 func TestParseLinkAndRegistryShareText(t *testing.T) {
 	t.Parallel()
-	a := testAdapter(t, "", "")
+	a := testAdapter(t, "")
 	reg := source.NewRegistry(a)
 
 	t.Run("合法单集链接归一化为同一 ref", func(t *testing.T) {
@@ -57,10 +56,7 @@ func TestParseLinkAndRegistryShareText(t *testing.T) {
 			"chii.in/subject/400602",
 		} {
 			_, err := a.ParseLink(t.Context(), link)
-			srcErr, ok := errors.AsType[*source.Error](err)
-			if !ok || srcErr.Kind != source.InvalidLink || !strings.Contains(srcErr.Message, "季面板") {
-				t.Errorf("ParseLink(%q) err = %v, want InvalidLink mentioning 季面板", link, err)
-			}
+			assertSourceErr(t, err, source.InvalidLink, "季面板")
 		}
 	})
 
@@ -97,17 +93,14 @@ func TestParseLinkAndRegistryShareText(t *testing.T) {
 			"https://bgm.tv/user/12345",
 		} {
 			_, err := a.ParseLink(t.Context(), link)
-			srcErr, ok := errors.AsType[*source.Error](err)
-			if !ok || srcErr.Kind != source.InvalidLink {
-				t.Errorf("ParseLink(%q) err = %v, want InvalidLink", link, err)
-			}
+			assertSourceErr(t, err, source.InvalidLink, "")
 		}
 	})
 }
 
 func TestDescribeAndDescribeCollection(t *testing.T) {
 	t.Parallel()
-	a := testAdapter(t, "", "")
+	a := testAdapter(t, "")
 
 	if a.ID() != "animeko" || a.Name() != "Animeko" {
 		t.Fatalf("ID/Name = (%q, %q), want (animeko, Animeko)", a.ID(), a.Name())

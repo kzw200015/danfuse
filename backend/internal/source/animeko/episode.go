@@ -1,6 +1,7 @@
 package animeko
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -30,10 +31,7 @@ func (a *Adapter) fetchEpisode(ctx context.Context, episodeID int64) (episodeRec
 
 // episodeTitle 单集标题：nameCn 优先，空回退 name，再回退 "第 <sort> 话"，仍空回退 "ep<id>"。
 func episodeTitle(ep episodeRecord, fallbackID int64) string {
-	if s := strings.TrimSpace(ep.NameCn); s != "" {
-		return s
-	}
-	if s := strings.TrimSpace(ep.Name); s != "" {
+	if s := cmp.Or(strings.TrimSpace(ep.NameCn), strings.TrimSpace(ep.Name)); s != "" {
 		return s
 	}
 	if s := strings.TrimSpace(ep.Sort); s != "" {
@@ -54,32 +52,21 @@ func parseDuration(raw string) *int {
 		return nil
 	}
 	parts := strings.Split(s, ":")
-	var h, m, sec uint64
-	var ok bool
-	switch len(parts) {
-	case 2:
-		m, ok = parseUnsignedPart(parts[0])
-		if !ok {
+	if len(parts) != 2 && len(parts) != 3 {
+		return nil
+	}
+	var vals [3]uint64 // [h, m, sec]
+	offset := 3 - len(parts)
+	for i, p := range parts {
+		// ParseUint 拒绝空串、正负号、空白与非数字字符
+		v, err := strconv.ParseUint(p, 10, 64)
+		if err != nil {
 			return nil
 		}
-		sec, ok = parseUnsignedPart(parts[1])
-		if !ok || sec >= 60 {
-			return nil
-		}
-	case 3:
-		h, ok = parseUnsignedPart(parts[0])
-		if !ok {
-			return nil
-		}
-		m, ok = parseUnsignedPart(parts[1])
-		if !ok || m >= 60 {
-			return nil
-		}
-		sec, ok = parseUnsignedPart(parts[2])
-		if !ok || sec >= 60 {
-			return nil
-		}
-	default:
+		vals[offset+i] = v
+	}
+	h, m, sec := vals[0], vals[1], vals[2]
+	if sec >= 60 || (len(parts) == 3 && m >= 60) {
 		return nil
 	}
 	// 防溢出并排除 0 秒
@@ -91,17 +78,4 @@ func parseDuration(raw string) *int {
 		return nil
 	}
 	return new(int(total))
-}
-
-func parseUnsignedPart(s string) (uint64, bool) {
-	if s == "" {
-		return 0, false
-	}
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return 0, false
-		}
-	}
-	v, err := strconv.ParseUint(s, 10, 64)
-	return v, err == nil
 }

@@ -178,8 +178,16 @@ func upsertEpisodes(ctx context.Context, q *dao.Queries, seasonID int64, episode
 	if len(episodes) == 0 {
 		return 0, nil
 	}
-	p := dao.UpsertEpisodesParams{SeasonID: seasonID, Now: now}
-	index := make(map[int]int, len(episodes)) // 集号 → 在参数数组里的下标
+	n := len(episodes)
+	p := dao.UpsertEpisodesParams{
+		SeasonID:          seasonID,
+		Now:               now,
+		Numbers:           make([]int32, 0, n),
+		Titles:            make([]string, 0, n),
+		Durations:         make([]int32, 0, n),
+		BangumiEpisodeIds: make([]int64, 0, n),
+	}
+	index := make(map[int]int, n) // 集号 → 在参数数组里的下标
 	for _, ep := range episodes {
 		duration := int32(-1) // 存为 null
 		if ep.Duration != nil {

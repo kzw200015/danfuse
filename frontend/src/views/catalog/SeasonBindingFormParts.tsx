@@ -11,7 +11,7 @@ import { useDefaultEpisodePatterns } from '@/hooks/use-season-bindings'
 
 import EpisodeRuleInput from './EpisodeRuleInput'
 import MappingInputs from './MappingInputs'
-import PreviewTable, { type OverrideControls } from './PreviewTable'
+import PreviewTable, { type EpisodeOption, type OverrideControls } from './PreviewTable'
 import {
   cleanPatterns,
   episodeText,
@@ -58,6 +58,13 @@ export function AddFormFrame({
   )
 }
 
+function withOverrides(
+  base: Omit<EpisodeRuleForm, 'overrides'>,
+  overrides: EntryOverride[],
+): EpisodeRuleForm {
+  return overrides.length > 0 ? { ...base, overrides } : base
+}
+
 /**
  * 表单里的集号规则、集号对应（from、to 是两个输入框）与条目覆盖。form 是要发出的部分（规则去掉空白和空行），
  * 集号对应不合法时为 null，这时不预览
@@ -72,12 +79,10 @@ export function useRuleDraft(initial: EpisodeRuleForm) {
   const form: EpisodeRuleForm | null =
     mappingFrom === null || mappingTo === null
       ? null
-      : {
-          episodePatterns: cleanPatterns(patterns),
-          mappingFrom,
-          mappingTo,
-          ...(overrides.length > 0 ? { overrides } : {}),
-        }
+      : withOverrides(
+          { episodePatterns: cleanPatterns(patterns), mappingFrom, mappingTo },
+          overrides,
+        )
   return {
     patterns,
     setPatterns,
@@ -98,13 +103,13 @@ export type RuleDraft = ReturnType<typeof useRuleDraft>
 
 /**
  * 基于当前预览候选（选中的候选合集或文件夹那一组）过滤出有效条目覆盖，
- * 统一计算同层 pin 冲突状态、提交保存用的表单负载与预览表行内覆盖控件参数，
+ * 统一计算同层 pin 冲突禁用原因、提交保存用的表单负载与预览表行内覆盖控件参数，
  * 隔离已消失条目的过期覆盖以及多候选切换时其他候选的覆盖。
  */
 export function useCandidateOverrides(
   draft: RuleDraft,
   candidate: Candidate | undefined,
-  episodes: OverrideControls['episodes'],
+  episodes: EpisodeOption[],
   disabled: boolean,
 ) {
   const activeOverrides = useMemo(
@@ -115,14 +120,19 @@ export function useCandidateOverrides(
     () => findPinConflictEpisodes(activeOverrides),
     [activeOverrides],
   )
-  const hasPinConflict = pinConflictEpisodes.size > 0 || Boolean(candidate?.hasPinConflict)
+  const pinConflictReason =
+    pinConflictEpisodes.size > 0 || candidate?.hasPinConflict
+      ? '存在手动指定的集号重复，请调整后再保存'
+      : null
   const form: EpisodeRuleForm | null = draft.form
-    ? {
-        episodePatterns: draft.form.episodePatterns,
-        mappingFrom: draft.form.mappingFrom,
-        mappingTo: draft.form.mappingTo,
-        ...(activeOverrides.length > 0 ? { overrides: activeOverrides } : {}),
-      }
+    ? withOverrides(
+        {
+          episodePatterns: draft.form.episodePatterns,
+          mappingFrom: draft.form.mappingFrom,
+          mappingTo: draft.form.mappingTo,
+        },
+        activeOverrides,
+      )
     : null
   const overrideControls: OverrideControls = {
     episodes,
@@ -133,13 +143,7 @@ export function useCandidateOverrides(
     onIgnore: draft.setIgnore,
     onClear: draft.clearOverride,
   }
-  return {
-    activeOverrides,
-    pinConflictEpisodes,
-    hasPinConflict,
-    form,
-    overrideControls,
-  }
+  return { pinConflictReason, form, overrideControls }
 }
 
 /**
@@ -190,8 +194,8 @@ export function PreviewSection({
 }: {
   /** 要显示的预览（选中的候选，或文件夹的那一组）；还没有预览时为 undefined */
   candidate: Candidate | undefined
-  /** 提供时在预览表启用行内条目覆盖控件 */
-  overrideControls?: OverrideControls
+  /** 预览表行内条目覆盖控件 */
+  overrideControls: OverrideControls
   /** 表单已经完整（能预览） */
   ready: boolean
   /** 预览是按当前的表单算的，能保存 */

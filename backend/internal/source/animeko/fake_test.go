@@ -11,10 +11,8 @@ import (
 )
 
 type fakeResponse struct {
-	status      int
-	contentType string
-	body        []byte
-	err         error
+	status int
+	body   []byte
 }
 
 type fakeTransport struct {
@@ -53,21 +51,14 @@ func (f *fakeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	f.mu.Unlock()
 
-	if r.err != nil {
-		return nil, r.err
-	}
 	status := r.status
 	if status == 0 {
 		status = http.StatusOK
 	}
-	ct := r.contentType
-	if ct == "" {
-		ct = "application/json; charset=utf-8"
-	}
 	return &http.Response{
 		StatusCode: status,
 		Status:     http.StatusText(status),
-		Header:     http.Header{"Content-Type": []string{ct}},
+		Header:     http.Header{"Content-Type": []string{"application/json; charset=utf-8"}},
 		Body:       io.NopCloser(bytes.NewReader(r.body)),
 		Request:    req,
 	}, nil
@@ -84,7 +75,7 @@ func (f *fakeTransport) adapter() *Adapter {
 }
 
 func (f *fakeTransport) adapterWithBaseURL(baseURL string) *Adapter {
-	a := testAdapter(f.t, baseURL, "")
+	a := testAdapter(f.t, baseURL)
 	a.client.http.Transport = f
 	return a
 }
@@ -99,5 +90,5 @@ func loadFixture(t *testing.T, name string) []byte {
 }
 
 func jsonResp(body []byte) fakeResponse {
-	return fakeResponse{status: http.StatusOK, contentType: "application/json; charset=utf-8", body: body}
+	return fakeResponse{status: http.StatusOK, body: body}
 }

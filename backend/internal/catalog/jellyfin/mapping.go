@@ -21,7 +21,11 @@ const ticksPerSecond = 10_000_000
 // mapMovie 电影合成为一部 type=movie 的剧，下面一个第 1 季、一个第 1 集：季、集标题都为空，
 // 电影的 Bangumi ID 写到唯一第 1 季，集时长取电影的时长、集 Bangumi ID 为空。
 func mapMovie(movie item) catalog.Item {
-	tmdbID, warnings := tmdbID(movie)
+	var warnings []string
+	tmdbID, warn := tmdbID(movie)
+	if warn != "" {
+		warnings = append(warnings, warn)
+	}
 	bangumiSubjectID, warn := bangumiID(movie, "")
 	if warn != "" {
 		warnings = append(warnings, warn)
@@ -46,32 +50,37 @@ func mapMovie(movie item) catalog.Item {
 	}
 }
 
-// tmdbID 剧或电影的 TMDB id：ProviderIds 里键为 Tmdb 的值（电影的 TmdbCollection 是所属系列，不算）。
-// 没有时为 nil；有但不是正整数（手写 NFO 可能写错）时也为 nil，并返回一条警告，这部剧退回按标题和年份对应。
-func tmdbID(it item) (id *int64, warnings []string) {
-	raw := strings.TrimSpace(it.ProviderIDs["Tmdb"])
-	if raw == "" {
-		return nil, nil
-	}
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || n <= 0 {
-		return nil, []string{fmt.Sprintf("TMDB ID「%s」无效，按标题和年份对应", raw)}
-	}
-	return &n, nil
-}
-
-// bangumiID 条目的 Bangumi ID（Subject ID 或 Episode ID）：ProviderIds 里键为 Bangumi 的正整数值。
-// 没有时为 nil；有但不是正整数时置空并返回一条警告，不中断同步。
-func bangumiID(it item, prefix string) (*int64, string) {
-	raw := strings.TrimSpace(it.ProviderIDs["Bangumi"])
+// parseProviderID 读取 ProviderIds[key] 中的正整数 ID：缺失返回 (nil, "")；非正整数返回 (nil, 原始非空值)。
+func parseProviderID(it item, key string) (id *int64, invalid string) {
+	raw := strings.TrimSpace(it.ProviderIDs[key])
 	if raw == "" {
 		return nil, ""
 	}
 	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || n <= 0 {
-		return nil, fmt.Sprintf("%sBangumi ID「%s」无效，已忽略", prefix, raw)
+		return nil, raw
 	}
 	return &n, ""
+}
+
+// tmdbID 剧或电影的 TMDB id：ProviderIds 里键为 Tmdb 的值（电影的 TmdbCollection 是所属系列，不算）。
+// 没有时为 nil；有但不是正整数（手写 NFO 可能写错）时也为 nil，并返回一条警告，这部剧退回按标题和年份对应。
+func tmdbID(it item) (*int64, string) {
+	id, invalid := parseProviderID(it, "Tmdb")
+	if invalid != "" {
+		return nil, fmt.Sprintf("TMDB ID「%s」无效，按标题和年份对应", invalid)
+	}
+	return id, ""
+}
+
+// bangumiID 条目的 Bangumi ID（Subject ID 或 Episode ID）：ProviderIds 里键为 Bangumi 的正整数值。
+// 没有时为 nil；有但不是正整数时置空并返回一条警告，不中断同步。
+func bangumiID(it item, prefix string) (*int64, string) {
+	id, invalid := parseProviderID(it, "Bangumi")
+	if invalid != "" {
+		return nil, fmt.Sprintf("%sBangumi ID「%s」无效，已忽略", prefix, invalid)
+	}
+	return id, ""
 }
 
 // premiereDate 剧或电影的首播日期：PremiereDate 开头的年月日，按 UTC 零点表示。
@@ -125,8 +134,10 @@ func mapSeries(series item, children []item) catalog.Item {
 		return result
 	}
 
-	tmdbID, warnings := tmdbID(series)
-	result.Warnings = append(result.Warnings, warnings...)
+	tmdbID, warn := tmdbID(series)
+	if warn != "" {
+		result.Warnings = append(result.Warnings, warn)
+	}
 	seriesBangumiID, warn := bangumiID(series, "")
 	if warn != "" {
 		result.Warnings = append(result.Warnings, warn)

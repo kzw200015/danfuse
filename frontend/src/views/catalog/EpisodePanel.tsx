@@ -16,10 +16,10 @@ import DeleteButton from './DeleteButton'
 import ExportButton, { ExportMenuItems } from './ExportButton'
 import { PlatformSearchLinks, SeriesHeader } from './SeriesColumn'
 import {
+  BangumiQuickLink,
   CatalogDrawerButton,
   DrillHeader,
   OverflowMenu,
-  SourceLink,
   useCatalogPath,
 } from './shared'
 
@@ -140,27 +140,12 @@ export default function EpisodePanel({
             <div className="text-xs text-muted-foreground">
               时长 {formatDuration(episode.duration)} · 集 ID {episode.id}
             </div>
-            {episode.bangumiEpisodeId !== null && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <SourceLink
-                  href={bangumiEpisodeUrl(episode.bangumiEpisodeId)}
-                  className="font-normal whitespace-nowrap coarse:py-1"
-                >
-                  Bangumi #{episode.bangumiEpisodeId}
-                </SourceLink>
-                {canLink && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => openRemote(bangumiEpisodeUrl(episode.bangumiEpisodeId!))}
-                  >
-                    <LinkIcon />
-                    从 Bangumi 绑定
-                  </Button>
-                )}
-              </div>
-            )}
+            <BangumiQuickLink
+              id={episode.bangumiEpisodeId}
+              urlOf={bangumiEpisodeUrl}
+              bindIcon={<LinkIcon />}
+              onBind={canLink ? openRemote : undefined}
+            />
             {!movie && compact && (
               <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                 <span>搜索弹幕源：</span>

@@ -14,7 +14,6 @@ import {
   type CollectionSeasonBinding,
   type EpisodeRuleForm,
 } from '@/api/season-bindings'
-import type { Episode } from '@/api/series'
 import { InfoTip } from '@/components/InfoTip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -29,6 +28,7 @@ import { followRuleText } from '@/lib/follow'
 import { cn } from '@/lib/utils'
 
 import { isIntermediateOffset, MAX_OFFSET, parseOffset } from './catalog'
+import type { EpisodeOption } from './PreviewTable'
 import { candidateText, defaultRules, savedRules } from './season-binding'
 import {
   AddFormFrame,
@@ -56,7 +56,7 @@ export function AddCollectionForm({
 }: {
   seasonId: number
   seasonNumber: number
-  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
+  episodes: EpisodeOption[]
   initialLink?: string
   onClose: () => void
 }) {
@@ -84,7 +84,7 @@ export function EditCollectionForm({
   onClose,
 }: {
   binding: CollectionSeasonBinding
-  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
+  episodes: EpisodeOption[]
   onClose: () => void
 }) {
   return (
@@ -113,7 +113,7 @@ function CollectionFormBody({
   onClose,
 }: {
   target: CollectionTarget
-  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
+  episodes: EpisodeOption[]
   initialRules: EpisodeRuleForm
   onClose: () => void
 }) {
@@ -178,11 +178,10 @@ function CollectionFormBody({
 
   const saveDisabledReason = linkDirty
     ? '链接已修改，请先点击「预览」确认新合集后再保存'
-    : candidateOverrides.hasPinConflict
-      ? '存在手动指定的集号重复，请调整后再保存'
-      : target.kind === 'add' && parsedDefaultOffset === null
+    : (candidateOverrides.pinConflictReason ??
+      (target.kind === 'add' && parsedDefaultOffset === null
         ? `默认偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间的秒数`
-        : null
+        : null))
 
   return (
     <>
@@ -362,14 +361,6 @@ function CollectionFormBody({
 const EPISODE_LINK_RE =
   /(?:^|\/\/)(?:www\.)?(?:(?:bgm\.tv|bangumi\.tv|chii\.in)\/ep\/\d+|ani\.gamer\.com\.tw\/animevideo\.php\b)/i
 
-function isSpecialCandidate(c: Candidate) {
-  return c.collectionKind === 'SPECIAL'
-}
-
-function isGroupedPlatformCandidates(candidates: Candidate[]) {
-  return candidates.some((c) => c.collectionKind === 'MAIN' || isSpecialCandidate(c))
-}
-
 /**
  * 选中的候选：
  * - 单候选或用户已手选或编辑态保存的候选优先；
@@ -386,10 +377,10 @@ function selectCandidate(
   if (kind !== null) return candidates.find((c) => c.collectionKind === kind)
   const current = candidates.find((c) => c.current)
   if (current) return current
-  if (!isGroupedPlatformCandidates(candidates)) return undefined
-  if (options.link && EPISODE_LINK_RE.test(options.link)) return candidates[0]
-  if (options.seasonNumber === 0) {
-    return candidates.find(isSpecialCandidate) ?? candidates[0]
+  if (!candidates.some((c) => c.collectionKind === 'MAIN' || c.collectionKind === 'SPECIAL')) {
+    return undefined
   }
-  return candidates.find((c) => c.collectionKind === 'MAIN') ?? candidates[0]
+  if (options.link && EPISODE_LINK_RE.test(options.link)) return candidates[0]
+  const preferredKind = options.seasonNumber === 0 ? 'SPECIAL' : 'MAIN'
+  return candidates.find((c) => c.collectionKind === preferredKind) ?? candidates[0]
 }

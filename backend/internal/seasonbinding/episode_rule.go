@@ -143,43 +143,6 @@ func ParseLabels(labels []string, r EpisodeRule) []NumberedLabel {
 	return items
 }
 
-// NumberItems 预览、保存之前整理 ListCollection 列出的条目：先经 ParseItems 去重并编号，
-// 再标出重复的序号。不改动传入的切片。
-func NumberItems(c source.Collection, r EpisodeRule) []source.CollectionItem {
-	items := ParseItems(c, r)
-	markDuplicates(len(items),
-		func(i int) (int, bool) { return items[i].Number, items[i].Unmatched == "" },
-		func(i int) { items[i].Number, items[i].Unmatched = 0, DuplicateNumber },
-	)
-	return items
-}
-
-// NumberLabels 用集号规则从一组名称认出序号，与按规则编号的合集同一套匹配和"集号重复"的标注，但不按 ref 去重：
-// 结果与 labels 一一对应（名称相同的也各自保留）。给没有外部弹幕源的条目用（文件夹的季绑定的条目）。
-func NumberLabels(labels []string, r EpisodeRule) []NumberedLabel {
-	items := ParseLabels(labels, r)
-	markDuplicates(len(items),
-		func(i int) (int, bool) { return items[i].Number, items[i].Unmatched == "" },
-		func(i int) { items[i].Number, items[i].Unmatched = 0, DuplicateNumber },
-	)
-	return items
-}
-
-// markDuplicates 标出重复序号：同一组里两个以上的有效条目序号相同时，这些条目都标为 duplicateNumber。
-func markDuplicates(n int, get func(int) (int, bool), mark func(int)) {
-	counts := make(map[int]int, n)
-	for i := range n {
-		if num, ok := get(i); ok {
-			counts[num]++
-		}
-	}
-	for i := range n {
-		if num, ok := get(i); ok && counts[num] > 1 {
-			mark(i)
-		}
-	}
-}
-
 // matchLabel 认一个标签的序号：每一条正则都在标签里找，取集号（捕获组）结束得最靠后的那一处，一样靠后时取排在前面的正则。
 // 标签越靠后越具体（见 source.CollectionItem.Label），两级都写了集号时以下级的为准。先按标签原文匹配（用户照着看到的标签写），
 // 每一条都匹配不上、且清洗为 NFKC 后有变化时，再按清洗后的标签匹配（全角的数字、字母也能认出）；集号的捕获组没有参与匹配时

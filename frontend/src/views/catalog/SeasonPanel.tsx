@@ -24,7 +24,7 @@ import DeleteButton from './DeleteButton'
 import ExportButton, { ExportMenuItems } from './ExportButton'
 import { AddFolderForm } from './FolderForm'
 import SeasonBindingCard from './SeasonBindingCard'
-import { OverflowMenu, SourceLink, useCatalogPath } from './shared'
+import { BangumiQuickLink, OverflowMenu, useCatalogPath } from './shared'
 
 /**
  * 季面板：这一季的信息、批量重新拉取、季绑定，以及"删除这一季"。
@@ -134,27 +134,12 @@ export default function SeasonPanel({
           {stats.dead > 0 && <span className="text-destructive"> · {stats.dead} 个失效绑定</span>} ·
           季 ID {season.id}
         </div>
-        {season.bangumiSubjectId !== null && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <SourceLink
-              href={bangumiSubjectUrl(season.bangumiSubjectId)}
-              className="font-normal whitespace-nowrap coarse:py-1"
-            >
-              Bangumi #{season.bangumiSubjectId}
-            </SourceLink>
-            {canCollection && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => openCollection(bangumiSubjectUrl(season.bangumiSubjectId!))}
-              >
-                <PlusIcon />
-                从 Bangumi 绑定
-              </Button>
-            )}
-          </div>
-        )}
+        <BangumiQuickLink
+          id={season.bangumiSubjectId}
+          urlOf={bangumiSubjectUrl}
+          bindIcon={<PlusIcon />}
+          onBind={canCollection ? openCollection : undefined}
+        />
       </div>
 
       <section aria-label="季绑定" className="grid gap-3 border-t pt-4">

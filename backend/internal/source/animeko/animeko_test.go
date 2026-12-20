@@ -1,9 +1,7 @@
 package animeko
 
 import (
-	"errors"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -141,10 +139,7 @@ func TestFetchErrorClassificationAndRetry(t *testing.T) {
 			"/v2/episodes/999": {{status: http.StatusNotFound, body: []byte("Episode with id 999 not found")}},
 		})
 		_, err := ft.adapter().Fetch(t.Context(), source.Ref(`{"episodeId":999}`))
-		srcErr, ok := errors.AsType[*source.Error](err)
-		if !ok || srcErr.Kind != source.NotFound {
-			t.Fatalf("err = %v, want NotFound", err)
-		}
+		assertSourceErr(t, err, source.NotFound, "")
 		if got := ft.count("/v2/episodes/999"); got != 1 {
 			t.Errorf("calls = %d, want 1 (NotFound 不应重试)", got)
 		}
@@ -157,10 +152,7 @@ func TestFetchErrorClassificationAndRetry(t *testing.T) {
 			"/v2/danmaku/episodes/12/ani": {{status: http.StatusNotFound, body: []byte("not found")}},
 		})
 		_, err := ft.adapter().Fetch(t.Context(), source.Ref(`{"episodeId":12}`))
-		srcErr, ok := errors.AsType[*source.Error](err)
-		if !ok || srcErr.Kind != source.Upstream {
-			t.Fatalf("err = %v, want Upstream", err)
-		}
+		assertSourceErr(t, err, source.Upstream, "")
 	})
 
 	t.Run("弹幕接口 status 非 READY 归为 Upstream", func(t *testing.T) {
@@ -170,10 +162,7 @@ func TestFetchErrorClassificationAndRetry(t *testing.T) {
 			"/v2/danmaku/episodes/13/ani": {jsonResp([]byte(`{"status":"PROCESSING","items":[]}`))},
 		})
 		_, err := ft.adapter().Fetch(t.Context(), source.Ref(`{"episodeId":13}`))
-		srcErr, ok := errors.AsType[*source.Error](err)
-		if !ok || srcErr.Kind != source.Upstream {
-			t.Fatalf("err = %v, want Upstream", err)
-		}
+		assertSourceErr(t, err, source.Upstream, "")
 	})
 
 	t.Run("429 限流重试后成功", func(t *testing.T) {
@@ -200,10 +189,7 @@ func TestFetchErrorClassificationAndRetry(t *testing.T) {
 			"/v2/episodes/15": {{status: http.StatusTooManyRequests, body: []byte("rate limited")}},
 		})
 		_, err := ft.adapter().Fetch(t.Context(), source.Ref(`{"episodeId":15}`))
-		srcErr, ok := errors.AsType[*source.Error](err)
-		if !ok || srcErr.Kind != source.RateLimited {
-			t.Fatalf("err = %v, want RateLimited", err)
-		}
+		assertSourceErr(t, err, source.RateLimited, "")
 		if ft.count("/v2/episodes/15") != 4 {
 			t.Errorf("calls = %d, want 4 (1 次初始 + 3 次重试)", ft.count("/v2/episodes/15"))
 		}
@@ -230,10 +216,7 @@ func TestFetchErrorClassificationAndRetry(t *testing.T) {
 			"/v2/episodes/17": {jsonResp([]byte("<html>gateway error</html>"))},
 		})
 		_, err := ft.adapter().Fetch(t.Context(), source.Ref(`{"episodeId":17}`))
-		srcErr, ok := errors.AsType[*source.Error](err)
-		if !ok || srcErr.Kind != source.Upstream || !strings.Contains(srcErr.Message, "Animeko") {
-			t.Fatalf("err = %v, want Upstream", err)
-		}
+		assertSourceErr(t, err, source.Upstream, "Animeko")
 	})
 }
 

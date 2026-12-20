@@ -14,7 +14,6 @@ import {
   type FolderSeasonBinding,
   type PickedFolder,
 } from '@/api/season-bindings'
-import type { Episode } from '@/api/series'
 import { ErrorNote } from '@/components/ErrorNote'
 import { InfoTip } from '@/components/InfoTip'
 import { useElapsed } from '@/hooks/use-elapsed'
@@ -26,6 +25,7 @@ import {
 import { danmakuFileExtensions, useSettings } from '@/hooks/use-settings'
 import { cn } from '@/lib/utils'
 
+import type { EpisodeOption } from './PreviewTable'
 import { defaultRules, savedRules } from './season-binding'
 import { groupFolderFiles, hashEntries, type UploadEntry } from './season-upload'
 import {
@@ -47,7 +47,7 @@ export function AddFolderForm({
   onClose,
 }: {
   seasonId: number
-  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
+  episodes: EpisodeOption[]
   onClose: () => void
 }) {
   return (
@@ -74,7 +74,7 @@ export function EditFolderForm({
   onClose,
 }: {
   binding: FolderSeasonBinding
-  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
+  episodes: EpisodeOption[]
   onClose: () => void
 }) {
   return (
@@ -117,7 +117,7 @@ function FolderFormBody({
   onClose,
 }: {
   target: FolderTarget
-  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
+  episodes: EpisodeOption[]
   initialRules: EpisodeRuleForm
   onClose: () => void
 }) {
@@ -229,9 +229,6 @@ function FolderFormBody({
     }
   }
 
-  const saveDisabledReason = candidateOverrides.hasPinConflict
-    ? '存在手动指定的集号重复，请调整后再保存'
-    : null
   return (
     <>
       <div className="grid gap-1">
@@ -292,7 +289,7 @@ function FolderFormBody({
         verb={target.kind === 'edit' ? '保存' : '上传'}
         saving={save.isPending}
         saveError={save.error}
-        saveDisabledReason={saveDisabledReason}
+        saveDisabledReason={candidateOverrides.pinConflictReason}
         onSave={handleSave}
         onDismissSaveError={save.reset}
         progress={
