@@ -14,8 +14,10 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
+	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -395,4 +397,48 @@ func TestRefetchSeasonAPI(t *testing.T) {
 		<-src.Started
 		synctest.Wait()
 	})
+}
+
+// TestCreateAnimekoBindingAndDandanPrefix 通过单集绑定接口落库 Animeko 弹幕后，
+// 经弹弹 API 读取同一集弹幕时输出 [Animeko] 来源前缀与稳定的 UTF-8 UUID cid。
+func TestCreateAnimekoBindingAndDandanPrefix(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t)
+	seedCatalog(t, pool)
+	adapter := &testenv.FakeLinkAdapter{
+		AdapterID:   "animeko",
+		DisplayName: "Animeko",
+		Prefix:      "https://bgm.tv/ep/",
+		Videos: map[string]source.Fetched{
+			"1227087": {
+				Title:    "冒险结束",
+				Duration: new(1560),
+				Danmaku: []danmaku.Danmaku{
+					{
+						Platform: danmaku.PlatformAnimeko,
+						SourceID: "07eae9c6-c2a1-458a-b31f-af08f3010d23",
+						TimeMs:   12500,
+						Mode:     danmaku.ModeScroll,
+						Color:    0xFFFFFF,
+						Text:     "Animeko自有弹幕",
+					},
+				},
+			},
+		},
+	}
+	env := testenv.NewWithPool(t, pool, adapter)
+	srv := newServer(app.Handlers{
+		Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits),
+		Dandan:  dandanhandler.NewHandler(env.Dandan, config.Dandanplay{}),
+	}, nil)
+
+	call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": "https://bgm.tv/ep/1227087"}`, http.StatusCreated)
+
+	rec, body := pluginGet(t, srv, "/dandanplay/api/v2/comment/2?withRelated=true", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, body)
+	}
+	testutil.AssertJSON(t, body, `{"count": 1, "comments": [
+		{"cid": 8285726924729985, "p": "12.50,1,16777215,[Animeko]", "m": "Animeko自有弹幕"}
+	]}`)
 }

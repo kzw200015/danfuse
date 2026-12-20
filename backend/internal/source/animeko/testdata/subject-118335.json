@@ -1,0 +1,47 @@
+{
+  "id": 118335,
+  "name": "進撃の巨人 Season 2",
+  "nameCn": "进击的巨人 第二季",
+  "episodes": [
+    {
+      "episodeId": 709766,
+      "subjectId": 118335,
+      "sort": "26",
+      "ep": "1",
+      "type": "MAIN",
+      "name": "獣の巨人",
+      "nameCn": "兽之巨人",
+      "duration": "00:24:10"
+    },
+    {
+      "episodeId": 709767,
+      "subjectId": 118335,
+      "sort": "27",
+      "ep": "2",
+      "type": "MAIN",
+      "name": "ただいま",
+      "nameCn": "我回来了",
+      "duration": "00:24:10"
+    },
+    {
+      "episodeId": 709768,
+      "subjectId": 118335,
+      "sort": "28",
+      "ep": "3",
+      "type": "MAIN",
+      "name": "南西へ",
+      "nameCn": "朝向西南",
+      "duration": "00:24:10"
+    },
+    {
+      "episodeId": 709769,
+      "subjectId": 118335,
+      "sort": "29",
+      "ep": "4",
+      "type": "MAIN",
+      "name": "兵士",
+      "nameCn": "士兵",
+      "duration": "00:24:10"
+    }
+  ]
+}

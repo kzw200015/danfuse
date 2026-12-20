@@ -275,6 +275,7 @@ export default function SeasonPanel({
           <AddCollectionForm
             key={open.seq}
             seasonId={season.id}
+            seasonNumber={season.number}
             initialLink={open.initialLink}
             onClose={close}
           />

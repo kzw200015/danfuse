@@ -618,6 +618,109 @@ describe('绑定合集', () => {
     expect(await form.findByRole('alert')).toHaveTextContent('B 站接口异常')
     expect(season().seasonBindings).toHaveLength(1)
   })
+
+  it('第 0 季预览含特别篇的多候选时默认选中特别篇，手动切换有效；正片季默认选中本篇；贴单集链接遵循首位', async () => {
+    all[0]!.seasons.push({
+      id: 10,
+      number: 0,
+      title: 'Specials',
+      bangumiSubjectId: null,
+      seasonBindings: [],
+      episodes: [
+        {
+          id: 100,
+          number: 1,
+          title: '特别篇 1',
+          duration: 1800,
+          bangumiEpisodeId: null,
+          bindings: [],
+        },
+      ],
+    })
+    const mainCand = candidate({
+      collectionKind: 'MAIN',
+      title: '葬送的芙莉莲',
+      sourceUrl: 'https://bgm.tv/subject/400602',
+      sourceLabel: 'Animeko 本篇',
+      finished: false,
+      numberedByRule: false,
+      items: [item('葬送的芙莉莲 / 第1话 冒险结束', 1)],
+      summary: { create: 1, replace: 0, remove: 0, keep: 0 },
+    })
+    const specialCand = candidate({
+      collectionKind: 'SPECIAL',
+      title: '葬送的芙莉莲',
+      sourceUrl: 'https://bgm.tv/subject/400602',
+      sourceLabel: 'Animeko 特别篇',
+      finished: false,
+      numberedByRule: false,
+      items: [item('葬送的芙莉莲 / 第1话 魅力解剖SP', 1)],
+      summary: { create: 1, replace: 0, remove: 0, keep: 0 },
+    })
+    vi.mocked(previewNewCollection).mockResolvedValue({
+      fromSavedItems: false,
+      candidates: [mainCand, specialCand],
+    })
+    vi.mocked(createCollection).mockReturnValue(new Promise(() => {}))
+
+    // 1. 第 0 季粘贴作品链接：自动默认选中 SPECIAL
+    const { router } = renderRoutes('/catalog/1/10')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定合集' }))
+    let form = within(await screen.findByRole('region', { name: '绑定合集' }))
+    fireEvent.change(await form.findByRole('textbox', { name: '合集的链接' }), {
+      target: { value: 'https://bgm.tv/subject/400602' },
+    })
+    fireEvent.click(form.getByRole('button', { name: '预览' }))
+
+    let choices = within(await form.findByRole('radiogroup', { name: '选择要绑定的合集' }))
+    expect(choices.getByRole('radio', { name: /Animeko 特别篇/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(previewRows(form)).toEqual([['1', '葬送的芙莉莲 / 第1话 魅力解剖SP', '第 1 集 · 新建']])
+    expect(form.getByRole('button', { name: '创建' })).toBeEnabled()
+
+    // 手动切换到 MAIN 后预览随之更新
+    fireEvent.click(choices.getByRole('radio', { name: /Animeko 本篇/ }))
+    expect(choices.getByRole('radio', { name: /Animeko 本篇/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(previewRows(form)).toEqual([['1', '葬送的芙莉莲 / 第1话 冒险结束', '第 1 集 · 新建']])
+
+    // 2. 第 0 季改贴指向本篇的单集链接（后端已把 MAIN 排首位）：遵循首位选中 MAIN
+    fireEvent.change(form.getByRole('textbox', { name: '合集的链接' }), {
+      target: { value: 'https://bgm.tv/ep/1227087' },
+    })
+    fireEvent.click(form.getByRole('button', { name: '预览' }))
+    await waitFor(() =>
+      expect(previewNewCollection).toHaveBeenLastCalledWith(10, {
+        link: 'https://bgm.tv/ep/1227087',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+      }),
+    )
+    choices = within(form.getByRole('radiogroup', { name: '选择要绑定的合集' }))
+    expect(choices.getByRole('radio', { name: /Animeko 本篇/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+
+    // 3. 切到第 1 季（正片季）贴作品链接：默认选中 MAIN
+    await act(() => router.navigate('/catalog/1/11'))
+    fireEvent.click(await screen.findByRole('button', { name: '绑定合集' }))
+    form = within(await screen.findByRole('region', { name: '绑定合集' }))
+    fireEvent.change(await form.findByRole('textbox', { name: '合集的链接' }), {
+      target: { value: 'https://bgm.tv/subject/400602' },
+    })
+    fireEvent.click(form.getByRole('button', { name: '预览' }))
+    choices = within(await form.findByRole('radiogroup', { name: '选择要绑定的合集' }))
+    expect(choices.getByRole('radio', { name: /Animeko 本篇/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+  })
 })
 
 describe('编辑合集的季绑定', () => {

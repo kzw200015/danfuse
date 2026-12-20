@@ -60,11 +60,12 @@ func (h *Handler) Comment(w http.ResponseWriter, r *http.Request) error {
 	return response.JSON(w, http.StatusOK, resp)
 }
 
-// userPrefixes p 里用户字段的平台前缀，插件靠它按来源过滤（[BiliBili] 归为 B 站，[Gamer] 归为动画疯）。前缀是协议对平台的叫法，
-// 所以放在弹弹 API 一侧；没有平台的弹幕源不加前缀，插件把它归为"弹弹"。
+// userPrefixes p 里用户字段的平台前缀，插件靠它按来源过滤（[BiliBili] 归为 B 站，[Gamer] 归为动画疯，[Animeko] 归为 Animeko）。
+// 前缀是协议对平台的叫法，所以放在弹弹 API 一侧；没有平台的弹幕源不加前缀，插件把它归为"弹弹"。
 var userPrefixes = map[danmaku.Platform]string{
 	danmaku.PlatformBilibili: "[BiliBili]",
 	danmaku.PlatformBahamut:  "[Gamer]",
+	danmaku.PlatformAnimeko:  "[Animeko]",
 }
 
 // toComment 一条弹幕转成协议里的 comment：cid 由平台与原始 ID 现算；

@@ -721,11 +721,12 @@ func TestCommentSingleBindingMultiPlatform(t *testing.T) {
 	pool := dbtest.Open(t, cfg)
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO bindings (episode_id, kind, title, danmaku_count) VALUES
-			(2, 'remote', '单绑定多平台', 3); -- 绑定 1
+			(2, 'remote', '单绑定多平台', 4); -- 绑定 1
 		INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, last_fetched_at, fetch_attempted_at)
 		SELECT id, episode_id, 'remote', 'multi', '{"id":1}'::jsonb, created_at, created_at FROM bindings WHERE id = 1;
 		INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text) VALUES
 			(1, 'bilibili', '1', 1000, 1, 16777215, 'B站'),
+			(1, 'animeko', '07eae9c6-c2a1-458a-b31f-af08f3010d23', 1500, 1, 16777215, 'Animeko弹幕'),
 			(1, '', 'fp:deadbeef', 2000, 4, 0, '无平台指纹'),
 			(1, 'other', '弹幕_1', 3000, 5, 255, '其他平台');`)
 	if err != nil {
@@ -737,8 +738,9 @@ func TestCommentSingleBindingMultiPlatform(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, body)
 	}
-	want := `{"count": 3, "comments": [
+	want := `{"count": 4, "comments": [
 		{"cid": 1015479446402330, "p": "1.00,1,16777215,[BiliBili]", "m": "B站"},
+		{"cid": 8285726924729985, "p": "1.50,1,16777215,[Animeko]", "m": "Animeko弹幕"},
 		{"cid": 1918217834184718, "p": "2.00,4,0,", "m": "无平台指纹"},
 		{"cid": 762500012278671, "p": "3.00,5,255,", "m": "其他平台"}
 	]}`
