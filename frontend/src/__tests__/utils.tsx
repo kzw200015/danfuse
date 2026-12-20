@@ -230,8 +230,18 @@ export function lighthouse(): SeriesDetail {
         id: 20,
         number: 1,
         title: null,
+        bangumiSubjectId: null,
         seasonBindings: [],
-        episodes: [{ id: 200, number: 1, title: null, duration: 5400, bindings: [] }],
+        episodes: [
+          {
+            id: 200,
+            number: 1,
+            title: null,
+            duration: 5400,
+            bangumiEpisodeId: null,
+            bindings: [],
+          },
+        ],
       },
     ],
   }

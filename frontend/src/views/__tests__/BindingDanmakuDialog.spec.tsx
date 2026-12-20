@@ -38,6 +38,7 @@ function makeSeries(): SeriesDetail {
         id: 11,
         number: 1,
         title: '第一季',
+        bangumiSubjectId: null,
         seasonBindings: [],
         episodes: [
           {
@@ -45,6 +46,7 @@ function makeSeries(): SeriesDetail {
             number: 1,
             title: '启程',
             duration: 1420,
+            bangumiEpisodeId: null,
             bindings: [binding(1, { offset: -5 })],
           },
         ],

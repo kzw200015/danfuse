@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -653,6 +654,161 @@ func TestTMDBID(t *testing.T) {
 		tv("s4", "负数", nil, "TMDB ID「-5」无效，按标题和年份对应"),
 		tv("s5", "只有 AniDB", nil),
 	})
+}
+
+// TestBangumiID 季与集的 Bangumi ID 映射规则：
+//   - TV 季优先取同季号 Season 的 Bangumi ID；仅第 1 季缺失时回退取 Series 的值，第 0 季与其他季不回退；
+//   - 电影把 Movie 的 Bangumi ID 写进合成的第 1 季，唯一集为空；
+//   - TV 单集写入 Episode 的 Bangumi ID；多集展开文件（含范围异常）一律不写集 ID；
+//   - 非正整数置空并记警告，不中断同步。
+func TestBangumiID(t *testing.T) {
+	const folders = `[{"Name":"番剧","ItemId":"lib","CollectionType":"tvshows"}]`
+	tests := []struct {
+		name     string
+		listed   string
+		children map[string]string
+		want     []catalog.Item
+	}{
+		{
+			name:   "TV 季取 Season 值，S1 独立值不回退 Series；单集写入，多集展开（含范围异常）不写",
+			listed: `{"Id":"s1","Type":"Series","Name":"星海旅人","ProviderIds":{"Tmdb":"1","Bangumi":"100"}}`,
+			children: map[string]string{
+				"items-s1.json": `{"Items":[
+					{"Id":"se0","Type":"Season","SeriesId":"s1","Name":"Specials","IndexNumber":0,"ProviderIds":{"Bangumi":" 1000 "}},
+					{"Id":"se1","Type":"Season","SeriesId":"s1","Name":"第 1 季","IndexNumber":1,"ProviderIds":{"Bangumi":"101"}},
+					{"Id":"se2","Type":"Season","SeriesId":"s1","Name":"第 2 季","IndexNumber":2,"ProviderIds":{"Bangumi":"102"}},
+					{"Id":"e0","Type":"Episode","SeriesId":"s1","Name":"SP1","ParentIndexNumber":0,"IndexNumber":1,"ProviderIds":{"Bangumi":" 9001 "}},
+					{"Id":"e1","Type":"Episode","SeriesId":"s1","Name":"第1集","ParentIndexNumber":1,"IndexNumber":1,"IndexNumberEnd":1,"ProviderIds":{"Bangumi":"9101"}},
+					{"Id":"e2","Type":"Episode","SeriesId":"s1","Name":"第2-3集","ParentIndexNumber":1,"IndexNumber":2,"IndexNumberEnd":3,"ProviderIds":{"Bangumi":"9102"}},
+					{"Id":"e4","Type":"Episode","SeriesId":"s1","Name":"异常多集","ParentIndexNumber":1,"IndexNumber":4,"IndexNumberEnd":20,"ProviderIds":{"Bangumi":"9104"}},
+					{"Id":"e5","Type":"Episode","SeriesId":"s1","Name":"第2季第1集","ParentIndexNumber":2,"IndexNumber":1,"ProviderIds":{"Bangumi":"9201"}}
+				]}`,
+			},
+			want: []catalog.Item{{
+				Name:     "星海旅人",
+				Warnings: []string{"集「异常多集」（第 4 集）的集号范围 4-20 异常，只写入第 4 集"},
+				Series: &catalog.Series{
+					Type: naming.TypeTV, Title: "星海旅人", TMDBID: new(int64(1)), SourceID: "s1",
+					Seasons: []catalog.Season{
+						{Number: 0, Title: "Specials", BangumiSubjectID: new(int64(1000)), Episodes: []catalog.Episode{{Number: 1, Title: "SP1", BangumiEpisodeID: new(int64(9001))}}},
+						{Number: 1, Title: "第 1 季", BangumiSubjectID: new(int64(101)), Episodes: []catalog.Episode{
+							{Number: 1, Title: "第1集", BangumiEpisodeID: new(int64(9101))},
+							{Number: 2, Title: "第2-3集"},
+							{Number: 3, Title: "第2-3集"},
+							{Number: 4, Title: "异常多集"},
+						}},
+						{Number: 2, Title: "第 2 季", BangumiSubjectID: new(int64(102)), Episodes: []catalog.Episode{{Number: 1, Title: "第2季第1集", BangumiEpisodeID: new(int64(9201))}}},
+					},
+				},
+			}},
+		},
+		{
+			name:   "S1 缺失时回退取 Series 的 Bangumi ID；S0 与 S2 缺失时不回退",
+			listed: `{"Id":"s1","Type":"Series","Name":"星海旅人","ProviderIds":{"Bangumi":" 200 "}}`,
+			children: map[string]string{
+				"items-s1.json": `{"Items":[
+					{"Id":"se0","Type":"Season","SeriesId":"s1","Name":"Specials","IndexNumber":0},
+					{"Id":"se1","Type":"Season","SeriesId":"s1","Name":"第 1 季","IndexNumber":1},
+					{"Id":"se2","Type":"Season","SeriesId":"s1","Name":"第 2 季","IndexNumber":2},
+					{"Id":"e0","Type":"Episode","SeriesId":"s1","Name":"SP1","ParentIndexNumber":0,"IndexNumber":1},
+					{"Id":"e1","Type":"Episode","SeriesId":"s1","Name":"第1集","ParentIndexNumber":1,"IndexNumber":1},
+					{"Id":"e2","Type":"Episode","SeriesId":"s1","Name":"第2季第1集","ParentIndexNumber":2,"IndexNumber":1}
+				]}`,
+			},
+			want: []catalog.Item{{
+				Name: "星海旅人",
+				Series: &catalog.Series{
+					Type: naming.TypeTV, Title: "星海旅人", SourceID: "s1",
+					Seasons: []catalog.Season{
+						{Number: 0, Title: "Specials", Episodes: []catalog.Episode{{Number: 1, Title: "SP1"}}},
+						{Number: 1, Title: "第 1 季", BangumiSubjectID: new(int64(200)), Episodes: []catalog.Episode{{Number: 1, Title: "第1集"}}},
+						{Number: 2, Title: "第 2 季", Episodes: []catalog.Episode{{Number: 1, Title: "第2季第1集"}}},
+					},
+				},
+			}},
+		},
+		{
+			name:   "没有第 1 季 Season 条目时第 1 季也回退取 Series 的 Bangumi ID",
+			listed: `{"Id":"s1","Type":"Series","Name":"星海旅人","ProviderIds":{"Bangumi":"201"}}`,
+			children: map[string]string{
+				"items-s1.json": `{"Items":[
+					{"Id":"e1","Type":"Episode","SeriesId":"s1","Name":"第1集","ParentIndexNumber":1,"IndexNumber":1}
+				]}`,
+			},
+			want: []catalog.Item{{
+				Name: "星海旅人",
+				Series: &catalog.Series{
+					Type: naming.TypeTV, Title: "星海旅人", SourceID: "s1",
+					Seasons: []catalog.Season{
+						{Number: 1, BangumiSubjectID: new(int64(201)), Episodes: []catalog.Episode{{Number: 1, Title: "第1集"}}},
+					},
+				},
+			}},
+		},
+		{
+			name:   "电影把 Movie 的 Bangumi ID 写入第 1 季，唯一集为空",
+			listed: `{"Id":"m1","Type":"Movie","Name":"长夜灯塔","ProviderIds":{"Bangumi":" 305 "}}`,
+			want: []catalog.Item{{
+				Name: "长夜灯塔",
+				Series: &catalog.Series{
+					Type: naming.TypeMovie, Title: "长夜灯塔", SourceID: "m1",
+					Seasons: []catalog.Season{{Number: 1, BangumiSubjectID: new(int64(305)), Episodes: []catalog.Episode{{Number: 1}}}},
+				},
+			}},
+		},
+		{
+			name:   "非法非正整数 Bangumi ID 置空并记警告，不中断同步",
+			listed: `{"Id":"m1","Type":"Movie","Name":"坏电影","ProviderIds":{"Tmdb":"1","Bangumi":"-9"}},{"Id":"s1","Type":"Series","Name":"坏剧","ProviderIds":{"Tmdb":"2","Bangumi":"abc"}}`,
+			children: map[string]string{
+				"items-s1.json": `{"Items":[
+					{"Id":"se1","Type":"Season","SeriesId":"s1","Name":"第 1 季","IndexNumber":1,"ProviderIds":{"Bangumi":"0"}},
+					{"Id":"e1","Type":"Episode","SeriesId":"s1","Name":"第1集","ParentIndexNumber":1,"IndexNumber":1,"ProviderIds":{"Bangumi":"xyz"}},
+					{"Id":"e2","Type":"Episode","SeriesId":"s1","Name":"多集带坏ID","ParentIndexNumber":1,"IndexNumber":2,"IndexNumberEnd":3,"ProviderIds":{"Bangumi":"bad"}}
+				]}`,
+			},
+			want: []catalog.Item{
+				{
+					Name:     "坏电影",
+					Warnings: []string{"Bangumi ID「-9」无效，已忽略"},
+					Series: &catalog.Series{
+						Type: naming.TypeMovie, Title: "坏电影", TMDBID: new(int64(1)), SourceID: "m1",
+						Seasons: []catalog.Season{{Number: 1, Episodes: []catalog.Episode{{Number: 1}}}},
+					},
+				},
+				{
+					Name: "坏剧",
+					Warnings: []string{
+						"集「第1集」（第 1 集）的 Bangumi ID「xyz」无效，已忽略",
+						"Bangumi ID「abc」无效，已忽略",
+						"第 1 季的 Bangumi ID「0」无效，已忽略",
+					},
+					Series: &catalog.Series{
+						Type: naming.TypeTV, Title: "坏剧", TMDBID: new(int64(2)), SourceID: "s1",
+						Seasons: []catalog.Season{{Number: 1, Title: "第 1 季", Episodes: []catalog.Episode{
+							{Number: 1, Title: "第1集"},
+							{Number: 2, Title: "多集带坏ID"},
+							{Number: 3, Title: "多集带坏ID"},
+						}}},
+					},
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{
+				"virtual-folders.json": folders,
+				"items-lib.json":       `{"Items":[` + tt.listed + `]}`,
+			}
+			maps.Copy(files, tt.children)
+			fake := newFake(t, files)
+			listing, err := fake.source("番剧").List(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertItems(t, collect(t, listing.Items), tt.want)
+		})
+	}
 }
 
 // TestURLWithSubpath Jellyfin 挂在反向代理的子路径下：同步和海报请求都发到接口地址的子路径，不使用公网地址。

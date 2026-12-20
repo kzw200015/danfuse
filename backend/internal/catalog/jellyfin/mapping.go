@@ -18,9 +18,14 @@ const maxMultiEpisodeSpan = 10
 
 const ticksPerSecond = 10_000_000
 
-// mapMovie 电影合成为一部 type=movie 的剧，下面一个第 1 季、一个第 1 集：季、集标题都为空，集时长取电影的时长。
+// mapMovie 电影合成为一部 type=movie 的剧，下面一个第 1 季、一个第 1 集：季、集标题都为空，
+// 电影的 Bangumi ID 写到唯一第 1 季，集时长取电影的时长、集 Bangumi ID 为空。
 func mapMovie(movie item) catalog.Item {
 	tmdbID, warnings := tmdbID(movie)
+	bangumiSubjectID, warn := bangumiID(movie, "")
+	if warn != "" {
+		warnings = append(warnings, warn)
+	}
 	return catalog.Item{
 		Name:     displayName(movie),
 		Warnings: warnings,
@@ -33,8 +38,9 @@ func mapMovie(movie item) catalog.Item {
 			TMDBID:        tmdbID,
 			SourceID:      movie.ID,
 			Seasons: []catalog.Season{{
-				Number:   1,
-				Episodes: []catalog.Episode{{Number: 1, Duration: seconds(movie.RunTimeTicks)}},
+				Number:           1,
+				BangumiSubjectID: bangumiSubjectID,
+				Episodes:         []catalog.Episode{{Number: 1, Duration: seconds(movie.RunTimeTicks)}},
 			}},
 		},
 	}
@@ -52,6 +58,20 @@ func tmdbID(it item) (id *int64, warnings []string) {
 		return nil, []string{fmt.Sprintf("TMDB ID「%s」无效，按标题和年份对应", raw)}
 	}
 	return &n, nil
+}
+
+// bangumiID 条目的 Bangumi ID（Subject ID 或 Episode ID）：ProviderIds 里键为 Bangumi 的正整数值。
+// 没有时为 nil；有但不是正整数时置空并返回一条警告，不中断同步。
+func bangumiID(it item, prefix string) (*int64, string) {
+	raw := strings.TrimSpace(it.ProviderIDs["Bangumi"])
+	if raw == "" {
+		return nil, ""
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n <= 0 {
+		return nil, fmt.Sprintf("%sBangumi ID「%s」无效，已忽略", prefix, raw)
+	}
+	return &n, ""
 }
 
 // premiereDate 剧或电影的首播日期：PremiereDate 开头的年月日，按 UTC 零点表示。
@@ -79,7 +99,7 @@ func mapSeries(series item, children []item) catalog.Item {
 	slices.SortFunc(own, byID)
 
 	result := catalog.Item{Name: displayName(series)}
-	titles := map[int]string{}
+	seasonItems := map[int]item{}
 	episodes := map[int][]catalog.Episode{}
 	for _, c := range own {
 		switch c.Type {
@@ -87,8 +107,8 @@ func mapSeries(series item, children []item) catalog.Item {
 			if c.IndexNumber == nil {
 				continue
 			}
-			if _, ok := titles[*c.IndexNumber]; !ok {
-				titles[*c.IndexNumber] = strings.TrimSpace(c.Name)
+			if _, ok := seasonItems[*c.IndexNumber]; !ok {
+				seasonItems[*c.IndexNumber] = c
 			}
 		case typeEpisode:
 			season, eps, warning := mapEpisode(c)
@@ -107,6 +127,10 @@ func mapSeries(series item, children []item) catalog.Item {
 
 	tmdbID, warnings := tmdbID(series)
 	result.Warnings = append(result.Warnings, warnings...)
+	seriesBangumiID, warn := bangumiID(series, "")
+	if warn != "" {
+		result.Warnings = append(result.Warnings, warn)
+	}
 	s := &catalog.Series{
 		Type:          naming.TypeTV,
 		Title:         strings.TrimSpace(series.Name),
@@ -120,15 +144,34 @@ func mapSeries(series item, children []item) catalog.Item {
 		eps := episodes[number]
 		// 稳定排序：同一集号的多个条目保持 Id 顺序
 		slices.SortStableFunc(eps, func(a, b catalog.Episode) int { return cmp.Compare(a.Number, b.Number) })
-		s.Seasons = append(s.Seasons, catalog.Season{Number: number, Title: titles[number], Episodes: eps})
+		var title string
+		var bangumiSubjectID *int64
+		if se, ok := seasonItems[number]; ok {
+			title = strings.TrimSpace(se.Name)
+			var seWarn string
+			bangumiSubjectID, seWarn = bangumiID(se, fmt.Sprintf("第 %d 季的 ", number))
+			if seWarn != "" {
+				result.Warnings = append(result.Warnings, seWarn)
+			}
+		}
+		// 仅第 1 季缺失时回退取 Series 的 Bangumi ID，第 0 季与其他季不回退
+		if number == 1 && bangumiSubjectID == nil {
+			bangumiSubjectID = seriesBangumiID
+		}
+		s.Seasons = append(s.Seasons, catalog.Season{
+			Number:           number,
+			Title:            title,
+			BangumiSubjectID: bangumiSubjectID,
+			Episodes:         eps,
+		})
 	}
 	result.Series = s
 	return result
 }
 
 // mapEpisode 翻译一个集条目，返回季号和展开后的集；季号或集号为空、为负数时跳过并返回警告。
-// 多集文件 IndexNumber..IndexNumberEnd 拆成范围内的每一集，除集号外完全相同，标题都取条目的 Name，时长都是整个文件的时长；
-// 范围超过 maxMultiEpisodeSpan 或倒序时视为解析异常，只写起始那一集，同时返回警告。
+// 多集文件 IndexNumber..IndexNumberEnd 拆成范围内的每一集，除集号外完全相同，标题都取条目的 Name，时长都是整个文件的时长，
+// 且不写入 Bangumi Episode ID；范围超过 maxMultiEpisodeSpan 或倒序时视为解析异常，只写起始那一集，同时返回警告。
 func mapEpisode(e item) (season int, eps []catalog.Episode, warning string) {
 	switch {
 	case e.ParentIndexNumber == nil:
@@ -143,15 +186,19 @@ func mapEpisode(e item) (season int, eps []catalog.Episode, warning string) {
 
 	first := *e.IndexNumber
 	last := first
-	if end := e.IndexNumberEnd; end != nil && *end != first {
-		if *end > first && *end-first < maxMultiEpisodeSpan {
-			last = *end
+	multi := e.IndexNumberEnd != nil && *e.IndexNumberEnd != first
+	if multi {
+		if *e.IndexNumberEnd > first && *e.IndexNumberEnd-first < maxMultiEpisodeSpan {
+			last = *e.IndexNumberEnd
 		} else {
-			warning = fmt.Sprintf("%s的集号范围 %d-%d 异常，只写入第 %d 集", episodeLabel(e), first, *end, first)
+			warning = fmt.Sprintf("%s的集号范围 %d-%d 异常，只写入第 %d 集", episodeLabel(e), first, *e.IndexNumberEnd, first)
 		}
 	}
 
 	ep := catalog.Episode{Title: strings.TrimSpace(e.Name), Duration: seconds(e.RunTimeTicks)}
+	if !multi {
+		ep.BangumiEpisodeID, warning = bangumiID(e, episodeLabel(e)+"的 ")
+	}
 	for n := first; n <= last; n++ {
 		ep.Number = n
 		eps = append(eps, ep)

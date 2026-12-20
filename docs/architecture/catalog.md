@@ -4,9 +4,14 @@
 
 ## 同步与海报
 
-- 剧的身份见 ADR 0007：`sync_write.go` 的 `upsertSeries` 分三步，有 TMDB ID 先按（类型，TMDB ID）更新（`UpdateSeriesByTMDBID`，标题、年份、原名、首播日期都覆盖），没找到再按自然键在 `tmdb_id IS NULL` 的剧里找并补上 TMDB ID（`AdoptSeriesByNaturalKey`），都没有才 `InsertSeries`。不用一条 ON CONFLICT：同步持有租约，没有并发的写入者。表上按 `(tmdb_id, type) WHERE tmdb_id IS NOT NULL` 建部分唯一索引（兼顾按 TMDB ID 精确查找），自然键的唯一索引是 `WHERE tmdb_id IS NULL` 的部分索引（迁移 00005）。季、集仍按季号、集号 upsert（一季的集一条语句写完，标题、时长没变的集不重写）。
+- 剧的身份见 ADR 0007：`sync_write.go` 的 `upsertSeries` 分三步，有 TMDB ID 先按（类型，TMDB ID）更新（`UpdateSeriesByTMDBID`，标题、年份、原名、首播日期都覆盖），没找到再按自然键在 `tmdb_id IS NULL` 的剧里找并补上 TMDB ID（`AdoptSeriesByNaturalKey`），都没有才 `InsertSeries`。不用一条 ON CONFLICT：同步持有租约，没有并发的写入者。表上按 `(tmdb_id, type) WHERE tmdb_id IS NOT NULL` 建部分唯一索引（兼顾按 TMDB ID 精确查找），自然键的唯一索引是 `WHERE tmdb_id IS NULL` 的部分索引（迁移 00005）。季、集仍按季号、集号 upsert（一季的集一条语句写完，标题、时长、Bangumi ID 都没变的集不重写）。
 - Jellyfin 适配器只同步刮削过的剧和电影：列清单时带上 `Fields=ProviderIds`（Jellyfin 默认不返回），有任意一个非空的外部 id 才算刮削过；没刮削的产出 `Series` 为 nil 的 Item 和一条警告，不取季和集、不下载海报。没刮削的剧标题、年份取自文件夹名，刮削后会变，没有 TMDB ID 的剧按自然键（类型、标题、年份）对应就对不上，同步就会多出一部剧。文件夹名里的 `[tmdbid-123]` 这类 id 也会进 ProviderIds，同样算刮削过。这是 Jellyfin 适配器的规则，目录核心不知道"刮削"。
 - TMDB ID 由 `mapping.go` 的 `tmdbID` 取 ProviderIds 里键为 `Tmdb` 的值（剧和电影都是这个键，电影的 `TmdbCollection` 不算），只认正整数；不合法的（手写 NFO 写错）当作没有，并给这部剧记一条警告，剧照常同步。列里有 `CHECK (tmdb_id > 0)`，核心的 `Validate` 也拒绝非正数的 TMDB ID，都是防御，Jellyfin 适配器交出的值不会触发。
+- Bangumi ID（`seasons.bangumi_subject_id` 与 `episodes.bangumi_episode_id`，迁移 00021，均 `bigint`、`CHECK (> 0)` 且不建唯一约束）不参与剧的身份，随目录同步单向覆盖，不提供手动编辑接口或表单：
+  - Jellyfin 适配器拉取剧的 `Season,Episode` 子条目时在 `Fields` 中追加 `ProviderIds`（零额外 HTTP 请求），读取键名 `"Bangumi"` 并按正整数校验；非正整数置空并记入该剧同步警告，不中断同步。
+  - 季映射：TV 季取同季号 `Season` 条目（同季号按 Id 最小）的 `Bangumi` ID，仅第 1 季缺失时回退取 `Series` 的值（第 0 季与其他季不回退）；电影将 `Movie` 的 `Bangumi` ID 写入其唯一第 1 季。
+  - 集映射：TV 单集写入 `Episode` 的 `Bangumi` ID；多集展开文件（`IndexNumberEnd != nil && *end != first`，含范围异常）与电影唯一集一律置空不写集 ID。
+  - 同步写入：`UpsertSeason` 直接覆盖 `bangumi_subject_id`，`UpsertEpisodes` 将 `bangumi_episode_id` 纳入 `IS DISTINCT FROM` 判断（未变化不重写行）。剧详情接口 `GET /api/series/{id}` 在每季返回 `bangumiSubjectId`、每集返回 `bangumiEpisodeId`。管理界面在剧头搜索外链区提供 `Bangumi` 动画搜索外链，在季面板与集面板按对应 ID 展示直达 `bgm.tv` 外链及一键预填链接到绑定表单的快捷按钮（仍由用户手动确认创建）。
 - 目录源 ID（`series.catalog_source_id`，Jellyfin 适配器给条目 Id）不参与身份：`upsertSeries` 三步都随目录源覆盖它，同一个身份出现多次时与标题一样后写的覆盖先写的。它只用来生成剧详情里的 `sourceLink`：`catalog.Service` 持有目录源，调用 `Source.Link`（纯计算，Jellyfin 优先用配置的 `public_url`，为空时沿用 `url`，保留子路径后拼 `/web/#/details?id=<Id>`；不带 serverId，网页客户端用当前登录的服务器）；没有目录源 ID 或未配置目录源时为 null。目录源里已经删掉的剧留着旧 ID，链接打开是目录源的"找不到"，不处理。
 - Jellyfin 的同步和海报请求始终用 `url`，`public_url` 只用于浏览器链接。两个地址在配置加载时分别整理、校验（http(s)、可带子路径、不能含查询串或片段）；设置接口分别返回 `url` 和 `publicUrl`，后者为空表示未配置。链接在读剧详情时生成，不入库，修改公网地址并重启后，已有目录源 ID 的剧无需重新同步。
 - 首播日期（`series.premiere_date`，`date`）与目录源 ID 一样不参与身份，`upsertSeries` 三步都随目录源覆盖，目录源没给时写 null。Jellyfin 适配器取 `PremiereDate`（默认返回，不用请求 `Fields`）开头的年月日：Jellyfin 毫秒为 0 时写成带 `Z` 的 7 位小数，否则按 .NET 的默认格式，没标时区时末尾没有 `Z`，所以不按 `time.Time` 解析整个值。接口里输出成 `2019-04-06` 这样的字符串（`pgtype.Date` 的 JSON）。剧列表的排序在前端（`catalog.ts` 的 `filterSeries`）：按首播日期倒序，没有首播日期的按年份排在那一年有日期的剧后面。

@@ -35,6 +35,8 @@ export interface Episode {
   title: string | null
   /** 秒 */
   duration: number | null
+  /** Bangumi 剧集编号（Episode ID），没有时为 null */
+  bangumiEpisodeId: number | null
   /** 按创建顺序 */
   bindings: Binding[]
 }
@@ -44,6 +46,8 @@ export interface Season {
   id: number
   number: number
   title: string | null
+  /** Bangumi 条目编号（Subject ID），没有时为 null */
+  bangumiSubjectId: number | null
   /** 按创建顺序，不含条目表 */
   seasonBindings: SeasonBinding[]
   /** 按集号排序 */

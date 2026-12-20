@@ -27,12 +27,16 @@ func TestSeriesValidate(t *testing.T) {
 		series  Series
 		wantErr string // 为空表示通过
 	}{
-		{"剧集", tv(Season{Number: 0, Episodes: episodes(1)}, Season{Number: 1, Episodes: episodes(1, 2, 2)}), ""},
+		{"剧集", tv(Season{Number: 0, Episodes: episodes(1)}, Season{Number: 1, BangumiSubjectID: new(int64(100)), Episodes: []Episode{{Number: 1, BangumiEpisodeID: new(int64(200))}, {Number: 2}, {Number: 2}}}), ""},
 		{"集号可以为 0", tv(Season{Number: 1, Episodes: episodes(0)}), ""},
-		{"电影", movie(Season{Number: 1, Episodes: episodes(1)}), ""},
+		{"电影", movie(Season{Number: 1, BangumiSubjectID: new(int64(300)), Episodes: episodes(1)}), ""},
 		{"类型无效", Series{Type: "anime", Title: "星海旅人", Seasons: []Season{{Number: 1, Episodes: episodes(1)}}}, "类型"},
 		{"标题为空", Series{Type: naming.TypeTV, Title: " ", Seasons: []Season{{Number: 1, Episodes: episodes(1)}}}, "标题为空"},
 		{"TMDB ID 不是正数", Series{Type: naming.TypeTV, Title: "星海旅人", TMDBID: new(int64(0)), Seasons: []Season{{Number: 1, Episodes: episodes(1)}}}, "TMDB ID 0 无效"},
+		{"季 Bangumi ID 为 0", tv(Season{Number: 1, BangumiSubjectID: new(int64(0)), Episodes: episodes(1)}), "Bangumi ID 0 无效"},
+		{"季 Bangumi ID 为负数", tv(Season{Number: 1, BangumiSubjectID: new(int64(-5)), Episodes: episodes(1)}), "Bangumi ID -5 无效"},
+		{"集 Bangumi ID 为 0", tv(Season{Number: 1, Episodes: []Episode{{Number: 1, BangumiEpisodeID: new(int64(0))}}}), "Bangumi ID 0 无效"},
+		{"集 Bangumi ID 为负数", tv(Season{Number: 1, Episodes: []Episode{{Number: 1, BangumiEpisodeID: new(int64(-3))}}}), "Bangumi ID -3 无效"},
 		{"海报 content-type 为空", Series{Type: naming.TypeTV, Title: "星海旅人", Poster: &Image{Data: []byte("img")}, Seasons: []Season{{Number: 1, Episodes: episodes(1)}}}, "content-type"},
 		{"海报内容为 nil", Series{Type: naming.TypeTV, Title: "星海旅人", Poster: &Image{ContentType: "image/jpeg"}, Seasons: []Season{{Number: 1, Episodes: episodes(1)}}}, "海报内容为空"},
 		{"海报内容为空切片", Series{Type: naming.TypeTV, Title: "星海旅人", Poster: &Image{ContentType: "image/jpeg", Data: []byte{}}, Seasons: []Season{{Number: 1, Episodes: episodes(1)}}}, "海报内容为空"},
