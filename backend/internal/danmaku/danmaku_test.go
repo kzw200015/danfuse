@@ -2,9 +2,11 @@ package danmaku
 
 import (
 	"math"
-	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
 // track 一个绑定的弹幕，未指定平台的条目默认填入 PlatformBilibili。offset 为秒，经 OffsetToMs 换算为毫秒。
@@ -125,19 +127,47 @@ func TestMerge(t *testing.T) {
 			[]Danmaku{out(dm(7, 1000, "a"), 1000)},
 		},
 		{
-			"相差 5 秒以内（含 5 秒）的跨绑定相同正文，保留较早的",
-			[]Track{track(1, 0, dm(1, 10000, "草")), track(2, 0, dm(2, 15000, "草"))},
+			"短弹幕（1 字符）相差 2.5 秒以内（含 2.5 秒）跨绑定去重",
+			[]Track{track(1, 0, dm(1, 10000, "草")), track(2, 0, dm(2, 12500, "草"))},
 			[]Danmaku{out(dm(1, 10000, "草"), 10000)},
 		},
 		{
-			"相差超过 5 秒的都保留",
-			[]Track{track(1, 0, dm(1, 10000, "草")), track(2, 0, dm(2, 15001, "草"))},
-			[]Danmaku{out(dm(1, 10000, "草"), 10000), out(dm(2, 15001, "草"), 15001)},
+			"短弹幕（1 字符）相差超过 2.5 秒都保留",
+			[]Track{track(1, 0, dm(1, 10000, "草")), track(2, 0, dm(2, 12501, "草"))},
+			[]Danmaku{out(dm(1, 10000, "草"), 10000), out(dm(2, 12501, "草"), 12501)},
 		},
 		{
-			"较早的那条来自 id 较大的绑定时，保留它",
+			"短弹幕边界（3 字符）相差 2.5 秒以内（含 2.5 秒）跨绑定去重",
+			[]Track{track(1, 0, dm(1, 10000, "名场面")), track(2, 0, dm(2, 12500, "名场面"))},
+			[]Danmaku{out(dm(1, 10000, "名场面"), 10000)},
+		},
+		{
+			"短弹幕边界（3 字符）相差超过 2.5 秒都保留",
+			[]Track{track(1, 0, dm(1, 10000, "名场面")), track(2, 0, dm(2, 12501, "名场面"))},
+			[]Danmaku{out(dm(1, 10000, "名场面"), 10000), out(dm(2, 12501, "名场面"), 12501)},
+		},
+		{
+			"带空白后有效字符为 3 仍按短弹幕 2.5 秒窗口（含 2.5 秒命中与 2.501 秒保留）",
+			[]Track{
+				track(1, 0, dm(1, 10000, "  名 场 面  ")),
+				track(2, 0, dm(2, 12500, "名场面"), dm(3, 12501, "名场面")),
+			},
+			[]Danmaku{out(dm(1, 10000, "  名 场 面  "), 10000), out(dm(3, 12501, "名场面"), 12501)},
+		},
+		{
+			"常规弹幕（>= 4 字符）相差 5 秒以内（含 5 秒）跨绑定去重",
+			[]Track{track(1, 0, dm(1, 10000, "前方高能")), track(2, 0, dm(2, 15000, "前方高能"))},
+			[]Danmaku{out(dm(1, 10000, "前方高能"), 10000)},
+		},
+		{
+			"常规弹幕（>= 4 字符）相差超过 5 秒都保留",
+			[]Track{track(1, 0, dm(1, 10000, "前方高能")), track(2, 0, dm(2, 15001, "前方高能"))},
+			[]Danmaku{out(dm(1, 10000, "前方高能"), 10000), out(dm(2, 15001, "前方高能"), 15001)},
+		},
+		{
+			"同优先级绑定在窗口内冲突时，保留绑定 id 较小的（即使略晚，避免抢跑）",
 			[]Track{track(1, 0, dm(1, 12000, "草")), track(2, 0, dm(2, 10000, "草"))},
-			[]Danmaku{out(dm(2, 10000, "草"), 10000)},
+			[]Danmaku{out(dm(1, 12000, "草"), 12000)},
 		},
 		{
 			"时间相同时保留绑定 id 较小的",
@@ -161,12 +191,6 @@ func TestMerge(t *testing.T) {
 			"同一绑定内的相同正文全部保留",
 			[]Track{track(1, 0, dm(1, 0, "哈哈"), dm(2, 1000, "哈哈"), dm(3, 1000, "哈哈")), track(2, 0, dm(4, 500, "哈哈"))},
 			[]Danmaku{out(dm(1, 0, "哈哈"), 0), out(dm(2, 1000, "哈哈"), 1000), out(dm(3, 1000, "哈哈"), 1000)},
-		},
-		{
-			// 绑定 2 在 4 秒的那条已被去掉，不再让绑定 1 在 8 秒的那条算作重复
-			"只和保留下来的比较",
-			[]Track{track(1, 0, dm(1, 0, "草"), dm(3, 8000, "草")), track(2, 0, dm(2, 4000, "草"))},
-			[]Danmaku{out(dm(1, 0, "草"), 0), out(dm(3, 8000, "草"), 8000)},
 		},
 		{
 			"单轨道携带多平台弹幕与任意字符串 ID：同一轨道不同平台同 ID 共存，按 (TimeMs, bindingID, Platform, SourceID) 确定性排序",
@@ -218,8 +242,200 @@ func TestMerge(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Merge(tt.tracks, Blocklist{}); !slices.Equal(got, tt.want) {
-				t.Errorf("Merge() = %+v\nwant %+v", got, tt.want)
+			got := Merge(tt.tracks, Blocklist{})
+			if diff := cmp.Diff(tt.want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("Merge() (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestMergeOneToOneDedup 跨源按文本去重采用 1 对 1 窗口配对消重：
+// 转运重叠可完全去重，同时避免单条早到或高频续命团灭另一绑定的刷屏密度。
+func TestMergeOneToOneDedup(t *testing.T) {
+	t.Run("1 条早到撞上另一绑定 30 条刷屏，仅抵消 1 条并保留 30 条", func(t *testing.T) {
+		b2Items := make([]Danmaku, 30)
+		for i := range b2Items {
+			b2Items[i] = dmFor(PlatformBahamut, strconv.Itoa(100+i), 10200+int32(i)*50, "泪目")
+		}
+		got := Merge([]Track{
+			{BindingID: 1, Items: []Danmaku{dmFor(PlatformBilibili, "1", 10000, "泪目")}},
+			{BindingID: 2, Items: b2Items},
+		}, Blocklist{})
+		if len(got) != 30 {
+			t.Fatalf("len(Merge()) = %d, want 30", len(got))
+		}
+		if got[0].Platform != PlatformBilibili || got[0].SourceID != "1" {
+			t.Errorf("got[0] = %+v, want B 站那条保留", got[0])
+		}
+		if got[1].Platform != PlatformBahamut || got[1].SourceID != "101" {
+			t.Errorf("got[1] = %+v, want 动画疯第 1 条(100)被抵消、第 2 条(101)保留", got[1])
+		}
+	})
+
+	t.Run("20 条转运重叠 1 对 1 全部抵消，只保留原生源的 20 条", func(t *testing.T) {
+		b1 := make([]Danmaku, 20)
+		b2 := make([]Danmaku, 20)
+		for i := range 20 {
+			tMs := int32(10000 + i*100)
+			b1[i] = dmFor(PlatformBilibili, strconv.Itoa(i+1), tMs, "草")
+			// 聚合源带 ±300ms 抖动
+			jitter := int32(300)
+			if i%2 == 0 {
+				jitter = -300
+			}
+			b2[i] = dmFor(PlatformDandanplay, strconv.Itoa(1000+i), tMs+jitter, "草")
+		}
+		got := Merge([]Track{
+			{BindingID: 1, Items: b2},
+			{BindingID: 2, Items: b1},
+		}, Blocklist{})
+		if diff := cmp.Diff(b1, got); diff != "" {
+			t.Errorf("Merge() 应全部保留原生 B 站的 20 条 (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("高频源持续续命不会团灭另一绑定多出来的弹幕", func(t *testing.T) {
+		got := Merge([]Track{
+			{BindingID: 1, Items: []Danmaku{
+				dmFor(PlatformBilibili, "1", 0, "草"),
+				dmFor(PlatformBilibili, "2", 2000, "草"),
+				dmFor(PlatformBilibili, "3", 4000, "草"),
+				dmFor(PlatformBilibili, "4", 6000, "草"),
+			}},
+			{BindingID: 2, Items: []Danmaku{
+				dmFor(PlatformBahamut, "11", 500, "草"),
+				dmFor(PlatformBahamut, "12", 600, "草"),
+				dmFor(PlatformBahamut, "13", 2500, "草"),
+				dmFor(PlatformBahamut, "14", 2600, "草"),
+				dmFor(PlatformBahamut, "15", 4500, "草"),
+				dmFor(PlatformBahamut, "16", 4600, "草"),
+			}},
+		}, Blocklist{})
+		// 绑定 1 的 4 条最多配对抵消绑定 2 的 4 条，总共应保留 6 条
+		if len(got) != 6 {
+			t.Fatalf("len(Merge()) = %d, want 6; got = %+v", len(got), got)
+		}
+	})
+
+	t.Run("三绑定逐级合入：两个原生源各自保留的弹幕共同抵消聚合源转运副本", func(t *testing.T) {
+		b1 := dmFor(PlatformBilibili, "1", 10000, "神回")
+		b2a := dmFor(PlatformBahamut, "2", 10500, "神回")
+		b2b := dmFor(PlatformBahamut, "3", 11000, "神回")
+		b3a := dmFor(PlatformDandanplay, "4", 10100, "神回")
+		b3b := dmFor(PlatformDandanplay, "5", 11100, "神回")
+		got := Merge([]Track{
+			{BindingID: 1, Items: []Danmaku{b3a, b3b}},
+			{BindingID: 2, Items: []Danmaku{b1}},
+			{BindingID: 3, Items: []Danmaku{b2a, b2b}},
+		}, Blocklist{})
+		want := []Danmaku{b1, b2b}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("Merge() (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("被丢弃的弹幕不参与后续绑定配对（无链式误杀）", func(t *testing.T) {
+		b1 := dmFor(PlatformBilibili, "1", 0, "前方高能")
+		b2 := dmFor(PlatformDandanplay, "2", 4000, "前方高能")
+		b3 := dmFor(PlatformNone, "fp:3", 8000, "前方高能")
+		got := Merge([]Track{
+			{BindingID: 1, Items: []Danmaku{b1}},
+			{BindingID: 2, Items: []Danmaku{b2}},
+			{BindingID: 3, Items: []Danmaku{b3}},
+		}, Blocklist{})
+		want := []Danmaku{b1, b3}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("Merge() (-want +got):\n%s", diff)
+		}
+	})
+}
+
+// TestMergeSourcePriority 跨源文本去重的来源保留优先级：原生平台 > 聚合平台（dandanplay）> 无平台弹幕文件，
+// 同级按 BindingID 升序；即使低优先级绑定创建更早或时间轴略早（抢跑），窗口内仍保留高优先级来源。
+func TestMergeSourcePriority(t *testing.T) {
+	tests := []struct {
+		name   string
+		tracks []Track
+		want   []Danmaku
+	}{
+		{
+			"原生 B 站优先于先建且略早的弹弹play",
+			[]Track{
+				{BindingID: 1, Items: []Danmaku{dmFor(PlatformDandanplay, "1", 9500, "前方高能")}},
+				{BindingID: 2, Items: []Danmaku{dmFor(PlatformBilibili, "2", 10000, "前方高能")}},
+			},
+			[]Danmaku{dmFor(PlatformBilibili, "2", 10000, "前方高能")},
+		},
+		{
+			"原生动画疯（繁体）优先于先建的弹弹play（转运简体），保留原生字形",
+			[]Track{
+				{BindingID: 1, Items: []Danmaku{dmFor(PlatformDandanplay, "1", 9800, "这波操作")}},
+				{BindingID: 2, Items: []Danmaku{dmFor(PlatformBahamut, "2", 10000, "這波操作")}},
+			},
+			[]Danmaku{dmFor(PlatformBahamut, "2", 10000, "這波操作")},
+		},
+		{
+			"原生 Animeko 优先于先建的无平台弹幕文件",
+			[]Track{
+				{BindingID: 1, Items: []Danmaku{dmFor(PlatformNone, "fp:1", 9500, "前方高能")}},
+				{BindingID: 2, Items: []Danmaku{dmFor(PlatformAnimeko, "uuid-1", 10000, "前方高能")}},
+			},
+			[]Danmaku{dmFor(PlatformAnimeko, "uuid-1", 10000, "前方高能")},
+		},
+		{
+			"聚合平台弹弹play 优先于先建且略早的无平台弹幕文件",
+			[]Track{
+				{BindingID: 1, Items: []Danmaku{dmFor(PlatformNone, "fp:1", 9500, "前方高能")}},
+				{BindingID: 2, Items: []Danmaku{dmFor(PlatformDandanplay, "2", 10000, "前方高能")}},
+			},
+			[]Danmaku{dmFor(PlatformDandanplay, "2", 10000, "前方高能")},
+		},
+		{
+			"两个原生平台冲突按 BindingID 升序保留，与传入顺序无关",
+			[]Track{
+				{BindingID: 5, Items: []Danmaku{dmFor(PlatformBilibili, "2", 9500, "这波操作")}},
+				{BindingID: 2, Items: []Danmaku{dmFor(PlatformBahamut, "1", 10000, "這波操作")}},
+			},
+			[]Danmaku{dmFor(PlatformBahamut, "1", 10000, "這波操作")},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Merge(tt.tracks, Blocklist{})
+			if diff := cmp.Diff(tt.want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("Merge() (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestMergeModeGroups 按位置分组隔离跨源文本去重：滚动组（滚动、逆向滚动）、顶部、底部三组互不误杀，同组内正常去重。
+func TestMergeModeGroups(t *testing.T) {
+	dmMode := func(id int64, timeMs int32, mode Mode, text string) Danmaku {
+		return Danmaku{Platform: PlatformBilibili, SourceID: strconv.FormatInt(id, 10), TimeMs: timeMs, Mode: mode, Text: text}
+	}
+	tests := []struct {
+		name     string
+		mode1    Mode
+		mode2    Mode
+		wantDups bool
+	}{
+		{"滚动与顶部互不去重", ModeScroll, ModeTop, false},
+		{"滚动与底部互不去重", ModeScroll, ModeBottom, false},
+		{"顶部与底部互不去重", ModeTop, ModeBottom, false},
+		{"顶部与顶部正常去重", ModeTop, ModeTop, true},
+		{"底部与底部正常去重", ModeBottom, ModeBottom, true},
+		{"滚动与逆向滚动同组去重", ModeScroll, ModeReverse, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Merge([]Track{
+				{BindingID: 1, Items: []Danmaku{dmMode(1, 10000, tt.mode1, "OP: 光")}},
+				{BindingID: 2, Items: []Danmaku{dmMode(2, 11000, tt.mode2, "OP: 光")}},
+			}, Blocklist{})
+			if dups := len(got) == 1; dups != tt.wantDups {
+				t.Errorf("mode %d vs %d：Merge() = %+v，want 算作重复 = %v", tt.mode1, tt.mode2, got, tt.wantDups)
 			}
 		})
 	}
@@ -238,7 +454,8 @@ func TestMergeNormalizesText(t *testing.T) {
 		{"去掉所有空白", " 前 排\t\n　", "前排", true},
 		{"英文字母不分大小写", "AWSL", "awsl", true},
 		{"NFKC 兼容字符", "㍿ ①", "株式会社1", true},
-		{"不做简繁统一", "这样", "這樣", false},
+		{"简繁字形统一", "這樣", "这样", true},
+		{"地区用词不统一", "馬鈴薯", "土豆", false},
 		{"不压缩重复字符", "哈哈", "哈哈哈", false},
 		{"标点不去掉", "前排", "前排！", false},
 	}
@@ -250,6 +467,9 @@ func TestMergeNormalizesText(t *testing.T) {
 			}, Blocklist{})
 			if dups := len(got) == 1; dups != tt.wantDups {
 				t.Errorf("%q 与 %q：Merge() = %+v，want 算作重复 = %v", tt.earlier, tt.later, got, tt.wantDups)
+			}
+			if tt.wantDups && len(got) == 1 && got[0].Text != tt.earlier {
+				t.Errorf("去重后应保留胜出方原字形 %q, got %q", tt.earlier, got[0].Text)
 			}
 		})
 	}

@@ -84,6 +84,12 @@ func TestMergeBlocklist(t *testing.T) {
 			[]string{"XYZ"},
 		},
 		{
+			"关键词不跨简繁命中（屏蔽词沿用原归一化）",
+			[]BlockedWord{{BlockedKeyword, "剧透"}},
+			[]string{"前方剧透", "前方劇透"},
+			[]string{"前方劇透"},
+		},
+		{
 			"关键词与正则同时生效",
 			[]BlockedWord{{BlockedKeyword, "剧透"}, {BlockedRegex, `^\d+$`}},
 			[]string{"前方剧透", "233", "2333啊", "好看"},

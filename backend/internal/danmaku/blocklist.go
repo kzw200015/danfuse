@@ -16,7 +16,7 @@ const maxBlockedWordLength = 100
 type BlockedWordKind string
 
 const (
-	BlockedKeyword BlockedWordKind = "keyword" // 关键词：正文与关键词都归一化（同跨源去重）后，包含即命中
+	BlockedKeyword BlockedWordKind = "keyword" // 关键词：正文与关键词均经基础文本归一化（NFKC、去空白、ASCII 小写，不做简繁转换）后包含即命中
 	BlockedRegex   BlockedWordKind = "regex"   // 正则：RE2 语法，对原始正文匹配，默认区分大小写
 )
 

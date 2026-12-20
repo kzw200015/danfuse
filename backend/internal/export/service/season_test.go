@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/export/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
@@ -223,4 +224,30 @@ func TestExportSeasonNothingToExport(t *testing.T) {
 		})
 		testutil.AssertAppError(t, err, http.StatusNotFound, tt.message)
 	}
+}
+
+// TestExportSeasonMergedCrossSourceDedup 单季合并导出（merged=true）每集复用一致的新跨源去重与简繁转换策略。
+func TestExportSeasonMergedCrossSourceDedup(t *testing.T) {
+	t.Parallel()
+	svc, pool := newService(t)
+
+	// 第 1 集：聚合源与原生动画疯存在简繁同句与滚动/顶部同文
+	insertBinding(t, pool, 1, "弹弹play", 0,
+		danmaku.Danmaku{Platform: danmaku.PlatformDandanplay, SourceID: "1", TimeMs: 950, Mode: danmaku.ModeScroll, Text: "这波操作"},
+		danmaku.Danmaku{Platform: danmaku.PlatformDandanplay, SourceID: "2", TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "OP: 光"},
+	)
+	insertBinding(t, pool, 1, "动画疯", 0,
+		danmaku.Danmaku{Platform: danmaku.PlatformBahamut, SourceID: "11", TimeMs: 1000, Mode: danmaku.ModeScroll, Text: "這波操作"},
+		danmaku.Danmaku{Platform: danmaku.PlatformBahamut, SourceID: "12", TimeMs: 1100, Mode: danmaku.ModeTop, Text: "OP: 光"},
+	)
+
+	got := exportZip(t, func(open service.Open) error {
+		return svc.ExportSeason(t.Context(), 1, service.Options{Merged: true, ChConvert: new(chconvert.ModeSimplified)}, open)
+	})
+	assertStrings(t, "单季合并导出文件列表", got.Paths, []string{"星海旅人 S01/S01E01.xml"})
+	assertStrings(t, "S01E01.xml", got.Danmaku["星海旅人 S01/S01E01.xml"], []string{
+		"1000 1 000000 2 OP: 光",
+		"1000 1 000000 11 这波操作",
+		"1100 5 000000 12 OP: 光",
+	})
 }

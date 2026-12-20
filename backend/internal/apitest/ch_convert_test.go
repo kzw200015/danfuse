@@ -52,7 +52,8 @@ func TestChConvertAPI(t *testing.T) {
 // TestDandanBahamutPrefixAndChConvert 验证：
 //  1. 动画疯弹幕输出 [Gamer] 前缀；
 //  2. follow 模式下遵循客户端 chConvert（未传/非法时不转换），none/simplified/traditional 模式强制覆盖客户端参数；
-//  3. 简繁转换发生在 Merge（屏蔽词与跨源去重）之后，条数与屏蔽结果不随 chConvert 漂移；
+//  3. 跨源去重比较键统一字形（简繁同句互去重且保留胜出方原字形），屏蔽词仍不跨简繁命中；
+//     输出期简繁转换发生在 Merge 之后，条数与屏蔽结果不随 chConvert 漂移；
 //  4. 落库原文、管理界面查看弹幕与导出 XML 不受服务端简繁转换策略影响。
 func TestDandanBahamutPrefixAndChConvert(t *testing.T) {
 	t.Parallel()
@@ -79,7 +80,8 @@ func TestDandanBahamutPrefixAndChConvert(t *testing.T) {
 				Title: "B 站 [1]",
 				Danmaku: []danmaku.Danmaku{
 					{Platform: danmaku.PlatformBilibili, SourceID: "201", TimeMs: 1000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "动画疯签到"},
-					{Platform: danmaku.PlatformBilibili, SourceID: "202", TimeMs: 3000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "剧透警告"},
+					{Platform: danmaku.PlatformBilibili, SourceID: "202", TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "B站弹幕"},
+					{Platform: danmaku.PlatformBilibili, SourceID: "203", TimeMs: 3000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "剧透警告"},
 				},
 			},
 		},
@@ -143,12 +145,12 @@ func TestDandanBahamutPrefixAndChConvert(t *testing.T) {
 		return ms, prefixes
 	}
 
-	orig := []string{"動畫瘋簽到", "动画疯签到", "劇透警告"}
-	simp := []string{"动画疯签到", "动画疯签到", "剧透警告"}
-	trad := []string{"動畫瘋簽到", "動畫瘋簽到", "劇透警告"}
+	orig := []string{"動畫瘋簽到", "B站弹幕", "劇透警告"}
+	simp := []string{"动画疯签到", "B站弹幕", "剧透警告"}
+	trad := []string{"動畫瘋簽到", "B站彈幕", "劇透警告"}
 
-	// 1. 默认 follow：未传/0/非法时不转换，「剧透警告」被简体屏蔽词过滤，「劇透警告」因 Merge 在转换前执行得以保留；
-	//    两条「動畫瘋簽到」/「动画疯签到」也均保留，且前缀分别为 [Gamer] 与 [BiliBili]。
+	// 1. 默认 follow：未传/0/非法时不转换，「剧透警告」被简体屏蔽词过滤，「劇透警告」因屏蔽词不跨简繁得以保留；
+	//    「動畫瘋簽到」与「动画疯签到」跨简繁去重，保留更早创建的动画疯原字形；前缀分别为 [Gamer]、[BiliBili]、[Gamer]。
 	gotM, gotP := texts("")
 	if diff := cmp.Diff(orig, gotM); diff != "" {
 		t.Errorf("follow + empty texts (-want +got):\n%s", diff)
