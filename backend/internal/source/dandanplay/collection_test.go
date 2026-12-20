@@ -61,11 +61,13 @@ func TestParseCollectionLink(t *testing.T) {
 			if len(cands) != 2 {
 				t.Fatalf("ParseCollectionLink(%q) len = %d, want 2", link, len(cands))
 			}
-			if cands[0].Kind != collectionTypeMain || source.CanonicalRef(source.Ref(cands[0].Ref)) != `{"animeId":17617,"type":"MAIN"}` {
-				t.Errorf("cands[0] = (%q, %s)", cands[0].Kind, cands[0].Ref)
+			if cands[0].Kind != collectionTypeMain || cands[0].Group != source.CollectionGroupMain || cands[0].Preferred ||
+				source.CanonicalRef(source.Ref(cands[0].Ref)) != `{"animeId":17617,"type":"MAIN"}` {
+				t.Errorf("cands[0] = (%q, %q, %v, %s)", cands[0].Kind, cands[0].Group, cands[0].Preferred, cands[0].Ref)
 			}
-			if cands[1].Kind != collectionTypeSpecial || source.CanonicalRef(source.Ref(cands[1].Ref)) != `{"animeId":17617,"type":"SPECIAL"}` {
-				t.Errorf("cands[1] = (%q, %s)", cands[1].Kind, cands[1].Ref)
+			if cands[1].Kind != collectionTypeSpecial || cands[1].Group != source.CollectionGroupSpecial || cands[1].Preferred ||
+				source.CanonicalRef(source.Ref(cands[1].Ref)) != `{"animeId":17617,"type":"SPECIAL"}` {
+				t.Errorf("cands[1] = (%q, %q, %v, %s)", cands[1].Kind, cands[1].Group, cands[1].Preferred, cands[1].Ref)
 			}
 			if cands[0].Collection == nil || len(cands[0].Collection.Items) != 4 || !cands[0].Collection.Finished || cands[0].Collection.NumberedByRule {
 				t.Errorf("cands[0].Collection = %+v", cands[0].Collection)

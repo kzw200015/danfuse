@@ -152,7 +152,7 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 					}, {
 						"id": "bahamut",
 						"name": "动画疯",
-						"capabilities": {"link": true, "collectionLink": true, "search": false},
+						"capabilities": {"link": true, "collectionLink": true, "search": true},
 						"auth": null
 					}, {
 						"id": "animeko",

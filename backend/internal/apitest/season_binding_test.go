@@ -222,7 +222,7 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 			`{"link": " fakelist/s ", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": `+patterns+`}`, http.StatusOK)
 		testutil.AssertJSON(t, data, `{"fromSavedItems": false, "candidates": [{
 			"collectionKind": "list", "title": "合集 s", "sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
-			"finished": false, "numberedByRule": false, "current": false,
+			"finished": false, "numberedByRule": false, "current": false, "defaultSelected": true,
 			"items": [
 				{"entryKey": "{\"name\":\"s1\"}", "label": "s1", "number": 1, "episodeNumber": 1, "status": "create", "matchSource": "auto", "reason": null, "replaces": null},
 				{"entryKey": "{\"name\":\"s2\"}", "label": "s2", "number": 2, "episodeNumber": 2, "status": "create", "matchSource": "auto", "reason": null, "replaces": null},
@@ -243,7 +243,7 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 		_, _, data = call(t, srv, http.MethodPost, "/api/season-bindings/1/collection/preview", shifted, http.StatusOK)
 		testutil.AssertJSON(t, data, `{"fromSavedItems": true, "candidates": [{
 			"collectionKind": null, "title": "合集 s", "sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
-			"finished": false, "numberedByRule": false, "current": true,
+			"finished": false, "numberedByRule": false, "current": true, "defaultSelected": true,
 			"items": [
 				{"entryKey": "{\"name\":\"s1\"}", "label": "s1", "number": 1, "episodeNumber": null, "status": "beforeStart", "matchSource": "", "reason": null, "replaces": null},
 				{"entryKey": "{\"name\":\"s2\"}", "label": "s2", "number": 2, "episodeNumber": 1, "status": "replace", "matchSource": "auto", "reason": null,
@@ -259,7 +259,7 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 		_, _, data = call(t, srv, http.MethodPost, "/api/season-bindings/1/collection/preview", shiftedRefresh, http.StatusOK)
 		testutil.AssertJSON(t, data, `{"fromSavedItems": false, "candidates": [{
 			"collectionKind": "list", "title": "合集 s", "sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
-			"finished": false, "numberedByRule": false, "current": true,
+			"finished": false, "numberedByRule": false, "current": true, "defaultSelected": true,
 			"items": [
 				{"entryKey": "{\"name\":\"s1\"}", "label": "s1", "number": 1, "episodeNumber": null, "status": "beforeStart", "matchSource": "", "reason": null, "replaces": null},
 				{"entryKey": "{\"name\":\"s2\"}", "label": "s2", "number": 2, "episodeNumber": 1, "status": "replace", "matchSource": "auto", "reason": null,
@@ -336,7 +336,7 @@ func TestFolderSeasonBindingAPI(t *testing.T) {
 			`{"folder": "来自新世界", "entries": `+entries+`, `+folderRules(1)+`}`, http.StatusOK)
 		testutil.AssertJSON(t, data, `{"fromSavedItems": false, "candidates": [{
 			"collectionKind": null, "title": "来自新世界", "sourceUrl": null, "sourceLabel": null, "finished": false,
-			"numberedByRule": true, "current": false,
+			"numberedByRule": true, "current": false, "defaultSelected": true,
 			"items": [
 				{"entryKey": "01", "label": "来自新世界 / 01", "number": 1, "episodeNumber": 1, "status": "create", "matchSource": "auto", "reason": null, "replaces": null},
 				{"entryKey": "02", "label": "来自新世界 / 02", "number": 2, "episodeNumber": 2, "status": "create", "matchSource": "auto", "reason": null, "replaces": null},

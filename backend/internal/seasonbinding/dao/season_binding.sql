@@ -1,6 +1,12 @@
 -- name: SeasonExists :one
--- 预览、创建季绑定前或持结构锁后确认这一季存在。
+-- 预览文件夹、创建季绑定前或持结构锁后确认这一季存在。
 SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1);
+
+-- name: GetSeasonNumber :one
+-- 预览合集时确认这一季存在并读取季号（用于计算多分组候选的默认选中项）。不存在时没有行。
+SELECT number
+FROM seasons
+WHERE id = $1;
 
 -- name: GetSeasonBindingRow :one
 -- 在已持季绑定咨询锁的事务内读取季绑定最新行。季绑定已被删除时没有行。
@@ -9,8 +15,9 @@ FROM season_bindings
 WHERE id = $1;
 
 -- name: GetSeasonBinding :one
--- 季绑定连同合集子表信息（LEFT JOIN）。不存在时没有行。
+-- 季绑定连同所属季号与合集子表信息（LEFT JOIN）。不存在时没有行。
 SELECT sqlc.embed(sb),
+       se.number AS season_number,
        sbc.adapter,
        sbc.ref,
        sbc.link,
@@ -21,6 +28,7 @@ SELECT sqlc.embed(sb),
        sbc.last_error,
        sbc.last_checked_at
 FROM season_bindings sb
+JOIN seasons se ON se.id = sb.season_id
 LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
 WHERE sb.id = $1;
 

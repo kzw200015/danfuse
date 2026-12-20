@@ -5,6 +5,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -700,5 +701,102 @@ func TestLinklessCollectionLifecycle(t *testing.T) {
 			t.Fatalf("savedW2 = %+v", savedW2)
 		}
 		assertStrings(t, "更换作品后绑定", env.bindings(), []string{"1 b1 1", "2 b2 1"})
+	})
+}
+
+func TestPreviewDefaultSelected(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		mainRef := testenv.FakeSearchCollectionRef("w1", "main")
+		spRef := testenv.FakeSearchCollectionRef("w1", "sp")
+		dubRef := testenv.FakeSearchCollectionRef("w1", "dub")
+		p1Ref := testenv.FakeSearchCollectionRef("bili", "multiPage")
+		p2Ref := testenv.FakeSearchCollectionRef("bili", "ugcSeason")
+		src := &testenv.FakeSearcher{
+			AdapterID:   "multi",
+			DisplayName: "多分组源",
+			LinkCollections: map[string][]source.CollectionCandidate{
+				"work/grouped": {
+					{Kind: "main", Ref: mainRef, Group: source.CollectionGroupMain},
+					{Kind: "sp", Ref: spRef, Group: source.CollectionGroupSpecial},
+				},
+				"ep/dub": {
+					{Kind: "dub", Ref: dubRef, Group: source.CollectionGroupOther, Preferred: true},
+					{Kind: "sp", Ref: spRef, Group: source.CollectionGroupSpecial},
+				},
+				"work/other-only": {
+					{Kind: "dub", Ref: dubRef, Group: source.CollectionGroupOther},
+					{Kind: "dub2", Ref: mainRef, Group: source.CollectionGroupOther},
+				},
+				"work/ungrouped": {
+					{Kind: "multiPage", Ref: p1Ref},
+					{Kind: "ugcSeason", Ref: p2Ref},
+				},
+			},
+			Collections: map[string]source.Collection{
+				"w1:main":        {Title: "本篇", Items: []source.CollectionItem{entry("m1", 1)}},
+				"w1:sp":          {Title: "特别篇", Items: []source.CollectionItem{entry("s1", 1)}},
+				"w1:dub":         {Title: "中文配音", Items: []source.CollectionItem{entry("d1", 1)}},
+				"bili:multiPage": {Title: "多P", Items: []source.CollectionItem{entry("p1", 1)}},
+				"bili:ugcSeason": {Title: "合集", Items: []source.CollectionItem{entry("u1", 1)}},
+			},
+			Videos: testenv.FakeVideos("m1", "s1", "d1", "p1", "u1"),
+		}
+		env := newSeasonEnv(t, pool, src, 1)
+
+		// 追加第 0 季（season_id = 3）验证特别篇默认选中逻辑
+		var specialSeasonID int64
+		if err := pool.QueryRow(t.Context(), `INSERT INTO seasons (series_id, number) VALUES (1, 0) RETURNING id`).Scan(&specialSeasonID); err != nil {
+			t.Fatal(err)
+		}
+
+		selectedKinds := func(p service.Preview) []string {
+			var got []string
+			for _, c := range p.Candidates {
+				if c.DefaultSelected && c.CollectionKind != nil {
+					got = append(got, *c.CollectionKind)
+				}
+			}
+			return got
+		}
+
+		for _, tt := range []struct {
+			name     string
+			seasonID int64
+			link     string
+			want     []string
+		}{
+			{"第 0 季多分组默认选 Special", specialSeasonID, "work/grouped", []string{"sp"}},
+			{"第 1 季复用预览缓存仍按本季号默认选 Main", 1, "work/grouped", []string{"main"}},
+			{"单集 Preferred 压过第 0 季 Special 偏好", specialSeasonID, "ep/dub", []string{"dub"}},
+			{"多分组无 Main/Special 兜底首位", 1, "work/other-only", []string{"dub"}},
+			{"无分组多候选不自动选中", 1, "work/ungrouped", nil},
+		} {
+			p, err := env.svc.PreviewNewCollection(t.Context(), tt.seasonID, collectionForm(tt.link))
+			if err != nil {
+				t.Fatalf("%s: PreviewNewCollection error = %v", tt.name, err)
+			}
+			if diff := cmp.Diff(tt.want, selectedKinds(p)); diff != "" {
+				t.Errorf("%s: defaultSelected (-want +got):\n%s", tt.name, diff)
+			}
+		}
+		// 4 个不同链接共发 4 次解析：第 2 条复用第 1 条的 work/grouped 预览缓存
+		if got := src.ParseCount(); got != 4 {
+			t.Errorf("ParseCount = %d, want 4 (cross-season preview cache hit)", got)
+		}
+
+		// 编辑刷新预览时优先默认选中当前已保存候选（即使第 1 季保存了 Special）
+		f := collectionForm("work/grouped")
+		f.CollectionKind = "sp"
+		created := env.createWith(f)
+		rf := collectionForm("work/grouped")
+		rf.Refresh = true
+		editPrev, err := env.svc.PreviewCollectionEdit(t.Context(), created.ID, rf)
+		if err != nil {
+			t.Fatalf("PreviewCollectionEdit error = %v", err)
+		}
+		if diff := cmp.Diff([]string{"sp"}, selectedKinds(editPrev)); diff != "" {
+			t.Errorf("edit refresh defaultSelected (-want +got):\n%s", diff)
+		}
 	})
 }

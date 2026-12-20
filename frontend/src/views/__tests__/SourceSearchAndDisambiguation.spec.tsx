@@ -104,6 +104,7 @@ function makeCandidate(over: Partial<Candidate> = {}): Candidate {
     finished: true,
     numberedByRule: false,
     current: false,
+    defaultSelected: true,
     items: [
       {
         entryKey: '{"animeId":17617,"episodeId":176170001}',
@@ -703,5 +704,46 @@ describe('集面板：搜索源展开分集点选绑定与单集 Bangumi 不受�
     expect(form.queryByText('弹弹分集1')).not.toBeInTheDocument()
     expect(form.queryByText('扩展分集1')).not.toBeInTheDocument()
     expect(listSourceWorkEpisodes).toHaveBeenCalledTimes(1)
+  })
+
+  it('动画疯优先预填原名并提供译名切换；切源时自动同步默认关键词但保留用户手输内容', async () => {
+    const bahamutSource: SourceSettings = {
+      id: 'bahamut',
+      name: '动画疯',
+      capabilities: { link: true, collectionLink: true, search: true },
+      auth: null,
+    }
+    vi.mocked(getSettings).mockResolvedValue(
+      settings({ sources: [bahamutSource, dandanConfigured] }),
+    )
+    vi.mocked(searchSourceWorks).mockResolvedValue({ items: [] })
+
+    renderRoutes('/catalog/1/11/110')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定链接' }))
+    const form = within(await screen.findByRole('region', { name: '绑定链接' }))
+    fireEvent.click(form.getByRole('tab', { name: '搜索源' }))
+
+    // 动画疯在首个位置：默认预填原名，按钮显示「用译名搜索」
+    const input = form.getByRole('textbox', { name: '搜索关键词' })
+    expect(input).toHaveValue('葬送のフリーレン')
+    expect(form.getByRole('button', { name: '用译名搜索' })).toBeInTheDocument()
+
+    // 搜索无结果时提示可尝试使用译名搜索
+    fireEvent.click(form.getByRole('button', { name: '搜索' }))
+    await waitFor(() =>
+      expect(searchSourceWorks).toHaveBeenCalledWith('bahamut', '葬送のフリーレン'),
+    )
+    expect(await form.findByText(/使用译名搜索/)).toBeInTheDocument()
+
+    // 切到弹弹play：未手工改词时自动切回译名
+    const group = within(form.getByRole('group', { name: '选择搜索源' }))
+    fireEvent.click(group.getByRole('button', { name: '弹弹play' }))
+    expect(input).toHaveValue('葬送的芙莉莲')
+    expect(form.getByRole('button', { name: '用原名搜索' })).toBeInTheDocument()
+
+    // 用户手工输入自定义词后切回动画疯：保留手输内容不被覆盖
+    fireEvent.change(input, { target: { value: '芙莉蓮' } })
+    fireEvent.click(group.getByRole('button', { name: '动画疯' }))
+    expect(input).toHaveValue('芙莉蓮')
   })
 })

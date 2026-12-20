@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 var (
@@ -24,6 +26,7 @@ var (
 //   - videoSn=35384 (animeSn=113360)：《某大叔的 VRMMO 活動記》（已完结，单分组）
 //   - videoSn=29686 (animeSn=112904)：《烏龍派出所》（多分组："0" 本篇、"3" 中文配音）
 //   - videoSn=999999999：不存在的视频（验证 NotFound 错误结构）
+//   - search kw="葬送的芙莉蓮"：搜索样本（验证简体转繁与多季返回结构）
 func TestLive(t *testing.T) {
 	if !*live {
 		t.Skip("pass -live to run against real Bahamut API")
@@ -81,6 +84,7 @@ func TestLive(t *testing.T) {
 	record("video-29686.json", "/anime/v1/video.php?videoSn=29686", false, sanitizeVideoFixture)
 	record("anime-112904.json", "/anime/v1/video.php?animeSn=112904", false, sanitizeVideoFixture)
 	record("video-not-found.json", "/anime/v1/video.php?videoSn=999999999", true, nil)
+	record("search-frieren.json", "/anime/v1/search.php?kw="+url.QueryEscape("葬送的芙莉蓮"), false, sanitizeSearchFixture)
 
 	// 端到端通过公开接口校验真实数据可完整解析
 	fetched, err := a.Fetch(t.Context(), ref{VideoSN: 36632}.encode())
@@ -98,6 +102,49 @@ func TestLive(t *testing.T) {
 	if len(cands) < 2 {
 		t.Errorf("len(cands) = %d, want >= 2", len(cands))
 	}
+
+	// 验证简体自动转繁搜索、按作品展开合集/分集与目标还原
+	works, err := a.SearchWorks(t.Context(), "葬送的芙莉莲")
+	if err != nil {
+		t.Fatalf("SearchWorks(葬送的芙莉莲): %v", err)
+	}
+	if len(works) == 0 {
+		t.Fatal("SearchWorks(葬送的芙莉莲) returned empty")
+	}
+	workCands, err := a.ResolveCollectionByWork(t.Context(), works[0].WorkID)
+	if err != nil {
+		t.Fatalf("ResolveCollectionByWork(%s): %v", works[0].WorkID, err)
+	}
+	if len(workCands) == 0 || workCands[0].Collection == nil || len(workCands[0].Collection.Items) == 0 {
+		t.Fatalf("ResolveCollectionByWork(%s) = %+v", works[0].WorkID, workCands)
+	}
+	eps, err := a.ListWorkEpisodes(t.Context(), works[0].WorkID)
+	if err != nil {
+		t.Fatalf("ListWorkEpisodes(%s): %v", works[0].WorkID, err)
+	}
+	if len(eps) == 0 {
+		t.Fatalf("ListWorkEpisodes(%s) returned empty", works[0].WorkID)
+	}
+	resolvedRef, err := a.ResolveTarget(eps[0].Target)
+	if err != nil {
+		t.Fatalf("ResolveTarget(%q): %v", eps[0].Target, err)
+	}
+	if got, want := source.CanonicalRef(resolvedRef), source.CanonicalRef(workCands[0].Collection.Items[0].Ref); got != want {
+		t.Errorf("CanonicalRef = %s, want %s", got, want)
+	}
+}
+
+func sanitizeSearchFixture(raw []byte) ([]byte, error) {
+	var env struct {
+		Data searchResponse `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, err
+	}
+	if len(env.Data.AnimeList) > 5 {
+		env.Data.AnimeList = env.Data.AnimeList[:5]
+	}
+	return json.MarshalIndent(env, "", "  ")
 }
 
 // sanitizeVideoFixture 精简封面地址并每组最多保留 5 集（确保包含当前 videoSn），保留原始集号 JSON 类型。

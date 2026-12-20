@@ -33,6 +33,10 @@ func TestParseCollectionLinkMultiCategoryAndPreferredOrder(t *testing.T) {
 		if diff := cmp.Diff(wantKinds, gotKinds); diff != "" {
 			t.Errorf("candidate kinds (-want +got):\n%s", diff)
 		}
+		if cands[0].Group != source.CollectionGroupOther || !cands[0].Preferred ||
+			cands[1].Group != source.CollectionGroupMain || cands[1].Preferred {
+			t.Errorf("Group/Preferred = (%q,%v), (%q,%v)", cands[0].Group, cands[0].Preferred, cands[1].Group, cands[1].Preferred)
+		}
 		for i, c := range cands {
 			if c.Collection == nil || len(c.Collection.Items) == 0 {
 				t.Errorf("candidate[%d].Collection 未预填，将导致预览重复请求", i)
@@ -71,10 +75,39 @@ func TestParseCollectionLinkMultiCategoryAndPreferredOrder(t *testing.T) {
 		if diff := cmp.Diff(wantKinds, gotKinds); diff != "" {
 			t.Errorf("candidate kinds (-want +got):\n%s", diff)
 		}
+		if cands[0].Group != source.CollectionGroupMain || cands[0].Preferred ||
+			cands[1].Group != source.CollectionGroupOther || cands[1].Preferred {
+			t.Errorf("Group/Preferred = (%q,%v), (%q,%v)", cands[0].Group, cands[0].Preferred, cands[1].Group, cands[1].Preferred)
+		}
 		for i, c := range cands {
 			if c.Collection == nil || len(c.Collection.Items) == 0 {
 				t.Errorf("candidate[%d].Collection 未预填，将导致预览重复请求", i)
 			}
+		}
+	})
+
+	t.Run("贴首位分组单集链接仍标 Preferred 且特别篇分组映射为 Special", func(t *testing.T) {
+		body := []byte(`{"data":{
+			"video":{"videoSn":101,"animeSn":9010,"type":0,"title":"測試番劇 [1]"},
+			"anime":{
+				"animeSn":9010,"title":"測試番劇 [1]",
+				"episodes":{
+					"0":[{"episode":1,"videoSn":101}],
+					"2":[{"episode":1,"videoSn":201}]
+				}
+			}
+		}}`)
+		ft := newFakeTransport(t, map[string][]fakeResponse{
+			"/anime/v1/video.php?videoSn=101": {jsonResp(body)},
+		})
+		cands, err := ft.adapter().ParseCollectionLink(t.Context(), "https://ani.gamer.com.tw/animeVideo.php?sn=101")
+		if err != nil {
+			t.Fatalf("ParseCollectionLink() err = %v", err)
+		}
+		if len(cands) != 2 ||
+			cands[0].Kind != "category:0" || cands[0].Group != source.CollectionGroupMain || !cands[0].Preferred ||
+			cands[1].Kind != "category:2" || cands[1].Group != source.CollectionGroupSpecial || cands[1].Preferred {
+			t.Errorf("cands = %+v", cands)
 		}
 	})
 }

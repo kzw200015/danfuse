@@ -1,0 +1,18 @@
+{
+  "data": {
+    "animeList": [
+      {
+        "animeSn": 113946,
+        "title": "葬送的芙莉蓮 第二季",
+        "dateInfo": "年份：2026/01",
+        "totalEpisode": 10
+      },
+      {
+        "animeSn": 113366,
+        "title": "葬送的芙莉蓮",
+        "dateInfo": "年份：2023/09",
+        "totalEpisode": 28
+      }
+    ]
+  }
+}

@@ -104,13 +104,14 @@ type Preview struct {
 
 // Candidate 预览的一组：合集的一个候选，或文件夹。Items、Removed、Summary 由 newCandidate 从派生的结果填好，其余由调用方填。
 type Candidate struct {
-	CollectionKind *string `json:"collectionKind"` // 合集的种类，保存时传回来选候选；文件夹为 null
-	Title          string  `json:"title"`
-	SourceURL      *string `json:"sourceUrl"`   // 文件夹为 null
-	SourceLabel    *string `json:"sourceLabel"` // 文件夹为 null
-	Finished       bool    `json:"finished"`    // 合集在平台上已完结
-	NumberedByRule bool    `json:"numberedByRule"`
-	Current        bool    `json:"current"` // 编辑时标出保存的候选
+	CollectionKind  *string `json:"collectionKind"` // 合集的种类，保存时传回来选候选；文件夹为 null
+	Title           string  `json:"title"`
+	SourceURL       *string `json:"sourceUrl"`   // 文件夹为 null
+	SourceLabel     *string `json:"sourceLabel"` // 文件夹为 null
+	Finished        bool    `json:"finished"`    // 合集在平台上已完结
+	NumberedByRule  bool    `json:"numberedByRule"`
+	Current         bool    `json:"current"`         // 编辑时标出保存的候选
+	DefaultSelected bool    `json:"defaultSelected"` // 预览默认选中的候选（最多一个为 true；无分组多候选全为 false）
 
 	Items          []ItemView `json:"items"`
 	Removed        []SlotView `json:"removed"`        // 保存后删除的槽位

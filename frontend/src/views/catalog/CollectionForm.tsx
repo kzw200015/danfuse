@@ -63,7 +63,6 @@ const localWaitingText = '正在本地计算预览…'
  */
 export function AddCollectionForm({
   seasonId,
-  seasonNumber,
   episodes,
   seriesTitle = '',
   originalTitle,
@@ -72,7 +71,6 @@ export function AddCollectionForm({
   onClose,
 }: {
   seasonId: number
-  seasonNumber: number
   episodes: EpisodeOption[]
   seriesTitle?: string
   originalTitle?: string | null
@@ -87,7 +85,6 @@ export function AddCollectionForm({
           target={{
             kind: 'add',
             seasonId,
-            seasonNumber,
             seriesTitle,
             originalTitle,
             initialLink,
@@ -135,7 +132,6 @@ type CollectionTarget =
   | {
       kind: 'add'
       seasonId: number
-      seasonNumber: number
       seriesTitle: string
       originalTitle?: string | null
       initialLink?: string
@@ -280,10 +276,7 @@ function CollectionFormBody({
         submittedLink === savedLink &&
         (!selectedAdapter || selectedAdapter === target.binding.adapter)))
   const candidates = result.preview?.candidates ?? []
-  const selected = selectCandidate(candidates, kind, {
-    seasonNumber: target.kind === 'add' ? target.seasonNumber : undefined,
-    link: activeSourceMode === 'link' ? submittedLink : undefined,
-  })
+  const selected = selectCandidate(candidates, kind)
   const hasMissingEpisode = selected?.items.some((item) => item.status === 'noEpisode') ?? false
   const defaultFollow = !(selected?.finished ?? false) || hasMissingEpisode
   const effectiveFollow =
@@ -669,30 +662,12 @@ function RefreshCollectionButton({
   )
 }
 
-/** 单集链接特征：粘贴单集链接时由后端把该单集所属分组排在候选首位，前端直接遵循首位默认选中 */
-const EPISODE_LINK_RE =
-  /(?:^|\/\/)(?:www\.)?(?:(?:bgm\.tv|bangumi\.tv|chii\.in)\/ep\/\d+|ani\.gamer\.com\.tw\/animevideo\.php\b)/i
-
 /**
- * 选中的候选：
- * - 单候选或用户已手选或编辑态保存的候选优先；
- * - 新建态分组多候选（如 Animeko / 弹弹play 本篇/特别篇、动画疯多分组）：贴单集链接遵循后端排好的首位，
- *   否则第 0 季默认选中特别篇、正片季默认选中本篇（首位）；
- * - 其余多候选（如 B 站稿件的多 P / 投稿合集）保持未选中，等待用户明确选择。
+ * 选中的候选：单候选或用户已手选优先；否则遵循后端预览标出的 current / defaultSelected，
+ * 无默认选中（如 B 站稿件的多 P 与投稿合集）时保持未选中，等待用户明确选择。
  */
-function selectCandidate(
-  candidates: Candidate[],
-  kind: string | null,
-  options: { seasonNumber?: number; link?: string },
-) {
+function selectCandidate(candidates: Candidate[], kind: string | null) {
   if (candidates.length === 1) return candidates[0]
   if (kind !== null) return candidates.find((c) => c.collectionKind === kind)
-  const current = candidates.find((c) => c.current)
-  if (current) return current
-  if (!candidates.some((c) => c.collectionKind === 'MAIN' || c.collectionKind === 'SPECIAL')) {
-    return undefined
-  }
-  if (options.link && EPISODE_LINK_RE.test(options.link)) return candidates[0]
-  const preferredKind = options.seasonNumber === 0 ? 'SPECIAL' : 'MAIN'
-  return candidates.find((c) => c.collectionKind === preferredKind) ?? candidates[0]
+  return candidates.find((c) => c.current) ?? candidates.find((c) => c.defaultSelected)
 }

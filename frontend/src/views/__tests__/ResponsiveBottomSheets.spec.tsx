@@ -222,6 +222,7 @@ describe('移动端底部抽屉与响应式弹层', () => {
           finished: false,
           numberedByRule: true,
           current: true,
+          defaultSelected: true,
           items: [
             {
               entryKey: 'k1',

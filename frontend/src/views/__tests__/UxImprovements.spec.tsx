@@ -154,6 +154,7 @@ describe('体验优化端到端交互', () => {
           finished: true,
           numberedByRule: false,
           current: true,
+          defaultSelected: true,
           items: [
             {
               entryKey: 'k1',
@@ -500,6 +501,7 @@ describe('体验优化端到端交互', () => {
           finished: false,
           numberedByRule: false,
           current: false,
+          defaultSelected: true,
           items: [
             {
               entryKey: 'k1',
