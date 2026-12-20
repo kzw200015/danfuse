@@ -6,6 +6,7 @@ import { deleteBindingFile, type FileBinding } from '@/api/bindings'
 import { ConfirmButton } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
 import { ResponsivePopover } from '@/components/ResponsivePopover'
+import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import { bindingKeys, useBindingFiles, useRefreshBindingFiles } from '@/hooks/use-bindings'
 import { formatDateTime } from '@/lib/time'
@@ -21,13 +22,10 @@ export default function BindingFilesPopover({ binding }: { binding: FileBinding 
     <ResponsivePopover
       align="start"
       title="弹幕文件"
+      triggerTip="查看弹幕文件"
       popoverClassName="w-[min(24rem,calc(100vw-2rem))] gap-2"
       trigger={
-        <button
-          type="button"
-          className="inline-flex items-center hover:underline coarse:min-h-8"
-          title="查看弹幕文件"
-        >
+        <button type="button" className="inline-flex items-center hover:underline coarse:min-h-8">
           {binding.sourceLabel}
         </button>
       }
@@ -77,6 +75,7 @@ function FileList({ binding }: { binding: FileBinding }) {
               {standalone &&
                 (canDeleteFile ? (
                   <ConfirmButton
+                    triggerTip="删除这份文件并按剩余文件重新解析"
                     trigger={
                       <Button
                         type="button"
@@ -84,7 +83,6 @@ function FileList({ binding }: { binding: FileBinding }) {
                         size="icon-xs"
                         className="shrink-0 text-muted-foreground hover:text-destructive max-md:size-9"
                         aria-label={`删除文件 ${f.name}`}
-                        title="删除这份文件并按剩余文件重新解析"
                         disabled={removeFile.isPending}
                       >
                         {deleting ? <Loader2Icon className="animate-spin" /> : <Trash2Icon />}
@@ -97,17 +95,20 @@ function FileList({ binding }: { binding: FileBinding }) {
                     <p>将从绑定中移除「{f.name}」，并按剩余文件重新解析弹幕，无法恢复。</p>
                   </ConfirmButton>
                 ) : (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    className="shrink-0 text-muted-foreground max-md:size-9"
-                    aria-label={`删除文件 ${f.name}`}
-                    title="仅剩最后一份文件，如需移除请删除整个绑定"
-                    disabled
-                  >
-                    <Trash2Icon />
-                  </Button>
+                  <Tip content="仅剩最后一份文件，如需移除请删除整个绑定">
+                    <span className="inline-flex shrink-0">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        className="shrink-0 text-muted-foreground max-md:size-9"
+                        aria-label={`删除文件 ${f.name}`}
+                        disabled
+                      >
+                        <Trash2Icon />
+                      </Button>
+                    </span>
+                  </Tip>
                 ))}
             </li>
           )

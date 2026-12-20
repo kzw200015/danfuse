@@ -1,5 +1,6 @@
 import { useState, type ReactElement, type ReactNode } from 'react'
 
+import { Tip } from '@/components/Tip'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -53,6 +54,7 @@ export function ConfirmDialog({
   open,
   onOpenChange,
   trigger,
+  triggerTip,
   title,
   children,
   confirmLabel,
@@ -61,6 +63,7 @@ export function ConfirmDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
   trigger?: ReactElement
+  triggerTip?: ReactNode
   title: string
   /** 正文：写明这个操作的后果 */
   children: ReactNode
@@ -69,7 +72,11 @@ export function ConfirmDialog({
 }) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      {trigger && <AlertDialogTrigger render={trigger} />}
+      {trigger && (
+        <Tip content={triggerTip}>
+          <AlertDialogTrigger render={trigger} />
+        </Tip>
+      )}
       <ConfirmDialogContent
         title={title}
         confirmLabel={confirmLabel}
@@ -90,12 +97,14 @@ export function ConfirmDialog({
  */
 export function ConfirmButton({
   trigger,
+  triggerTip,
   title,
   children,
   confirmLabel,
   onConfirm,
 }: {
   trigger: ReactElement
+  triggerTip?: ReactNode
   title: string
   /** 正文：写明这个操作的后果 */
   children: ReactNode
@@ -108,6 +117,7 @@ export function ConfirmButton({
       open={open}
       onOpenChange={setOpen}
       trigger={trigger}
+      triggerTip={triggerTip}
       title={title}
       confirmLabel={confirmLabel}
       onConfirm={onConfirm}

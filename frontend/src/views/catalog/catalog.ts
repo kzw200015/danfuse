@@ -29,7 +29,8 @@ export const seriesSorts: { value: SeriesSort; label: string }[] = [
 export interface SeriesFilters {
   followingOnly: boolean
   noTmdbIdOnly: boolean
-  issuesOnly: boolean
+  failuresOnly: boolean
+  deadOnly: boolean
   incompleteOnly: boolean
   unboundOnly: boolean
 }
@@ -37,7 +38,8 @@ export interface SeriesFilters {
 export const defaultSeriesFilters: SeriesFilters = {
   followingOnly: false,
   noTmdbIdOnly: false,
-  issuesOnly: false,
+  failuresOnly: false,
+  deadOnly: false,
   incompleteOnly: false,
   unboundOnly: false,
 }
@@ -50,7 +52,13 @@ export const seriesFilterOptions: {
 }[] = [
   { key: 'incompleteOnly', token: 'incomplete', label: '未绑完', optionLabel: '只看未绑完' },
   { key: 'unboundOnly', token: 'unbound', label: '完全未绑定', optionLabel: '只看完全未绑定' },
-  { key: 'issuesOnly', token: 'issues', label: '有失效或异常', optionLabel: '只看有失效或异常' },
+  {
+    key: 'failuresOnly',
+    token: 'failures',
+    label: '有补建/检查失败',
+    optionLabel: '只看有补建/检查失败',
+  },
+  { key: 'deadOnly', token: 'dead', label: '有失效源', optionLabel: '只看有失效源' },
   { key: 'followingOnly', token: 'following', label: '追更中', optionLabel: '只看追更中' },
   { key: 'noTmdbIdOnly', token: 'noTmdb', label: '无 TMDB ID', optionLabel: '只看没有 TMDB ID 的' },
 ]
@@ -131,8 +139,7 @@ function comparePremiere(a: SeriesSummary, b: SeriesSummary) {
 }
 
 /**
- * 按分类、剧名或原名、追更/无 TMDB/异常/未绑完/未绑定筛选，再按指定排序方式排序。
- * 异常涵盖单集失效绑定和季绑定合集失效/条目补建失败。
+ * 按分类、剧名或原名、追更/无 TMDB/补建或检查失败/失效源/未绑完/未绑定筛选，再按指定排序方式排序。
  */
 export function filterSeries(
   list: SeriesSummary[],
@@ -141,7 +148,8 @@ export function filterSeries(
     category = 'all',
     followingOnly = false,
     noTmdbIdOnly = false,
-    issuesOnly = false,
+    failuresOnly = false,
+    deadOnly = false,
     incompleteOnly = false,
     unboundOnly = false,
     sort = 'premiere',
@@ -150,7 +158,8 @@ export function filterSeries(
     category?: SeriesCategory
     followingOnly?: boolean
     noTmdbIdOnly?: boolean
-    issuesOnly?: boolean
+    failuresOnly?: boolean
+    deadOnly?: boolean
     incompleteOnly?: boolean
     unboundOnly?: boolean
     sort?: SeriesSort
@@ -164,7 +173,8 @@ export function filterSeries(
         (category === 'all' || s.type === category) &&
         (!followingOnly || s.following) &&
         (!noTmdbIdOnly || s.tmdbId === null) &&
-        (!issuesOnly || s.deadBindingCount > 0 || s.seasonBindingErrorCount > 0) &&
+        (!failuresOnly || s.seasonBindingFailureCount > 0) &&
+        (!deadOnly || s.deadSourceCount > 0) &&
         (!incompleteOnly || s.boundEpisodeCount < s.episodeCount) &&
         (!unboundOnly || s.boundEpisodeCount === 0) &&
         (!k || s.title.toLowerCase().includes(k) || !!s.originalTitle?.toLowerCase().includes(k)),
@@ -279,22 +289,21 @@ export function bindingStats(episodes: Episode[]) {
 export function seasonStatusSummary(season: Season) {
   const stats = bindingStats(season.episodes)
   const total = season.episodes.length
-  const seasonErrors = season.seasonBindings.reduce(
+  const failureCount = season.seasonBindings.reduce(
     (sum, sb) =>
       sb.kind === 'collection'
-        ? sum + (sb.status === 'dead' || sb.lastError !== null ? 1 : 0) + sb.failedItemCount
+        ? sum +
+          (sb.status === 'active' && sb.follow && sb.lastError !== null ? 1 : 0) +
+          sb.failedItemCount
         : sum,
     0,
   )
   const following = season.seasonBindings.some((sb) => sb.kind === 'collection' && sb.follow)
-  const issueCount = stats.dead + seasonErrors
   return {
     bound: stats.bound,
     total,
     dead: stats.dead,
-    seasonErrors,
-    issueCount,
-    incomplete: total > 0 && stats.bound < total,
+    failureCount,
     following,
   }
 }

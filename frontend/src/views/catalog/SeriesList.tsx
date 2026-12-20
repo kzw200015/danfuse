@@ -10,6 +10,7 @@ import { Link, useLocation, useSearchParams } from 'react-router'
 
 import { ResponsivePopover } from '@/components/ResponsivePopover'
 import { SearchInput } from '@/components/SearchInput'
+import { Tip } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -136,17 +137,18 @@ export default function SeriesList({
             onChangeSort={(next) => updateQuery({ sort: next })}
           />
           {onCollapse && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="收起剧列表"
-              title="收起剧列表"
-              aria-expanded={true}
-              onClick={onCollapse}
-            >
-              <PanelLeftCloseIcon />
-            </Button>
+            <Tip content="收起剧列表">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="收起剧列表"
+                aria-expanded={true}
+                onClick={onCollapse}
+              >
+                <PanelLeftCloseIcon />
+              </Button>
+            </Tip>
           )}
         </div>
         <nav aria-label="分类" className="flex gap-1 px-2 pb-2">
@@ -264,19 +266,18 @@ export default function SeriesList({
                       <div className="flex items-center gap-1">
                         <span className="truncate text-sm font-medium">{s.title}</span>
                         {s.following && (
-                          <span role="img" aria-label="追更中" title="追更中" className="shrink-0">
-                            <RadioTowerIcon className="size-3 text-emerald-700 dark:text-emerald-400" />
-                          </span>
+                          <Tip content="追更中">
+                            <span role="img" aria-label="追更中" className="shrink-0">
+                              <RadioTowerIcon className="size-3 text-emerald-700 dark:text-emerald-400" />
+                            </span>
+                          </Tip>
                         )}
                         {s.tmdbId === null && (
-                          <span
-                            role="img"
-                            aria-label="没有 TMDB ID"
-                            title="没有 TMDB ID：同步时按标题和年份对应，标题或年份变了会多出一部剧"
-                            className="shrink-0"
-                          >
-                            <TriangleAlertIcon className="size-3 text-amber-700 dark:text-amber-400" />
-                          </span>
+                          <Tip content="没有 TMDB ID：同步时按标题和年份对应，标题或年份变了会多出一部剧">
+                            <span role="img" aria-label="没有 TMDB ID" className="shrink-0">
+                              <TriangleAlertIcon className="size-3 text-amber-700 dark:text-amber-400" />
+                            </span>
+                          </Tip>
                         )}
                       </div>
                       <div className="text-xs text-muted-foreground">
@@ -285,19 +286,17 @@ export default function SeriesList({
                       </div>
                     </div>
                     <div className="shrink-0 text-right text-xs text-muted-foreground tabular-nums">
-                      <div title="已绑定集数 / 总集数">
-                        {s.boundEpisodeCount}/{s.episodeCount}
-                      </div>
-                      {s.deadBindingCount > 0 && (
-                        <div className="text-destructive">{s.deadBindingCount} 失效</div>
-                      )}
-                      {s.seasonBindingErrorCount > 0 && (
-                        <div
-                          className="text-destructive"
-                          title={`共 ${s.seasonBindingErrorCount} 处季绑定合集失效或补建失败`}
-                        >
-                          {s.seasonBindingErrorCount} 季异常
+                      <Tip content="已绑定集数 / 总集数">
+                        <div>
+                          {s.boundEpisodeCount}/{s.episodeCount}
                         </div>
+                      </Tip>
+                      {s.seasonBindingFailureCount > 0 && (
+                        <Tip content={`共 ${s.seasonBindingFailureCount} 处季绑定补建或检查失败`}>
+                          <div className="text-amber-700 dark:text-amber-400">
+                            {s.seasonBindingFailureCount} 失败
+                          </div>
+                        </Tip>
                       )}
                     </div>
                   </Link>
@@ -332,6 +331,7 @@ function FiltersPopover({
     <ResponsivePopover
       align="end"
       title="筛选条件"
+      triggerTip="筛选与排序"
       popoverClassName="w-60 gap-2.5"
       sheetBodyClassName="grid gap-3"
       trigger={
@@ -340,7 +340,6 @@ function FiltersPopover({
           size="icon"
           className="relative"
           aria-label="筛选条件"
-          title="筛选与排序"
         >
           <ListFilterIcon />
           {active && (

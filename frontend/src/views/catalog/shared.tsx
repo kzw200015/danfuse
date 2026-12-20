@@ -15,6 +15,7 @@ import { Link, useLocation } from 'react-router'
 
 import { seriesPosterUrl } from '@/api/poster'
 import { StickyHeader } from '@/components/StickyHeader'
+import { Tip } from '@/components/Tip'
 import { Badge, badgeVariants } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import {
@@ -49,12 +50,15 @@ export function Poster({
   const src = posterHash === null ? null : seriesPosterUrl(seriesId, posterHash)
   if (src === null || src === failedSrc) {
     return (
-      <div
-        className={cn(base, 'flex items-center justify-center text-muted-foreground', className)}
-        title="没有海报"
-      >
-        <ImageOffIcon className="size-1/3" />
-      </div>
+      <Tip content="没有海报">
+        <div
+          role="img"
+          aria-label="没有海报"
+          className={cn(base, 'flex items-center justify-center text-muted-foreground', className)}
+        >
+          <ImageOffIcon className="size-1/3" />
+        </div>
+      </Tip>
     )
   }
   return (
@@ -80,17 +84,18 @@ export function CatalogDrawerButton() {
   const setDrawerOpen = useLayoutStore((s) => s.setDrawerOpen)
   const label = drawerOpen ? '关闭剧列表' : '打开剧列表'
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      aria-label={label}
-      title={label}
-      aria-expanded={drawerOpen}
-      onClick={() => setDrawerOpen(!drawerOpen)}
-    >
-      <PanelLeftIcon />
-    </Button>
+    <Tip content={label}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={label}
+        aria-expanded={drawerOpen}
+        onClick={() => setDrawerOpen(!drawerOpen)}
+      >
+        <PanelLeftIcon />
+      </Button>
+    </Tip>
   )
 }
 
@@ -111,19 +116,13 @@ export function OverflowMenu({
   return (
     <div className="@md:hidden">
       <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              ref={triggerRef}
-              variant="outline"
-              size="icon-sm"
-              aria-label={label}
-              title="更多操作"
-            />
-          }
-        >
-          {loading ? <Loader2Icon className="animate-spin" /> : <MoreHorizontalIcon />}
-        </DropdownMenuTrigger>
+        <Tip content="更多操作">
+          <DropdownMenuTrigger
+            render={<Button ref={triggerRef} variant="outline" size="icon-sm" aria-label={label} />}
+          >
+            {loading ? <Loader2Icon className="animate-spin" /> : <MoreHorizontalIcon />}
+          </DropdownMenuTrigger>
+        </Tip>
         <DropdownMenuContent align="end" className={contentClassName}>
           {children}
         </DropdownMenuContent>
@@ -214,7 +213,7 @@ export function NotFound({
   )
 }
 
-/** 绑定、季绑定卡片上的状态：失效标红，点击或悬停均可查看失效说明 */
+/** 绑定、季绑定卡片上的状态：正常保留绿色，失效为中性灰，点击或悬停均可查看失效说明 */
 export function StatusBadge({ dead, deadTitle }: { dead: boolean; deadTitle: string }) {
   if (!dead) {
     return (
@@ -228,21 +227,22 @@ export function StatusBadge({ dead, deadTitle }: { dead: boolean; deadTitle: str
   }
   return (
     <Popover>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            title={deadTitle}
-            className={cn(
-              badgeVariants({ variant: 'destructive' }),
-              'cursor-pointer hover:bg-destructive/20 dark:hover:bg-destructive/30',
-            )}
-          />
-        }
-      >
-        失效
-        <InfoIcon data-icon="inline-end" aria-hidden="true" />
-      </PopoverTrigger>
+      <Tip content={deadTitle}>
+        <PopoverTrigger
+          render={
+            <button
+              type="button"
+              className={cn(
+                badgeVariants({ variant: 'secondary' }),
+                'cursor-pointer text-muted-foreground hover:bg-muted',
+              )}
+            />
+          }
+        >
+          失效
+          <InfoIcon data-icon="inline-end" aria-hidden="true" />
+        </PopoverTrigger>
+      </Tip>
       <PopoverContent className="w-64 p-2.5 text-xs leading-relaxed">{deadTitle}</PopoverContent>
     </Popover>
   )
@@ -253,14 +253,15 @@ export function RelativeTime({ prefix, at }: { prefix: string; at: string }) {
   const [exact, setExact] = useState(false)
   const full = formatDateTime(at)
   return (
-    <button
-      type="button"
-      title={full}
-      className="cursor-pointer hover:text-foreground"
-      onClick={() => setExact((v) => !v)}
-    >
-      {prefix} {exact ? full : formatAgo(at)}
-    </button>
+    <Tip content={full}>
+      <button
+        type="button"
+        className="cursor-pointer hover:text-foreground"
+        onClick={() => setExact((v) => !v)}
+      >
+        {prefix} {exact ? full : formatAgo(at)}
+      </button>
+    </Tip>
   )
 }
 

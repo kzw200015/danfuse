@@ -15,6 +15,15 @@ WHERE season_binding_id = sqlc.arg(season_binding_id)
        OR last_error IS NOT NULL
        OR last_error_at IS NOT NULL);
 
+-- name: ClearSeasonBindingItemErrors :exec
+-- 批量清掉不再需要新建或替换拉取的条目（已忽略、起始集之前、对不上、目录无对应集、已保留或已有同源绑定）残留的失败记录。
+UPDATE season_binding_collection_items
+SET last_error    = NULL,
+    last_error_at = NULL
+WHERE season_binding_id = @season_binding_id::bigint
+  AND last_error IS NOT NULL
+  AND ref IN (SELECT unnest(@refs::text[])::jsonb);
+
 -- name: FinishSeasonBindingCheck :exec
 -- 一次检查结束（正常结束，或因错误、限流结束）：上次检查时间写为这一轮的开始时间，记下结束时的错误（没有时为 null）
 -- 与可选的限流短退避截止时间；dead 时标为失效；auto_unfollow 为 true 时自动关闭追更（已完结且全集无错无缺补齐）。

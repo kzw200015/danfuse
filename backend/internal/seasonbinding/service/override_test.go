@@ -372,3 +372,69 @@ func TestSaveOverridesWithStalePinConflict(t *testing.T) {
 		}
 	})
 }
+
+// TestClearItemErrorWhenIgnoredOrOutOfScope 条目补建失败写入 last_error 后：
+//   - 通过条目覆盖显式忽略，或调整集号对应使其不再落到本季，保存表单后残留错误立即被清空；
+//   - 仍处于补建队列且失败的条目保留错误；
+//   - 删掉本地集使条目变为 noEpisode 后再次补建，残留错误同样被清空。
+func TestClearItemErrorWhenIgnoredOrOutOfScope(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		refA := `{"name":"a"}`
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{"s": {Title: "某番剧", Items: []source.CollectionItem{
+				entry("a", 1),
+				entry("b", 2),
+				entry("c", 3),
+			}}},
+			FetchErrs: map[string]error{
+				"a": &source.Error{Kind: source.NotFound, Message: "第 1 集已下架"},
+				"b": &source.Error{Kind: source.Upstream, Message: "第 2 集拉取超时"},
+				"c": &source.Error{Kind: source.Upstream, Message: "第 3 集拉取超时"},
+			},
+		}
+		env := newSeasonEnv(t, pool, src, 1, 2, 3)
+
+		created := env.createWith(collectionForm("list/s"))
+		before := env.get(created.ID)
+		if before.FailedItemCount != 3 {
+			t.Fatalf("初始 FailedItemCount = %d, want 3", before.FailedItemCount)
+		}
+
+		// 保存表单：忽略 a，且集号对应从第 3 集起（b 变为 beforeStart），仅 c 仍需补建
+		f := collectionForm("list/s")
+		f.Mapping = seasonbinding.Mapping{From: 3, To: 3}
+		f.Overrides = []service.Override{ignoreOverride(refA)}
+		saved, err := env.svc.SaveCollection(t.Context(), created.ID, f)
+		if err != nil {
+			t.Fatalf("SaveCollection: %v", err)
+		}
+		// 保存返回值就应已清掉 a、b 的残留错误
+		if saved.FailedItemCount != 1 {
+			t.Errorf("SaveCollection 返回 FailedItemCount = %d, want 1", saved.FailedItemCount)
+		}
+		synctest.Wait()
+
+		afterSave := env.get(created.ID)
+		if afterSave.FailedItemCount != 1 {
+			t.Fatalf("保存补建后 FailedItemCount = %d, want 1", afterSave.FailedItemCount)
+		}
+		if afterSave.Items[0].LastError != nil || afterSave.Items[1].LastError != nil || afterSave.Items[2].LastError == nil {
+			t.Errorf("条目错误状态不符合预期：a=%v b=%v c=%v",
+				afterSave.Items[0].LastError, afterSave.Items[1].LastError, afterSave.Items[2].LastError)
+		}
+
+		// 删除本地第 3 集，使 c 变为 noEpisode，再次补建后 c 的残留错误也应被清掉
+		if _, err := pool.Exec(t.Context(), `DELETE FROM episodes WHERE season_id = 1 AND number = 3`); err != nil {
+			t.Fatal(err)
+		}
+		env.backfill(created.ID)
+		afterDeleteEp := env.get(created.ID)
+		if afterDeleteEp.FailedItemCount != 0 {
+			t.Errorf("删集再补建后 FailedItemCount = %d, want 0", afterDeleteEp.FailedItemCount)
+		}
+		if afterDeleteEp.Items[2].LastError != nil {
+			t.Errorf("c 变为 noEpisode 后 LastError = %q, want nil", *afterDeleteEp.Items[2].LastError)
+		}
+	})
+}

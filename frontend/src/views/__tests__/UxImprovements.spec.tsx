@@ -116,14 +116,14 @@ beforeEach(() => {
 
 describe('体验优化端到端交互', () => {
   it('目录搜索与筛选同步到 URL，可移除条件胶囊，空目录提供前往同步页按钮', async () => {
-    const { router } = renderRoutes('/catalog?filter=issues&sort=unbound')
+    const { router } = renderRoutes('/catalog?filter=failures&sort=unbound')
     const aside = within(await screen.findByRole('complementary'))
 
     expect(await aside.findByText('1 / 2 部')).toBeInTheDocument()
     expect(aside.getByRole('link', { name: /星海旅人/ })).toBeInTheDocument()
-    expect(aside.getByText('1 季异常')).toBeInTheDocument()
+    expect(aside.getByText('1 失败')).toBeInTheDocument()
 
-    fireEvent.click(aside.getByRole('button', { name: '移除筛选 有失效或异常' }))
+    fireEvent.click(aside.getByRole('button', { name: '移除筛选 有补建/检查失败' }))
     await waitFor(() => expect(router.state.location.search).toBe('?sort=unbound'))
     expect(await aside.findByText('2 部')).toBeInTheDocument()
 

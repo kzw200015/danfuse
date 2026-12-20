@@ -23,6 +23,7 @@ import type { Season } from '@/api/series'
 import { ConfirmDialog } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
 import { InfoTip } from '@/components/InfoTip'
+import { Tip } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
@@ -33,7 +34,6 @@ import { useReloadSeries } from '@/hooks/use-series'
 import { useSettings } from '@/hooks/use-settings'
 import { followRuleText } from '@/lib/follow'
 import { formatDateTime } from '@/lib/time'
-import { cn } from '@/lib/utils'
 
 import BatchOffsetPopover from './BatchOffsetPopover'
 import { EditCollectionForm } from './CollectionForm'
@@ -137,13 +137,7 @@ export default function SeasonBindingCard({
   const name = seasonBindingName(view)
   const n = view.bindingCount
   return (
-    <article
-      aria-label={name}
-      className={cn(
-        '@container grid min-w-0 gap-2 rounded-lg border p-3',
-        (dead || failedCount > 0) && 'border-destructive/40',
-      )}
-    >
+    <article aria-label={name} className="@container grid min-w-0 gap-2 rounded-lg border p-3">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -159,13 +153,14 @@ export default function SeasonBindingCard({
               </Badge>
             )}
             {failedCount > 0 && (
-              <Badge
-                variant="destructive"
-                className="h-4 px-1.5 text-[10px]"
-                title="上次补建中有条目失败，展开条目表查看具体原因"
-              >
-                {failedCount} 项补建失败
-              </Badge>
+              <Tip content="上次补建中有条目失败，展开条目表查看具体原因">
+                <Badge
+                  variant="outline"
+                  className="h-4 border-amber-500/40 bg-amber-500/10 px-1.5 text-[10px] text-amber-700 dark:text-amber-400"
+                >
+                  {failedCount} 项补建失败
+                </Badge>
+              </Tip>
             )}
             {pendingCount > 0 && (
               <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
@@ -181,18 +176,17 @@ export default function SeasonBindingCard({
         </div>
         {collection && (
           <div className="flex shrink-0 items-center gap-1.5">
-            <label
-              className="flex shrink-0 items-center gap-1.5 text-xs coarse:min-h-9 coarse:gap-2"
-              title={settings && `开着时${followRuleText(settings.follow)}`}
-            >
-              <Switch
-                size="sm"
-                checked={collection.follow}
-                disabled={follow.isPending || busy}
-                onCheckedChange={(on) => follow.mutate(on)}
-              />
-              追更
-            </label>
+            <Tip content={settings && `开着时${followRuleText(settings.follow)}`}>
+              <label className="flex shrink-0 items-center gap-1.5 text-xs coarse:min-h-9 coarse:gap-2">
+                <Switch
+                  size="sm"
+                  checked={collection.follow}
+                  disabled={follow.isPending || busy}
+                  onCheckedChange={(on) => follow.mutate(on)}
+                />
+                追更
+              </label>
+            </Tip>
             {settings && (
               <InfoTip label="追更说明" content={`开着时${followRuleText(settings.follow)}`} />
             )}
@@ -201,9 +195,11 @@ export default function SeasonBindingCard({
       </div>
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span title={mappingHint(collection ? '合集' : '')}>
-          {collection ? '合集' : ''}第 {view.mappingFrom} 集 = 本地第 {view.mappingTo} 集
-        </span>
+        <Tip content={mappingHint(collection ? '合集' : '')}>
+          <span>
+            {collection ? '合集' : ''}第 {view.mappingFrom} 集 = 本地第 {view.mappingTo} 集
+          </span>
+        </Tip>
         <span>建出 {n} 个绑定</span>
         {view.defaultOffset !== 0 && (
           <span className="tabular-nums">默认偏移 {view.defaultOffset} 秒</span>
@@ -216,7 +212,15 @@ export default function SeasonBindingCard({
           ))}
         {!collection && <span>上传于 {formatDateTime(view.createdAt)}</span>}
         {collection?.lastError && (
-          <span className="text-destructive">上次检查：{collection.lastError}</span>
+          <span
+            className={
+              !dead && collection.follow
+                ? 'text-amber-700 dark:text-amber-400'
+                : 'text-muted-foreground'
+            }
+          >
+            {dead ? `源已失效：${collection.lastError}` : `上次检查：${collection.lastError}`}
+          </span>
         )}
         {running && (
           <span className="inline-flex items-center gap-1 text-foreground">
@@ -235,38 +239,44 @@ export default function SeasonBindingCard({
           anchor={batchOffsetAnchor === 'menu' ? moreButtonRef : undefined}
           triggerClassName="hidden @md:inline-flex"
         />
-        <Button
-          variant="outline"
-          size="sm"
-          className="hidden @md:inline-flex"
-          disabled={editing || busy}
-          title={
+        <Tip
+          content={
             collection
               ? '换合集、改集号规则和集号对应，先预览再保存'
               : '换文件夹、改集号规则和集号对应，先预览再保存'
           }
-          onClick={() => {
-            clearError()
-            setEditing(true)
-          }}
         >
-          <PencilIcon />
-          编辑
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={backfill.isPending || busy}
-          title={
+          <Button
+            variant="outline"
+            size="sm"
+            className="hidden @md:inline-flex"
+            disabled={editing || busy}
+            onClick={() => {
+              clearError()
+              setEditing(true)
+            }}
+          >
+            <PencilIcon />
+            编辑
+          </Button>
+        </Tip>
+        <Tip
+          content={
             collection
               ? '现在检查一次合集，为缺的集补建绑定；追更关着时也能用'
               : '按保存的条目为缺的集建出绑定'
           }
-          onClick={() => backfill.mutate()}
         >
-          {backfill.isPending ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
-          立即补建
-        </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={backfill.isPending || busy}
+            onClick={() => backfill.mutate()}
+          >
+            {backfill.isPending ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+            立即补建
+          </Button>
+        </Tip>
         <div className="ml-1 hidden border-l pl-1 @md:block">
           <Button
             variant="ghost"
@@ -413,7 +423,9 @@ function EntryTable({
           episodeLink={episodeLink}
           getStatus={(item) => ({
             text: `${itemStatusText(item)}${item.lastError ? ` · 上次失败：${item.lastError}` : ''}`,
-            className: item.lastError ? 'text-destructive' : itemStatusClass[item.status],
+            className: item.lastError
+              ? 'text-amber-700 dark:text-amber-400'
+              : itemStatusClass[item.status],
             title: item.lastErrorAt ? `失败于 ${formatDateTime(item.lastErrorAt)}` : undefined,
           })}
         />

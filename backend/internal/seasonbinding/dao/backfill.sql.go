@@ -10,6 +10,26 @@ import (
 	"time"
 )
 
+const clearSeasonBindingItemErrors = `-- name: ClearSeasonBindingItemErrors :exec
+UPDATE season_binding_collection_items
+SET last_error    = NULL,
+    last_error_at = NULL
+WHERE season_binding_id = $1::bigint
+  AND last_error IS NOT NULL
+  AND ref IN (SELECT unnest($2::text[])::jsonb)
+`
+
+type ClearSeasonBindingItemErrorsParams struct {
+	SeasonBindingID int64
+	Refs            []string
+}
+
+// 批量清掉不再需要新建或替换拉取的条目（已忽略、起始集之前、对不上、目录无对应集、已保留或已有同源绑定）残留的失败记录。
+func (q *Queries) ClearSeasonBindingItemErrors(ctx context.Context, arg ClearSeasonBindingItemErrorsParams) error {
+	_, err := q.db.Exec(ctx, clearSeasonBindingItemErrors, arg.SeasonBindingID, arg.Refs)
+	return err
+}
+
 const finishSeasonBindingCheck = `-- name: FinishSeasonBindingCheck :exec
 UPDATE season_binding_collections
 SET last_checked_at = $1::timestamptz,

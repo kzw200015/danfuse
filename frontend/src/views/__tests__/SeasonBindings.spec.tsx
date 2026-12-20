@@ -199,7 +199,6 @@ async function openCollectionForm(link: string) {
 }
 
 /** 季面板右上角"导出 XML"的提示 */
-const seasonExportTitle = '导出这一季各集的弹幕（可选原始按绑定拆分或合并每集单 XML）'
 
 describe('季面板', () => {
   it('右上角两个添加按钮：表单在卡片列表上方展开，可直接切换另一种表单；取消后收起', async () => {
@@ -258,8 +257,7 @@ describe('季面板', () => {
     const { router } = renderRoutes('/catalog/1/11')
 
     // 第 1 集的绑定有弹幕，第 2 集没有绑定
-    const trigger = await screen.findByTitle(seasonExportTitle)
-    expect(trigger).toHaveTextContent('导出 ZIP')
+    const trigger = await screen.findByRole('button', { name: '导出 ZIP' })
     fireEvent.click(trigger)
     const rawLink = await screen.findByRole('link', { name: /原始导出（ZIP）/ })
     expect(rawLink).toHaveAttribute('href', '/api/seasons/11/export')
@@ -271,12 +269,12 @@ describe('季面板', () => {
     // 绑定都没有弹幕
     await act(() => router.navigate('/catalog/1/12'))
     expect(await screen.findByRole('heading', { name: '第 2 季' })).toBeInTheDocument()
-    expect(screen.getByTitle(seasonExportTitle)).toBeDisabled()
+    expect(screen.getByRole('button', { name: '导出 ZIP' })).toBeDisabled()
 
     // 没有集
     await act(() => router.navigate('/catalog/1/13'))
     expect(await screen.findByRole('heading', { name: '第 3 季' })).toBeInTheDocument()
-    expect(screen.getByTitle(seasonExportTitle)).toBeDisabled()
+    expect(screen.getByRole('button', { name: '导出 ZIP' })).toBeDisabled()
   })
 
   it('无源支持 collectionLink 能力时隐藏"绑定合集"入口，保留"上传弹幕文件夹"', async () => {
@@ -371,7 +369,7 @@ describe('季面板', () => {
     renderRoutes('/catalog/2')
 
     expect(await screen.findByRole('button', { name: '导出弹幕' })).toBeInTheDocument()
-    expect(screen.queryByTitle(seasonExportTitle)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '导出 ZIP' })).not.toBeInTheDocument()
   })
 })
 
@@ -896,7 +894,7 @@ describe('季绑定卡片', () => {
     expect(sb.getByText('合集第 1 集 = 本地第 1 集')).toBeInTheDocument()
     expect(sb.getByText('建出 1 个绑定')).toBeInTheDocument()
     expect(sb.getByText(/^上次检查 /)).toBeInTheDocument()
-    expect(sb.getByText('上次检查：番剧不存在、已下架或不可见')).toBeInTheDocument()
+    expect(sb.getByText('源已失效：番剧不存在、已下架或不可见')).toBeInTheDocument()
     expect(sb.getByRole('switch', { name: '追更' })).toBeChecked()
     expect(sb.queryByText(/已完结/)).not.toBeInTheDocument()
     expect(getSeasonBinding).not.toHaveBeenCalled()
@@ -955,7 +953,9 @@ describe('季绑定卡片', () => {
       ['3', '第3话', '第 3 集 · 待替换（原：旧稿件）'],
       ['—', 'SP', '对不上（平台没有给出整数集号）'],
     ])
-    expect(within(rows[1]!).getAllByRole('cell')[2]).toHaveClass('text-destructive')
+    const failedCell = within(rows[1]!).getAllByRole('cell')[2]
+    expect(failedCell).toHaveClass('text-amber-700')
+    expect(failedCell).not.toHaveClass('text-destructive')
     const note = within(sb.getByRole('note', { name: '没有条目的槽位' }))
     expect(note.getByText('没有条目、绑定还留着（1）')).toBeInTheDocument()
     expect(note.getByText('第 5 集 · 第5话 已下架（失效）')).toBeInTheDocument()

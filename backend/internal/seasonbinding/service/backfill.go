@@ -337,7 +337,7 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *
 			return err
 		}
 		plan = Derive(collectionEntries(col, rule), formMapping(form), episodes, overridesToMap(overrides))
-		return nil
+		return clearNonPendingItemErrors(ctx, q, r.id, plan.Items)
 	})
 	if err != nil {
 		return err
@@ -467,6 +467,26 @@ func (s *Service) setItemError(lease *database.Lease, id int64, ref []byte, mess
 	})
 	if err != nil {
 		return fmt.Errorf("set item error of season binding %d: %w", id, err)
+	}
+	return nil
+}
+
+// clearNonPendingItemErrors 在保存表单或补建派生后的事务内，批量清掉不再需要新建或替换拉取的条目残留的失败记录。
+func clearNonPendingItemErrors(ctx context.Context, q *dao.Queries, id int64, items []Item) error {
+	refs := make([]string, 0, len(items))
+	for _, it := range items {
+		if it.Status != StatusCreate && it.Status != StatusReplace {
+			refs = append(refs, it.Entry.Source)
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	if err := q.ClearSeasonBindingItemErrors(ctx, dao.ClearSeasonBindingItemErrorsParams{
+		SeasonBindingID: id,
+		Refs:            refs,
+	}); err != nil {
+		return fmt.Errorf("clear non-pending item errors of season binding %d: %w", id, err)
 	}
 	return nil
 }

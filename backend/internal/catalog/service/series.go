@@ -17,21 +17,21 @@ import (
 
 // SeriesSummary 剧列表里的一部剧：海报版本哈希、季数、集数与绑定统计。
 type SeriesSummary struct {
-	ID                      int64       `json:"id"`
-	Type                    string      `json:"type"`
-	Title                   string      `json:"title"`
-	OriginalTitle           *string     `json:"originalTitle"`
-	Year                    *int32      `json:"year"`
-	PremiereDate            pgtype.Date `json:"premiereDate"` // 2019-04-06 这样只到日，没有时为 null
-	TmdbID                  *int64      `json:"tmdbId"`
-	PosterHash              *string     `json:"posterHash"` // 海报版本哈希（SHA-256 前 16 位 hex），没有海报时为 null
-	SeasonCount             int32       `json:"seasonCount"`
-	EpisodeCount            int32       `json:"episodeCount"`
-	BoundEpisodeCount       int32       `json:"boundEpisodeCount"`
-	BindingCount            int32       `json:"bindingCount"`
-	DeadBindingCount        int32       `json:"deadBindingCount"`
-	SeasonBindingErrorCount int32       `json:"seasonBindingErrorCount"`
-	Following               bool        `json:"following"`
+	ID                        int64       `json:"id"`
+	Type                      string      `json:"type"`
+	Title                     string      `json:"title"`
+	OriginalTitle             *string     `json:"originalTitle"`
+	Year                      *int32      `json:"year"`
+	PremiereDate              pgtype.Date `json:"premiereDate"` // 2019-04-06 这样只到日，没有时为 null
+	TmdbID                    *int64      `json:"tmdbId"`
+	PosterHash                *string     `json:"posterHash"` // 海报版本哈希（SHA-256 前 16 位 hex），没有海报时为 null
+	SeasonCount               int32       `json:"seasonCount"`
+	EpisodeCount              int32       `json:"episodeCount"`
+	BoundEpisodeCount         int32       `json:"boundEpisodeCount"`
+	BindingCount              int32       `json:"bindingCount"`
+	DeadSourceCount           int32       `json:"deadSourceCount"`
+	SeasonBindingFailureCount int32       `json:"seasonBindingFailureCount"`
+	Following                 bool        `json:"following"`
 }
 
 // Poster 一部剧的内联海报原始字节、content-type 与版本哈希。
@@ -57,21 +57,21 @@ func (s *Service) ListSeries(ctx context.Context) ([]SeriesSummary, error) {
 	series := make([]SeriesSummary, len(rows))
 	for i, r := range rows {
 		series[i] = SeriesSummary{
-			ID:                      r.ID,
-			Type:                    r.Type,
-			Title:                   r.Title,
-			OriginalTitle:           r.OriginalTitle,
-			Year:                    r.Year,
-			PremiereDate:            r.PremiereDate,
-			TmdbID:                  r.TmdbID,
-			PosterHash:              posterHash(r.PosterSha256),
-			SeasonCount:             r.SeasonCount,
-			EpisodeCount:            r.EpisodeCount,
-			BoundEpisodeCount:       r.BoundEpisodeCount,
-			BindingCount:            r.BindingCount,
-			DeadBindingCount:        r.DeadBindingCount,
-			SeasonBindingErrorCount: r.SeasonBindingErrorCount,
-			Following:               r.Following,
+			ID:                        r.ID,
+			Type:                      r.Type,
+			Title:                     r.Title,
+			OriginalTitle:             r.OriginalTitle,
+			Year:                      r.Year,
+			PremiereDate:              r.PremiereDate,
+			TmdbID:                    r.TmdbID,
+			PosterHash:                posterHash(r.PosterSha256),
+			SeasonCount:               r.SeasonCount,
+			EpisodeCount:              r.EpisodeCount,
+			BoundEpisodeCount:         r.BoundEpisodeCount,
+			BindingCount:              r.BindingCount,
+			DeadSourceCount:           r.DeadSourceCount,
+			SeasonBindingFailureCount: r.SeasonBindingFailureCount,
+			Following:                 r.Following,
 		}
 	}
 	return series, nil

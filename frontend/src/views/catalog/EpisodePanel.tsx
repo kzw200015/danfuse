@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router'
 
 import { episodeExportUrl } from '@/api/export'
 import { deleteEpisode, type Episode, type Season, type SeriesDetail } from '@/api/series'
+import { Tip } from '@/components/Tip'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { hasSourceCapability, usableSearchSources, useSettings } from '@/hooks/use-settings'
 import { formatDuration } from '@/lib/time'
@@ -290,15 +291,15 @@ function EpisodeNavButtons({
     <div className={className}>
       {items.map(({ ep, label, shortcut, content }) =>
         ep ? (
-          <Link
-            key={label}
-            to={toEpisode(ep.id)}
-            aria-label={iconOnly ? label : undefined}
-            title={`${label}：第 ${ep.number} 集（${shortcut}）`}
-            className={buttonVariants({ variant: 'outline', size })}
-          >
-            {content}
-          </Link>
+          <Tip key={label} content={`${label}：第 ${ep.number} 集（${shortcut}）`}>
+            <Link
+              to={toEpisode(ep.id)}
+              aria-label={iconOnly ? label : undefined}
+              className={buttonVariants({ variant: 'outline', size })}
+            >
+              {content}
+            </Link>
+          </Tip>
         ) : (
           <Button
             key={label}

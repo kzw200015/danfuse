@@ -7,6 +7,7 @@ import { refetchSeason, type SeasonRefetchScope } from '@/api/bindings'
 import { seasonExportUrl } from '@/api/export'
 import { deleteSeason, type Season, type SeriesDetail } from '@/api/series'
 import { ErrorNote } from '@/components/ErrorNote'
+import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenuGroup,
@@ -91,7 +92,6 @@ export default function SeasonPanel({
     scope: SeasonRefetchScope
     label: string
     description: string
-    destructive?: boolean
   }[] =
     remoteCount > 0
       ? [
@@ -106,7 +106,6 @@ export default function SeasonPanel({
                   scope: 'dead' as const,
                   label: `仅重试失效绑定（${stats.dead}）`,
                   description: '重新检测失效源，恢复后自动变回正常',
-                  destructive: true,
                 },
               ]
             : []),
@@ -140,9 +139,7 @@ export default function SeasonPanel({
           {season.title && <span className="ml-2 font-normal">{season.title}</span>}
         </h2>
         <div className="text-xs text-muted-foreground">
-          {season.episodes.length} 集 · 已绑定 {stats.bound} 集
-          {stats.dead > 0 && <span className="text-destructive"> · {stats.dead} 个失效绑定</span>} ·
-          季 ID {season.id}
+          {season.episodes.length} 集 · 已绑定 {stats.bound} 集 · 季 ID {season.id}
         </div>
         <BangumiQuickLink
           id={season.bangumiSubjectId}
@@ -160,23 +157,20 @@ export default function SeasonPanel({
             <div className="hidden items-center gap-1 @md:flex">
               {refetchOptions.length > 0 && (
                 <Popover open={refetchMenuOpen} onOpenChange={setRefetchMenuOpen}>
-                  <PopoverTrigger
-                    render={
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={batchRefetch.isPending}
-                        title="在后台顺序重新拉取本季远端绑定"
-                      />
-                    }
-                  >
-                    {batchRefetch.isPending ? (
-                      <Loader2Icon className="animate-spin" />
-                    ) : (
-                      <RefreshCwIcon />
-                    )}
-                    批量重新拉取
-                  </PopoverTrigger>
+                  <Tip content="在后台顺序重新拉取本季远端绑定">
+                    <PopoverTrigger
+                      render={
+                        <Button variant="outline" size="sm" disabled={batchRefetch.isPending} />
+                      }
+                    >
+                      {batchRefetch.isPending ? (
+                        <Loader2Icon className="animate-spin" />
+                      ) : (
+                        <RefreshCwIcon />
+                      )}
+                      批量重新拉取
+                    </PopoverTrigger>
+                  </Tip>
                   <PopoverContent align="end" className="grid w-56 gap-1 p-1.5">
                     {refetchOptions.map((opt) => (
                       <button
@@ -185,15 +179,7 @@ export default function SeasonPanel({
                         className="grid gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted"
                         onClick={() => batchRefetch.mutate(opt.scope)}
                       >
-                        <span
-                          className={
-                            opt.destructive
-                              ? 'text-xs font-medium text-destructive'
-                              : 'text-xs font-medium'
-                          }
-                        >
-                          {opt.label}
-                        </span>
+                        <span className="text-xs font-medium">{opt.label}</span>
                         <span className="text-[11px] text-muted-foreground">{opt.description}</span>
                       </button>
                     ))}
@@ -239,7 +225,6 @@ export default function SeasonPanel({
                     {refetchOptions.map((opt) => (
                       <DropdownMenuItem
                         key={opt.scope}
-                        variant={opt.destructive ? 'destructive' : 'default'}
                         disabled={batchRefetch.isPending}
                         className="flex-col items-start gap-0.5 py-1.5"
                         onClick={() => batchRefetch.mutate(opt.scope)}

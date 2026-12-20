@@ -1,6 +1,7 @@
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, XIcon } from 'lucide-react'
 
 import { InfoTip } from '@/components/InfoTip'
+import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useDefaultEpisodePatterns } from '@/hooks/use-season-bindings'
@@ -39,7 +40,9 @@ export default function EpisodeRuleInput({
       className="grid min-w-0 gap-1.5 text-xs text-muted-foreground"
     >
       <div className="flex flex-wrap items-center gap-1.5">
-        <span title={ruleHint}>集号规则（取最靠后的集号，位置一样时排在前面的优先）</span>
+        <Tip content={ruleHint}>
+          <span>集号规则（取最靠后的集号，位置一样时排在前面的优先）</span>
+        </Tip>
         <InfoTip label="集号规则说明" content={ruleHint} />
       </div>
       {value.map((pattern, i) => (

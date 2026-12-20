@@ -1,4 +1,5 @@
 import { InfoTip } from '@/components/InfoTip'
+import { Tip } from '@/components/Tip'
 import { Input } from '@/components/ui/input'
 
 import { mappingHint } from './season-binding'
@@ -29,37 +30,36 @@ export default function MappingInputs({
   const input = 'h-8 w-16 text-right tabular-nums md:h-7 md:w-12 coarse:w-16'
   const hint = mappingHint(prefix)
   return (
-    <div
-      className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1.5 text-xs text-muted-foreground"
-      title={hint}
-    >
-      <span className="inline-flex items-center gap-1">
-        <span>{prefix}第</span>
-        <Input
-          aria-label={`${prefix}第几集`}
-          className={input}
-          inputMode="numeric"
-          aria-invalid={!from.valid}
-          value={from.text}
-          disabled={disabled}
-          onChange={(e) => from.onChange(e.target.value)}
-        />
-        <span>集</span>
-      </span>
-      <span className="inline-flex items-center gap-1">
-        <span>= 本地第</span>
-        <Input
-          aria-label="本地第几集"
-          className={input}
-          inputMode="numeric"
-          aria-invalid={!to.valid}
-          value={to.text}
-          disabled={disabled}
-          onChange={(e) => to.onChange(e.target.value)}
-        />
-        <span>集</span>
-        <InfoTip label="集号对应说明" content={hint} />
-      </span>
-    </div>
+    <Tip content={hint}>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1.5 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1">
+          <span>{prefix}第</span>
+          <Input
+            aria-label={`${prefix}第几集`}
+            className={input}
+            inputMode="numeric"
+            aria-invalid={!from.valid}
+            value={from.text}
+            disabled={disabled}
+            onChange={(e) => from.onChange(e.target.value)}
+          />
+          <span>集</span>
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span>= 本地第</span>
+          <Input
+            aria-label="本地第几集"
+            className={input}
+            inputMode="numeric"
+            aria-invalid={!to.valid}
+            value={to.text}
+            disabled={disabled}
+            onChange={(e) => to.onChange(e.target.value)}
+          />
+          <span>集</span>
+          <InfoTip label="集号对应说明" content={hint} />
+        </span>
+      </div>
+    </Tip>
   )
 }

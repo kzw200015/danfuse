@@ -25,7 +25,7 @@
   - `season_bindings` 只保留两种共用的表单列：`season_id`、`kind`（`collection` / `folder`）、标题（`title`）、集号规则（`episode_patterns`）、集号对应（`mapping_from`/`mapping_to`）、默认偏移（`default_offset_ms`，整数毫秒，新建或替换槽位绑定时继承，亦可通过 `PATCH /api/season-bindings/{id}/offset` 批量设定或叠加）、`created_at`，并建立 `(id, kind)` 唯一约束供子表复合外键引用。
   - 没有按季、合集的唯一约束：同一个合集可以在一季绑定多次（ADR 0011），同一个文件夹也可以在一季上传多次。`season_id` 上是普通索引。
   - 合集子表 `season_binding_collections`（主键 `season_binding_id`，复合外键 `(season_binding_id, kind)` 指向 `season_bindings` 级联删除，`CHECK (kind = 'collection')`）：保存 `adapter`、`ref`、可空的 `link`（贴的链接原样保存只用来编辑时预填，空串规整为 `NULL` 以兼容未来无链接合集，合集以 `ref` 为准）、`numbered_by_rule`、`finished`（平台完结标志）、`follow`、`status`、`last_error`、`last_checked_at`、`retry_after`（补建遇限流时的 20 分钟短退避截止时间）。
-- `season_binding_collection_items` 是合集上次列出的结果，不是表单。外键指向 `season_binding_collections (season_binding_id) ON DELETE CASCADE`，主键 `(season_binding_id, ref)`。`saveItems` 每次列出成功后按规范化的 ref 去重、增改，删掉不在了的。`number` 只存平台给的集号，按规则编号的合集为空，读取时再按季绑定现在的集号规则编号；`bangumi_episode_id`（可空正整数，`CHECK (bangumi_episode_id > 0)`）与目录表 `episodes.bangumi_episode_id` 对称存储，用于详情与编辑态本地离线预览还原精确匹配。`last_error`、`last_error_at` 是条目上次补建失败的原因，补建成功、或撞上同源约束跳过后清掉。条目的状态读取时现算，不存储。
+- `season_binding_collection_items` 是合集上次列出的结果，不是表单。外键指向 `season_binding_collections (season_binding_id) ON DELETE CASCADE`，主键 `(season_binding_id, ref)`。`saveItems` 每次列出成功后按规范化的 ref 去重、增改，删掉不在了的。`number` 只存平台给的集号，按规则编号的合集为空，读取时再按季绑定现在的集号规则编号；`bangumi_episode_id`（可空正整数，`CHECK (bangumi_episode_id > 0)`）与目录表 `episodes.bangumi_episode_id` 对称存储，用于详情与编辑态本地离线预览还原精确匹配。`last_error`、`last_error_at` 是条目上次补建失败的原因，补建成功、撞上同源约束跳过，以及保存表单或补建派生后条目已转为无需新建/替换状态（如显式忽略、起始集之前、对不上、目录无对应集）时自动清掉。条目的状态读取时现算，不存储。
 - 条目覆盖子表 `season_binding_overrides`（ADR 0015）：归入季绑定表单，外键 `season_binding_id` 指向 `season_bindings (id) ON DELETE CASCADE`，主键 `(season_binding_id, entry_key)`，联合 `CHECK` 守住 `entry_key <> ''` 且 `action = 'pin'` 必带 `episode_number >= 0`、`action = 'ignore'` 必为 `episode_number IS NULL`，并建立部分唯一索引 `UNIQUE (season_binding_id, episode_number) WHERE action = 'pin'` 防止同一季绑定内两个手动指定指向同一本地集号。`entry_key` 为稳定条目身份（合集为规范化 `ref`，文件夹为不含文件夹前缀的条目名称），目标保存为本地集号而非内部集 ID。仅在创建或保存表单时自动清理已不在当前有效条目中的过期覆盖（先删后插避免交换目标集号时撞唯一索引）；后台补建与追更只读不删，防止上游临时抖动丢失手工配置。
 - 文件夹的表单是 `season_binding_folder_entries`（复合外键 `(season_binding_id, kind)` 指向 `season_bindings` 级联删除，`CHECK (kind = 'folder')`）与统一文件集 `file_sets` / `file_set_files`：
   - 条目名称 `label` 不带文件夹名（子目录名，或去掉扩展名的文件名），唯一约束 `(season_binding_id, label)`。
@@ -223,7 +223,7 @@ DELETE /api/season-bindings/:id
   - 卡片上只读地显示集号对应，集号规则和集号对应都在"编辑"里改；`collection.sourceUrl` 为 `null` 时名称渲染为纯文本。
   - 合集另有追更开关、状态、上次检查和"补建中"。
   - 删除的确认框写明建出的绑定会连同弹幕一起删除，文件夹另加"上传的文件也一起删除"。
-  - `EntryTable` 用 `itemStatusText` 写出各条目的状态，上次失败的标红；表下用黄色提示列出 `emptySlots`。
+  - `EntryTable` 用 `itemStatusText` 写出各条目的状态，上次失败的以琥珀色写出原因；表下用黄色提示列出 `emptySlots`。
 - 季绑定的详情（`useSeasonBinding`，键 `['season-bindings', id]`）只在展开条目表、或合集正在补建时取。正在补建时每秒轮询，结束后让剧详情失效；季绑定的列表在剧详情里。
 - 写入成功后用 `useWatchSeasonBinding` 把返回的详情放进缓存，合集的轮询随即开始；两种季绑定都另外重新加载剧详情（文件夹的写入当场建出绑定，合集保存时当场删除没有条目的槽位）。
 

@@ -2,6 +2,7 @@ import { useRef, useState, type PointerEvent } from 'react'
 import { Slider } from '@base-ui/react/slider'
 
 import { InfoTip } from '@/components/InfoTip'
+import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { formatDurationMs } from '@/lib/time'
@@ -53,18 +54,19 @@ export default function DanmakuTimeControls({
         />
       )}
       <div className="flex shrink-0 items-center gap-1.5">
-        <Input
-          aria-label="跳到弹幕源时间"
-          title="输入秒、m:ss 或 h:mm:ss，回车或点跳转；清空后回到开头"
-          className="h-8 w-24 shrink-0 tabular-nums md:h-7 md:w-20"
-          placeholder="m:ss"
-          aria-invalid={!empty && typed === null}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') submit()
-          }}
-        />
+        <Tip content="输入秒、m:ss 或 h:mm:ss，回车或点跳转；清空后回到开头">
+          <Input
+            aria-label="跳到弹幕源时间"
+            className="h-8 w-24 shrink-0 tabular-nums md:h-7 md:w-20"
+            placeholder="m:ss"
+            aria-invalid={!empty && typed === null}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') submit()
+            }}
+          />
+        </Tip>
         <Button
           type="button"
           variant="outline"

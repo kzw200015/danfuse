@@ -3,6 +3,7 @@ import { TriangleAlertIcon } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router'
 
 import { deleteSeries, type Episode, type Season, type SeriesDetail } from '@/api/series'
+import { Tip } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -188,40 +189,37 @@ export default function SeriesColumn({
                 seasonName(se),
                 `已绑 ${status.bound}/${status.total}`,
                 status.following && '追更中',
-                status.issueCount > 0 && `${status.issueCount} 处失效/异常`,
+                status.failureCount > 0 && `${status.failureCount} 处补建/检查失败`,
               ].filter(Boolean)
               return (
-                <Link
-                  key={se.id}
-                  ref={selected ? scrollIntoView : undefined}
-                  to={path(series.id, se.id)}
-                  state={
-                    compact && mobileSeasonTab === 'bindings'
-                      ? { seasonTab: 'bindings' }
-                      : undefined
-                  }
-                  aria-current={selected ? 'true' : undefined}
-                  title={tipParts.join(' · ')}
-                  className={buttonVariants({
-                    size: 'xs',
-                    variant: selected ? 'secondary' : 'ghost',
-                    className: 'shrink-0 gap-1',
-                  })}
-                >
-                  {seasonLabel(se)}
-                  {status.issueCount > 0 && (
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-destructive" />
-                  )}
-                  {status.following && (
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
-                    />
-                  )}
-                  {status.incomplete && status.issueCount === 0 && (
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500/80" />
-                  )}
-                </Link>
+                <Tip key={se.id} content={tipParts.join(' · ')}>
+                  <Link
+                    ref={selected ? scrollIntoView : undefined}
+                    to={path(series.id, se.id)}
+                    state={
+                      compact && mobileSeasonTab === 'bindings'
+                        ? { seasonTab: 'bindings' }
+                        : undefined
+                    }
+                    aria-current={selected ? 'true' : undefined}
+                    className={buttonVariants({
+                      size: 'xs',
+                      variant: selected ? 'secondary' : 'ghost',
+                      className: 'shrink-0 gap-1',
+                    })}
+                  >
+                    {seasonLabel(se)}
+                    {status.failureCount > 0 && (
+                      <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500" />
+                    )}
+                    {status.following && (
+                      <span
+                        aria-hidden="true"
+                        className="size-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
+                      />
+                    )}
+                  </Link>
+                </Tip>
               )
             })}
           </nav>
@@ -260,24 +258,26 @@ export default function SeriesColumn({
             ) : (
               <>
                 {/* 季标题行：打开季面板 */}
-                <Link
-                  to={path(series.id, season.id)}
-                  title="查看整季"
-                  aria-current={seasonPanelOpen ? 'true' : undefined}
-                  className={cn(
-                    'flex items-center gap-2 px-3 py-2 text-xs hover:bg-muted/60',
-                    seasonPanelOpen && 'bg-muted',
-                  )}
-                >
-                  <span className="font-medium">{seasonName(season)}</span>
-                  {season.title && (
-                    <span className="truncate text-muted-foreground">{season.title}</span>
-                  )}
-                  <span className="shrink-0 text-muted-foreground">
-                    · {season.episodes.length} 集
-                  </span>
-                  <span className="ml-auto shrink-0 text-muted-foreground">整季 ›</span>
-                </Link>
+                <Tip content="查看整季">
+                  <Link
+                    to={path(series.id, season.id)}
+                    aria-label="查看整季"
+                    aria-current={seasonPanelOpen ? 'true' : undefined}
+                    className={cn(
+                      'flex items-center gap-2 px-3 py-2 text-xs hover:bg-muted/60',
+                      seasonPanelOpen && 'bg-muted',
+                    )}
+                  >
+                    <span className="font-medium">{seasonName(season)}</span>
+                    {season.title && (
+                      <span className="truncate text-muted-foreground">{season.title}</span>
+                    )}
+                    <span className="shrink-0 text-muted-foreground">
+                      · {season.episodes.length} 集
+                    </span>
+                    <span className="ml-auto shrink-0 text-muted-foreground">整季 ›</span>
+                  </Link>
+                </Tip>
                 <EpisodeList seriesId={series.id} season={season} selectedEpisodeId={episode?.id} />
               </>
             ))}
@@ -328,20 +328,18 @@ function EpisodeList({
   )
 }
 
-/** 集列表里一集的绑定数，有失效的绑定时标红；没有绑定时留空 */
+/** 集列表里一集的绑定数，保持中性样式；没有绑定时留空 */
 function BindingCount({ episode }: { episode: Episode }) {
   const total = episode.bindings.length
   const dead = episode.bindings.filter((b) => b.status === 'dead').length
   return (
     <span className="flex w-6 shrink-0 justify-end">
       {total > 0 && (
-        <Badge
-          variant={dead > 0 ? 'destructive' : 'secondary'}
-          className="h-4 px-1.5 text-[10px] tabular-nums"
-          title={dead > 0 ? `${total} 个绑定，${dead} 个失效` : `${total} 个绑定`}
-        >
-          {total}
-        </Badge>
+        <Tip content={dead > 0 ? `${total} 个绑定，含 ${dead} 个已失效` : `${total} 个绑定`}>
+          <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
+            {total}
+          </Badge>
+        </Tip>
       )}
     </span>
   )

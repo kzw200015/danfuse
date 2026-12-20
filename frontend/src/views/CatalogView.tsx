@@ -4,6 +4,7 @@ import { useParams } from 'react-router'
 
 import { isApiStatus } from '@/api/request'
 import type { SeriesDetail } from '@/api/series'
+import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { useBelowBreakpoint, useMinBreakpoint } from '@/hooks/use-media-query'
@@ -82,17 +83,18 @@ export default function CatalogView() {
           !isMobile && (
             <div className="flex w-10 shrink-0 flex-col items-center border-r bg-muted/20 py-2">
               {isDesktopXl ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="展开剧列表"
-                  title="展开剧列表"
-                  aria-expanded={false}
-                  onClick={toggleDesktopSidebar}
-                >
-                  <PanelLeftOpenIcon />
-                </Button>
+                <Tip content="展开剧列表">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="展开剧列表"
+                    aria-expanded={false}
+                    onClick={toggleDesktopSidebar}
+                  >
+                    <PanelLeftOpenIcon />
+                  </Button>
+                </Tip>
               ) : (
                 <CatalogDrawerButton />
               )}

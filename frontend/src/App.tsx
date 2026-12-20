@@ -9,8 +9,10 @@ import {
 import { NavLink, Outlet } from 'react-router'
 
 import { SyncNavStatus } from '@/components/SyncStatus'
+import { Tip } from '@/components/Tip'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { useBelowBreakpoint } from '@/hooks/use-media-query'
 import { useSettings } from '@/hooks/use-settings'
 import { useLatestSyncRun } from '@/hooks/use-sync-runs'
@@ -34,72 +36,74 @@ export default function App() {
   const isMobile = useBelowBreakpoint('md')
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-foreground">
-      {!isMobile && (
-        <header className="sticky top-0 z-30 shrink-0 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
-          <div className="flex h-12 items-center gap-4 px-4">
-            <span className="font-semibold">Danfuse</span>
-            <nav aria-label="主导航" className="flex items-center gap-1">
-              {navItems.map((item) => (
+    <TooltipProvider delay={200}>
+      <div className="flex min-h-dvh flex-col bg-background pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-foreground">
+        {!isMobile && (
+          <header className="sticky top-0 z-30 shrink-0 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
+            <div className="flex h-12 items-center gap-4 px-4">
+              <span className="font-semibold">Danfuse</span>
+              <nav aria-label="主导航" className="flex items-center gap-1">
+                {navItems.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    className={({ isActive }) =>
+                      cn(buttonVariants({ variant: 'ghost', size: 'sm' }), isActive && 'bg-muted')
+                    }
+                  >
+                    {item.label}
+                    {item.to === '/sync' && <SyncNavStatus run={latestRun} />}
+                    {item.to === '/settings' && hasInvalidSourceAuth && <SourceAuthAlertDot />}
+                  </NavLink>
+                ))}
+              </nav>
+              <ThemeToggleButton />
+            </div>
+          </header>
+        )}
+
+        {/* 根容器按浏览器自然文档流滚动；移动端为固定底部 Tab Bar 与底部安全区预留留白 */}
+        <main className={cn('min-w-0 flex-1', isMobile && 'pb-(--app-bottom-nav-h)')}>
+          <Outlet />
+        </main>
+
+        {isMobile && (
+          <nav
+            aria-label="底部导航"
+            className="fixed inset-x-0 bottom-0 z-40 flex items-stretch border-t bg-background/95 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur supports-[backdrop-filter]:bg-background/80"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon
+              return (
                 <NavLink
                   key={item.to}
                   to={item.to}
                   className={({ isActive }) =>
-                    cn(buttonVariants({ variant: 'ghost', size: 'sm' }), isActive && 'bg-muted')
+                    cn(
+                      'relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-xs transition-colors',
+                      isActive
+                        ? 'font-medium text-foreground'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )
                   }
                 >
-                  {item.label}
-                  {item.to === '/sync' && <SyncNavStatus run={latestRun} />}
-                  {item.to === '/settings' && hasInvalidSourceAuth && <SourceAuthAlertDot />}
+                  <Icon className="size-5" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1 leading-none">
+                    {item.label}
+                    {item.to === '/sync' && <SyncNavStatus run={latestRun} />}
+                  </span>
+                  {item.to === '/settings' && hasInvalidSourceAuth && (
+                    <SourceAuthAlertDot className="absolute top-2 left-[calc(50%+0.55rem)]" />
+                  )}
                 </NavLink>
-              ))}
-            </nav>
-            <ThemeToggleButton />
-          </div>
-        </header>
-      )}
+              )
+            })}
+          </nav>
+        )}
 
-      {/* 根容器按浏览器自然文档流滚动；移动端为固定底部 Tab Bar 与底部安全区预留留白 */}
-      <main className={cn('min-w-0 flex-1', isMobile && 'pb-(--app-bottom-nav-h)')}>
-        <Outlet />
-      </main>
-
-      {isMobile && (
-        <nav
-          aria-label="底部导航"
-          className="fixed inset-x-0 bottom-0 z-40 flex items-stretch border-t bg-background/95 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur supports-[backdrop-filter]:bg-background/80"
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  cn(
-                    'relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-xs transition-colors',
-                    isActive
-                      ? 'font-medium text-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )
-                }
-              >
-                <Icon className="size-5" aria-hidden="true" />
-                <span className="inline-flex items-center gap-1 leading-none">
-                  {item.label}
-                  {item.to === '/sync' && <SyncNavStatus run={latestRun} />}
-                </span>
-                {item.to === '/settings' && hasInvalidSourceAuth && (
-                  <SourceAuthAlertDot className="absolute top-2 left-[calc(50%+0.55rem)]" />
-                )}
-              </NavLink>
-            )
-          })}
-        </nav>
-      )}
-
-      <Toaster richColors />
-    </div>
+        <Toaster richColors />
+      </div>
+    </TooltipProvider>
   )
 }
 
@@ -109,27 +113,29 @@ function ThemeToggleButton() {
   const label = isDark ? '切换为浅色' : '切换为深色'
 
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      className="ml-auto"
-      aria-label={label}
-      title={label}
-      onClick={() => setTheme(isDark ? 'light' : 'dark')}
-    >
-      {isDark ? <SunIcon /> : <MoonIcon />}
-    </Button>
+    <Tip content={label}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="ml-auto"
+        aria-label={label}
+        onClick={() => setTheme(isDark ? 'light' : 'dark')}
+      >
+        {isDark ? <SunIcon /> : <MoonIcon />}
+      </Button>
+    </Tip>
   )
 }
 
 function SourceAuthAlertDot({ className }: { className?: string }) {
   return (
-    <span
-      role="img"
-      aria-label="有远端弹幕源凭据疑似失效"
-      title="有远端弹幕源凭据疑似失效"
-      className={cn('size-2 shrink-0 rounded-full bg-destructive', className)}
-    />
+    <Tip content="有远端弹幕源凭据疑似失效">
+      <span
+        role="img"
+        aria-label="有远端弹幕源凭据疑似失效"
+        className={cn('size-2 shrink-0 rounded-full bg-destructive', className)}
+      />
+    </Tip>
   )
 }

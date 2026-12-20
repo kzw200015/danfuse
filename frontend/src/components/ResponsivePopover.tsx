@@ -1,6 +1,7 @@
 import { useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 import { XIcon } from 'lucide-react'
 
+import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import {
   Popover,
@@ -23,6 +24,8 @@ import { cn } from '@/lib/utils'
 export interface ResponsivePopoverProps {
   /** 触发元素（透传给 Base UI Trigger 的 render 属性） */
   trigger: ReactElement
+  /** 触发元素的桌面端悬停提示 */
+  triggerTip?: ReactNode
   /** 弹层标题，同时用作无障碍名称 */
   title: ReactNode
   children: ReactNode | ((controls: { close: () => void }) => ReactNode)
@@ -40,6 +43,7 @@ export interface ResponsivePopoverProps {
  */
 export function ResponsivePopover({
   trigger,
+  triggerTip,
   title,
   children,
   open,
@@ -84,7 +88,9 @@ export function ResponsivePopover({
 
   return (
     <Popover open={isOpen} onOpenChange={handleOpenChange}>
-      <PopoverTrigger render={trigger} />
+      <Tip content={triggerTip}>
+        <PopoverTrigger render={trigger} />
+      </Tip>
       <PopoverContent align={align} anchor={anchor} className={popoverClassName}>
         <PopoverHeader>
           <PopoverTitle>{title}</PopoverTitle>

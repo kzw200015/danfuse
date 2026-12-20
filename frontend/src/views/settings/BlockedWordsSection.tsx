@@ -14,6 +14,7 @@ import {
 } from '@/api/blocked-words'
 import { ErrorNote } from '@/components/ErrorNote'
 import { SearchInput } from '@/components/SearchInput'
+import { Tip } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -253,16 +254,17 @@ const BlockedWordList = memo(function BlockedWordList() {
                 >
                   {word.pattern}
                 </span>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  title="删除"
-                  aria-label={`删除屏蔽词 ${word.pattern}`}
-                  disabled={deleting}
-                  onClick={() => remove.mutate(word)}
-                >
-                  {deleting ? <Loader2Icon className="animate-spin" /> : <Trash2Icon />}
-                </Button>
+                <Tip content="删除">
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`删除屏蔽词 ${word.pattern}`}
+                    disabled={deleting}
+                    onClick={() => remove.mutate(word)}
+                  >
+                    {deleting ? <Loader2Icon className="animate-spin" /> : <Trash2Icon />}
+                  </Button>
+                </Tip>
               </li>
             )
           })}

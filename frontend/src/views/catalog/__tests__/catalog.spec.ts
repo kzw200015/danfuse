@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Binding, BindingStatus } from '@/api/bindings'
+import type { CollectionSeasonBinding } from '@/api/season-bindings'
 import type { Episode, Season, SeriesDetail, SeriesSummary, SeriesType } from '@/api/series'
 import {
   appendFilesMessage,
@@ -47,8 +48,8 @@ function summary(
     episodeCount: 1,
     boundEpisodeCount: 0,
     bindingCount: 0,
-    deadBindingCount: 0,
-    seasonBindingErrorCount: 0,
+    deadSourceCount: 0,
+    seasonBindingFailureCount: 0,
     following: false,
   } satisfies SeriesSummary
 }
@@ -68,6 +69,61 @@ function season(id: number, number: number, episodeIds: number[] = []): Season {
       bangumiEpisodeId: null,
       bindings: [],
     })),
+  }
+}
+
+function remoteBinding(
+  id: number,
+  status: BindingStatus,
+  lastError: string | null = null,
+): Binding {
+  return {
+    id,
+    kind: 'remote',
+    adapter: 'bilibili',
+    sourceUrl: null,
+    sourceLabel: 'B 站投稿',
+    seasonBindingId: null,
+    title: `源 ${id}`,
+    duration: null,
+    offset: 0,
+    danmakuCount: 1,
+    maxTimeMs: 0,
+    contentVersion: 1,
+    status,
+    lastFetchedAt: '2026-01-01T00:00:00Z',
+    fetchAttemptedAt: '2026-01-01T00:00:00Z',
+    lastError,
+  }
+}
+
+function collectionBinding(patch: Partial<CollectionSeasonBinding> = {}): CollectionSeasonBinding {
+  return {
+    id: 1,
+    seasonId: 1,
+    kind: 'collection',
+    title: '合集',
+    mappingFrom: 1,
+    mappingTo: 1,
+    episodePatterns: [],
+    overrides: [],
+    defaultOffset: 0,
+    bindingCount: 0,
+    createdAt: '2026-01-01T00:00:00Z',
+    adapter: 'bilibili',
+    link: null,
+    sourceUrl: null,
+    sourceLabel: 'B 站番剧',
+    numberedByRule: false,
+    finished: false,
+    follow: true,
+    status: 'active',
+    lastError: null,
+    lastCheckedAt: null,
+    running: false,
+    failedItemCount: 0,
+    pendingItemCount: 0,
+    ...patch,
   }
 }
 
@@ -423,24 +479,34 @@ describe('parseTimestamp', () => {
 })
 
 describe('parseCatalogQuery / updateCatalogSearch', () => {
-  it('往返读写搜索词、分类、筛选与排序，仅写入非默认值', () => {
+  it('往返读写搜索词、分类、拆分后的失败/失效筛选与排序，仅写入非默认值', () => {
     const initial = new URLSearchParams()
     const next = updateCatalogSearch(initial, {
       keyword: '星海',
       category: 'tv',
       sort: 'unbound',
-      filters: { ...defaultSeriesFilters, issuesOnly: true, incompleteOnly: true },
+      filters: {
+        ...defaultSeriesFilters,
+        failuresOnly: true,
+        deadOnly: true,
+        incompleteOnly: true,
+      },
     })
     expect(next.toString()).toContain('q=')
     expect(next.get('type')).toBe('tv')
     expect(next.get('sort')).toBe('unbound')
-    expect(next.get('filter')).toBe('incomplete,issues')
+    expect(next.get('filter')).toBe('incomplete,failures,dead')
 
     expect(parseCatalogQuery(next)).toEqual({
       keyword: '星海',
       category: 'tv',
       sort: 'unbound',
-      filters: { ...defaultSeriesFilters, issuesOnly: true, incompleteOnly: true },
+      filters: {
+        ...defaultSeriesFilters,
+        failuresOnly: true,
+        deadOnly: true,
+        incompleteOnly: true,
+      },
     })
 
     const reset = updateCatalogSearch(next, {
@@ -454,23 +520,24 @@ describe('parseCatalogQuery / updateCatalogSearch', () => {
 })
 
 describe('filterSeries 新增筛选与排序', () => {
-  it('支持未绑完、完全未绑定、有失效或异常（含季绑定异常）筛选与标题/未绑集数排序', () => {
+  it('将补建/检查失败与失效源独立筛选，互不串扰', () => {
     const a = { ...summary(1, '乙剧', null, 2020), episodeCount: 12, boundEpisodeCount: 12 }
     const b = {
       ...summary(2, '甲剧', null, 2021),
       episodeCount: 12,
       boundEpisodeCount: 2,
-      seasonBindingErrorCount: 1,
+      seasonBindingFailureCount: 1,
     }
     const c = {
       ...summary(3, '丙剧', null, 2022),
       episodeCount: 6,
       boundEpisodeCount: 0,
-      deadBindingCount: 1,
+      deadSourceCount: 1,
     }
     expect(filterSeries([a, b, c], { incompleteOnly: true }).map((s) => s.id)).toEqual([3, 2])
     expect(filterSeries([a, b, c], { unboundOnly: true }).map((s) => s.id)).toEqual([3])
-    expect(filterSeries([a, b, c], { issuesOnly: true }).map((s) => s.id)).toEqual([3, 2])
+    expect(filterSeries([a, b, c], { failuresOnly: true }).map((s) => s.id)).toEqual([2])
+    expect(filterSeries([a, b, c], { deadOnly: true }).map((s) => s.id)).toEqual([3])
     expect(filterSeries([a, b, c], { sort: 'title' }).map((s) => s.title)).toEqual([
       '丙剧',
       '甲剧',
@@ -489,16 +556,79 @@ describe('computeOffsetForTarget', () => {
 })
 
 describe('seasonStatusSummary', () => {
-  it('汇总季绑定数、失效/季异常、追更与未绑完状态', () => {
-    const se = season(1, 1, [10, 11])
-    expect(seasonStatusSummary(se)).toEqual({
-      bound: 0,
-      total: 2,
-      dead: 0,
-      seasonErrors: 0,
-      issueCount: 0,
-      incomplete: true,
-      following: false,
-    })
+  it.each<{
+    name: string
+    patch: Partial<Season>
+    wantFailureCount: number
+    wantFollowing: boolean
+  }>([
+    {
+      name: '单集失效与单集临时重拉失败均不计入季失败数',
+      patch: {
+        episodes: [
+          {
+            id: 10,
+            number: 1,
+            title: null,
+            duration: null,
+            bangumiEpisodeId: null,
+            bindings: [
+              remoteBinding(1, 'dead', '视频不存在'),
+              remoteBinding(2, 'active', '请求被限流'),
+            ],
+          },
+        ],
+      },
+      wantFailureCount: 0,
+      wantFollowing: false,
+    },
+    {
+      name: '合集失效即使开着追更且带 lastError 也不计入失败数',
+      patch: {
+        seasonBindings: [
+          collectionBinding({ status: 'dead', follow: true, lastError: '合集不存在或已删除' }),
+        ],
+      },
+      wantFailureCount: 0,
+      wantFollowing: true,
+    },
+    {
+      name: '已关闭追更的合集历史检查失败不计入失败数',
+      patch: {
+        seasonBindings: [
+          collectionBinding({ status: 'active', follow: false, lastError: '请求被限流' }),
+        ],
+      },
+      wantFailureCount: 0,
+      wantFollowing: false,
+    },
+    {
+      name: '追更开启的活跃合集检查失败与条目补建失败合并计入',
+      patch: {
+        seasonBindings: [
+          collectionBinding({
+            id: 1,
+            status: 'active',
+            follow: true,
+            lastError: '网络超时',
+            failedItemCount: 2,
+          }),
+          collectionBinding({
+            id: 2,
+            status: 'active',
+            follow: false,
+            lastError: '历史错误',
+            failedItemCount: 1,
+          }),
+        ],
+      },
+      wantFailureCount: 4,
+      wantFollowing: true,
+    },
+  ])('$name', ({ patch, wantFailureCount, wantFollowing }) => {
+    const se: Season = { ...season(1, 1, [10, 11]), ...patch }
+    const got = seasonStatusSummary(se)
+    expect(got.failureCount).toBe(wantFailureCount)
+    expect(got.following).toBe(wantFollowing)
   })
 })

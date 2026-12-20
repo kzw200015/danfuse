@@ -27,6 +27,7 @@ import type { Binding, DanmakuItem, DanmakuMode } from '@/api/bindings'
 import { createBlockedWord } from '@/api/blocked-words'
 import { ErrorNote } from '@/components/ErrorNote'
 import { SearchInput } from '@/components/SearchInput'
+import { Tip } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import {
@@ -124,22 +125,23 @@ function BindingDanmakuDialogInner({
   const [open, setOpen] = useState(false)
 
   const trigger = (
-    <Button variant="outline" size="xs" className="-my-1" title="查看弹幕">
+    <Button variant="outline" size="xs" className="-my-1">
       <MessageSquareTextIcon />
       {count}
     </Button>
   )
   const summary = `${binding.title} · 共 ${binding.danmakuCount.toLocaleString()} 条`
   const blockedWordsTestLink = (
-    <Link
-      to={blockedWordsTestPath(episodeId)}
-      className={buttonVariants({ variant: 'outline', size: 'xs' })}
-      title="携带当前集 ID 前往设置页试测屏蔽词"
-      onClick={() => setOpen(false)}
-    >
-      <FlaskConicalIcon className="size-3.5" />
-      屏蔽词试测
-    </Link>
+    <Tip content="携带当前集 ID 前往设置页试测屏蔽词">
+      <Link
+        to={blockedWordsTestPath(episodeId)}
+        className={buttonVariants({ variant: 'outline', size: 'xs' })}
+        onClick={() => setOpen(false)}
+      >
+        <FlaskConicalIcon className="size-3.5" />
+        屏蔽词试测
+      </Link>
+    </Tip>
   )
 
   if (isMobile) {
@@ -179,7 +181,9 @@ function BindingDanmakuDialogInner({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={trigger} />
+      <Tip content="查看弹幕">
+        <DialogTrigger render={trigger} />
+      </Tip>
       {/* 贴顶显示：弹幕区域高度随内容伸缩；按 dvh 限高 */}
       <DialogContent className="top-[8vh] flex max-h-[84dvh] translate-y-0 flex-col md:max-w-2xl">
         <DialogHeader className="pr-8">
@@ -626,40 +630,43 @@ function DanmakuQuickActions({
           : 'inline-flex items-center justify-end gap-0.5'
       }
     >
-      <Button
-        type="button"
-        variant="ghost"
-        size={size}
-        className={buttonClass}
-        aria-label="设为对轴参考"
-        title="设为对轴参考"
-        onClick={() => onAlign(item)}
-      >
-        <CrosshairIcon className={iconClass} />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size={size}
-        className={buttonClass}
-        aria-label="复制正文"
-        title="复制正文"
-        onClick={() => onCopy(item.text)}
-      >
-        <CopyIcon className={iconClass} />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size={size}
-        className={buttonClass}
-        aria-label="快捷屏蔽"
-        title="加入关键词屏蔽词"
-        disabled={blocking}
-        onClick={() => onBlock(item.text)}
-      >
-        <BanIcon className={iconClass} />
-      </Button>
+      <Tip content="设为对轴参考">
+        <Button
+          type="button"
+          variant="ghost"
+          size={size}
+          className={buttonClass}
+          aria-label="设为对轴参考"
+          onClick={() => onAlign(item)}
+        >
+          <CrosshairIcon className={iconClass} />
+        </Button>
+      </Tip>
+      <Tip content="复制正文">
+        <Button
+          type="button"
+          variant="ghost"
+          size={size}
+          className={buttonClass}
+          aria-label="复制正文"
+          onClick={() => onCopy(item.text)}
+        >
+          <CopyIcon className={iconClass} />
+        </Button>
+      </Tip>
+      <Tip content="加入关键词屏蔽词">
+        <Button
+          type="button"
+          variant="ghost"
+          size={size}
+          className={buttonClass}
+          aria-label="快捷屏蔽"
+          disabled={blocking}
+          onClick={() => onBlock(item.text)}
+        >
+          <BanIcon className={iconClass} />
+        </Button>
+      </Tip>
     </div>
   )
 }
@@ -695,12 +702,13 @@ const DanmakuCompactItem = memo(function DanmakuCompactItem({
             </Badge>
           )}
           {showColor && (
-            <span
-              aria-label={`颜色 ${color}`}
-              title={color}
-              className="inline-block size-2.5 shrink-0 rounded-full ring-1 ring-foreground/20"
-              style={{ backgroundColor: color }}
-            />
+            <Tip content={color}>
+              <span
+                aria-label={`颜色 ${color}`}
+                className="inline-block size-2.5 shrink-0 rounded-full ring-1 ring-foreground/20"
+                style={{ backgroundColor: color }}
+              />
+            </Tip>
           )}
         </div>
         <DanmakuQuickActions
@@ -744,12 +752,13 @@ const DanmakuRow = memo(function DanmakuRow({
       <TableCell className="px-1.5 sm:px-2">{modeLabel}</TableCell>
       <TableCell className="px-1.5 sm:px-2">
         {showColor && (
-          <span
-            aria-label={`颜色 ${color}`}
-            title={color}
-            className="inline-block size-2.5 rounded-full ring-1 ring-foreground/20"
-            style={{ backgroundColor: color }}
-          />
+          <Tip content={color}>
+            <span
+              aria-label={`颜色 ${color}`}
+              className="inline-block size-2.5 rounded-full ring-1 ring-foreground/20"
+              style={{ backgroundColor: color }}
+            />
+          </Tip>
         )}
       </TableCell>
       <TableCell className="px-1.5 whitespace-normal break-all sm:px-2">{item.text}</TableCell>

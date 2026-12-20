@@ -259,14 +259,23 @@ function summarize({ seasons, ...series }: SeriesDetail): SeriesSummary {
     episodeCount: episodes.length,
     boundEpisodeCount: episodes.filter((e) => e.bindings.length > 0).length,
     bindingCount: bindings.length,
-    deadBindingCount: bindings.filter((b) => b.status === 'dead').length,
-    seasonBindingErrorCount: seasons.reduce(
+    deadSourceCount:
+      bindings.filter((b) => b.status === 'dead').length +
+      seasons.reduce(
+        (sum, se) =>
+          sum +
+          se.seasonBindings.filter((sb) => sb.kind === 'collection' && sb.status === 'dead').length,
+        0,
+      ),
+    seasonBindingFailureCount: seasons.reduce(
       (sum, se) =>
         sum +
         se.seasonBindings.reduce(
           (acc, sb) =>
             sb.kind === 'collection'
-              ? acc + (sb.status === 'dead' || sb.lastError !== null ? 1 : 0) + sb.failedItemCount
+              ? acc +
+                (sb.status === 'active' && sb.follow && sb.lastError !== null ? 1 : 0) +
+                sb.failedItemCount
               : acc,
           0,
         ),

@@ -1,5 +1,6 @@
 import { ChevronDownIcon, DownloadIcon } from 'lucide-react'
 
+import { Tip } from '@/components/Tip'
 import { Button, buttonVariants } from '@/components/ui/button'
 import {
   DropdownMenuGroup,
@@ -34,20 +35,26 @@ export default function ExportButton({
 }) {
   if (disabled) {
     return (
-      <Button variant="outline" size="sm" title={title} disabled>
-        <DownloadIcon />
-        {label}
-      </Button>
+      <Tip content={title}>
+        <span className="inline-flex">
+          <Button variant="outline" size="sm" disabled>
+            <DownloadIcon />
+            {label}
+          </Button>
+        </span>
+      </Tip>
     )
   }
   if (options && options.length > 0) {
     return (
       <Popover>
-        <PopoverTrigger render={<Button variant="outline" size="sm" title={title} />}>
-          <DownloadIcon />
-          {label}
-          <ChevronDownIcon className="size-3.5 opacity-60" />
-        </PopoverTrigger>
+        <Tip content={title}>
+          <PopoverTrigger render={<Button variant="outline" size="sm" />}>
+            <DownloadIcon />
+            {label}
+            <ChevronDownIcon className="size-3.5 opacity-60" />
+          </PopoverTrigger>
+        </Tip>
         <PopoverContent align="end" className="grid w-64 gap-1 p-1.5">
           {options.map((opt) => (
             <a
@@ -65,15 +72,12 @@ export default function ExportButton({
     )
   }
   return (
-    <a
-      href={href}
-      download
-      className={buttonVariants({ variant: 'outline', size: 'sm' })}
-      title={title}
-    >
-      <DownloadIcon />
-      {label}
-    </a>
+    <Tip content={title}>
+      <a href={href} download className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+        <DownloadIcon />
+        {label}
+      </a>
+    </Tip>
   )
 }
 

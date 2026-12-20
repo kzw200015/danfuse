@@ -228,8 +228,12 @@ func folderForm() seasonbindingsvc.FolderForm {
 	}
 }
 
-// TestListSeriesStats ListSeries 正确统计 binding_remotes 的 dead_binding_count 与 season_binding_collections 的 following
-// （文件夹季绑定与文件绑定不影响这两项）。
+// TestListSeriesStats ListSeries 正确统计失效源（单集失效绑定 + 合集失效季绑定）、
+// 季绑定补建/检查失败（条目补建失败 + 追更开启且未失效的合集检查失败）与 following：
+//   - 文件夹季绑定与文件绑定不影响这些统计；
+//   - 单集绑定的临时拉取失败（active + last_error）不计入失败或失效；
+//   - 合集失效时伴随的 last_error 归入失效源，不计入失败；
+//   - 关闭追更后，合集检查失败不再计入失败，但条目补建失败仍照常计入。
 func TestListSeriesStats(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -237,18 +241,35 @@ func TestListSeriesStats(t *testing.T) {
 		seedBindings(t, pool)
 		env := testenv.NewWithPool(t, pool)
 
-		// 给剧 1 的集 1 加一个独立文件绑定，给剧 1 的第 1 季建一个合集季绑定（follow=true）
+		// 剧 1 集 1 加一个独立文件绑定；剧 1 季 1 建两个合集季绑定（一个活跃检查失败、一个合集已失效）
 		if _, err := env.Bindings.CreateFromFiles(t.Context(), 1, []danmakufile.File{testenv.Snapshot1("manual.xml")}); err != nil {
 			t.Fatal(err)
 		}
-		sbID := testenv.InsertCollectionSeasonBinding(t, pool, 1, "s", 1, 1)
-		// 给剧 2（季 3）只建一个文件夹季绑定，不应该让剧 2 的 following 为 true
+		sbActiveFail := testenv.InsertCollectionSeasonBinding(t, pool, 1, "active-col", 1, 1)
+		sbDead := testenv.InsertCollectionSeasonBinding(t, pool, 1, "dead-col", 1, 1)
+		// 剧 2（季 3）只建一个文件夹季绑定，不应该让剧 2 的 following、失效或失败非零
 		testenv.InsertFolderSeasonBinding(t, pool, 3, "长夜灯塔", 1, 1, testenv.FolderEntry{
 			Label: "01", Files: []danmakufile.File{testenv.Snapshot1("01.xml")},
 		})
 
-		// 标记剧 1 的一个远端绑定为 dead
-		if _, err := pool.Exec(t.Context(), `UPDATE binding_remotes SET status = 'dead' WHERE binding_id = 1`); err != nil {
+		// 剧 1：绑定 1 标为 dead；绑定 2 处于 active + 临时拉取失败（不计入失效也不计入失败）
+		if _, err := pool.Exec(t.Context(), `
+			UPDATE binding_remotes SET status = 'dead', last_error = '视频不存在' WHERE binding_id = 1;
+			UPDATE binding_remotes SET last_error = '请求被限流' WHERE binding_id = 2;
+		`); err != nil {
+			t.Fatal(err)
+		}
+		// 活跃合集（follow=true）存在检查失败 + 1 条补建失败条目；失效合集（follow=true）同时带 last_error（只算失效不算失败）
+		if _, err := pool.Exec(t.Context(), `UPDATE season_binding_collections SET last_error = '合集检查限流' WHERE season_binding_id = $1`, sbActiveFail); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(t.Context(), `UPDATE season_binding_collections SET status = 'dead', last_error = '合集已删除' WHERE season_binding_id = $1`, sbDead); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(t.Context(), `
+			INSERT INTO season_binding_collection_items (season_binding_id, ref, "position", number, label, last_error, last_error_at)
+			VALUES ($1, '{"ep":1}'::jsonb, 1, 1, '第1集', '拉取超时', now())
+		`, sbActiveFail); err != nil {
 			t.Fatal(err)
 		}
 
@@ -259,21 +280,21 @@ func TestListSeriesStats(t *testing.T) {
 		if len(got) != 2 {
 			t.Fatalf("ListSeries returned %d series, want 2", len(got))
 		}
-		// 剧 1：2 季 3 集，已绑定 2 集，4 个绑定（3 个远端 + 1 个文件），1 个失效，following=true
+		// 剧 1：1 失效单集 + 1 失效合集 = 2 失效源；1 追更中活跃合集检查失败 + 1 条目补建失败 = 2 失败
 		s1 := got[0]
 		if s1.SeasonCount != 2 || s1.EpisodeCount != 3 || s1.BoundEpisodeCount != 2 ||
-			s1.BindingCount != 4 || s1.DeadBindingCount != 1 || !s1.Following {
+			s1.BindingCount != 4 || s1.DeadSourceCount != 2 || s1.SeasonBindingFailureCount != 2 || !s1.Following {
 			t.Errorf("series 1 summary = %+v", s1)
 		}
-		// 剧 2：1 季 1 集，1 个远端绑定（active），0 个失效，following=false
+		// 剧 2：1 季 1 集，1 个远端绑定（active），0 失效源，0 失败，following=false
 		s2 := got[1]
 		if s2.SeasonCount != 1 || s2.EpisodeCount != 1 || s2.BoundEpisodeCount != 1 ||
-			s2.BindingCount != 1 || s2.DeadBindingCount != 0 || s2.Following {
+			s2.BindingCount != 1 || s2.DeadSourceCount != 0 || s2.SeasonBindingFailureCount != 0 || s2.Following {
 			t.Errorf("series 2 summary = %+v", s2)
 		}
 
-		// 关闭剧 1 合集季绑定的追更后 following 变为 false
-		if _, err := pool.Exec(t.Context(), `UPDATE season_binding_collections SET follow = false WHERE season_binding_id = $1`, sbID); err != nil {
+		// 关闭全部追更后：following=false，合集检查失败不再计入，但 1 条条目补建失败仍保留，2 失效源不变
+		if _, err := pool.Exec(t.Context(), `UPDATE season_binding_collections SET follow = false WHERE season_binding_id IN ($1, $2)`, sbActiveFail, sbDead); err != nil {
 			t.Fatal(err)
 		}
 		got, err = env.Catalog.ListSeries(t.Context())
@@ -282,6 +303,12 @@ func TestListSeriesStats(t *testing.T) {
 		}
 		if got[0].Following {
 			t.Error("series 1 following = true after unfollow, want false")
+		}
+		if got[0].DeadSourceCount != 2 {
+			t.Errorf("series 1 DeadSourceCount after unfollow = %d, want 2", got[0].DeadSourceCount)
+		}
+		if got[0].SeasonBindingFailureCount != 1 {
+			t.Errorf("series 1 SeasonBindingFailureCount after unfollow = %d, want 1", got[0].SeasonBindingFailureCount)
 		}
 	})
 }

@@ -16,6 +16,7 @@ import {
   type EpisodeRuleForm,
 } from '@/api/season-bindings'
 import { InfoTip } from '@/components/InfoTip'
+import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -326,17 +327,18 @@ function CollectionFormBody({
             <div className="text-xs text-muted-foreground">{target.binding.sourceLabel}</div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={save.isPending}
-              title="重新请求远端平台获取最新分集列表"
-              onClick={() => result.forceRefresh()}
-            >
-              <RefreshCwIcon />
-              刷新合集
-            </Button>
+            <Tip content="重新请求远端平台获取最新分集列表">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={save.isPending}
+                onClick={() => result.forceRefresh()}
+              >
+                <RefreshCwIcon />
+                刷新合集
+              </Button>
+            </Tip>
             {(searchSources.length > 0 || canCollectionLink) && (
               <Button
                 type="button"
@@ -426,16 +428,17 @@ function CollectionFormBody({
                     预览
                   </Button>
                   {target.kind === 'edit' && savedLink && !linkDirty && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={save.isPending}
-                      title="重新请求远端平台获取最新分集列表"
-                      onClick={() => result.forceRefresh()}
-                    >
-                      <RefreshCwIcon />
-                      刷新合集
-                    </Button>
+                    <Tip content="重新请求远端平台获取最新分集列表">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={save.isPending}
+                        onClick={() => result.forceRefresh()}
+                      >
+                        <RefreshCwIcon />
+                        刷新合集
+                      </Button>
+                    </Tip>
                   )}
                 </div>
               </form>

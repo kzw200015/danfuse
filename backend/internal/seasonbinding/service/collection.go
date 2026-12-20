@@ -327,7 +327,11 @@ func (s *Service) saveCollectionTx(ctx context.Context, tx pgx.Tx, id int64, f C
 	if err != nil {
 		return 0, err
 	}
-	episodeIDs := Derive(entries, f.Mapping, episodes, overridesToMap(cleaned)).emptyEpisodeIDs()
+	plan := Derive(entries, f.Mapping, episodes, overridesToMap(cleaned))
+	if err := clearNonPendingItemErrors(ctx, q, id, plan.Items); err != nil {
+		return 0, err
+	}
+	episodeIDs := plan.emptyEpisodeIDs()
 	if len(episodeIDs) == 0 {
 		return 0, nil
 	}
