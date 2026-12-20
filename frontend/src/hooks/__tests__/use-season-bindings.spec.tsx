@@ -33,6 +33,7 @@ function makePreview(title: string): Preview {
         current: false,
         items: [],
         removed: [],
+        overrides: [],
         summary: { create: 0, replace: 0, remove: 0, keep: 0 },
       },
     ],

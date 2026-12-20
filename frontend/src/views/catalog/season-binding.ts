@@ -1,5 +1,6 @@
 import type {
   Candidate,
+  EntryOverride,
   EpisodeRuleForm,
   Item,
   SeasonBinding,
@@ -41,6 +42,8 @@ function statusText(item: Item) {
       return '在起点之前'
     case 'noEpisode':
       return '目录里没有这一集'
+    case 'ignored':
+      return '已忽略'
   }
 }
 
@@ -129,12 +132,47 @@ export function defaultRules(episodePatterns: string[]): EpisodeRuleForm {
   return { episodePatterns, mappingFrom: 1, mappingTo: 1 }
 }
 
-/** 编辑季绑定时集号规则、集号对应的初始值：季绑定保存的 */
+/** 非自动匹配来源的徽标文案；常规自动匹配和已忽略（状态文案本身已写明）返回 null */
+export function matchSourceLabel(item: Item): string | null {
+  if (item.matchSource === 'bangumiId') return 'ID 精确匹配'
+  if (item.matchSource === 'override' && item.status !== 'ignored') return '手动指定'
+  return null
+}
+
+/** 替换同 entryKey 的覆盖，不存在则追加 */
+export function upsertOverride(overrides: EntryOverride[], next: EntryOverride): EntryOverride[] {
+  const idx = overrides.findIndex((o) => o.entryKey === next.entryKey)
+  if (idx < 0) return [...overrides, next]
+  return overrides.map((o, i) => (i === idx ? next : o))
+}
+
+/** 移除指定 entryKey 的条目覆盖 */
+export function removeOverride(overrides: EntryOverride[], entryKey: string): EntryOverride[] {
+  return overrides.filter((o) => o.entryKey !== entryKey)
+}
+
+/** 找出被两个及以上不同条目手动指定（pin）的本地集号集合，用于标红冲突并禁用保存 */
+export function findPinConflictEpisodes(overrides: EntryOverride[]): Set<number> {
+  const counts = new Map<number, number>()
+  for (const ov of overrides) {
+    if (ov.action === 'pin') {
+      counts.set(ov.episode, (counts.get(ov.episode) ?? 0) + 1)
+    }
+  }
+  const conflicts = new Set<number>()
+  for (const [ep, n] of counts) {
+    if (n > 1) conflicts.add(ep)
+  }
+  return conflicts
+}
+
+/** 编辑季绑定时集号规则、集号对应、条目覆盖的初始值：季绑定保存的 */
 export function savedRules(sb: SeasonBinding): EpisodeRuleForm {
   return {
     episodePatterns: sb.episodePatterns,
     mappingFrom: sb.mappingFrom,
     mappingTo: sb.mappingTo,
+    overrides: sb.overrides,
   }
 }
 

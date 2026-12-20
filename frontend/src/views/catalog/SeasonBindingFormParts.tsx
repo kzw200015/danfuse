@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Loader2Icon } from 'lucide-react'
 
-import type { Candidate, EpisodeRuleForm } from '@/api/season-bindings'
+import type { Candidate, EntryOverride, EpisodeRuleForm } from '@/api/season-bindings'
 import { ConfirmButton } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Badge } from '@/components/ui/badge'
@@ -11,8 +11,16 @@ import { useDefaultEpisodePatterns } from '@/hooks/use-season-bindings'
 
 import EpisodeRuleInput from './EpisodeRuleInput'
 import MappingInputs from './MappingInputs'
-import PreviewTable from './PreviewTable'
-import { cleanPatterns, episodeText, parseMappingNumber, summaryTags } from './season-binding'
+import PreviewTable, { type OverrideControls } from './PreviewTable'
+import {
+  cleanPatterns,
+  episodeText,
+  findPinConflictEpisodes,
+  parseMappingNumber,
+  removeOverride,
+  summaryTags,
+  upsertOverride,
+} from './season-binding'
 import { FormFrame } from './shared'
 
 /**
@@ -50,24 +58,40 @@ export function AddFormFrame({
 }
 
 /**
- * 表单里的集号规则与集号对应（from、to 是两个输入框）。form 是要发出的部分（规则去掉空白和空行），
+ * 表单里的集号规则、集号对应（from、to 是两个输入框）与条目覆盖。form 是要发出的部分（规则去掉空白和空行），
  * 集号对应不合法时为 null，这时不预览
  */
 export function useRuleDraft(initial: EpisodeRuleForm) {
   const [patterns, setPatterns] = useState(initial.episodePatterns)
   const [fromText, setFromText] = useState(String(initial.mappingFrom))
   const [toText, setToText] = useState(String(initial.mappingTo))
+  const [overrides, setOverrides] = useState<EntryOverride[]>(initial.overrides ?? [])
   const mappingFrom = parseMappingNumber(fromText)
   const mappingTo = parseMappingNumber(toText)
+  const pinConflictEpisodes = useMemo(() => findPinConflictEpisodes(overrides), [overrides])
   const form: EpisodeRuleForm | null =
     mappingFrom === null || mappingTo === null
       ? null
-      : { episodePatterns: cleanPatterns(patterns), mappingFrom, mappingTo }
+      : {
+          episodePatterns: cleanPatterns(patterns),
+          mappingFrom,
+          mappingTo,
+          ...(overrides.length > 0 ? { overrides } : {}),
+        }
   return {
     patterns,
     setPatterns,
     from: { text: fromText, valid: mappingFrom !== null, onChange: setFromText },
     to: { text: toText, valid: mappingTo !== null, onChange: setToText },
+    overrides,
+    pinConflictEpisodes,
+    hasPinConflict: pinConflictEpisodes.size > 0,
+    setPin: (entryKey: string, episode: number) =>
+      setOverrides((prev) => upsertOverride(prev, { entryKey, action: 'pin', episode })),
+    setIgnore: (entryKey: string) =>
+      setOverrides((prev) => upsertOverride(prev, { entryKey, action: 'ignore' })),
+    clearOverride: (entryKey: string) => setOverrides((prev) => removeOverride(prev, entryKey)),
+    resetOverrides: () => setOverrides([]),
     form,
   }
 }
@@ -106,6 +130,7 @@ export function RuleFields({
  */
 export function PreviewSection({
   candidate,
+  overrideControls,
   ready,
   current,
   previewError,
@@ -121,6 +146,8 @@ export function PreviewSection({
 }: {
   /** 要显示的预览（选中的候选，或文件夹的那一组）；还没有预览时为 undefined */
   candidate: Candidate | undefined
+  /** 提供时在预览表启用行内条目覆盖控件 */
+  overrideControls?: OverrideControls
   /** 表单已经完整（能预览） */
   ready: boolean
   /** 预览是按当前的表单算的，能保存 */
@@ -171,7 +198,7 @@ export function PreviewSection({
           {candidate.items.length === 0 && candidate.removed.length === 0 ? (
             <p className="text-xs text-muted-foreground">没有条目。</p>
           ) : (
-            <PreviewTable candidate={candidate} />
+            <PreviewTable candidate={candidate} overrideControls={overrideControls} />
           )}
         </section>
       )}

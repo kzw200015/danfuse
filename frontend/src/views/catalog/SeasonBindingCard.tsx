@@ -325,9 +325,17 @@ export default function SeasonBindingCard({
 
       {editing &&
         (view.kind === 'collection' ? (
-          <EditCollectionForm binding={view} onClose={() => setEditing(false)} />
+          <EditCollectionForm
+            binding={view}
+            episodes={season.episodes}
+            onClose={() => setEditing(false)}
+          />
         ) : (
-          <EditFolderForm binding={view} onClose={() => setEditing(false)} />
+          <EditFolderForm
+            binding={view}
+            episodes={season.episodes}
+            onClose={() => setEditing(false)}
+          />
         ))}
 
       <button

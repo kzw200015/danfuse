@@ -14,6 +14,7 @@ import {
   type CollectionSeasonBinding,
   type EpisodeRuleForm,
 } from '@/api/season-bindings'
+import type { Episode } from '@/api/series'
 import { InfoTip } from '@/components/InfoTip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -43,11 +44,13 @@ const localWaitingText = '正在本地计算预览…'
 export function AddCollectionForm({
   seasonId,
   seasonNumber,
+  episodes,
   initialLink,
   onClose,
 }: {
   seasonId: number
   seasonNumber: number
+  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
   initialLink?: string
   onClose: () => void
 }) {
@@ -56,6 +59,7 @@ export function AddCollectionForm({
       {(patterns) => (
         <CollectionFormBody
           target={{ kind: 'add', seasonId, seasonNumber, initialLink }}
+          episodes={episodes}
           initialRules={defaultRules(patterns)}
           onClose={onClose}
         />
@@ -65,20 +69,23 @@ export function AddCollectionForm({
 }
 
 /**
- * 合集的季绑定卡片里的编辑：预填保存的链接（若有）、集号规则、集号对应。
+ * 合集的季绑定卡片里的编辑：预填保存的链接（若有）、集号规则、集号对应、条目覆盖。
  * 链接未改时默认使用已保存条目在本地实时预览；需要拉取平台最新分集时点击"刷新合集"。
  */
 export function EditCollectionForm({
   binding,
+  episodes,
   onClose,
 }: {
   binding: CollectionSeasonBinding
+  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
   onClose: () => void
 }) {
   return (
     <FormFrame label="编辑季绑定">
       <CollectionFormBody
         target={{ kind: 'edit', binding }}
+        episodes={episodes}
         initialRules={savedRules(binding)}
         onClose={onClose}
       />
@@ -95,10 +102,12 @@ type CollectionTarget =
  */
 function CollectionFormBody({
   target,
+  episodes,
   initialRules,
   onClose,
 }: {
   target: CollectionTarget
+  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
   initialRules: EpisodeRuleForm
   onClose: () => void
 }) {
@@ -159,11 +168,19 @@ function CollectionFormBody({
     },
   })
 
+  const hasOverrideConflict =
+    rules.hasPinConflict ||
+    Boolean(
+      selected?.items.some((it) => it.matchSource === 'override' && it.status === 'unmatched'),
+    )
+
   const saveDisabledReason = linkDirty
     ? '链接已修改，请先点击「预览」确认新合集后再保存'
-    : target.kind === 'add' && parsedDefaultOffset === null
-      ? `默认偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间的秒数`
-      : null
+    : hasOverrideConflict
+      ? '存在手动指定的集号重复，请调整后再保存'
+      : target.kind === 'add' && parsedDefaultOffset === null
+        ? `默认偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间的秒数`
+        : null
 
   return (
     <>
@@ -173,6 +190,7 @@ function CollectionFormBody({
           e.preventDefault()
           const nextLink = link.trim()
           if (!nextLink) return
+          if (nextLink !== submitted) rules.resetOverrides()
           setKind(null)
           setFollowChoice(null)
           setSubmitted(nextLink)
@@ -308,6 +326,15 @@ function CollectionFormBody({
 
       <PreviewSection
         candidate={selected}
+        overrideControls={{
+          episodes,
+          overrides: rules.overrides,
+          pinConflictEpisodes: rules.pinConflictEpisodes,
+          disabled: save.isPending,
+          onPin: rules.setPin,
+          onIgnore: rules.setIgnore,
+          onClear: rules.clearOverride,
+        }}
         ready={input !== null}
         current={result.current}
         previewError={result.error}

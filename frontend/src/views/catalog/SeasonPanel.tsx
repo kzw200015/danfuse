@@ -276,11 +276,14 @@ export default function SeasonPanel({
             key={open.seq}
             seasonId={season.id}
             seasonNumber={season.number}
+            episodes={season.episodes}
             initialLink={open.initialLink}
             onClose={close}
           />
         )}
-        {open?.kind === 'folder' && <AddFolderForm seasonId={season.id} onClose={close} />}
+        {open?.kind === 'folder' && (
+          <AddFolderForm seasonId={season.id} episodes={season.episodes} onClose={close} />
+        )}
         {season.seasonBindings.map((sb) => (
           <SeasonBindingCard
             key={sb.id}

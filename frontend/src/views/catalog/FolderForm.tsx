@@ -14,6 +14,7 @@ import {
   type FolderSeasonBinding,
   type PickedFolder,
 } from '@/api/season-bindings'
+import type { Episode } from '@/api/series'
 import { ErrorNote } from '@/components/ErrorNote'
 import { InfoTip } from '@/components/InfoTip'
 import { useElapsed } from '@/hooks/use-elapsed'
@@ -34,12 +35,21 @@ import { FormFrame, takeFiles, UploadProgress } from './shared'
  * 季面板上"上传弹幕文件夹"展开的表单：选文件夹（每个子目录或顶层的每份弹幕文件是一个条目），按集号规则、集号对应
  * 看保存后的结果，上传后当场建出各集的绑定，要么全部成功，要么什么都不保存
  */
-export function AddFolderForm({ seasonId, onClose }: { seasonId: number; onClose: () => void }) {
+export function AddFolderForm({
+  seasonId,
+  episodes,
+  onClose,
+}: {
+  seasonId: number
+  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
+  onClose: () => void
+}) {
   return (
     <AddFormFrame label="上传弹幕文件夹" onClose={onClose}>
       {(patterns) => (
         <FolderFormBody
           target={{ kind: 'add', seasonId }}
+          episodes={episodes}
           initialRules={defaultRules(patterns)}
           onClose={onClose}
         />
@@ -49,20 +59,23 @@ export function AddFolderForm({ seasonId, onClose }: { seasonId: number; onClose
 }
 
 /**
- * 文件夹的季绑定卡片里的编辑：预填保存的集号规则、集号对应，打开就按保存的条目预览。
- * 可以换文件夹（名称和文件都没变的条目沿用原来的绑定），不换就只改集号规则、集号对应；没改也能保存
+ * 文件夹的季绑定卡片里的编辑：预填保存的集号规则、集号对应、条目覆盖，打开就按保存的条目预览。
+ * 可以换文件夹（名称和文件都没变的条目沿用原来的绑定），不换就只改集号规则、集号对应和条目覆盖；没改也能保存
  */
 export function EditFolderForm({
   binding,
+  episodes,
   onClose,
 }: {
   binding: FolderSeasonBinding
+  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
   onClose: () => void
 }) {
   return (
     <FormFrame label={`编辑「${binding.title}」`}>
       <FolderFormBody
         target={{ kind: 'edit', binding }}
+        episodes={episodes}
         initialRules={savedRules(binding)}
         onClose={onClose}
       />
@@ -93,10 +106,12 @@ type FolderSaveInput =
 /** 表单从上到下：选文件夹、集号规则、集号对应、预览、保存。集号规则、集号对应改了之后约 0.6 秒自动重新预览 */
 function FolderFormBody({
   target,
+  episodes,
   initialRules,
   onClose,
 }: {
   target: FolderTarget
+  episodes: Pick<Episode, 'id' | 'number' | 'title'>[]
   initialRules: EpisodeRuleForm
   onClose: () => void
 }) {
@@ -200,6 +215,13 @@ function FolderFormBody({
   }
 
   const busy = hashing || save.isPending
+  const candidate = result.preview?.candidates[0]
+  const hasOverrideConflict =
+    rules.hasPinConflict ||
+    Boolean(
+      candidate?.items.some((it) => it.matchSource === 'override' && it.status === 'unmatched'),
+    )
+  const saveDisabledReason = hasOverrideConflict ? '存在手动指定的集号重复，请调整后再保存' : null
   return (
     <>
       <div className="grid gap-1">
@@ -251,7 +273,16 @@ function FolderFormBody({
       )}
 
       <PreviewSection
-        candidate={result.preview?.candidates[0]}
+        candidate={candidate}
+        overrideControls={{
+          episodes,
+          overrides: rules.overrides,
+          pinConflictEpisodes: rules.pinConflictEpisodes,
+          disabled: save.isPending,
+          onPin: rules.setPin,
+          onIgnore: rules.setIgnore,
+          onClear: rules.clearOverride,
+        }}
         ready={previewInput !== null}
         current={result.current}
         previewError={result.error}
@@ -259,6 +290,7 @@ function FolderFormBody({
         verb={target.kind === 'edit' ? '保存' : '上传'}
         saving={save.isPending}
         saveError={save.error}
+        saveDisabledReason={saveDisabledReason}
         onSave={handleSave}
         onDismissSaveError={save.reset}
         progress={
