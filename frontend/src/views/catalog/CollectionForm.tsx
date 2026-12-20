@@ -42,16 +42,18 @@ const localWaitingText = '正在本地计算预览…'
  */
 export function AddCollectionForm({
   seasonId,
+  initialLink,
   onClose,
 }: {
   seasonId: number
+  initialLink?: string
   onClose: () => void
 }) {
   return (
     <AddFormFrame label="绑定合集" onClose={onClose}>
       {(patterns) => (
         <CollectionFormBody
-          target={{ kind: 'add', seasonId }}
+          target={{ kind: 'add', seasonId, initialLink }}
           initialRules={defaultRules(patterns)}
           onClose={onClose}
         />
@@ -83,7 +85,7 @@ export function EditCollectionForm({
 }
 
 type CollectionTarget =
-  | { kind: 'add'; seasonId: number }
+  | { kind: 'add'; seasonId: number; initialLink?: string }
   | { kind: 'edit'; binding: CollectionSeasonBinding }
 
 /**
@@ -100,7 +102,8 @@ function CollectionFormBody({
 }) {
   const defaultOffsetId = useId()
   const { data: settings } = useSettings()
-  const savedLink = target.kind === 'edit' ? (target.binding.link ?? '').trim() : ''
+  const savedLink =
+    target.kind === 'edit' ? (target.binding.link ?? '').trim() : (target.initialLink ?? '').trim()
   const [link, setLink] = useState(savedLink)
   // 提交预览的链接
   const [submitted, setSubmitted] = useState(savedLink)

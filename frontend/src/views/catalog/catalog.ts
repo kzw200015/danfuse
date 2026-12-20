@@ -252,6 +252,21 @@ export function bahamutSearchUrl(title: string) {
   return `https://ani.gamer.com.tw/search.php?keyword=${encodeURIComponent(title)}`
 }
 
+/** 用标题在 Bangumi 搜索动画条目（cat=2 限定动画分类） */
+export function bangumiSearchUrl(title: string) {
+  return `https://bgm.tv/subject_search/${encodeURIComponent(title)}?cat=2`
+}
+
+/** 季或电影在 Bangumi 上的条目页 */
+export function bangumiSubjectUrl(subjectId: number) {
+  return `https://bgm.tv/subject/${subjectId}`
+}
+
+/** 单集在 Bangumi 上的章节页 */
+export function bangumiEpisodeUrl(episodeId: number) {
+  return `https://bgm.tv/ep/${episodeId}`
+}
+
 /** 一组集的绑定统计：已绑定的集数（至少有一个绑定）、失效的绑定数 */
 export function bindingStats(episodes: Episode[]) {
   return {

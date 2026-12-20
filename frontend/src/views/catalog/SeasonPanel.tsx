@@ -5,7 +5,6 @@ import { toast } from 'sonner'
 
 import { refetchSeason, type SeasonRefetchScope } from '@/api/bindings'
 import { seasonExportUrl } from '@/api/export'
-import type { SeasonBindingKind } from '@/api/season-bindings'
 import { deleteSeason, type Season, type SeriesDetail } from '@/api/series'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Button } from '@/components/ui/button'
@@ -19,13 +18,13 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useReloadSeries, useSeries } from '@/hooks/use-series'
 import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
 
-import { bindingStats, hasDanmaku, seasonName } from './catalog'
+import { bangumiSubjectUrl, bindingStats, hasDanmaku, seasonName } from './catalog'
 import { AddCollectionForm } from './CollectionForm'
 import DeleteButton from './DeleteButton'
 import ExportButton, { ExportMenuItems } from './ExportButton'
 import { AddFolderForm } from './FolderForm'
 import SeasonBindingCard from './SeasonBindingCard'
-import { OverflowMenu, useCatalogPath } from './shared'
+import { OverflowMenu, SourceLink, useCatalogPath } from './shared'
 
 /**
  * 季面板：这一季的信息、批量重新拉取、季绑定，以及"删除这一季"。
@@ -51,9 +50,17 @@ export default function SeasonPanel({
   const { data: settings } = useSettings()
   const canCollection = hasSourceCapability(settings, 'collectionLink')
   // 展开的添加表单；父级以 season.id 为 key，切季时组件自然重置
-  const [adding, setAdding] = useState<SeasonBindingKind | null>(null)
-  const open = adding !== null && (adding !== 'collection' || canCollection) ? adding : null
+  const [adding, setAdding] = useState<
+    { kind: 'collection'; initialLink?: string; seq: number } | { kind: 'folder' } | null
+  >(null)
+  const open = adding !== null && (adding.kind !== 'collection' || canCollection) ? adding : null
   const close = () => setAdding(null)
+  const openCollection = (initialLink?: string) =>
+    setAdding((prev) => ({
+      kind: 'collection',
+      initialLink,
+      seq: prev?.kind === 'collection' ? prev.seq + 1 : 1,
+    }))
 
   const [refetchMenuOpen, setRefetchMenuOpen] = useState(false)
   const batchRefetch = useMutation({
@@ -127,6 +134,27 @@ export default function SeasonPanel({
           {stats.dead > 0 && <span className="text-destructive"> · {stats.dead} 个失效绑定</span>} ·
           季 ID {season.id}
         </div>
+        {season.bangumiSubjectId !== null && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <SourceLink
+              href={bangumiSubjectUrl(season.bangumiSubjectId)}
+              className="font-normal whitespace-nowrap coarse:py-1"
+            >
+              Bangumi #{season.bangumiSubjectId}
+            </SourceLink>
+            {canCollection && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => openCollection(bangumiSubjectUrl(season.bangumiSubjectId!))}
+              >
+                <PlusIcon />
+                从 Bangumi 绑定
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       <section aria-label="季绑定" className="grid gap-3 border-t pt-4">
@@ -185,20 +213,20 @@ export default function SeasonPanel({
             </div>
             {canCollection && (
               <Button
-                variant={open === 'collection' ? 'secondary' : 'outline'}
+                variant={open?.kind === 'collection' ? 'secondary' : 'outline'}
                 size="sm"
-                aria-pressed={open === 'collection'}
-                onClick={() => setAdding(open === 'collection' ? null : 'collection')}
+                aria-pressed={open?.kind === 'collection'}
+                onClick={() => (open?.kind === 'collection' ? close() : openCollection())}
               >
                 <PlusIcon />
                 绑定合集
               </Button>
             )}
             <Button
-              variant={open === 'folder' ? 'secondary' : 'outline'}
+              variant={open?.kind === 'folder' ? 'secondary' : 'outline'}
               size="sm"
-              aria-pressed={open === 'folder'}
-              onClick={() => setAdding(open === 'folder' ? null : 'folder')}
+              aria-pressed={open?.kind === 'folder'}
+              onClick={() => setAdding(open?.kind === 'folder' ? null : { kind: 'folder' })}
             >
               <FolderUpIcon />
               上传弹幕文件夹
@@ -243,8 +271,15 @@ export default function SeasonPanel({
             ? '把合集绑到这一季上，按集号对应在后台为各集建出绑定，开着追更时自动补建新出的集；手上有整季的弹幕存档时上传弹幕文件夹。季绑定建出的绑定只能在这里改。'
             : '手上有整季的弹幕存档时上传弹幕文件夹，按集号对应当场为各集建出绑定。季绑定建出的绑定只能在这里改。'}
         </p>
-        {open === 'collection' && <AddCollectionForm seasonId={season.id} onClose={close} />}
-        {open === 'folder' && <AddFolderForm seasonId={season.id} onClose={close} />}
+        {open?.kind === 'collection' && (
+          <AddCollectionForm
+            key={open.seq}
+            seasonId={season.id}
+            initialLink={open.initialLink}
+            onClose={close}
+          />
+        )}
+        {open?.kind === 'folder' && <AddFolderForm seasonId={season.id} onClose={close} />}
         {season.seasonBindings.map((sb) => (
           <SeasonBindingCard
             key={sb.id}
