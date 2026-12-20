@@ -284,8 +284,10 @@ function CollectionFormBody({
     seasonNumber: target.kind === 'add' ? target.seasonNumber : undefined,
     link: activeSourceMode === 'link' ? submittedLink : undefined,
   })
+  const hasMissingEpisode = selected?.items.some((item) => item.status === 'noEpisode') ?? false
+  const defaultFollow = !(selected?.finished ?? false) || hasMissingEpisode
   const effectiveFollow =
-    target.kind === 'add' ? (followChoice ?? !(selected?.finished ?? false)) : target.binding.follow
+    target.kind === 'add' ? (followChoice ?? defaultFollow) : target.binding.follow
 
   const watch = useWatchSeasonBinding()
   const save = useMutation({
@@ -556,11 +558,14 @@ function CollectionFormBody({
             {settings && (
               <InfoTip
                 label="追更说明"
-                content={`开着时${followRuleText(settings.follow)}。已完结番剧默认关闭，也可以按需开启；全集补齐后会自动关闭。`}
+                content={`开着时${followRuleText(settings.follow)}。已完结且目录无缺集时默认关闭，也可以按需开启；全集补齐后会自动关闭。`}
               />
             )}
-            {selected.finished && !effectiveFollow && (
+            {selected.finished && !hasMissingEpisode && !effectiveFollow && (
               <span className="text-muted-foreground">（已完结，默认关闭）</span>
+            )}
+            {selected.finished && hasMissingEpisode && effectiveFollow && (
+              <span className="text-muted-foreground">（已完结但目录缺集，默认开启）</span>
             )}
           </div>
           <div className="flex items-center gap-1.5">
