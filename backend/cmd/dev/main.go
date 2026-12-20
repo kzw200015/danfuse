@@ -147,7 +147,7 @@ func cmdMigration(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return runCmd(ctx, nil, "go", "run", "github.com/pressly/goose/v3/cmd/goose@"+version, "-dir", filepath.Join("db", "migrations"), "-s", "create", args[0], "sql")
+	return runCmd(ctx, nil, "go", "run", "github.com/pressly/goose/v3/cmd/goose@"+version, "-dir", filepath.Join("db", "migrations"), "create", args[0], "sql")
 }
 
 func gooseVersion(ctx context.Context) (string, error) {

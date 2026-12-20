@@ -26,6 +26,7 @@ func newMigrationProvider(t *testing.T, pool *pgxpool.Pool) *goose.Provider {
 		goose.DialectPostgres,
 		sqlDB,
 		migrationsFS,
+		goose.WithAllowOutofOrder(true),
 		goose.WithGoMigrations(dbmigrations.GoMigrations()...),
 	)
 	if err != nil {
@@ -197,5 +198,33 @@ func TestTightenSchemaAndInlinePostersMigration(t *testing.T) {
 	// 最后重新升回 18，保持库处于最新状态
 	if err := database.Migrate(ctx, pool, discard); err != nil {
 		t.Fatalf("final Migrate: %v", err)
+	}
+}
+
+// TestMigrateAllowsOutOfOrder 验证库里已有更高时间戳版本时，早于该版本的未执行迁移仍会被补跑（并行分支合并场景）。
+func TestMigrateAllowsOutOfOrder(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t)
+	ctx := t.Context()
+	provider := newMigrationProvider(t, pool)
+
+	if _, err := provider.DownTo(ctx, 21); err != nil {
+		t.Fatalf("DownTo(21): %v", err)
+	}
+	const futureVersion int64 = 99991231235959
+	if _, err := pool.Exec(ctx, `INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)`, futureVersion); err != nil {
+		t.Fatalf("seed future migration version: %v", err)
+	}
+
+	if err := database.Migrate(ctx, pool, discard); err != nil {
+		t.Fatalf("Migrate with out-of-order pending migration: %v", err)
+	}
+
+	var applied bool
+	if err := pool.QueryRow(ctx, `SELECT is_applied FROM goose_db_version WHERE version_id = 22`).Scan(&applied); err != nil {
+		t.Fatalf("query version 22 status: %v", err)
+	}
+	if !applied {
+		t.Errorf("version 22 is_applied = false, want true")
 	}
 }

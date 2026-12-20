@@ -192,10 +192,10 @@ docker compose up -d --build danfuse                     # 构建并启动 danfu
 
 ## 数据库迁移
 
-- 迁移文件在 `backend/db/migrations`，用 `go run ./cmd/dev migration <name>` 新建，写好 `-- +goose Up` 与 `-- +goose Down`。迁移内嵌进二进制，服务启动时自动执行（可通过 `database.auto_migrate` 关闭或用 `-migrate-only` 单独执行），升级只靠它。
+- 迁移文件在 `backend/db/migrations`，用 `go run ./cmd/dev migration <name>` 新建（采用 goose 默认的 14 位 UTC 时间戳版本号，兼容既有 `00001`–`00022` 递增编号，且运行时开启 `AllowOutofOrder` 支持并行分支补跑迁移），写好 `-- +goose Up` 与 `-- +goose Down`。迁移内嵌进二进制，服务启动时自动执行（可通过 `database.auto_migrate` 关闭或用 `-migrate-only` 单独执行），升级只靠它。
 - sqlc 直接把迁移文件当作 schema 读取：改表结构就是新增一个迁移，再 `go run ./cmd/dev generate`。全部表的最终结构看 `backend/db/schema.sql`：由 `go run ./cmd/dev schema` 把迁移执行到临时的 `postgres:18` 容器后用 `pg_dump --schema-only` 导出（跳过 `goose_db_version` 与 `goose_lock`，去掉会话 `SET` 和注释噪音）；不手改，CI 检查它与迁移同步。
 - **SQL 迁移文件推到 main 之后就算已经发布，不再修改**（推送 main 会发布镜像，用户的数据库已经执行过它）；改表结构一律新增迁移。
-- 已有数据需要用 Go 重新计算时，在同一目录按序号新增 Go 迁移，经 `migrations.GoMigrations()` 传入 `goose.WithGoMigrations` 与 SQL 迁移统一按版本号执行。当后续迁移已删除某个历史 Go 数据迁移的目标列/表、依赖的旧计算包被移除时，保留同版本号的 Go 迁移占位为空操作，确保历史数据库升级序列连续。
+- 已有数据需要用 Go 重新计算时，在同一目录按时间戳版本号新增 Go 迁移，经 `migrations.GoMigrations()` 传入 `goose.WithGoMigrations` 与 SQL 迁移统一按版本号执行。当后续迁移已删除某个历史 Go 数据迁移的目标列/表、依赖的旧计算包被移除时，保留同版本号的 Go 迁移占位为空操作，确保历史数据库升级序列连续。
 
 查询写在各领域 `dao/` 下的 `.sql` 文件里，按功能分文件、与 service 里同一功能的文件同名（例如 `backend/internal/binding/dao/remote.sql`），同目录下的 `.go` 由 sqlc 生成，不要手改；改了查询之后执行 `go run ./cmd/dev sqlc`。`sqlc.yaml` 每个领域一组，新增领域时照样加一组。依赖在 `backend/internal/app/app.go` 的 `app.New` 里手写组装，路由在 `backend/internal/app/routes.go` 的 `Handlers.Mounts` 中集中登记，新增或修改模块时直接改那里。
 
