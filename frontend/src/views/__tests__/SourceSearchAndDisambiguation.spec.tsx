@@ -1,0 +1,517 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+
+import {
+  binding,
+  card,
+  defaultPatterns,
+  deferred,
+  mockCatalog,
+  mockRootLayout,
+  renderRoutes,
+  seasonBinding,
+  settings,
+} from '@/__tests__/utils'
+import { createTargetBinding, type Binding } from '@/api/bindings'
+import { ApiError } from '@/api/request'
+import {
+  createCollection,
+  getDefaultEpisodePatterns,
+  previewCollectionEdit,
+  previewNewCollection,
+  saveCollection,
+  type Candidate,
+  type CollectionSeasonBindingDetail,
+} from '@/api/season-bindings'
+import type { SeriesDetail } from '@/api/series'
+import { getSettings, type SourceSettings } from '@/api/settings'
+import { listSourceWorkEpisodes, searchSourceWorks } from '@/api/sources'
+
+vi.mock('@/api/bindings')
+vi.mock('@/api/season-bindings')
+vi.mock('@/api/series')
+vi.mock('@/api/settings')
+vi.mock('@/api/sources')
+vi.mock('@/api/sync')
+
+const animekoSource: SourceSettings = {
+  id: 'animeko',
+  name: 'Animeko',
+  capabilities: { link: true, collectionLink: true, search: false },
+  auth: null,
+}
+
+const dandanConfigured: SourceSettings = {
+  id: 'dandanplay',
+  name: '弹弹play',
+  capabilities: { link: false, collectionLink: true, search: true },
+  auth: { configured: true, health: 'valid', checkable: true },
+}
+
+const dandanUnconfigured: SourceSettings = {
+  id: 'dandanplay',
+  name: '弹弹play',
+  capabilities: { link: false, collectionLink: true, search: true },
+  auth: { configured: false, detail: '需要配置 AppId 和 AppSecret', checkable: true },
+}
+
+const extraSearchSource: SourceSettings = {
+  id: 'extra-search',
+  name: '测试可搜源',
+  capabilities: { link: false, collectionLink: true, search: true },
+  auth: null,
+}
+
+function frierenSeries(): SeriesDetail {
+  return {
+    id: 1,
+    type: 'tv',
+    title: '葬送的芙莉莲',
+    originalTitle: '葬送のフリーレン',
+    year: 2023,
+    premiereDate: '2023-09-29',
+    tmdbId: 209867,
+    posterHash: null,
+    sourceLink: null,
+    seasons: [
+      {
+        id: 11,
+        number: 1,
+        title: null,
+        bangumiSubjectId: 400602,
+        seasonBindings: [],
+        episodes: [
+          {
+            id: 110,
+            number: 1,
+            title: '冒险的终点',
+            duration: 1420,
+            bangumiEpisodeId: 1227087,
+            bindings: [],
+          },
+        ],
+      },
+    ],
+  }
+}
+
+function makeCandidate(over: Partial<Candidate> = {}): Candidate {
+  return {
+    collectionKind: 'MAIN',
+    title: '葬送的芙莉莲',
+    sourceUrl: null,
+    sourceLabel: '弹弹play 本篇',
+    finished: true,
+    numberedByRule: false,
+    current: false,
+    items: [
+      {
+        entryKey: '{"animeId":17617,"episodeId":176170001}',
+        label: '第1话 冒险的终点',
+        number: 1,
+        episodeNumber: 1,
+        status: 'create',
+        matchSource: 'auto',
+        reason: null,
+        replaces: null,
+      },
+    ],
+    removed: [],
+    overrides: [],
+    hasPinConflict: false,
+    summary: { create: 1, replace: 0, remove: 0, keep: 0 },
+    ...over,
+  }
+}
+
+function makeDetail(
+  over: Partial<CollectionSeasonBindingDetail> = {},
+): CollectionSeasonBindingDetail {
+  return {
+    ...seasonBinding(1, {
+      adapter: 'dandanplay',
+      link: null,
+      sourceUrl: null,
+      sourceLabel: '弹弹play 本篇',
+      title: '葬送的芙莉莲',
+      running: true,
+      ...over,
+    }),
+    items: [],
+    emptySlots: [],
+  }
+}
+
+let all: SeriesDetail[]
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  all = [frierenSeries()]
+  mockRootLayout()
+  mockCatalog(() => all)
+  vi.mocked(getDefaultEpisodePatterns).mockResolvedValue({ episodePatterns: defaultPatterns })
+  vi.mocked(getSettings).mockResolvedValue(settings({ sources: [animekoSource, dandanConfigured] }))
+})
+
+describe('未配置凭据源的隐藏与平滑降级', () => {
+  beforeEach(() => {
+    vi.mocked(getSettings).mockResolvedValue(
+      settings({ sources: [animekoSource, dandanUnconfigured] }),
+    )
+  })
+
+  it('未配置弹弹play 凭据时，季面板与集面板不显示搜索源切换，季面板从 Bangumi 绑定保持一键直达', async () => {
+    vi.mocked(previewNewCollection).mockResolvedValue({
+      fromSavedItems: false,
+      candidates: [makeCandidate({ sourceLabel: 'Animeko 本篇' })],
+    })
+    renderRoutes('/catalog/1/11')
+
+    // 季面板：点「从 Bangumi 绑定」不弹菜单，直接打开合集表单并预填链接
+    fireEvent.click(await screen.findByRole('button', { name: '从 Bangumi 绑定' }))
+    const seasonForm = within(await screen.findByRole('region', { name: '绑定合集' }))
+    expect(seasonForm.queryByRole('tab', { name: '搜索源' })).not.toBeInTheDocument()
+    expect(await seasonForm.findByRole('textbox', { name: '合集的链接' })).toHaveValue(
+      'https://bgm.tv/subject/400602',
+    )
+    await waitFor(() =>
+      expect(previewNewCollection).toHaveBeenCalledWith(11, {
+        link: 'https://bgm.tv/subject/400602',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+      }),
+    )
+
+    // 集面板：打开「绑定链接」不显示搜索源切换
+    fireEvent.click(screen.getByRole('link', { name: /冒险的终点/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '绑定链接' }))
+    const epForm = within(await screen.findByRole('region', { name: '绑定链接' }))
+    expect(epForm.queryByRole('tab', { name: '搜索源' })).not.toBeInTheDocument()
+  })
+})
+
+describe('季面板：搜索源无链接绑定与编辑更换作品', () => {
+  it('预填剧名、支持一键切原名搜索、选作品预览并创建无链接季绑定', async () => {
+    vi.mocked(searchSourceWorks).mockResolvedValue({
+      items: [
+        {
+          workId: '17617',
+          title: '葬送的芙莉莲',
+          type: 'TV动画',
+          episodeCount: 28,
+          startDate: '2023-09-29',
+        },
+      ],
+    })
+    vi.mocked(previewNewCollection).mockResolvedValue({
+      fromSavedItems: false,
+      candidates: [makeCandidate()],
+    })
+    vi.mocked(createCollection).mockResolvedValue(makeDetail())
+
+    renderRoutes('/catalog/1/11')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定合集' }))
+    const form = within(await screen.findByRole('region', { name: '绑定合集' }))
+
+    // 切到「搜索源」：单源免选并标明来源名，预填剧名，提供「用原名搜索」
+    fireEvent.click(await form.findByRole('tab', { name: '搜索源' }))
+    expect(form.getByText('搜索源：弹弹play')).toBeInTheDocument()
+    const input = form.getByRole('textbox', { name: '搜索关键词' })
+    expect(input).toHaveValue('葬送的芙莉莲')
+
+    // 点「用原名搜索」立刻切换关键词并发起搜索
+    fireEvent.click(form.getByRole('button', { name: '用原名搜索' }))
+    expect(input).toHaveValue('葬送のフリーレン')
+    await waitFor(() =>
+      expect(searchSourceWorks).toHaveBeenCalledWith('dandanplay', '葬送のフリーレン'),
+    )
+
+    // 点选搜索结果进入合集预览（不带 link，带 adapter + workId）
+    const workBtn = await form.findByRole('button', { name: /葬送的芙莉莲.*TV动画.*28 集/ })
+    fireEvent.click(workBtn)
+    await waitFor(() =>
+      expect(previewNewCollection).toHaveBeenCalledWith(11, {
+        adapter: 'dandanplay',
+        workId: '17617',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+      }),
+    )
+
+    // 创建时提交 adapter + workId（无 link）
+    await form.findByRole('region', { name: '预览' })
+    fireEvent.click(form.getByRole('button', { name: '创建' }))
+    await waitFor(() =>
+      expect(createCollection).toHaveBeenCalledWith(11, {
+        adapter: 'dandanplay',
+        workId: '17617',
+        collectionKind: 'MAIN',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        follow: false,
+        defaultOffset: 0,
+      }),
+    )
+  })
+
+  it('多个可用可搜源时展示源选择器并可切换搜索源', async () => {
+    vi.mocked(getSettings).mockResolvedValue(
+      settings({ sources: [animekoSource, dandanConfigured, extraSearchSource] }),
+    )
+    vi.mocked(searchSourceWorks).mockResolvedValue({ items: [] })
+
+    renderRoutes('/catalog/1/11')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定合集' }))
+    const form = within(await screen.findByRole('region', { name: '绑定合集' }))
+    fireEvent.click(await form.findByRole('tab', { name: '搜索源' }))
+
+    const group = within(form.getByRole('radiogroup', { name: '选择搜索源' }))
+    fireEvent.click(group.getByRole('radio', { name: '测试可搜源' }))
+    fireEvent.click(form.getByRole('button', { name: '搜索' }))
+
+    await waitFor(() =>
+      expect(searchSourceWorks).toHaveBeenCalledWith('extra-search', '葬送的芙莉莲'),
+    )
+  })
+
+  it('编辑无链接季绑定可点击更换作品重新搜索并保存', async () => {
+    all[0]!.seasons[0]!.seasonBindings = [
+      seasonBinding(1, {
+        adapter: 'dandanplay',
+        link: null,
+        sourceUrl: null,
+        sourceLabel: '弹弹play 本篇',
+        title: '旧作品',
+      }),
+    ]
+    vi.mocked(previewCollectionEdit).mockImplementation(async (_id, form) => ({
+      fromSavedItems: !form.workId,
+      candidates: [
+        makeCandidate({
+          title: form.workId === '18000' ? '新作品' : '旧作品',
+          current: !form.workId,
+        }),
+      ],
+    }))
+    vi.mocked(searchSourceWorks).mockResolvedValue({
+      items: [{ workId: '18000', title: '新作品', type: 'TV动画', episodeCount: 12 }],
+    })
+    vi.mocked(saveCollection).mockResolvedValue(makeDetail({ title: '新作品' }))
+
+    renderRoutes('/catalog/1/11')
+    const sb = await card('旧作品')
+    fireEvent.click(sb.getByRole('button', { name: '编辑' }))
+    const form = within(sb.getByRole('region', { name: '编辑季绑定' }))
+
+    // 初始展示作品摘要与更换作品，不展示空链接框
+    expect(form.queryByRole('textbox', { name: '合集的链接' })).not.toBeInTheDocument()
+    await form.findByText(/基于已保存条目本地预览/)
+
+    // 点更换作品 -> 搜索 -> 选中新作品 -> 预览并保存
+    fireEvent.click(form.getByRole('button', { name: '更换作品' }))
+    fireEvent.click(form.getByRole('button', { name: '搜索' }))
+    fireEvent.click(await form.findByRole('button', { name: /新作品/ }))
+
+    await waitFor(() =>
+      expect(previewCollectionEdit).toHaveBeenLastCalledWith(1, {
+        adapter: 'dandanplay',
+        workId: '18000',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        refresh: false,
+      }),
+    )
+    fireEvent.click(await form.findByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(saveCollection).toHaveBeenCalledWith(1, {
+        adapter: 'dandanplay',
+        workId: '18000',
+        collectionKind: 'MAIN',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+      }),
+    )
+  })
+})
+
+describe('季面板：Bangumi 多源消歧与快捷菜单', () => {
+  it('粘贴 bgm.tv/subject/{id} 返回多源时展示二选一，切源时不残留旧源候选', async () => {
+    const dandanDeferred = deferred<Awaited<ReturnType<typeof previewNewCollection>>>()
+    vi.mocked(previewNewCollection).mockImplementation(async (_seasonId, form) => {
+      if (!form.adapter) {
+        return {
+          fromSavedItems: false,
+          candidates: [],
+          adapters: [
+            { id: 'animeko', name: 'Animeko' },
+            { id: 'dandanplay', name: '弹弹play' },
+          ],
+        }
+      }
+      if (form.adapter === 'animeko') {
+        return {
+          fromSavedItems: false,
+          candidates: [
+            makeCandidate({
+              title: 'Animeko 芙莉莲',
+              sourceLabel: 'Animeko 本篇',
+              finished: false,
+            }),
+          ],
+        }
+      }
+      return dandanDeferred.promise
+    })
+    vi.mocked(createCollection).mockResolvedValue(
+      makeDetail({ link: 'https://bgm.tv/subject/400602' }),
+    )
+
+    renderRoutes('/catalog/1/11')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定合集' }))
+    const form = within(await screen.findByRole('region', { name: '绑定合集' }))
+
+    fireEvent.change(await form.findByRole('textbox', { name: '合集的链接' }), {
+      target: { value: 'https://bgm.tv/subject/400602' },
+    })
+    fireEvent.click(form.getByRole('button', { name: '预览' }))
+
+    // 后端返回 adapters：展示来源选择器，创建按钮禁用
+    const chooser = within(await form.findByRole('radiogroup', { name: '选择弹幕源' }))
+    expect(form.getByRole('button', { name: '创建' })).toBeDisabled()
+
+    // 选 Animeko
+    fireEvent.click(chooser.getByRole('radio', { name: 'Animeko' }))
+    expect(await form.findByText('Animeko 芙莉莲')).toBeInTheDocument()
+
+    // 切到弹弹play：新预览返回前不得残留 Animeko 的旧候选
+    fireEvent.click(chooser.getByRole('radio', { name: '弹弹play' }))
+    expect(form.queryByText('Animeko 芙莉莲')).not.toBeInTheDocument()
+    expect(form.getByRole('button', { name: '创建' })).toBeDisabled()
+
+    // 弹弹play 预览返回后展示并可创建
+    dandanDeferred.resolve({
+      fromSavedItems: false,
+      candidates: [makeCandidate({ title: '弹弹play 芙莉莲', sourceLabel: '弹弹play 本篇' })],
+    })
+    expect(await form.findByText('弹弹play 芙莉莲')).toBeInTheDocument()
+    fireEvent.click(form.getByRole('button', { name: '创建' }))
+    await waitFor(() =>
+      expect(createCollection).toHaveBeenCalledWith(11, {
+        link: 'https://bgm.tv/subject/400602',
+        adapter: 'dandanplay',
+        collectionKind: 'MAIN',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        follow: false,
+        defaultOffset: 0,
+      }),
+    )
+  })
+
+  it('季面板配置了弹弹play 时，点「从 Bangumi 绑定」弹出多源菜单并直达所选源预览', async () => {
+    vi.mocked(previewNewCollection).mockResolvedValue({
+      fromSavedItems: false,
+      candidates: [makeCandidate({ title: '弹弹play 芙莉莲' })],
+    })
+    renderRoutes('/catalog/1/11')
+
+    fireEvent.click(await screen.findByRole('button', { name: '从 Bangumi 绑定' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '弹弹play' }))
+
+    const form = within(await screen.findByRole('region', { name: '绑定合集' }))
+    expect(await form.findByRole('textbox', { name: '合集的链接' })).toHaveValue(
+      'https://bgm.tv/subject/400602',
+    )
+    await waitFor(() =>
+      expect(previewNewCollection).toHaveBeenCalledWith(11, {
+        link: 'https://bgm.tv/subject/400602',
+        adapter: 'dandanplay',
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+      }),
+    )
+  })
+})
+
+describe('集面板：搜索源展开分集点选绑定与单集 Bangumi 不受干扰', () => {
+  it('搜索作品、展开本篇/特别篇分集，点选分集触发结构化绑定并展示进度与错误', async () => {
+    vi.mocked(searchSourceWorks).mockResolvedValue({
+      items: [{ workId: '17617', title: '葬送的芙莉莲', type: 'TV动画', episodeCount: 28 }],
+    })
+    vi.mocked(listSourceWorkEpisodes).mockResolvedValue({
+      items: [
+        {
+          group: 'MAIN',
+          groupLabel: '本篇',
+          episodeNumber: '1',
+          title: '第1话 冒险的终点',
+          target: '17617:176170001',
+        },
+        {
+          group: 'SPECIAL',
+          groupLabel: '特别篇',
+          episodeNumber: 'S1',
+          title: '番外篇',
+          target: '17617:176170901',
+        },
+      ],
+    })
+    const pendingBind = deferred<Binding>()
+    vi.mocked(createTargetBinding)
+      .mockRejectedValueOnce(new ApiError('这一集已经绑定过这个弹幕源', 1, 409))
+      .mockReturnValueOnce(pendingBind.promise)
+
+    renderRoutes('/catalog/1/11/110')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定链接' }))
+    const form = within(await screen.findByRole('region', { name: '绑定链接' }))
+
+    fireEvent.click(form.getByRole('tab', { name: '搜索源' }))
+    expect(form.getByRole('textbox', { name: '搜索关键词' })).toHaveValue('葬送的芙莉莲')
+    fireEvent.click(form.getByRole('button', { name: '搜索' }))
+    fireEvent.click(await form.findByRole('button', { name: /葬送的芙莉莲/ }))
+
+    await waitFor(() => expect(listSourceWorkEpisodes).toHaveBeenCalledWith('dandanplay', '17617'))
+    expect(await form.findByText('本篇')).toBeInTheDocument()
+    expect(form.getByText('特别篇')).toBeInTheDocument()
+
+    // 首次点击遇到 409 冲突提示
+    fireEvent.click(form.getByRole('button', { name: /1.*第1话 冒险的终点/ }))
+    await waitFor(() =>
+      expect(createTargetBinding).toHaveBeenCalledWith(110, 'dandanplay', '17617:176170001'),
+    )
+    expect(await form.findByRole('alert')).toHaveTextContent('这一集已经绑定过这个弹幕源')
+
+    // 再次点击展示「拉取中 Xs」进度，成功后收起表单
+    fireEvent.click(form.getByRole('button', { name: /S1.*番外篇/ }))
+    expect(await form.findByText(/拉取中 \d+s/)).toBeInTheDocument()
+
+    pendingBind.resolve(
+      binding(9, {
+        adapter: 'dandanplay',
+        sourceUrl: null,
+        sourceLabel: '弹弹play 176170901',
+        title: '番外篇',
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: '绑定链接' })).not.toBeInTheDocument(),
+    )
+  })
+
+  it('单集「从 Bangumi 绑定」仍单步直达粘贴链接模式，不受弹弹play 干扰', async () => {
+    renderRoutes('/catalog/1/11/110')
+
+    fireEvent.click(await screen.findByRole('button', { name: '从 Bangumi 绑定' }))
+    const form = within(await screen.findByRole('region', { name: '绑定链接' }))
+    expect(form.getByRole('textbox', { name: '弹幕源链接' })).toHaveValue(
+      'https://bgm.tv/ep/1227087',
+    )
+  })
+})

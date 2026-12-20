@@ -307,7 +307,7 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 			{http.MethodPost, folderPath + "/collection/preview", shifted, http.StatusBadRequest, "这不是合集的季绑定"},
 
 			{http.MethodPut, "/api/season-bindings/0/collection", shifted, http.StatusBadRequest, "季绑定 ID 不合法"},
-			{http.MethodPut, "/api/season-bindings/1/collection", `{"link": ""}`, http.StatusBadRequest, "请粘贴合集的链接"},
+			{http.MethodPut, "/api/season-bindings/1/collection", `{"link": "", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": ["(\\d+)"]}`, http.StatusBadRequest, "请粘贴合集的链接"},
 			{http.MethodPut, "/api/season-bindings/1/collection", `{"link": "fakelist/s", "collectionKind": "pages", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": ["(\\d+)"]}`, http.StatusBadRequest, "链接里没有这种合集，请重新预览"},
 			{http.MethodPut, "/api/season-bindings/99/collection", shifted, http.StatusNotFound, "季绑定不存在"},
 			{http.MethodPut, folderPath + "/collection", shifted, http.StatusBadRequest, "这不是合集的季绑定"},
@@ -800,6 +800,99 @@ func TestSeasonBindingOverridesAndBangumiMatchAPI(t *testing.T) {
 			"form": `{` + folderRules(1) + `, "overrides": [{"entryKey": "01", "action": "pin", "episode": 1}, {"entryKey": "花絮", "action": "pin", "episode": 1}]}`,
 		}, http.StatusBadRequest); msg != "手动指定的集号重复" {
 			t.Errorf("文件夹创建同层 pin 撞车 message = %q, want 手动指定的集号重复", msg)
+		}
+	})
+}
+
+func TestSeasonBindingSearchAndDisambiguationAPI(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		seedCatalog(t, pool)
+		const bgmLink = "https://bgm.tv/subject/400602"
+		animekoRef := testenv.FakeSearchCollectionRef("sub400602", "MAIN")
+		dandanRef := testenv.FakeSearchCollectionRef("17617", "MAIN")
+		animeko := &testenv.FakeSearcher{
+			AdapterID:      "animeko",
+			DisplayName:    "Animeko",
+			SharedPrefixes: []string{"https://bgm.tv/subject/"},
+			LinkCollections: map[string][]source.CollectionCandidate{
+				bgmLink: {{Kind: "MAIN", Ref: animekoRef}},
+			},
+			Collections: map[string]source.Collection{
+				"sub400602:MAIN": {Title: "Animeko 芙莉莲", Items: []source.CollectionItem{{Ref: source.Ref(`{"name":"ani1"}`), Number: 1, Label: "第1话"}}},
+			},
+			Videos: testenv.FakeVideos("ani1"),
+		}
+		dandan := &testenv.FakeSearcher{
+			AdapterID:      "dandanplay",
+			DisplayName:    "弹弹play",
+			Auth:           &source.AuthStatus{Configured: true},
+			SharedPrefixes: []string{"https://bgm.tv/subject/"},
+			LinkCollections: map[string][]source.CollectionCandidate{
+				bgmLink: {{Kind: "MAIN", Ref: dandanRef}},
+			},
+			WorkCollections: map[string][]source.CollectionCandidate{
+				"17617": {{Kind: "MAIN", Ref: dandanRef}},
+			},
+			Collections: map[string]source.Collection{
+				"17617:MAIN": {Title: "弹弹play 芙莉莲", Items: []source.CollectionItem{{Ref: source.Ref(`{"name":"dd1"}`), Number: 1, Label: "第1话"}}},
+			},
+			Videos: testenv.FakeVideos("dd1"),
+		}
+		env := testenv.NewWithPool(t, pool, animeko, dandan)
+		testenv.RunInBackground(t, env.SeasonBindings)
+		srv := newServer(app.Handlers{
+			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, uploadLimits),
+		}, nil)
+
+		// 1. 共享链接未指定 adapter：预览返回 200 + adapters 列表 + candidates: []
+		_, _, data := call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection/preview",
+			`{"link":"`+bgmLink+`","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"]}`, http.StatusOK)
+		testutil.AssertJSON(t, data, `{
+			"candidates": [],
+			"adapters": [{"id": "animeko", "name": "Animeko"}, {"id": "dandanplay", "name": "弹弹play"}],
+			"fromSavedItems": false
+		}`)
+
+		// 2. 共享链接未指定 adapter 创建：返回 400
+		assertAPIErrors(t, srv, []apiError{
+			{
+				http.MethodPost, "/api/seasons/1/season-bindings/collection",
+				`{"link":"` + bgmLink + `","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"]}`,
+				http.StatusBadRequest, "该链接对应多个弹幕源，请先选择来源",
+			},
+			{
+				http.MethodPost, "/api/seasons/1/season-bindings/collection/preview",
+				`{"link":"` + bgmLink + `","adapter":"dandanplay","workId":"17617","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"]}`,
+				http.StatusBadRequest, "不能同时提供链接和作品标识",
+			},
+			{
+				http.MethodPost, "/api/seasons/1/season-bindings/collection/preview",
+				`{"workId":"17617","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"]}`,
+				http.StatusBadRequest, "按作品绑定时必须指定弹幕源",
+			},
+		})
+
+		// 3. 无链接搜索定位创建（link: null, sourceUrl: null）并补建
+		_, _, createdData := call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection",
+			`{"adapter":"dandanplay","workId":"17617","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"]}`, http.StatusCreated)
+		synctest.Wait()
+		createdObj := decodeObject(t, createdData)
+		if string(createdObj["link"]) != "null" || string(createdObj["sourceUrl"]) != "null" || string(createdObj["adapter"]) != `"dandanplay"` {
+			t.Fatalf("created linkless = %s", createdData)
+		}
+
+		// 4. 编辑保持无链接季绑定（link="" workId=""）：离线预览与保存均成功
+		_, _, editPrev := call(t, srv, http.MethodPost, "/api/season-bindings/1/collection/preview",
+			`{"mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"]}`, http.StatusOK)
+		if string(decodeObject(t, editPrev)["fromSavedItems"]) != "true" {
+			t.Fatalf("expected fromSavedItems=true, got %s", editPrev)
+		}
+		_, _, savedData := call(t, srv, http.MethodPut, "/api/season-bindings/1/collection",
+			`{"mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"]}`, http.StatusOK)
+		synctest.Wait()
+		if string(decodeObject(t, savedData)["link"]) != "null" {
+			t.Fatalf("saved linkless should keep link=null, got %s", savedData)
 		}
 	})
 }

@@ -16,7 +16,12 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useReloadSeries, useSeries } from '@/hooks/use-series'
-import { hasSourceCapability, useSettings } from '@/hooks/use-settings'
+import {
+  bangumiCollectionSources,
+  hasSourceCapability,
+  usableSearchSources,
+  useSettings,
+} from '@/hooks/use-settings'
 
 import { bangumiSubjectUrl, bindingStats, hasDanmaku, seasonName } from './catalog'
 import { AddCollectionForm } from './CollectionForm'
@@ -48,17 +53,22 @@ export default function SeasonPanel({
   const { dataUpdatedAt } = useSeries(series.id)
   const reloadSeries = useReloadSeries()
   const { data: settings } = useSettings()
-  const canCollection = hasSourceCapability(settings, 'collectionLink')
+  const canCollection =
+    hasSourceCapability(settings, 'collectionLink') || usableSearchSources(settings).length > 0
+  const bangumiSources = bangumiCollectionSources(settings)
   // 展开的添加表单；父级以 season.id 为 key，切季时组件自然重置
   const [adding, setAdding] = useState<
-    { kind: 'collection'; initialLink?: string; seq: number } | { kind: 'folder' } | null
+    | { kind: 'collection'; initialLink?: string; initialAdapter?: string; seq: number }
+    | { kind: 'folder' }
+    | null
   >(null)
   const open = adding !== null && (adding.kind !== 'collection' || canCollection) ? adding : null
   const close = () => setAdding(null)
-  const openCollection = (initialLink?: string) =>
+  const openCollection = (initialLink?: string, initialAdapter?: string) =>
     setAdding((prev) => ({
       kind: 'collection',
       initialLink,
+      initialAdapter,
       seq: prev?.kind === 'collection' ? prev.seq + 1 : 1,
     }))
 
@@ -138,6 +148,7 @@ export default function SeasonPanel({
           id={season.bangumiSubjectId}
           urlOf={bangumiSubjectUrl}
           bindIcon={<PlusIcon />}
+          sources={bangumiSources.length > 1 ? bangumiSources : undefined}
           onBind={canCollection ? openCollection : undefined}
         />
       </div>
@@ -262,7 +273,10 @@ export default function SeasonPanel({
             seasonId={season.id}
             seasonNumber={season.number}
             episodes={season.episodes}
+            seriesTitle={series.title}
+            originalTitle={series.originalTitle}
             initialLink={open.initialLink}
+            initialAdapter={open.initialAdapter}
             onClose={close}
           />
         )}
@@ -275,6 +289,8 @@ export default function SeasonPanel({
             binding={sb}
             summaryUpdatedAt={dataUpdatedAt}
             seriesId={series.id}
+            seriesTitle={series.title}
+            originalTitle={series.originalTitle}
             season={season}
           />
         ))}

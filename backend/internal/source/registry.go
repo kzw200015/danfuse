@@ -13,6 +13,8 @@ import (
 var (
 	// ErrAdapterNotFound Registry 按 ID 查不到适配器时返回。
 	ErrAdapterNotFound = errors.New("source: adapter not found")
+	// ErrCollectionUnsupported 适配器不支持合集季绑定时返回。
+	ErrCollectionUnsupported = errors.New("source: adapter does not support collections")
 	// ErrAuthCheckUnsupported 适配器不支持按需凭据检测时返回。
 	ErrAuthCheckUnsupported = errors.New("source: adapter does not support auth check")
 	// ErrSearchUnsupported 适配器不支持搜索能力时返回。
@@ -80,7 +82,22 @@ func (r *Registry) Get(id string) (Adapter, error) {
 	return r.adapters[i], nil
 }
 
-// GetCollection 按 season_binding_collections.adapter 取支持合集的适配器；未注册或不支持合集时返回错误。
+// AdapterOption 多源链接消歧时供用户选择的适配器项。
+type AdapterOption struct {
+	ID   string
+	Name string
+}
+
+// CollectionLinkResult ResolveCollectionLink 的解析结果：
+//   - 命中单个适配器：Adapter 与 Candidates 非空，Adapters 为空；
+//   - 未指定 adapter 且命中多个可用适配器：Adapters 包含全部候选适配器（不发任何上游请求），Adapter 为 nil。
+type CollectionLinkResult struct {
+	Adapter    CollectionAdapter
+	Candidates []CollectionCandidate
+	Adapters   []AdapterOption
+}
+
+// GetCollection 按 season_binding_collections.adapter 取支持合集的适配器；未注册返回 ErrAdapterNotFound，不支持合集返回 ErrCollectionUnsupported。
 func (r *Registry) GetCollection(id string) (CollectionAdapter, error) {
 	a, err := r.Get(id)
 	if err != nil {
@@ -88,7 +105,7 @@ func (r *Registry) GetCollection(id string) (CollectionAdapter, error) {
 	}
 	ca, ok := a.(CollectionAdapter)
 	if !ok {
-		return nil, fmt.Errorf("source: adapter %q does not support collections", id)
+		return nil, fmt.Errorf("%w: %q", ErrCollectionUnsupported, id)
 	}
 	return ca, nil
 }
@@ -122,6 +139,104 @@ func (r *Registry) ParseCollectionLink(ctx context.Context, link string) (Collec
 	return firstRecognized(r.adapters, link, func(a CollectionAdapter, target string) ([]CollectionCandidate, error) {
 		return a.ParseCollectionLink(ctx, target)
 	})
+}
+
+// ResolveCollectionLink 解析合集链接，支持显式指定 adapter 与共享链接的无网络预认领消歧：
+//   - adapterID 非空时直达该适配器（未注册返回 ErrAdapterNotFound，不支持合集返回 ErrCollectionUnsupported），
+//     原文不认领时尝试提取分享文本中的首个 URL 再试一次，仍不认领返回 InvalidLink；
+//   - adapterID 为空时，先用所有实现 CollectionLinkMatcher 的适配器在本地无网络预认领：
+//     命中多个当前可用源时直接返回 Adapters 候选清单（不发任何上游请求）；
+//     命中 1 个可用源时直接由该源解析；全部认领源均未配置凭据时返回 AuthRequired；
+//     无预认领命中时退回按注册顺序逐个询问，全部不认领则提取分享文本中的 URL 重试一次。
+func (r *Registry) ResolveCollectionLink(ctx context.Context, link, adapterID string) (CollectionLinkResult, error) {
+	if adapterID != "" {
+		a, err := r.GetCollection(adapterID)
+		if err != nil {
+			return CollectionLinkResult{}, err
+		}
+		cands, err := a.ParseCollectionLink(ctx, link)
+		if errors.Is(err, ErrUnrecognized) {
+			if extracted, ok := extractURL(link); ok {
+				cands, err = a.ParseCollectionLink(ctx, extracted)
+			}
+		}
+		if errors.Is(err, ErrUnrecognized) {
+			return CollectionLinkResult{}, &Error{Kind: InvalidLink, Message: "该弹幕源无法识别此链接"}
+		}
+		if err != nil {
+			return CollectionLinkResult{}, err
+		}
+		return CollectionLinkResult{Adapter: a, Candidates: cands}, nil
+	}
+
+	if res, matched, err := r.resolveMatchedCollection(ctx, link); matched {
+		return res, err
+	}
+	if extracted, ok := extractURL(link); ok {
+		if res, matched, err := r.resolveMatchedCollection(ctx, extracted); matched {
+			return res, err
+		}
+	}
+
+	adapter, cands, err := r.ParseCollectionLink(ctx, link)
+	if err != nil {
+		return CollectionLinkResult{}, err
+	}
+	return CollectionLinkResult{Adapter: adapter, Candidates: cands}, nil
+}
+
+func (r *Registry) resolveMatchedCollection(ctx context.Context, target string) (CollectionLinkResult, bool, error) {
+	var allMatched, availableMatched []CollectionAdapter
+	for _, raw := range r.adapters {
+		m, ok := raw.(CollectionLinkMatcher)
+		if !ok || !m.MatchCollectionLink(target) {
+			continue
+		}
+		allMatched = append(allMatched, m)
+		if isAdapterAvailable(m) {
+			availableMatched = append(availableMatched, m)
+		}
+	}
+	if len(allMatched) == 0 {
+		return CollectionLinkResult{}, false, nil
+	}
+
+	switch {
+	case len(availableMatched) > 1:
+		opts := make([]AdapterOption, len(availableMatched))
+		for i, a := range availableMatched {
+			opts[i] = AdapterOption{ID: a.ID(), Name: a.Name()}
+		}
+		return CollectionLinkResult{Adapters: opts}, true, nil
+	case len(availableMatched) == 1:
+		cands, err := availableMatched[0].ParseCollectionLink(ctx, target)
+		if err != nil {
+			return CollectionLinkResult{}, true, err
+		}
+		return CollectionLinkResult{Adapter: availableMatched[0], Candidates: cands}, true, nil
+	default:
+		// 全部认领该链接的适配器均未配置凭据：先交首位适配器返回其精确 AuthRequired 提示，否则由注册表兜底返回 AuthRequired。
+		if _, err := allMatched[0].ParseCollectionLink(ctx, target); err != nil {
+			return CollectionLinkResult{}, true, err
+		}
+		msg := fmt.Sprintf("%s 未配置凭据", allMatched[0].Name())
+		if reporter, ok := allMatched[0].(AuthReporter); ok {
+			if st := reporter.AuthStatus(); st != nil && st.Detail != "" {
+				msg = st.Detail
+			}
+		}
+		return CollectionLinkResult{}, true, &Error{Kind: AuthRequired, Message: msg}
+	}
+}
+
+// isAdapterAvailable 判定适配器当前是否可用：无需凭据，或凭据已配置。
+func isAdapterAvailable(a Adapter) bool {
+	reporter, ok := a.(AuthReporter)
+	if !ok {
+		return true
+	}
+	st := reporter.AuthStatus()
+	return st == nil || st.Configured
 }
 
 // CheckAuth 按需检测指定适配器的凭据健康状态（由 Registry 收口能力探测）。

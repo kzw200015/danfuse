@@ -1,6 +1,7 @@
 import { useCallback, useState, type ReactNode, type Ref } from 'react'
 import {
   ArrowLeftIcon,
+  ChevronDownIcon,
   ExternalLinkIcon,
   ImageOffIcon,
   InfoIcon,
@@ -17,6 +18,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -323,31 +325,60 @@ export function SourceLink({
   )
 }
 
-/** 季面板与集面板共用的 Bangumi 外链与「从 Bangumi 绑定」快捷按钮 */
+/** 季面板与集面板共用的 Bangumi 外链与「从 Bangumi 绑定」快捷入口；多源可用时弹出菜单二选一 */
 export function BangumiQuickLink({
   id,
   urlOf,
   bindIcon,
+  sources,
   onBind,
 }: {
   id: number | null
   urlOf: (id: number) => string
   bindIcon: ReactNode
-  onBind?: (href: string) => void
+  /** 传入多于 1 个源时点击弹出菜单供用户选择目标源，否则保持单步一键绑定 */
+  sources?: { id: string; name: string }[]
+  onBind?: (href: string, adapterId?: string) => void
 }) {
   if (id === null) return null
   const href = urlOf(id)
+  const multiSources = sources && sources.length > 1 ? sources : null
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <SourceLink href={href} className="font-normal whitespace-nowrap coarse:py-1">
         Bangumi #{id}
       </SourceLink>
-      {onBind && (
-        <Button type="button" variant="outline" size="xs" onClick={() => onBind(href)}>
-          {bindIcon}
-          从 Bangumi 绑定
-        </Button>
-      )}
+      {onBind &&
+        (multiSources ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button type="button" variant="outline" size="xs">
+                  {bindIcon}
+                  从 Bangumi 绑定
+                  <ChevronDownIcon className="size-3" />
+                </Button>
+              }
+            />
+            <DropdownMenuContent align="start" className="w-auto min-w-36">
+              {multiSources.map((src) => (
+                <DropdownMenuItem key={src.id} onClick={() => onBind(href, src.id)}>
+                  {src.name}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => onBind(href, sources?.[0]?.id)}
+          >
+            {bindIcon}
+            从 Bangumi 绑定
+          </Button>
+        ))}
     </div>
   )
 }

@@ -10,18 +10,30 @@ import (
 )
 
 type createBindingRequest struct {
-	URL string `json:"url"`
+	URL     string `json:"url"`
+	Adapter string `json:"adapter"`
+	Target  string `json:"target"`
 }
 
 func (r *createBindingRequest) Validate() error {
 	r.URL = strings.TrimSpace(r.URL)
-	if r.URL == "" {
+	r.Adapter = strings.TrimSpace(r.Adapter)
+	r.Target = strings.TrimSpace(r.Target)
+
+	hasURL := r.URL != ""
+	hasTarget := r.Adapter != "" || r.Target != ""
+	switch {
+	case hasURL && hasTarget:
+		return request.InvalidParam("不能同时提供链接和目标弹幕源")
+	case !hasURL && !hasTarget:
 		return request.InvalidParam("请粘贴弹幕源的链接")
+	case hasTarget && (r.Adapter == "" || r.Target == ""):
+		return request.InvalidParam("请同时指定弹幕源和分集目标")
 	}
 	return nil
 }
 
-// Create POST /api/episodes/{id}/bindings {url}
+// Create POST /api/episodes/{id}/bindings {url} 或 {adapter, target}
 // 当场拉取这个弹幕源的全部弹幕（最长约 25 秒），成功后返回 201 和绑定；拉取失败时不创建。
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 	episodeID, err := request.PathID(r, "id", "集 ID 不合法")
@@ -32,7 +44,12 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	binding, err := h.svc.Create(r.Context(), episodeID, req.URL)
+	var binding service.View
+	if req.URL != "" {
+		binding, err = h.svc.Create(r.Context(), episodeID, req.URL)
+	} else {
+		binding, err = h.svc.CreateFromTarget(r.Context(), episodeID, req.Adapter, req.Target)
+	}
 	if err != nil {
 		return err
 	}

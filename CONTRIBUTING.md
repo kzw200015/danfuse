@@ -165,6 +165,17 @@ go test -v ./internal/source/animeko -run TestLive -args -live -update   # 验�
 
 - `-update` 会清空 `testdata/`，去掉 `senderId` 与 `origin`、脱敏弹幕正文（替换为"弹幕1、弹幕2……"）并截断样本条数，拒绝录制 404 等错误响应；样本说明见 `internal/source/animeko/live_test.go` 开头。
 
+**弹弹play**：同样提供默认关闭的 live 模式，需通过环境变量提供开放平台 `AppId` 与 `AppSecret`，CI 不联网：
+
+```sh
+DANFUSE_SOURCES_DANDANPLAY_APP_ID=... DANFUSE_SOURCES_DANDANPLAY_APP_SECRET=... \
+  go test -v ./internal/source/dandanplay -run TestLive -args -live           # 只验证
+DANFUSE_SOURCES_DANDANPLAY_APP_ID=... DANFUSE_SOURCES_DANDANPLAY_APP_SECRET=... \
+  go test -v ./internal/source/dandanplay -run TestLive -args -live -update   # 验证，并重新录制 testdata/
+```
+
+- `-update` 会清空 `testdata/`，脱敏弹幕正文（替换为"弹幕1、弹幕2……"）与 `p` 中用户标识并截断样本条数，不落盘任何凭据；样本说明见 `internal/source/dandanplay/live_test.go` 开头。
+
 ### 端到端环境
 
 [`e2e/`](e2e/) 用一个虚构的测试媒体库同时起 Jellyfin 10.11 和 12.1，再加上 PostgreSQL 18 和用本地源码构建的 danfuse，用来验收同步、抓取 Jellyfin 的测试样本、手工试用插件。需要 Docker（含 compose）、ffmpeg、curl、jq：

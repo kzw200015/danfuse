@@ -49,9 +49,10 @@ type Adapter struct {
 }
 
 var (
-	_ source.Adapter           = (*Adapter)(nil)
-	_ source.LinkResolver      = (*Adapter)(nil)
-	_ source.CollectionAdapter = (*Adapter)(nil)
+	_ source.Adapter               = (*Adapter)(nil)
+	_ source.LinkResolver          = (*Adapter)(nil)
+	_ source.CollectionAdapter     = (*Adapter)(nil)
+	_ source.CollectionLinkMatcher = (*Adapter)(nil)
 )
 
 // New 构造 Animeko 适配器，不做网络 IO；同一进程只应有一个实例以共用全局限流器。

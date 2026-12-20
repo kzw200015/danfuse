@@ -43,6 +43,12 @@ func (a *Adapter) DescribeCollection(r source.CollectionRef) (source.Display, er
 	return source.Display{Label: label}, nil
 }
 
+// MatchCollectionLink 无网络判定链接是否为弹弹play 认领的 Bangumi 作品页（/subject/{id}）链接。
+func (a *Adapter) MatchCollectionLink(link string) bool {
+	_, err := parseSubjectLink(link)
+	return err == nil
+}
+
 // ParseCollectionLink 仅认领 Bangumi 作品页链接（/subject/{subjectId}），经 /api/v2/bangumi/bgmtv/{subjectId} 拆出非空候选。
 func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]source.CollectionCandidate, error) {
 	subjectID, err := parseSubjectLink(link)

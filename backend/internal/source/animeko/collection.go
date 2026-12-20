@@ -68,6 +68,12 @@ func (a *Adapter) DescribeCollection(r source.CollectionRef) (source.Display, er
 	return source.Display{Label: label}, nil
 }
 
+// MatchCollectionLink 无网络判定链接是否为 Animeko 认领的 Bangumi 作品页或单集页链接。
+func (a *Adapter) MatchCollectionLink(link string) bool {
+	_, err := parseLink(link)
+	return err == nil
+}
+
 // ParseCollectionLink 识别季面板粘贴的 Bangumi 作品页（/subject/{id}）或单集页（/ep/{id}）链接：
 // 仅拆出非空的 MAIN（本篇）与 SPECIAL（特别篇）候选，忽略 OP/ED/MAD/OTHER；
 // 粘贴单集链接且该集属于 SPECIAL 时将 SPECIAL 排在首位。

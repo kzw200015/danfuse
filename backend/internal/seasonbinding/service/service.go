@@ -96,8 +96,22 @@ func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindings
 	}
 }
 
-func (s *Service) getPreviewCache(link string) (source.CollectionAdapter, []listedCandidate, bool) {
-	key := strings.TrimSpace(link)
+func previewLinkCacheKey(adapter, link string) string {
+	return "link:" + adapter + ":" + strings.TrimSpace(link)
+}
+
+func previewWorkCacheKey(adapter, workID string) string {
+	return "work:" + adapter + ":" + strings.TrimSpace(workID)
+}
+
+func previewRefCacheKey(adapter string, ref source.CollectionRef) string {
+	return "ref:" + adapter + ":" + source.CanonicalRef(source.Ref(ref))
+}
+
+func (s *Service) getPreviewCache(key string) (source.CollectionAdapter, []listedCandidate, bool) {
+	if key == "" {
+		return nil, nil, false
+	}
 	now := time.Now()
 	s.previewMu.Lock()
 	entry, ok := s.previewCache[key]
@@ -112,8 +126,10 @@ func (s *Service) getPreviewCache(link string) (source.CollectionAdapter, []list
 	return entry.adapter, entry.listed, true
 }
 
-func (s *Service) putPreviewCache(link string, adapter source.CollectionAdapter, listed []listedCandidate) {
-	key := strings.TrimSpace(link)
+func (s *Service) putPreviewCache(key string, adapter source.CollectionAdapter, listed []listedCandidate) {
+	if key == "" {
+		return
+	}
 	now := time.Now()
 	s.previewMu.Lock()
 	defer s.previewMu.Unlock()
@@ -138,10 +154,13 @@ func (s *Service) putPreviewCache(link string, adapter source.CollectionAdapter,
 	s.previewCache[key] = cachedPreview{adapter: adapter, listed: listed, cachedAt: now}
 }
 
-func (s *Service) deletePreviewCache(link string) {
-	key := strings.TrimSpace(link)
+func (s *Service) deletePreviewCache(keys ...string) {
 	s.previewMu.Lock()
-	delete(s.previewCache, key)
+	for _, key := range keys {
+		if key != "" {
+			delete(s.previewCache, key)
+		}
+	}
 	s.previewMu.Unlock()
 }
 

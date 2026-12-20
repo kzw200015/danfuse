@@ -54,6 +54,8 @@ export default function SeasonBindingCard({
   binding,
   summaryUpdatedAt,
   seriesId,
+  seriesTitle = '',
+  originalTitle,
   season,
 }: {
   /** 剧详情里的这个季绑定 */
@@ -61,6 +63,8 @@ export default function SeasonBindingCard({
   /** 剧详情取到的时间，与轮询到的详情比较哪个新 */
   summaryUpdatedAt: number
   seriesId: number
+  seriesTitle?: string
+  originalTitle?: string | null
   season: Season
 }) {
   const [expanded, setExpanded] = useState(false)
@@ -328,6 +332,8 @@ export default function SeasonBindingCard({
           <EditCollectionForm
             binding={view}
             episodes={season.episodes}
+            seriesTitle={seriesTitle}
+            originalTitle={originalTitle}
             onClose={() => setEditing(false)}
           />
         ) : (

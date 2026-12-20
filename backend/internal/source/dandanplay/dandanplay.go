@@ -62,11 +62,12 @@ type Adapter struct {
 }
 
 var (
-	_ source.Adapter           = (*Adapter)(nil)
-	_ source.CollectionAdapter = (*Adapter)(nil)
-	_ source.Searcher          = (*Adapter)(nil)
-	_ source.AuthReporter      = (*Adapter)(nil)
-	_ source.AuthChecker       = (*Adapter)(nil)
+	_ source.Adapter               = (*Adapter)(nil)
+	_ source.CollectionAdapter     = (*Adapter)(nil)
+	_ source.CollectionLinkMatcher = (*Adapter)(nil)
+	_ source.Searcher              = (*Adapter)(nil)
+	_ source.AuthReporter          = (*Adapter)(nil)
+	_ source.AuthChecker           = (*Adapter)(nil)
 )
 
 // New 构造弹弹play 适配器，不做网络 IO；同一进程只应有一个实例以共用全局限流器。

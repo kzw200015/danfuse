@@ -212,4 +212,24 @@ func TestListCollectionGroupingAndEdgeCases(t *testing.T) {
 		_, err = a.ListCollection(t.Context(), collectionRef{AnimeID: 300, Type: collectionTypeMain}.encode())
 		assertSourceErr(t, err, source.Upstream, "")
 	})
+
+	t.Run("MatchCollectionLink 仅无网络认领 Bangumi 作品页，忽略 /ep/", func(t *testing.T) {
+		t.Parallel()
+		a := newFakeTransport(t, nil).adapter()
+		for _, tc := range []struct {
+			link string
+			want bool
+		}{
+			{"https://bgm.tv/subject/400602", true},
+			{"https://bangumi.tv/subject/400602", true},
+			{"https://www.chii.in/subject/400602", true},
+			{"https://bgm.tv/ep/1227087", false},
+			{"https://bgm.tv/subject/abc", false},
+			{"https://www.bilibili.com/bangumi/play/ss123", false},
+		} {
+			if got := a.MatchCollectionLink(tc.link); got != tc.want {
+				t.Errorf("MatchCollectionLink(%q) = %v, want %v", tc.link, got, tc.want)
+			}
+		}
+	})
 }

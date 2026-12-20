@@ -755,6 +755,7 @@ describe('编辑合集的季绑定', () => {
     await waitFor(() =>
       expect(previewCollectionEdit).toHaveBeenCalledWith(1, {
         link: 'https://b23.tv/ss41410',
+        adapter: 'bilibili',
         episodePatterns: defaultPatterns,
         mappingFrom: 1,
         mappingTo: 1,
@@ -771,6 +772,7 @@ describe('编辑合集的季绑定', () => {
     await waitFor(() =>
       expect(saveCollection).toHaveBeenCalledWith(1, {
         link: 'https://b23.tv/ss41410',
+        adapter: 'bilibili',
         collectionKind: 'bangumi',
         episodePatterns: defaultPatterns,
         mappingFrom: 1,
@@ -832,17 +834,42 @@ describe('编辑合集的季绑定', () => {
     expect(sb.getByRole('button', { name: '编辑' })).toBeEnabled()
   })
 
-  it('合集 link 为 null 时编辑表单安全预填为空串，不自动预览也不崩溃', async () => {
-    Object.assign(serverBinding(1), { link: null, sourceUrl: null })
+  it('无链接合集（link 为 null）编辑时展示作品摘要、离线本地预览，不展示空白链接框', async () => {
+    Object.assign(serverBinding(1), {
+      adapter: 'dandanplay',
+      link: null,
+      sourceUrl: null,
+      sourceLabel: '弹弹play 本篇',
+    })
+    vi.mocked(previewCollectionEdit).mockResolvedValue({
+      fromSavedItems: true,
+      candidates: [
+        candidate({
+          collectionKind: null,
+          sourceUrl: null,
+          sourceLabel: '弹弹play 本篇',
+          title: '星海旅人 第一季',
+          current: true,
+        }),
+      ],
+    })
     renderRoutes('/catalog/1/11')
     const sb = await card('星海旅人 第一季')
 
     fireEvent.click(sb.getByRole('button', { name: '编辑' }))
 
     const form = within(sb.getByRole('region', { name: '编辑季绑定' }))
-    expect(form.getByRole('textbox', { name: '合集的链接' })).toHaveValue('')
-    expect(previewCollectionEdit).not.toHaveBeenCalled()
-    expect(form.getByRole('button', { name: '预览' })).toBeDisabled()
+    expect(form.queryByRole('textbox', { name: '合集的链接' })).not.toBeInTheDocument()
+    expect(form.getByRole('button', { name: '更换作品' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(previewCollectionEdit).toHaveBeenCalledWith(1, {
+        episodePatterns: defaultPatterns,
+        mappingFrom: 1,
+        mappingTo: 1,
+        refresh: false,
+      }),
+    )
+    expect(await form.findByText(/基于已保存条目本地预览/)).toBeInTheDocument()
   })
 })
 
@@ -1183,6 +1210,7 @@ describe('三层匹配与行内条目覆盖', () => {
     await waitFor(() =>
       expect(previewCollectionEdit).toHaveBeenCalledWith(1, {
         link: 'https://b23.tv/ss41410',
+        adapter: 'bilibili',
         episodePatterns: defaultPatterns,
         mappingFrom: 1,
         mappingTo: 1,
@@ -1198,6 +1226,7 @@ describe('三层匹配与行内条目覆盖', () => {
     await waitFor(() =>
       expect(previewCollectionEdit).toHaveBeenLastCalledWith(1, {
         link: 'https://b23.tv/ss41410',
+        adapter: 'bilibili',
         episodePatterns: defaultPatterns,
         mappingFrom: 1,
         mappingTo: 1,
@@ -1208,6 +1237,7 @@ describe('三层匹配与行内条目覆盖', () => {
     await waitFor(() =>
       expect(saveCollection).toHaveBeenCalledWith(1, {
         link: 'https://b23.tv/ss41410',
+        adapter: 'bilibili',
         collectionKind: 'bangumi',
         episodePatterns: defaultPatterns,
         mappingFrom: 1,
@@ -1342,6 +1372,7 @@ describe('三层匹配与行内条目覆盖', () => {
     await waitFor(() =>
       expect(saveCollection).toHaveBeenCalledWith(1, {
         link: 'https://b23.tv/ss41410',
+        adapter: 'bilibili',
         collectionKind: 'bangumi',
         episodePatterns: defaultPatterns,
         mappingFrom: 1,

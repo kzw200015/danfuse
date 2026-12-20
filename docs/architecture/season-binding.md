@@ -93,7 +93,8 @@
 
 ### 合集
 
-- **预览与复用**：新建预览与编辑刷新结果写入短时内存预览缓存，调整集号规则或集号对应时直接本地派生，不重复请求远端；编辑态未要求刷新（`refresh=false`）且链接未变时直接基于库内已保存条目本地派生；创建/保存后将本次列出的快照短时暂存供紧接的首次补建消费一次。
+- **三种互斥定位与多源消歧（ADR 0016）**：合集表单（预览、创建、保存）支持三种互斥定位方式：① 链接定位（`link` + 可选 `adapter`；编辑已有带链接季绑定且未改链接时默认沿用已保存 `adapter`，避免再次触发共享链接歧义）；② 无链接搜索定位（`link` 为空，传 `adapter` + `workId`，落库 `season_binding_collections.link = NULL`）；③ 编辑保持当前无链接合集（仅编辑预览与编辑保存，`link` 与 `workId` 均空且库中原记录无 `link`，直接复用已保存的 `adapter` + `ref`）。链接未指定 `adapter` 且命中多个可用源时，预览返回 HTTP 200 `{candidates: [], adapters: [{id, name}]}`（不发上游请求），创建与保存返回 400 提示先选择来源。
+- **预览与复用**：新建预览与编辑刷新结果写入短时内存预览缓存，缓存键按定位维度隔离（`link:<adapter>:<link>`、`work:<adapter>:<workId>`、`ref:<adapter>:<canonicalRef>`），避免不同源或同一 Bangumi 链接在 Animeko 与弹弹play 之间串缓存；编辑态未要求刷新（`refresh=false`）、未更换作品、未切换适配器且链接与已保存一致（含无链接保持）时直接基于库内已保存条目本地派生；创建/保存后将本次列出的快照短时暂存供紧接的首次补建消费一次并失效对应缓存键。
 - **创建**（`CreateCollection`）：
   1. 在事务之外由 `resolve` 识别链接、按 `collectionKind` 选候选（`chooseCandidate`）、列出合集，识别与列出共用 `source.FetchTimeout`。
   2. 事务里拿结构共享锁并确认季仍存在，插入季绑定（支持显式指定 `follow` 与 `defaultOffset`），保存这次列出的结果与 `finished` 状态。
@@ -178,8 +179,8 @@
 
 ```
 GET    /api/episode-rules/default
-POST   /api/seasons/:id/season-bindings/collection/preview  {link, episodePatterns, mappingFrom, mappingTo, overrides?} → 预览
-POST   /api/seasons/:id/season-bindings/collection          {link, collectionKind, episodePatterns, mappingFrom, mappingTo, overrides?, follow?, defaultOffset?} → 201 详情
+POST   /api/seasons/:id/season-bindings/collection/preview  {link?, adapter?, workId?, episodePatterns, mappingFrom, mappingTo, overrides?} → 预览
+POST   /api/seasons/:id/season-bindings/collection          {link?, adapter?, workId?, collectionKind, episodePatterns, mappingFrom, mappingTo, overrides?, follow?, defaultOffset?} → 201 详情
 POST   /api/seasons/:id/season-bindings/folder/preview      {folder, entries, episodePatterns, mappingFrom, mappingTo, overrides?} → 预览
 POST   /api/seasons/:id/season-bindings/folder              multipart：files + form → 201 详情
 GET    /api/season-bindings/:id                             详情
@@ -197,7 +198,7 @@ DELETE /api/season-bindings/:id
 - 种类不符时返回 400，例如对合集的季绑定调用 `/folder`（`getKind`）。
 - 剧详情里的 `seasonBindings[]` 是 `View`：两种都有的字段（含 `overrides`），加上合集的（`adapter`、`link`（可空）、`sourceUrl`（可空）、`sourceLabel`、`numberedByRule`、`finished`、`follow`、`status`、`lastError`、`lastCheckedAt`、`running`、`failedItemCount`、`pendingItemCount`）或文件夹的（`entryCount`）。
 - 详情是 `View` 加 `items`（按补建的语义派生，不删除；每条带 `entryKey`、`matchSource`）和 `emptySlots`；合集的条目带 `lastError`、`lastErrorAt`，文件夹的恒为 null。详情不请求平台。
-- 预览是 `{candidates, fromSavedItems}`，每组带 `items`、`removed`（保存后删除的槽位）、`overrides`（本组当前生效的覆盖）、`summary`；合集的 `sourceUrl` 同样可空（适配器返回空串时输出 `null`）。
+- 预览是 `{candidates, adapters?, fromSavedItems}`，链接命中多个可用源且未指定 `adapter` 时返回 `adapters` 清单与空 `candidates`；单源或无链接预览省略 `adapters`，每组带 `items`、`removed`（保存后删除的槽位）、`overrides`（本组当前生效的覆盖）、`summary`；合集的 `sourceUrl` 同样可空（适配器返回空串时输出 `null`）。
 
 ## 建出的绑定
 
@@ -206,10 +207,10 @@ DELETE /api/season-bindings/:id
 
 ## 管理界面
 
-- 季面板（`SeasonPanel`）右上角按 `settings.sources.some(s => s.capabilities.collectionLink)` 控制"绑定合集"入口（加载期间默认保留以免闪烁），并与"上传弹幕文件夹"一起在卡片列表上方展开添加的表单，同一时间只展开一个，展开状态记着季 ID，换一季时自然收起。
+- 季面板（`SeasonPanel`）右上角按 `hasSourceCapability(settings, 'collectionLink') || usableSearchSources(settings).length > 0` 控制"绑定合集"入口（加载期间默认保留以免闪烁），并与"上传弹幕文件夹"一起在卡片列表上方展开添加的表单；有 `bangumiSubjectId` 时，若 Animeko 与弹弹play 同时可用，点击「从 Bangumi 绑定」弹出二选一菜单，否则保持单步直达。
 - 两种表单各一个文件：`CollectionForm.tsx`（`AddCollectionForm`、`EditCollectionForm`）、`FolderForm.tsx`（`AddFolderForm`、`EditFolderForm`）。
-  - 添加与编辑的不同之处（文案、初始值、`preview`、`save`、`onClose`）各自写成一个模式对象（`CollectionFormMode`、`FolderFormMode`），表单只经由它区分两种模式。
-  - 编辑在卡片里内联展开，预填保存的表单（`EditCollectionForm` 对可空的 `link` 用 `binding.link ?? ''` 兜底），打开就预览。合集的编辑默认选中 `current` 的候选。
+  - 存在可用可搜源时，合集表单顶部展示「粘贴链接 / 搜索源」切换（默认预填剧名、支持一键切换原名搜索，点选作品直接进入合集预览）；粘贴共享链接返回 `adapters` 时在链接框下方呈现来源切换按钮，切源时通过 `previewKey` 立即清空旧源预览避免残留。
+  - 编辑在卡片里内联展开，带链接季绑定预填保存的链接与原 `adapter`；无链接季绑定（`link === null`）顶部展示已选作品摘要、`刷新合集`与`更换作品`按钮（不展示空链接输入框），打开即基于已保存条目离线本地预览。合集的编辑默认选中 `current` 的候选。
   - 文件夹选好后由 `groupFolderFiles(files, extensions)`（扩展名取自 `settings.danmakuFile.extensions`）分组（条目名称不带文件夹名，文件夹名单独返回），`hashEntries` 算出各份文件的 SHA-256 发给预览。没有 `crypto.subtle`（用 http://局域网 IP 打开）时用 `@noble/hashes` 兜底。
 - 共用的部分在 `SeasonBindingFormParts.tsx`，只接收预览结果和保存：
   - `RuleFields` 是集号规则与集号对应的输入框，`useRuleDraft` 同时管理集号规则、集号对应与条目覆盖（`overrides`）及同层手动指定撞车检测（`pinConflictEpisodes`），编辑态从 `binding.overrides` 回填；

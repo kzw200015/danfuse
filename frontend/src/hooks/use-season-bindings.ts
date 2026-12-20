@@ -154,7 +154,12 @@ export function useSeasonBindingPreview<T>(
     }))
   }, [inputKey])
 
-  const [lastPreview, setLastPreview] = useState<Preview | undefined>(undefined)
+  const prefixKey = hashKey(keyPrefix)
+  const [lastState, setLastState] = useState<{ prefix: string; data: Preview | undefined }>({
+    prefix: prefixKey,
+    data: undefined,
+  })
+  const lastPreview = lastState.prefix === prefixKey ? lastState.data : undefined
 
   const query = useQuery({
     queryKey: debounced.force
@@ -166,7 +171,12 @@ export function useSeasonBindingPreview<T>(
     gcTime: 0,
     staleTime: Infinity,
   })
-  if (query.data !== undefined && query.data !== lastPreview) setLastPreview(query.data)
+  if (
+    query.data !== undefined &&
+    (lastState.prefix !== prefixKey || lastState.data !== query.data)
+  ) {
+    setLastState({ prefix: prefixKey, data: query.data })
+  }
 
   const settled = input !== null && debounced.key === inputKey
   return {

@@ -54,10 +54,11 @@ func parseRule(t *testing.T, patterns ...string) seasonbinding.EpisodeRule {
 // seasonEnv 季绑定测试的环境：一部剧的第 1 季（季 ID 1）有给定集号的集，第 2 季（季 ID 2）没有集；
 // 源适配器只注册了 src；seasonbinding.Service 在后台运行。
 type seasonEnv struct {
-	t    *testing.T
-	pool *pgxpool.Pool
-	src  source.Adapter
-	svc  *service.Service
+	t        *testing.T
+	pool     *pgxpool.Pool
+	src      source.Adapter
+	adapters []source.Adapter
+	svc      *service.Service
 	// bindingSvc 与 svc 共用的 binding.Service，查看建出的绑定、写入文件夹的槽位用
 	bindingSvc *bindingsvc.Service
 	catalogSvc *catalogsvc.Service  // 真实目录服务入口，并发删季测试用
@@ -71,13 +72,22 @@ var testFollow = config.Defaults().Follow
 // newSeasonEnv 在 synctest 气泡里调用，pool 是气泡里新建的连接池。集的建出时间为现在（假时间），与追更比较的时间一致。
 func newSeasonEnv(t *testing.T, pool *pgxpool.Pool, src source.Adapter, episodes ...int) *seasonEnv {
 	t.Helper()
+	return newSeasonEnvWithAdapters(t, pool, []source.Adapter{src}, episodes...)
+}
+
+func newSeasonEnvWithAdapters(t *testing.T, pool *pgxpool.Pool, adapters []source.Adapter, episodes ...int) *seasonEnv {
+	t.Helper()
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO series (type, title) VALUES ('tv', '星海旅人');
 		INSERT INTO seasons (series_id, number) VALUES (1, 1), (1, 2);`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &seasonEnv{t: t, pool: pool, src: src}
+	var first source.Adapter
+	if len(adapters) > 0 {
+		first = adapters[0]
+	}
+	e := &seasonEnv{t: t, pool: pool, src: first, adapters: adapters}
 	for _, n := range episodes {
 		e.addEpisode(n)
 	}
@@ -87,7 +97,11 @@ func newSeasonEnv(t *testing.T, pool *pgxpool.Pool, src source.Adapter, episodes
 
 // start 构造新的 seasonbinding.Service 并在后台运行，像重启了服务。
 func (e *seasonEnv) start() {
-	sources := source.NewRegistry(e.src)
+	adapters := e.adapters
+	if len(adapters) == 0 && e.src != nil {
+		adapters = []source.Adapter{e.src}
+	}
+	sources := source.NewRegistry(adapters...)
 	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
 	e.bindingSvc = bindingsvc.NewService(e.pool, sources, logger)
 	e.svc = service.NewService(e.pool, sources, e.bindingSvc, testFollow, logger)

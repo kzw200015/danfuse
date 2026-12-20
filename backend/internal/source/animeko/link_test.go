@@ -96,6 +96,23 @@ func TestParseLinkAndRegistryShareText(t *testing.T) {
 			assertSourceErr(t, err, source.InvalidLink, "")
 		}
 	})
+
+	t.Run("MatchCollectionLink 无网络判定 Bangumi 作品页与单集页", func(t *testing.T) {
+		for _, tc := range []struct {
+			link string
+			want bool
+		}{
+			{"https://bgm.tv/subject/400602", true},
+			{"https://bangumi.tv/ep/1227087", true},
+			{"https://www.chii.in/subject/400602", true},
+			{"https://bgm.tv/subject/abc", false},
+			{"https://www.bilibili.com/bangumi/play/ss123", false},
+		} {
+			if got := a.MatchCollectionLink(tc.link); got != tc.want {
+				t.Errorf("MatchCollectionLink(%q) = %v, want %v", tc.link, got, tc.want)
+			}
+		}
+	})
 }
 
 func TestDescribeAndDescribeCollection(t *testing.T) {

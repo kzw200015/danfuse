@@ -7,14 +7,14 @@
 ## 特性
 
 - **从 Jellyfin 同步目录**：按配置的媒体库（节目、电影或混合内容库）同步刮削过元数据的剧、季、集，自动按海报标记跳过未变海报的重复下载，可以定时同步。Jellyfin 里改文件名、换片源、补高清版本之后，集的 ID 不变，插件和播放器缓存的匹配结果一直有效。
-- **贴链接就能绑定**：在某一集上贴 B 站投稿链接（可带分 P）、番剧单集链接、`b23.tv` 短链（也可直接粘贴 App 分享文案或 BV、av、ep 号），以及巴哈姆特动画疯单集链接。
+- **贴链接或搜索源就能绑定**：支持 B 站（投稿、番剧单集、`b23.tv` 短链、分享文案与 BV/av/ep 号）、巴哈姆特动画疯、Animeko（Bangumi 链接）与弹弹play 开放弹幕网络（配置 AppId / AppSecret 后可在季面板与集面板直接按剧名或原名搜索作品并绑定，也可在 Bangumi 作品链接处与 Animeko 自由二选一）。
 - **上传弹幕文件**：手里存着的 B 站 `.xml` 与弹弹play `.json` 弹幕文件也能传上来绑定到一集，几份文件合成一个弹幕源，支持改标题与删单份文件。整季的弹幕存档可以选一个文件夹一次传上来，按集号分到各集。
 - **一季一次绑定，完结自动停追**：在一季上贴 B 站番剧的一季、UP 主的投稿合集、多 P 投稿或动画疯作品/单集链接，按集号对应为各集建出绑定；新建时可直接设置默认偏移与追更开关（已完结默认关闭），连载完结且全集无错无缺补齐后自动关闭追更；支持批量改偏移与按季批量重新拉取。
 - **弹幕保存在自己手里**：创建绑定时拉取全部弹幕并保存；默认 60 天内按前密后疏 4 段阶梯间隔自动重新拉取，连续 3 次无新增自动停止，之后也可以随时重新拉取，只增不删，越积越全。视频被删除后，已经保存的弹幕照常输出。
 - **一集可以挂多个弹幕源**：例如同时绑定 B 站与动画疯，或不同 UP 主的搬运。播放时合并输出，按每个绑定的偏移校正时间，不同弹幕源之间重复的弹幕只保留一条。
 - **屏蔽词与简繁转换**：按关键词或正则屏蔽弹幕（支持批量粘贴导入、按集试测与误删撤销），支持弹弹 API 与合并导出的字形简繁转换（遵循客户端 `chConvert` 参数，或强制覆盖为不转换、转简体、转繁体）。
 - **导出弹幕**：支持原始导出（按绑定拆分的 B 站 XML，已按偏移校正）与合并导出（经过偏移校正、屏蔽词过滤、跨源去重及简繁转换的单份成品 XML，单集直接导出 XML、整季导出每集单 XML 的 zip），可直接外挂到本地播放器。
-- **兼容弹弹play 协议**：实现了从识别、搜索（支持简繁互搜、`tmdbId` 精确筛选与有绑定优先排序）到取弹幕的接口，jellyfin-danmaku 插件、支持自定义弹幕 API 的播放器填一个地址即可使用。B 站弹幕标为 `[BiliBili]`、动画疯弹幕标为 `[Gamer]`，按来源过滤的功能照常可用。可以设置 token，把弹弹 API 藏在一段路径后面。
+- **兼容弹弹play 协议**：实现了从识别、搜索（支持简繁互搜、`tmdbId` 精确筛选与有绑定优先排序）到取弹幕的接口，jellyfin-danmaku 插件、支持自定义弹幕 API 的播放器填一个地址即可使用。B 站弹幕标为 `[BiliBili]`、动画疯弹幕标为 `[Gamer]`、Animeko 弹幕标为 `[Animeko]`，弹弹play 源与弹幕文件归入"弹弹"，按来源过滤的功能照常可用。可以设置 token，把弹弹 API 藏在一段路径后面。
 - **部署简单**：一个 Docker 镜像（内嵌浅色/深色自适应的响应式管理界面，桌面端支持可折叠三栏与独立页面，移动端支持底部导航栏与全功能操作）加一个 PostgreSQL，支持 amd64 和 arm64；升级时数据库迁移自动执行。所有配置都可以用环境变量设置。
 - **可选登录 B 站**：配置 SESSDATA 后以登录身份拉取，弹幕更全，管理界面「设置」页支持按需检测凭据健康状态（凭据疑似失效时导航入口自动红点提醒）。
 
@@ -168,6 +168,12 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 | `sources.animeko.base_url` | `DANFUSE_SOURCES_ANIMEKO_BASE_URL` | `https://api.animeko.org` | Animeko 服务端基地址（可切换镜像或自建服务端），`http://` 或 `https://` 开头，不能带查询串或片段；末尾的 `/` 会被去掉 |
 | `sources.animeko.rate_limit` | `DANFUSE_SOURCES_ANIMEKO_RATE_LIMIT` | `200ms` | 请求 Animeko 的全局最小间隔，所有 Animeko 绑定、季绑定共用，必须大于 0 |
 | `sources.animeko.proxy` | `DANFUSE_SOURCES_ANIMEKO_PROXY` | 空 | 可选。Animeko 独立代理地址，支持 `http://`、`https://`、`socks5://`、`socks5h://`；留空时沿用系统代理环境变量；不写日志 |
+| `sources.dandanplay.app_id` | `DANFUSE_SOURCES_DANDANPLAY_APP_ID` | 空 | 可选。弹弹play 开放平台 AppId；与 `app_secret` 同时配置后启用弹弹play 搜索、Bangumi 反查与拉取，未配置时不影响启动与历史绑定浏览 |
+| `sources.dandanplay.app_secret` | `DANFUSE_SOURCES_DANDANPLAY_APP_SECRET` | 空 | 可选。弹弹play 开放平台 AppSecret（签名模式鉴权），不写日志、不入库 |
+| `sources.dandanplay.with_related` | `DANFUSE_SOURCES_DANDANPLAY_WITH_RELATED` | `true` | 拉取弹弹play 弹幕时是否一并拉取关联第三方弹幕（`withRelated` 参数）；已单独绑定 B 站/动画疯时可设为 `false` 仅拉取弹弹play 原生弹幕 |
+| `sources.dandanplay.base_url` | `DANFUSE_SOURCES_DANDANPLAY_BASE_URL` | `https://api.dandanplay.net` | 弹弹play Open API 基地址（可切换镜像或反代），`http://` 或 `https://` 开头，不能带查询串或片段；末尾的 `/` 会被去掉 |
+| `sources.dandanplay.rate_limit` | `DANFUSE_SOURCES_DANDANPLAY_RATE_LIMIT` | `200ms` | 请求弹弹play 的全局最小间隔，所有弹弹play 绑定、季绑定与搜索共用，必须大于 0 |
+| `sources.dandanplay.proxy` | `DANFUSE_SOURCES_DANDANPLAY_PROXY` | 空 | 可选。弹弹play 独立代理地址，支持 `http://`、`https://`、`socks5://`、`socks5h://`；留空时沿用系统代理环境变量；不写日志 |
 | `danmaku_file.max_files` | `DANFUSE_DANMAKU_FILE_MAX_FILES` | `50` | 上传弹幕文件时一次最多几份 |
 | `danmaku_file.max_file_mb` | `DANFUSE_DANMAKU_FILE_MAX_FILE_MB` | `10` | 上传弹幕文件时单份的上限，单位 MB |
 | `danmaku_file.max_upload_mb` | `DANFUSE_DANMAKU_FILE_MAX_UPLOAD_MB` | `50` | 上传弹幕文件时一次合计的上限，单位 MB。调大时注意反向代理的请求体上限（例如 nginx 的 `client_max_body_size`） |
@@ -176,10 +182,10 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 
 - `catalog_source.kind` 为 `jellyfin` 时，`url`、`api_key`、`libraries` 都必须填写；`sync.interval` 大于 0 时必须配置目录源。
 - 例如，`url` 填 `http://jellyfin:8096`，`public_url` 填 `https://media.example.com/jellyfin`。
-- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法，`log.buffer_size` 小于 1；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池参数非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout`、`sources.bahamut.requests_per_second`、`sources.bahamut.request_timeout` 不大于 0，`sources.bilibili.burst`、`sources.bilibili.fetch_concurrency`、`sources.bahamut.burst` 小于 1，`sources.bahamut.proxy` 或 `sources.animeko.proxy` 不是合法的 `http(s)`/`socks5` 代理地址，`sources.animeko.base_url` 不是合法的 `http(s)` 地址（或含查询串/片段），`sources.animeko.rate_limit` 不大于 0；上传弹幕文件的五个上限有小于 1 的。
+- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法，`log.buffer_size` 小于 1；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池参数非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout`、`sources.bahamut.requests_per_second`、`sources.bahamut.request_timeout` 不大于 0，`sources.bilibili.burst`、`sources.bilibili.fetch_concurrency`、`sources.bahamut.burst` 小于 1，`sources.bahamut.proxy`、`sources.animeko.proxy` 或 `sources.dandanplay.proxy` 不是合法的 `http(s)`/`socks5` 代理地址，`sources.animeko.base_url` 或 `sources.dandanplay.base_url` 不是合法的 `http(s)` 地址（或含查询串/片段），`sources.animeko.rate_limit` 或 `sources.dandanplay.rate_limit` 不大于 0；上传弹幕文件的五个上限有小于 1 的。
 - 启动时不连接 Jellyfin，两个服务的启动顺序互不影响；媒体库存不存在、类型对不对在每次同步时检查，有问题的会出现在同步记录的警告里。
 - **SESSDATA**：在浏览器里登录 B 站，从开发者工具的 Cookie 里找到 `SESSDATA`，原样复制它的值（里面的逗号显示为 `%2C`，不要还原），不能含空格、逗号、分号、引号和反斜杠。它可能会过期，可在「设置」页点击"检测凭据"查看登录态是否有效（拉取遇到登录失效时也会自动标为疑似失效并在导航入口显示红点提醒），换上新值后重启生效。没有配置时以未登录的身份拉取，弹幕可能不全。
-- Jellyfin 的 API key、SESSDATA 和 token 都不会写进日志；API key 和 SESSDATA 不入库，「设置」页仅显示凭据是否已配置。
+- Jellyfin 的 API key、SESSDATA、弹弹play AppId/AppSecret 和 token 都不会写进日志；凭据均不入库，「设置」页仅显示凭据配置与内存态健康状态（B 站与弹弹play 均支持按需点击"检测凭据"，运行期遇鉴权失效会自动标为疑似失效并在导航入口显示红点提醒）。
 
 ## 设置播放器
 

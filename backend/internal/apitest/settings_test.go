@@ -209,3 +209,104 @@ func TestSourceAuthCheck(t *testing.T) {
 		t.Errorf("missing status = %d, want 404", rec.Code)
 	}
 }
+
+func TestSourceSearch(t *testing.T) {
+	t.Parallel()
+	searcher := &testenv.FakeSearcher{
+		AdapterID:   "dandanplay",
+		DisplayName: "弹弹play",
+		Auth:        &source.AuthStatus{Configured: true},
+		Works: []source.SearchWork{
+			{WorkID: "17617", Title: "葬送的芙莉莲", Type: "TV动画", EpisodeCount: 28, StartDate: "2023-09-29"},
+			{WorkID: "18000", Title: "葬送的芙莉莲 特别篇"},
+		},
+		WorkEpisodes: map[string][]source.WorkEpisode{
+			"17617": {
+				{Group: "MAIN", GroupLabel: "本篇", EpisodeNumber: "1", Title: "第1话 冒险的终点", Target: "ep:frieren-1"},
+				{Group: "SPECIAL", GroupLabel: "特别篇", EpisodeNumber: "S1", Title: "番外篇", Target: "ep:frieren-s1"},
+			},
+		},
+	}
+	errSearcher := &testenv.FakeSearcher{
+		AdapterID:   "broken",
+		DisplayName: "故障源",
+		SearchErr:   &source.Error{Kind: source.AuthRequired, Message: "凭据无效"},
+		EpisodesErr: &source.Error{Kind: source.Upstream, Message: "上游异常"},
+	}
+
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(&config.Config{}, source.NewRegistry(
+			&testenv.FakeCollector{AdapterID: "nosearch", DisplayName: "不支持搜索"},
+			searcher,
+			errSearcher,
+		)),
+	}, nil)
+
+	t.Run("搜索作品返回结构化结果与空数组", func(t *testing.T) {
+		rec := serve(t, srv, http.MethodGet, "/api/sources/dandanplay/search?q=芙莉莲", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200, body = %s", rec.Code, rec.Body)
+		}
+		testutil.AssertJSON(t, rec.Body.Bytes(), `{"code":0,"message":"ok","data":{"items":[`+
+			`{"workId":"17617","title":"葬送的芙莉莲","type":"TV动画","episodeCount":28,"startDate":"2023-09-29"},`+
+			`{"workId":"18000","title":"葬送的芙莉莲 特别篇"}`+
+			`]}}`)
+
+		recEmpty := serve(t, srv, http.MethodGet, "/api/sources/dandanplay/search?q=不存在的作品", "")
+		if recEmpty.Code != http.StatusOK {
+			t.Fatalf("empty status = %d, want 200, body = %s", recEmpty.Code, recEmpty.Body)
+		}
+		testutil.AssertJSON(t, recEmpty.Body.Bytes(), `{"code":0,"message":"ok","data":{"items":[]}}`)
+	})
+
+	t.Run("搜索参数校验与错误映射", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			path string
+			want int
+		}{
+			{"空关键词 400", "/api/sources/dandanplay/search?q=%20%20", http.StatusBadRequest},
+			{"缺少关键词 400", "/api/sources/dandanplay/search", http.StatusBadRequest},
+			{"源不存在 404", "/api/sources/missing/search?q=test", http.StatusNotFound},
+			{"源不支持搜索 400", "/api/sources/nosearch/search?q=test", http.StatusBadRequest},
+			{"鉴权失败 502", "/api/sources/broken/search?q=test", http.StatusBadGateway},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				rec := serve(t, srv, http.MethodGet, tc.path, "")
+				if rec.Code != tc.want {
+					t.Errorf("GET %s status = %d, want %d, body = %s", tc.path, rec.Code, tc.want, rec.Body)
+				}
+			})
+		}
+	})
+
+	t.Run("展开作品分集列表与错误映射", func(t *testing.T) {
+		rec := serve(t, srv, http.MethodGet, "/api/sources/dandanplay/search/17617/episodes", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200, body = %s", rec.Code, rec.Body)
+		}
+		testutil.AssertJSON(t, rec.Body.Bytes(), `{"code":0,"message":"ok","data":{"items":[`+
+			`{"group":"MAIN","groupLabel":"本篇","episodeNumber":"1","title":"第1话 冒险的终点","target":"ep:frieren-1"},`+
+			`{"group":"SPECIAL","groupLabel":"特别篇","episodeNumber":"S1","title":"番外篇","target":"ep:frieren-s1"}`+
+			`]}}`)
+
+		for _, tc := range []struct {
+			name string
+			path string
+			want int
+		}{
+			{"作品不存在 422", "/api/sources/dandanplay/search/99999/episodes", http.StatusUnprocessableEntity},
+			{"作品 ID 非法 400", "/api/sources/dandanplay/search/bad/episodes", http.StatusBadRequest},
+			{"源不存在 404", "/api/sources/missing/search/17617/episodes", http.StatusNotFound},
+			{"源不支持搜索 400", "/api/sources/nosearch/search/17617/episodes", http.StatusBadRequest},
+			{"上游失败 502", "/api/sources/broken/search/17617/episodes", http.StatusBadGateway},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				rec := serve(t, srv, http.MethodGet, tc.path, "")
+				if rec.Code != tc.want {
+					t.Errorf("GET %s status = %d, want %d, body = %s", tc.path, rec.Code, tc.want, rec.Body)
+				}
+			})
+		}
+	})
+}
