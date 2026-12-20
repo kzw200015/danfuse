@@ -35,6 +35,7 @@ type Config struct {
 type Sources struct {
 	Bilibili Bilibili `mapstructure:"bilibili"`
 	Bahamut  Bahamut  `mapstructure:"bahamut"`
+	Animeko  Animeko  `mapstructure:"animeko"`
 }
 
 type Server struct {
@@ -135,6 +136,16 @@ type Bahamut struct {
 	Burst int `mapstructure:"burst"`
 	// RequestTimeout 单个请求的超时，超时后照常重试；整次拉取的总时限另见 source.FetchTimeout。
 	RequestTimeout time.Duration `mapstructure:"request_timeout"`
+	// Proxy 可选的按源独立代理地址（支持 http://、https://、socks5://、socks5h://）；留空时沿用系统代理环境变量。不写日志。
+	Proxy string `mapstructure:"proxy"`
+}
+
+// Animeko Animeko 自有弹幕源适配器。
+type Animeko struct {
+	// BaseURL Animeko 服务端基地址（可切换大陆镜像或自建服务端），加载时去掉末尾的 /。
+	BaseURL string `mapstructure:"base_url"`
+	// RateLimit 全局请求最小间隔（所有绑定、季绑定共用），必须大于 0。
+	RateLimit time.Duration `mapstructure:"rate_limit"`
 	// Proxy 可选的按源独立代理地址（支持 http://、https://、socks5://、socks5h://）；留空时沿用系统代理环境变量。不写日志。
 	Proxy string `mapstructure:"proxy"`
 }
@@ -257,6 +268,10 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("sources.bahamut.request_timeout", 10*time.Second)
 	v.SetDefault("sources.bahamut.proxy", "")
 
+	v.SetDefault("sources.animeko.base_url", "https://api.animeko.org")
+	v.SetDefault("sources.animeko.rate_limit", 200*time.Millisecond)
+	v.SetDefault("sources.animeko.proxy", "")
+
 	v.SetDefault("danmaku_file.max_files", 50)
 	v.SetDefault("danmaku_file.max_file_mb", 10)
 	v.SetDefault("danmaku_file.max_upload_mb", 50)
@@ -273,6 +288,8 @@ func (c *Config) normalize() {
 
 	c.Sources.Bilibili.Sessdata = strings.TrimSpace(c.Sources.Bilibili.Sessdata)
 	c.Sources.Bahamut.Proxy = strings.TrimSpace(c.Sources.Bahamut.Proxy)
+	c.Sources.Animeko.BaseURL = strings.TrimRight(strings.TrimSpace(c.Sources.Animeko.BaseURL), "/")
+	c.Sources.Animeko.Proxy = strings.TrimSpace(c.Sources.Animeko.Proxy)
 	jf := &c.CatalogSource.Jellyfin
 	jf.URL = strings.TrimRight(strings.TrimSpace(jf.URL), "/")
 	jf.PublicURL = strings.TrimRight(strings.TrimSpace(jf.PublicURL), "/")
@@ -446,6 +463,17 @@ func (c *Config) validateSources() error {
 			return err
 		}
 	}
+	if err := validateHTTPURL("sources.animeko.base_url", c.Sources.Animeko.BaseURL); err != nil {
+		return err
+	}
+	if c.Sources.Animeko.RateLimit <= 0 {
+		return errors.New("config: sources.animeko.rate_limit must be positive")
+	}
+	if c.Sources.Animeko.Proxy != "" {
+		if err := validateProxyURL("sources.animeko.proxy", c.Sources.Animeko.Proxy); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -477,12 +505,16 @@ func validateProxyURL(key, value string) error {
 }
 
 func validateJellyfinURL(key, value string) error {
+	return validateHTTPURL("catalog_source.jellyfin."+key, value)
+}
+
+func validateHTTPURL(key, value string) error {
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("config: catalog_source.jellyfin.%s must be an http(s) URL", key)
+		return fmt.Errorf("config: %s must be an http(s) URL", key)
 	}
 	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return fmt.Errorf("config: catalog_source.jellyfin.%s must not contain a query or fragment", key)
+		return fmt.Errorf("config: %s must not contain a query or fragment", key)
 	}
 	return nil
 }
