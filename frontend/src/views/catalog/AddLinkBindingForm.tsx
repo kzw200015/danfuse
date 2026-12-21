@@ -31,6 +31,12 @@ import SourceSearchBox from './SourceSearchBox'
 type CreateTargetInput = { adapter: string; target: string; fromSingleLink?: boolean }
 type ResolvedCollection = Extract<ResolveLinkResult, { kind: 'collection' }>
 
+interface SelectableEpisodeGroup {
+  group: string
+  label: string
+  items: { episodeNumber: string; title: string; target: string }[]
+}
+
 const FILTER_THRESHOLD = 12
 
 /**
@@ -151,10 +157,12 @@ export default function AddLinkBindingForm({
     resolve.reset()
     create.reset()
   }
+  const pullingTarget =
+    create.isPending && !create.variables?.fromSingleLink ? create.variables?.target : undefined
 
   const episodesQuery = useSourceWorkEpisodes(expandedWork, activeMode === 'search')
 
-  const episodeGroups = useMemo(() => {
+  const searchEpisodeGroups = useMemo<SelectableEpisodeGroup[]>(() => {
     const items = episodesQuery.data?.items ?? []
     const groups: { group: string; label: string; items: SourceWorkEpisode[] }[] = []
     for (const ep of items) {
@@ -176,16 +184,19 @@ export default function AddLinkBindingForm({
     [resolvedCollection],
   )
 
-  const filteredResolvedGroups = useMemo(() => {
+  const filteredResolvedGroups = useMemo<SelectableEpisodeGroup[]>(() => {
     if (!resolvedCollection) return []
     const q = filterText.trim().toLowerCase()
-    if (!q) return resolvedCollection.groups
     return resolvedCollection.groups
       .map((g) => ({
-        ...g,
-        items: g.items.filter(
-          (it) => it.episodeNumber.toLowerCase().includes(q) || it.title.toLowerCase().includes(q),
-        ),
+        group: g.group,
+        label: g.groupLabel || g.group,
+        items: q
+          ? g.items.filter(
+              (it) =>
+                it.episodeNumber.toLowerCase().includes(q) || it.title.toLowerCase().includes(q),
+            )
+          : g.items,
       }))
       .filter((g) => g.items.length > 0)
   }, [filterText, resolvedCollection])
@@ -207,45 +218,57 @@ export default function AddLinkBindingForm({
       )}
 
       {activeMode === 'link' ? (
-        <form
-          className="grid gap-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            runResolve(link, disambigAdapters.length > 0 ? selectedAdapter : undefined)
-          }}
-        >
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Input
-              autoFocus
-              aria-label="弹幕源链接"
-              placeholder="粘贴视频、番剧、作品页链接或分享文本"
-              value={link}
-              disabled={busy}
-              onChange={(e) => {
-                setLink(e.target.value)
-                resolveSeqRef.current += 1
-                resolve.reset()
-                create.reset()
-                setDisambigAdapters([])
-                setSelectedAdapter(undefined)
-                setResolvedCollection(null)
-                setFilterText('')
-              }}
-            />
-            <div className="flex items-center gap-2 sm:contents">
-              <Button type="submit" disabled={busy || !link.trim()}>
-                {busy ? <Loader2Icon className="animate-spin" /> : <LinkIcon />}
-                {create.isPending && create.variables?.fromSingleLink
-                  ? `拉取中 ${elapsed}s`
-                  : resolve.isPending
-                    ? `解析中 ${elapsed}s`
-                    : '绑定'}
-              </Button>
-              <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
-                取消
-              </Button>
+        <div className="grid gap-2">
+          <form
+            className="grid gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault()
+              runResolve(link, disambigAdapters.length > 0 ? selectedAdapter : undefined)
+            }}
+          >
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Input
+                autoFocus
+                aria-label="弹幕源链接"
+                placeholder="粘贴视频、番剧、作品页链接或分享文本"
+                value={link}
+                disabled={busy}
+                onChange={(e) => {
+                  setLink(e.target.value)
+                  resolveSeqRef.current += 1
+                  resolve.reset()
+                  create.reset()
+                  setDisambigAdapters([])
+                  setSelectedAdapter(undefined)
+                  setResolvedCollection(null)
+                  setFilterText('')
+                }}
+              />
+              <div className="flex items-center gap-2 sm:contents">
+                <Button type="submit" disabled={busy || !link.trim()}>
+                  {busy ? <Loader2Icon className="animate-spin" /> : <LinkIcon />}
+                  {create.isPending && create.variables?.fromSingleLink
+                    ? `拉取中 ${elapsed}s`
+                    : resolve.isPending
+                      ? `解析中 ${elapsed}s`
+                      : '绑定'}
+                </Button>
+                <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+                  取消
+                </Button>
+              </div>
             </div>
-          </div>
+
+            {resolve.isPending && (
+              <p className="text-xs text-muted-foreground">正在解析链接，最长约 25 秒…</p>
+            )}
+            {create.isPending && create.variables?.fromSingleLink && (
+              <p className="text-xs text-muted-foreground">
+                正在解析链接并拉取全部弹幕，最长约 25 秒…
+              </p>
+            )}
+            {linkError && <ErrorNote onClose={clearLinkError}>{linkError.message}</ErrorNote>}
+          </form>
 
           {disambigAdapters.length > 1 && (
             <SourceToggleGroup
@@ -263,15 +286,7 @@ export default function AddLinkBindingForm({
             />
           )}
 
-          {resolve.isPending && (
-            <p className="text-xs text-muted-foreground">正在解析链接，最长约 25 秒…</p>
-          )}
-          {create.isPending && create.variables?.fromSingleLink && (
-            <p className="text-xs text-muted-foreground">
-              正在解析链接并拉取全部弹幕，最长约 25 秒…
-            </p>
-          )}
-
+          {/* 展开分集区放在 <form> 之外，避免在筛选输入框按回车误触重新解析 */}
           {resolvedCollection && (
             <div className="grid gap-2 rounded-md border bg-background p-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -313,52 +328,15 @@ export default function AddLinkBindingForm({
                 ) : filteredResolvedGroups.length === 0 ? (
                   <p className="text-xs text-muted-foreground">没有匹配的分集。</p>
                 ) : (
-                  filteredResolvedGroups.map((grp) => (
-                    <div key={grp.group} className="grid gap-1">
-                      <div className="text-[11px] font-medium text-muted-foreground">
-                        {grp.groupLabel || grp.group}
-                      </div>
-                      <div className="grid gap-1 sm:grid-cols-2">
-                        {grp.items.map((ep) => {
-                          const isPulling =
-                            create.isPending &&
-                            !create.variables?.fromSingleLink &&
-                            create.variables?.target === ep.target
-                          return (
-                            <Button
-                              key={ep.target}
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={busy}
-                              className="h-auto justify-start py-1.5 text-left font-normal"
-                              onClick={() =>
-                                create.mutate({
-                                  adapter: resolvedCollection.adapter,
-                                  target: ep.target,
-                                })
-                              }
-                            >
-                              {isPulling && (
-                                <Loader2Icon className="size-3.5 shrink-0 animate-spin" />
-                              )}
-                              {ep.episodeNumber && (
-                                <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                                  {ep.episodeNumber}
-                                </span>
-                              )}
-                              <span className="min-w-0 flex-1 truncate text-xs">{ep.title}</span>
-                              {isPulling && (
-                                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                                  拉取中 {elapsed}s
-                                </span>
-                              )}
-                            </Button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ))
+                  <EpisodeGroupGrid
+                    groups={filteredResolvedGroups}
+                    disabled={busy}
+                    pullingTarget={pullingTarget}
+                    elapsed={elapsed}
+                    onSelect={(target) =>
+                      create.mutate({ adapter: resolvedCollection.adapter, target })
+                    }
+                  />
                 )}
               </div>
 
@@ -369,9 +347,7 @@ export default function AddLinkBindingForm({
               )}
             </div>
           )}
-
-          {linkError && <ErrorNote onClose={clearLinkError}>{linkError.message}</ErrorNote>}
-        </form>
+        </div>
       ) : (
         <div className="grid gap-2">
           <SourceSearchBox
@@ -401,53 +377,16 @@ export default function AddLinkBindingForm({
                   </p>
                 ) : episodesQuery.error ? (
                   <ErrorNote>{episodesQuery.error.message}</ErrorNote>
-                ) : episodeGroups.length === 0 ? (
+                ) : searchEpisodeGroups.length === 0 ? (
                   <p className="text-xs text-muted-foreground">该作品没有可绑定的分集。</p>
                 ) : (
-                  episodeGroups.map((grp) => (
-                    <div key={grp.group} className="grid gap-1">
-                      <div className="text-[11px] font-medium text-muted-foreground">
-                        {grp.label}
-                      </div>
-                      <div className="grid gap-1 sm:grid-cols-2">
-                        {grp.items.map((ep) => {
-                          const isPulling =
-                            create.isPending &&
-                            !create.variables?.fromSingleLink &&
-                            create.variables?.target === ep.target
-                          return (
-                            <Button
-                              key={ep.target}
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={create.isPending}
-                              className="h-auto justify-start py-1.5 text-left font-normal"
-                              onClick={() =>
-                                create.mutate({
-                                  adapter: source.id,
-                                  target: ep.target,
-                                })
-                              }
-                            >
-                              {isPulling && (
-                                <Loader2Icon className="size-3.5 shrink-0 animate-spin" />
-                              )}
-                              <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                                {ep.episodeNumber}
-                              </span>
-                              <span className="min-w-0 flex-1 truncate text-xs">{ep.title}</span>
-                              {isPulling && (
-                                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                                  拉取中 {elapsed}s
-                                </span>
-                              )}
-                            </Button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ))
+                  <EpisodeGroupGrid
+                    groups={searchEpisodeGroups}
+                    disabled={create.isPending}
+                    pullingTarget={pullingTarget}
+                    elapsed={elapsed}
+                    onSelect={(target) => create.mutate({ adapter: source.id, target })}
+                  />
                 )}
               </div>
             )}
@@ -472,5 +411,59 @@ export default function AddLinkBindingForm({
         </div>
       )}
     </FormFrame>
+  )
+}
+
+/** 分组分集选择网格（粘贴作品链接展开与搜索源展开共用） */
+function EpisodeGroupGrid({
+  groups,
+  disabled,
+  pullingTarget,
+  elapsed,
+  onSelect,
+}: {
+  groups: SelectableEpisodeGroup[]
+  disabled: boolean
+  pullingTarget?: string
+  elapsed: number
+  onSelect: (target: string) => void
+}) {
+  return (
+    <>
+      {groups.map((grp) => (
+        <div key={grp.group} className="grid gap-1">
+          <div className="text-[11px] font-medium text-muted-foreground">{grp.label}</div>
+          <div className="grid gap-1 sm:grid-cols-2">
+            {grp.items.map((ep) => {
+              const isPulling = pullingTarget === ep.target
+              return (
+                <Button
+                  key={ep.target}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={disabled}
+                  className="h-auto justify-start py-1.5 text-left font-normal"
+                  onClick={() => onSelect(ep.target)}
+                >
+                  {isPulling && <Loader2Icon className="size-3.5 shrink-0 animate-spin" />}
+                  {ep.episodeNumber && (
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                      {ep.episodeNumber}
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-xs">{ep.title}</span>
+                  {isPulling && (
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      拉取中 {elapsed}s
+                    </span>
+                  )}
+                </Button>
+              )
+            })}
+          </div>
+        </div>
+      ))}
+    </>
   )
 }

@@ -361,10 +361,8 @@ func resolvedEpisodeNumber(numberedByRule bool, it CollectionItem) string {
 		}
 		return ""
 	}
-	if rest, ok := strings.CutPrefix(it.Unmatched, "集号「"); ok {
-		if raw, ok := strings.CutSuffix(rest, "」不是整数"); ok {
-			return strings.TrimSpace(raw)
-		}
+	if raw, ok := parseNotInteger(it.Unmatched); ok {
+		return raw
 	}
 	return ""
 }

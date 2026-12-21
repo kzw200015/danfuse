@@ -889,7 +889,9 @@ describe('集面板作品/合集链接展开与电影 Bangumi 快捷绑定', () 
       '/catalog/1/11',
     )
     const filterInput = form.getByRole('textbox', { name: '筛选分集' })
+    expect(filterInput.closest('form')).toBeNull()
     fireEvent.change(filterInput, { target: { value: '总集' } })
+    fireEvent.keyDown(filterInput, { key: 'Enter' })
     expect(form.getByRole('button', { name: /13.*特别总集篇/ })).toBeInTheDocument()
     expect(form.queryByRole('button', { name: /第 1 话/ })).not.toBeInTheDocument()
 

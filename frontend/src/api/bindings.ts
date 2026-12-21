@@ -46,17 +46,7 @@ interface BindingBase {
   seasonBindingId: number | null
 }
 
-/** 贴链接给一集创建绑定，当场拉取全部弹幕；拉取失败时不创建 */
-export function createBinding(episodeId: number, url: string) {
-  return request<Binding>({
-    url: `/episodes/${episodeId}/bindings`,
-    method: 'POST',
-    data: { url },
-    timeout: slowRequestTimeout,
-  })
-}
-
-/** 通过源搜索给出的结构化目标（adapter + target）给一集创建绑定，当场拉取全部弹幕；拉取失败时不创建 */
+/** 通过不透明分集目标（adapter + target）给一集创建绑定（搜索源与贴链接共用），当场拉取全部弹幕；拉取失败时不创建 */
 export function createTargetBinding(episodeId: number, adapter: string, target: string) {
   return request<Binding>({
     url: `/episodes/${episodeId}/bindings`,
