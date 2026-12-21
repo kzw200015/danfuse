@@ -191,18 +191,25 @@ func (q *Queries) GetSeasonBindingSummary(ctx context.Context, arg GetSeasonBind
 	return i, err
 }
 
-const getSeasonNumber = `-- name: GetSeasonNumber :one
-SELECT number
-FROM seasons
-WHERE id = $1
+const getSeasonMeta = `-- name: GetSeasonMeta :one
+SELECT se.number,
+       sr.type AS series_type
+FROM seasons se
+JOIN series sr ON sr.id = se.series_id
+WHERE se.id = $1
 `
 
-// 预览合集时确认这一季存在并读取季号（用于计算多分组候选的默认选中项）。不存在时没有行。
-func (q *Queries) GetSeasonNumber(ctx context.Context, id int64) (int32, error) {
-	row := q.db.QueryRow(ctx, getSeasonNumber, id)
-	var number int32
-	err := row.Scan(&number)
-	return number, err
+type GetSeasonMetaRow struct {
+	Number     int32
+	SeriesType string
+}
+
+// 预览或创建季绑定前确认这一季存在、读取季号与所属剧类型（电影不允许创建或新建预览季绑定）。不存在时没有行。
+func (q *Queries) GetSeasonMeta(ctx context.Context, id int64) (GetSeasonMetaRow, error) {
+	row := q.db.QueryRow(ctx, getSeasonMeta, id)
+	var i GetSeasonMetaRow
+	err := row.Scan(&i.Number, &i.SeriesType)
+	return i, err
 }
 
 const listFolderEntryFileSetIDs = `-- name: ListFolderEntryFileSetIDs :many
@@ -331,18 +338,6 @@ func (q *Queries) ListSeasonBindingSummariesBySeries(ctx context.Context, arg Li
 		return nil, err
 	}
 	return items, nil
-}
-
-const seasonExists = `-- name: SeasonExists :one
-SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1)
-`
-
-// 预览文件夹、创建季绑定前或持结构锁后确认这一季存在。
-func (q *Queries) SeasonExists(ctx context.Context, id int64) (bool, error) {
-	row := q.db.QueryRow(ctx, seasonExists, id)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const setSeasonBindingDefaultOffset = `-- name: SetSeasonBindingDefaultOffset :exec

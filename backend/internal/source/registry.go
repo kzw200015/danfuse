@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -95,6 +96,40 @@ type CollectionLinkResult struct {
 	Adapter    CollectionAdapter
 	Candidates []CollectionCandidate
 	Adapters   []AdapterOption
+}
+
+// ResolveLinkKind 集面板统一链接解析的结果种类。
+type ResolveLinkKind string
+
+const (
+	ResolveLinkEpisode    ResolveLinkKind = "episode"
+	ResolveLinkAdapters   ResolveLinkKind = "adapters"
+	ResolveLinkCollection ResolveLinkKind = "collection"
+)
+
+// ResolvedGroup 作品/合集链接展开后的单个分组。
+type ResolvedGroup struct {
+	Group      string
+	GroupLabel string
+	Items      []ResolvedEpisode
+}
+
+// ResolvedEpisode 作品/合集链接展开后的单个可选分集。
+type ResolvedEpisode struct {
+	EpisodeNumber string
+	Title         string
+	Target        string
+}
+
+// LinkResolveResult ResolveLink 的统一解析结果。
+type LinkResolveResult struct {
+	Kind        ResolveLinkKind
+	Adapter     string
+	AdapterName string
+	Target      string
+	Title       string
+	Adapters    []AdapterOption
+	Groups      []ResolvedGroup
 }
 
 // GetCollection 按 season_binding_collections.adapter 取支持合集的适配器；未注册返回 ErrAdapterNotFound，不支持合集返回 ErrCollectionUnsupported。
@@ -186,6 +221,167 @@ func (r *Registry) ResolveCollectionLink(ctx context.Context, link, adapterID st
 		return CollectionLinkResult{}, err
 	}
 	return CollectionLinkResult{Adapter: adapter, Candidates: cands}, nil
+}
+
+// ResolveLink 集面板统一的只读链接解析入口：
+//   - 显式指定 adapterID 时直接按合集链接交给该适配器解析并展开分组；
+//   - 未指定 adapterID 时先尝试单集链接（ParseLink），命中则返回 episode；
+//     单集解析遇到非 InvalidLink 错误时直接透传，仅在 InvalidLink 时回退到 ResolveCollectionLink，
+//     多源共享返回 adapters（不发上游请求），单源则展开全部候选合集分组。
+func (r *Registry) ResolveLink(ctx context.Context, link, adapterID string) (LinkResolveResult, error) {
+	if adapterID != "" {
+		colRes, err := r.ResolveCollectionLink(ctx, link, adapterID)
+		if err != nil {
+			return LinkResolveResult{}, err
+		}
+		return expandCollectionCandidates(ctx, colRes.Adapter, colRes.Candidates)
+	}
+
+	epAdapter, ref, err := r.ParseLink(ctx, link)
+	if err == nil {
+		target, err := epAdapter.EncodeTarget(ref)
+		if err != nil {
+			return LinkResolveResult{}, fmt.Errorf("encode target for %s: %w", epAdapter.ID(), err)
+		}
+		return LinkResolveResult{
+			Kind:        ResolveLinkEpisode,
+			Adapter:     epAdapter.ID(),
+			AdapterName: epAdapter.Name(),
+			Target:      target,
+		}, nil
+	}
+	if srcErr, ok := errors.AsType[*Error](err); !ok || srcErr.Kind != InvalidLink {
+		return LinkResolveResult{}, err
+	}
+
+	colRes, err := r.ResolveCollectionLink(ctx, link, "")
+	if err != nil {
+		return LinkResolveResult{}, err
+	}
+	if len(colRes.Adapters) > 0 {
+		return LinkResolveResult{
+			Kind:     ResolveLinkAdapters,
+			Adapters: colRes.Adapters,
+		}, nil
+	}
+	return expandCollectionCandidates(ctx, colRes.Adapter, colRes.Candidates)
+}
+
+func expandCollectionCandidates(ctx context.Context, adapter CollectionAdapter, candidates []CollectionCandidate) (LinkResolveResult, error) {
+	groups := make([]ResolvedGroup, 0, len(candidates))
+	var workTitle string
+	for _, cand := range candidates {
+		var (
+			col Collection
+			err error
+		)
+		if cand.Collection != nil {
+			col = *cand.Collection
+		} else {
+			col, err = adapter.ListCollection(ctx, cand.Ref)
+			if err != nil {
+				return LinkResolveResult{}, err
+			}
+		}
+		if workTitle == "" {
+			workTitle = strings.TrimSpace(col.Title)
+		}
+		groupLabel, err := resolveGroupLabel(adapter, cand)
+		if err != nil {
+			return LinkResolveResult{}, err
+		}
+		items, err := expandCollectionItems(adapter, col)
+		if err != nil {
+			return LinkResolveResult{}, err
+		}
+		groups = append(groups, ResolvedGroup{
+			Group:      cand.Kind,
+			GroupLabel: groupLabel,
+			Items:      items,
+		})
+	}
+	return LinkResolveResult{
+		Kind:        ResolveLinkCollection,
+		Adapter:     adapter.ID(),
+		AdapterName: adapter.Name(),
+		Title:       workTitle,
+		Groups:      groups,
+	}, nil
+}
+
+func resolveGroupLabel(adapter CollectionAdapter, cand CollectionCandidate) (string, error) {
+	d, err := adapter.DescribeCollection(cand.Ref)
+	if err != nil {
+		return "", fmt.Errorf("describe collection for %s: %w", adapter.ID(), err)
+	}
+	label := strings.TrimSpace(strings.TrimPrefix(d.Label, adapter.Name()))
+	if label != "" {
+		return label, nil
+	}
+	if s := strings.TrimSpace(d.Label); s != "" {
+		return s, nil
+	}
+	return cand.Kind, nil
+}
+
+func expandCollectionItems(adapter Adapter, col Collection) ([]ResolvedEpisode, error) {
+	seen := make(map[string]struct{}, len(col.Items))
+	items := make([]ResolvedEpisode, 0, len(col.Items))
+	titlePrefix := ""
+	if t := strings.TrimSpace(col.Title); t != "" {
+		titlePrefix = t + LabelSeparator
+	}
+	for _, it := range col.Items {
+		canon := CanonicalRef(it.Ref)
+		if _, dup := seen[canon]; dup {
+			continue
+		}
+		seen[canon] = struct{}{}
+
+		target, err := adapter.EncodeTarget(it.Ref)
+		if err != nil {
+			return nil, fmt.Errorf("encode target for %s: %w", adapter.ID(), err)
+		}
+		items = append(items, ResolvedEpisode{
+			EpisodeNumber: resolvedEpisodeNumber(col.NumberedByRule, it),
+			Title:         resolvedEpisodeTitle(it.Label, titlePrefix, col.Title),
+			Target:        target,
+		})
+	}
+	return items, nil
+}
+
+func resolvedEpisodeNumber(numberedByRule bool, it CollectionItem) string {
+	if numberedByRule {
+		return ""
+	}
+	if it.Unmatched == "" {
+		if it.Number > 0 {
+			return strconv.Itoa(it.Number)
+		}
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(it.Unmatched, "集号「"); ok {
+		if raw, ok := strings.CutSuffix(rest, "」不是整数"); ok {
+			return strings.TrimSpace(raw)
+		}
+	}
+	return ""
+}
+
+func resolvedEpisodeTitle(label, titlePrefix, fallback string) string {
+	s := strings.TrimSpace(label)
+	if titlePrefix != "" {
+		if trimmed, ok := strings.CutPrefix(s, titlePrefix); ok {
+			if trimmed = strings.TrimSpace(trimmed); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	if s != "" {
+		return s
+	}
+	return strings.TrimSpace(fallback)
 }
 
 func (r *Registry) resolveMatchedCollection(ctx context.Context, target string) (CollectionLinkResult, bool, error) {

@@ -2,7 +2,7 @@ package source
 
 import "context"
 
-// Searcher 支持按关键词搜索作品、展开候选合集与可选分集，并还原单集目标标识的可选能力接口。
+// Searcher 支持按关键词搜索作品、展开候选合集与可选分集的可选能力接口。
 type Searcher interface {
 	Adapter
 	// SearchWorks 按关键词搜索可绑定的作品列表（仅包含该适配器支持的主库条目）。
@@ -13,9 +13,6 @@ type Searcher interface {
 	// ListWorkEpisodes 按 SearchWork.WorkID 列出可供单集绑定的分集列表（按分组有序）。
 	// 作品标识非法返回 InvalidLink，作品不存在返回 NotFound。
 	ListWorkEpisodes(ctx context.Context, workID string) ([]WorkEpisode, error)
-	// ResolveTarget 校验并还原 WorkEpisode.Target（不透明单集目标标识）为规范化的单集 Ref。
-	// 目标非法返回 InvalidLink。
-	ResolveTarget(target string) (Ref, error)
 }
 
 // SearchWork 搜索返回的一部作品。

@@ -1,21 +1,11 @@
 import { useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
-import { FolderUpIcon, Loader2Icon, PlusIcon, RefreshCwIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { FolderUpIcon, PlusIcon } from 'lucide-react'
 
-import { refetchSeason, type SeasonRefetchScope } from '@/api/bindings'
 import { seasonExportUrl } from '@/api/export'
 import { deleteSeason, type Season, type SeriesDetail } from '@/api/series'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-} from '@/components/ui/dropdown-menu'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { useReloadSeries, useSeries } from '@/hooks/use-series'
+import { useSeries } from '@/hooks/use-series'
 import {
   bangumiCollectionSources,
   hasSourceCapability,
@@ -23,6 +13,7 @@ import {
   useSettings,
 } from '@/hooks/use-settings'
 
+import { BatchRefetchButton, BatchRefetchMenuItems, useBatchRefetch } from './BatchRefetchButton'
 import { bangumiSubjectUrl, bindingStats, hasDanmaku, seasonName } from './catalog'
 import { AddCollectionForm } from './CollectionForm'
 import DeleteButton from './DeleteButton'
@@ -51,7 +42,6 @@ export default function SeasonPanel({
     .filter((b) => b.kind === 'remote').length
   // 与剧详情同一份缓存，不另外请求；季绑定卡片用它判断剧详情和轮询到的详情哪个新
   const { dataUpdatedAt } = useSeries(series.id)
-  const reloadSeries = useReloadSeries()
   const { data: settings } = useSettings()
   const canCollection =
     hasSourceCapability(settings, 'collectionLink') || usableSearchSources(settings).length > 0
@@ -72,44 +62,14 @@ export default function SeasonPanel({
       seq: prev?.kind === 'collection' ? prev.seq + 1 : 1,
     }))
 
-  const [refetchMenuOpen, setRefetchMenuOpen] = useState(false)
-  const batchRefetch = useMutation({
-    mutationFn: (scope: SeasonRefetchScope) => refetchSeason(season.id, scope),
-    onSuccess: (res, scope) => {
-      setRefetchMenuOpen(false)
-      if (res.queued === 0) {
-        toast.info(scope === 'dead' ? '这一季没有失效的远端绑定' : '这一季没有可重新拉取的远端绑定')
-        return
-      }
-      toast.success(`已在后台开始批量重新拉取 ${res.queued} 个远端绑定`)
-      return reloadSeries()
-    },
+  const batchRefetch = useBatchRefetch({
+    seasonId: season.id,
+    remoteCount,
+    deadCount: stats.dead,
+    subjectLabel: '这一季',
   })
 
   const canExport = season.episodes.some(hasDanmaku)
-  const refetchOptions: {
-    scope: SeasonRefetchScope
-    label: string
-    description: string
-  }[] =
-    remoteCount > 0
-      ? [
-          {
-            scope: 'all',
-            label: `全部远端绑定（${remoteCount}）`,
-            description: '逐个增量拉取新弹幕，不删除已有弹幕',
-          },
-          ...(stats.dead > 0
-            ? [
-                {
-                  scope: 'dead' as const,
-                  label: `仅重试失效绑定（${stats.dead}）`,
-                  description: '重新检测失效源，恢复后自动变回正常',
-                },
-              ]
-            : []),
-        ]
-      : []
   const exportOptions = [
     {
       href: seasonExportUrl(season.id),
@@ -154,35 +114,13 @@ export default function SeasonPanel({
           <h3 className="text-sm font-medium">季绑定（{season.seasonBindings.length}）</h3>
           <div className="flex flex-wrap items-center gap-1">
             <div className="hidden items-center gap-1 @md:flex">
-              {refetchOptions.length > 0 && (
-                <Popover open={refetchMenuOpen} onOpenChange={setRefetchMenuOpen}>
-                  <PopoverTrigger
-                    render={
-                      <Button variant="outline" size="sm" disabled={batchRefetch.isPending} />
-                    }
-                  >
-                    {batchRefetch.isPending ? (
-                      <Loader2Icon className="animate-spin" />
-                    ) : (
-                      <RefreshCwIcon />
-                    )}
-                    批量重新拉取
-                  </PopoverTrigger>
-                  <PopoverContent align="end" className="grid w-56 gap-1 p-1.5">
-                    {refetchOptions.map((opt) => (
-                      <button
-                        key={opt.scope}
-                        type="button"
-                        className="grid gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted"
-                        onClick={() => batchRefetch.mutate(opt.scope)}
-                      >
-                        <span className="text-xs font-medium">{opt.label}</span>
-                        <span className="text-[11px] text-muted-foreground">{opt.description}</span>
-                      </button>
-                    ))}
-                  </PopoverContent>
-                </Popover>
-              )}
+              <BatchRefetchButton
+                options={batchRefetch.options}
+                open={batchRefetch.menuOpen}
+                onOpenChange={batchRefetch.setMenuOpen}
+                isPending={batchRefetch.isPending}
+                onSelect={batchRefetch.trigger}
+              />
               <ExportButton
                 label="导出 ZIP"
                 title="导出这一季各集的弹幕（可选原始按绑定拆分或合并每集单 XML）"
@@ -215,34 +153,17 @@ export default function SeasonPanel({
               loading={batchRefetch.isPending}
               contentClassName="w-auto min-w-56"
             >
-              {refetchOptions.length > 0 && (
-                <>
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>批量重新拉取</DropdownMenuLabel>
-                    {refetchOptions.map((opt) => (
-                      <DropdownMenuItem
-                        key={opt.scope}
-                        disabled={batchRefetch.isPending}
-                        className="flex-col items-start gap-0.5 py-1.5"
-                        onClick={() => batchRefetch.mutate(opt.scope)}
-                      >
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-                          <RefreshCwIcon className="size-3.5" />
-                          {opt.label}
-                        </span>
-                        <span className="text-[11px] text-muted-foreground">{opt.description}</span>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                </>
-              )}
+              <BatchRefetchMenuItems
+                options={batchRefetch.options}
+                isPending={batchRefetch.isPending}
+                onSelect={batchRefetch.trigger}
+              />
               <ExportMenuItems label="导出 ZIP" options={exportOptions} disabled={!canExport} />
             </OverflowMenu>
           </div>
         </div>
         {batchRefetch.error && (
-          <ErrorNote onClose={batchRefetch.reset}>{batchRefetch.error.message}</ErrorNote>
+          <ErrorNote onClose={batchRefetch.resetError}>{batchRefetch.error.message}</ErrorNote>
         )}
         <p className="text-xs text-muted-foreground">
           {canCollection

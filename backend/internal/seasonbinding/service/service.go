@@ -18,17 +18,19 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/danfuse/backend/internal/naming"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 var (
-	errSeasonNotFound        = apierr.ErrNotFound.WithMessage("季不存在")
-	errSeasonDeleted         = apierr.ErrNotFound.WithMessage("这一季已被删除")
-	errSeasonBindingNotFound = apierr.ErrNotFound.WithMessage("季绑定不存在")
-	errBackfillRunning       = apierr.ErrConflict.WithMessage("正在补建")
-	errNotCollection         = apierr.ErrBadRequest.WithMessage("这不是合集的季绑定")
-	errShuttingDown          = apierr.ErrServiceUnavailable.WithMessage("服务正在关闭")
+	errSeasonNotFound         = apierr.ErrNotFound.WithMessage("季不存在")
+	errSeasonDeleted          = apierr.ErrNotFound.WithMessage("这一季已被删除")
+	errMovieSeasonUnsupported = apierr.ErrBadRequest.WithMessage("电影不支持季绑定，请在正片直接绑定")
+	errSeasonBindingNotFound  = apierr.ErrNotFound.WithMessage("季绑定不存在")
+	errBackfillRunning        = apierr.ErrConflict.WithMessage("正在补建")
+	errNotCollection          = apierr.ErrBadRequest.WithMessage("这不是合集的季绑定")
+	errShuttingDown           = apierr.ErrServiceUnavailable.WithMessage("服务正在关闭")
 )
 
 // 季绑定的种类（season_bindings.kind）。
@@ -169,16 +171,20 @@ func (s *Service) getKind(ctx context.Context, id int64, kind string, mismatch e
 	return sb, err
 }
 
-// ensureSeasonExists 确认这一季存在（事务外或已持结构锁的事务内均可使用）；不存在时返回 gone。
-func ensureSeasonExists(ctx context.Context, q *dao.Queries, id int64, gone error) error {
-	exists, err := q.SeasonExists(ctx, id)
+// ensureTVSeason 确认这一季存在且所属剧为剧集（非电影），返回季号；
+// 不存在时返回 gone，所属剧为电影时返回 400（电影不支持季绑定）。事务外或已持结构锁的事务内均可使用。
+func ensureTVSeason(ctx context.Context, q *dao.Queries, id int64, gone error) (int, error) {
+	meta, err := q.GetSeasonMeta(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, gone
+	}
 	if err != nil {
-		return fmt.Errorf("check season %d: %w", id, err)
+		return 0, fmt.Errorf("get season %d: %w", id, err)
 	}
-	if !exists {
-		return gone
+	if naming.SeriesType(meta.SeriesType) == naming.TypeMovie {
+		return 0, errMovieSeasonUnsupported
 	}
-	return nil
+	return int(meta.Number), nil
 }
 
 // lockSeasonBindingShared 在事务内依次获取结构共享锁与季绑定排他咨询锁，再读取最新季绑定行。

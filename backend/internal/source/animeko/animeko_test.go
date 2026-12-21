@@ -245,3 +245,31 @@ func TestFetchFixtureReplay(t *testing.T) {
 		}
 	}
 }
+
+func TestTargetCodec(t *testing.T) {
+	t.Parallel()
+	a := newFakeTransport(t, nil).adapter()
+
+	wantRef := source.Ref(`{"episodeId":1227087}`)
+	gotTarget, err := a.EncodeTarget(wantRef)
+	if err != nil {
+		t.Fatalf("EncodeTarget error = %v", err)
+	}
+	if gotTarget != "1227087" {
+		t.Errorf("EncodeTarget = %q, want 1227087", gotTarget)
+	}
+	gotRef, err := a.ResolveTarget(" 1227087 ")
+	if err != nil {
+		t.Fatalf("ResolveTarget error = %v", err)
+	}
+	if source.CanonicalRef(gotRef) != source.CanonicalRef(wantRef) {
+		t.Errorf("ResolveTarget = %s, want %s", gotRef, wantRef)
+	}
+	if _, err := a.EncodeTarget(source.Ref(`{"episodeId":0}`)); err == nil {
+		t.Errorf("EncodeTarget(invalid ref) = nil, want error")
+	}
+	for _, bad := range []string{"", "0", "-1", "+1", "ep123", "12:34"} {
+		_, err := a.ResolveTarget(bad)
+		assertSourceErr(t, err, source.InvalidLink, "Animeko")
+	}
+}

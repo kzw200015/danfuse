@@ -749,7 +749,20 @@ func TestCreateFromTarget(t *testing.T) {
 			},
 		},
 	}
-	env := testenv.New(t, &testenv.FakeLinkAdapter{AdapterID: "linkonly"}, searcher)
+	linkOnly := &testenv.FakeLinkAdapter{
+		AdapterID: "linkonly",
+		EmptyURL:  true,
+		Videos: map[string]source.Fetched{
+			"ep1": {
+				Title:    "非搜索源正片",
+				Duration: new(5400),
+				Danmaku: []danmaku.Danmaku{
+					{Platform: danmaku.PlatformAnimeko, SourceID: "a-1", TimeMs: 900, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "非搜索源弹幕"},
+				},
+			},
+		},
+	}
+	env := testenv.New(t, linkOnly, searcher)
 	testenv.SeedEpisodes(t, env.Pool)
 
 	got, err := env.Bindings.CreateFromTarget(t.Context(), 1, "dandanplay", "ep:ep1")
@@ -760,16 +773,27 @@ func TestCreateFromTarget(t *testing.T) {
 		t.Errorf("got = %+v", got)
 	}
 
+	// 非搜索源（仅实现 Adapter 目标编解码）同样支持经 CreateFromTarget 创建绑定
+	gotNonSearch, err := env.Bindings.CreateFromTarget(t.Context(), 1, "linkonly", "ep:ep1")
+	if err != nil {
+		t.Fatalf("CreateFromTarget(non-searcher): %v", err)
+	}
+	if gotNonSearch.Adapter == nil || *gotNonSearch.Adapter != "linkonly" || gotNonSearch.DanmakuCount != 1 {
+		t.Errorf("gotNonSearch = %+v", gotNonSearch)
+	}
+
 	// 同集同目标重复绑定返回 409
 	_, err = env.Bindings.CreateFromTarget(t.Context(), 1, "dandanplay", "ep:ep1")
+	testutil.AssertAppError(t, err, http.StatusConflict, "这一集已经绑定过这个弹幕源")
+	_, err = env.Bindings.CreateFromTarget(t.Context(), 1, "linkonly", "ep:ep1")
 	testutil.AssertAppError(t, err, http.StatusConflict, "这一集已经绑定过这个弹幕源")
 
 	// 错误边界
 	_, err = env.Bindings.CreateFromTarget(t.Context(), 1, "missing", "ep:ep1")
 	testutil.AssertAppError(t, err, http.StatusBadRequest, "找不到指定的弹幕源")
 
-	_, err = env.Bindings.CreateFromTarget(t.Context(), 1, "linkonly", "ep:ep1")
-	testutil.AssertAppError(t, err, http.StatusBadRequest, "该弹幕源不支持按目标绑定")
+	_, err = env.Bindings.CreateFromTarget(t.Context(), 1, "linkonly", "bad-target")
+	testutil.AssertAppError(t, err, http.StatusBadRequest, "无效的分集目标")
 
 	_, err = env.Bindings.CreateFromTarget(t.Context(), 1, "dandanplay", "bad-target")
 	testutil.AssertAppError(t, err, http.StatusBadRequest, "无效的分集目标")

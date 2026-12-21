@@ -194,6 +194,7 @@ POST   /api/season-bindings/:id/backfill                    合集 202、文件�
 DELETE /api/season-bindings/:id
 ```
 
+- 电影不支持季绑定：四个新建与新建预览服务方法（`PreviewNewCollection`、`CreateCollection`、`PreviewNewFolder`、`CreateFolder`）经 `ensureTVSeason`（`GetSeasonMeta`）在季存在性校验时一并检查 `series.type`，为 `movie` 时返回 400（`"电影不支持季绑定，请在正片直接绑定"`）；按季绑定 ID 操作的 `GET` / `DELETE` 接口不做类型拦截以兼容历史数据清理。
 - multipart 里 `files` 的文件名是以文件夹名开头的相对路径，`form` 是 JSON `{episodePatterns, mappingFrom, mappingTo, overrides?}`（`parseFolderForm`）。集号规则、集号对应与条目覆盖格式由各请求嵌入的 `ruleForm` 在 `Validate` 里解析校验；预览允许同层 `pin` 撞车并标出冲突，创建/保存直接返回 400。
 - 种类不符时返回 400，例如对合集的季绑定调用 `/folder`（`getKind`）。
 - 剧详情里的 `seasonBindings[]` 是 `View`：两种都有的字段（含 `overrides`），加上合集的（`adapter`、`link`（可空）、`sourceUrl`（可空）、`sourceLabel`、`numberedByRule`、`finished`、`follow`、`status`、`lastError`、`lastCheckedAt`、`running`、`failedItemCount`、`pendingItemCount`）或文件夹的（`entryCount`）。

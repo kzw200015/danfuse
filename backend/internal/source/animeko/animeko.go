@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -75,6 +76,28 @@ func (a *Adapter) Describe(r source.Ref) (source.Display, error) {
 	return source.Display{
 		Label: "Animeko ep" + strconv.FormatInt(v.EpisodeID, 10),
 	}, nil
+}
+
+// EncodeTarget 将规范化单集 Ref 编码为十进制正整数 "<episodeId>"。
+func (a *Adapter) EncodeTarget(r source.Ref) (string, error) {
+	v, err := decodeRef(r)
+	if err != nil {
+		return "", err
+	}
+	return strconv.FormatInt(v.EpisodeID, 10), nil
+}
+
+// ResolveTarget 校验并还原十进制正整数 "<episodeId>" 为规范化单集 Ref。
+func (a *Adapter) ResolveTarget(target string) (source.Ref, error) {
+	id, err := strconv.ParseUint(strings.TrimSpace(target), 10, 63)
+	if err != nil || id == 0 {
+		return nil, &source.Error{
+			Kind:    source.InvalidLink,
+			Message: "无效的 Animeko 分集目标",
+			Err:     fmt.Errorf("invalid animeko target %q", target),
+		}
+	}
+	return ref{EpisodeID: int64(id)}.encode(), nil
 }
 
 // ParseLink 识别集面板粘贴的 Bangumi 单集链接；作品页链接提示去季面板绑定合集。

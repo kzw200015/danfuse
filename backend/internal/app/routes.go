@@ -81,6 +81,7 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 
 			if h.Settings != nil {
 				g.Get("/settings", server.Handle(h.Settings.Get))
+				g.Post("/sources/resolve-link", server.Handle(h.Settings.ResolveSourceLink))
 				g.Post("/sources/{id}/auth-check", server.Handle(h.Settings.CheckSourceAuth))
 				g.Get("/sources/{id}/search", server.Handle(h.Settings.SearchSources))
 				g.Get("/sources/{id}/search/{workId}/episodes", server.Handle(h.Settings.ListSourceWorkEpisodes))
