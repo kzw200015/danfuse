@@ -102,7 +102,22 @@ func TestCreateBindingFromTarget(t *testing.T) {
 			},
 		},
 	}
-	env := testenv.NewWithPool(t, pool, &testenv.FakeLinkAdapter{AdapterID: "animeko", Prefix: "https://bgm.tv/ep/"}, searcher)
+	nonSearcher := &testenv.FakeLinkAdapter{
+		AdapterID:   "animeko",
+		DisplayName: "Animeko",
+		Prefix:      "https://bgm.tv/ep/",
+		EmptyURL:    true,
+		Videos: map[string]source.Fetched{
+			"ep1": {
+				Title:    "正片",
+				Duration: new(5400),
+				Danmaku: []danmaku.Danmaku{
+					{Platform: danmaku.PlatformAnimeko, SourceID: "a-1", TimeMs: 1000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "Animeko 弹幕"},
+				},
+			},
+		},
+	}
+	env := testenv.NewWithPool(t, pool, nonSearcher, searcher)
 	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits)}, nil)
 
 	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"dandanplay","target":"ep:ep1"}`, http.StatusCreated)
@@ -114,14 +129,25 @@ func TestCreateBindingFromTarget(t *testing.T) {
 		"title": "第1话 冒险的终点", "duration": null, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 1, "maxTimeMs": 800, "lastError": null, "seasonBindingId": null
 	}`)
 
+	// 非搜索源（如 Animeko、B 站）同样支持经 {adapter, target} 创建普通绑定
+	_, _, aniData := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"animeko","target":"ep:ep1"}`, http.StatusCreated)
+	aniBinding := decodeObject(t, aniData)
+	popTime(t, aniBinding, "lastFetchedAt")
+	popTime(t, aniBinding, "fetchAttemptedAt")
+	testutil.AssertJSON(t, aniBinding, `{
+		"id": 6, "kind": "remote", "adapter": "animeko", "sourceUrl": null, "sourceLabel": "假弹幕源 ep1",
+		"title": "正片", "duration": 5400, "offset": 0, "status": "active", "contentVersion": 1, "danmakuCount": 1, "maxTimeMs": 1000, "lastError": null, "seasonBindingId": null
+	}`)
+
 	assertAPIErrors(t, srv, []apiError{
 		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"dandanplay","target":"ep:ep1"}`, http.StatusConflict, "这一集已经绑定过这个弹幕源"},
+		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"animeko","target":"ep:ep1"}`, http.StatusConflict, "这一集已经绑定过这个弹幕源"},
 		{http.MethodPost, "/api/episodes/2/bindings", `{"url":"https://bgm.tv/ep/1","adapter":"dandanplay","target":"ep:ep1"}`, http.StatusBadRequest, "不能同时提供链接和目标弹幕源"},
 		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"dandanplay"}`, http.StatusBadRequest, "请同时指定弹幕源和分集目标"},
 		{http.MethodPost, "/api/episodes/2/bindings", `{"target":"ep:ep1"}`, http.StatusBadRequest, "请同时指定弹幕源和分集目标"},
 		{http.MethodPost, "/api/episodes/2/bindings", `{}`, http.StatusBadRequest, "请粘贴弹幕源的链接"},
 		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"dandanplay","target":"invalid"}`, http.StatusBadRequest, "无效的分集目标"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"animeko","target":"ep:ep1"}`, http.StatusBadRequest, "该弹幕源不支持按目标绑定"},
+		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"animeko","target":"invalid"}`, http.StatusBadRequest, "无效的分集目标"},
 		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"missing","target":"ep:ep1"}`, http.StatusBadRequest, "找不到指定的弹幕源"},
 	})
 	testenv.AssertInvariants(t, pool)

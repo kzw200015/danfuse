@@ -25,6 +25,27 @@ func DescribeFake(ref source.Ref) (source.Display, error) {
 	return source.Display{URL: "https://fake.test/" + r.Name, Label: "假弹幕源 " + r.Name}, nil
 }
 
+// EncodeFakeTarget 假适配器共用的单集目标编码（"ep:<name>"）。
+func EncodeFakeTarget(ref source.Ref) (string, error) {
+	var r FakeRef
+	if err := json.Unmarshal(ref, &r); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(r.Name) == "" {
+		return "", &source.Error{Kind: source.InvalidLink, Message: "无效的分集引用"}
+	}
+	return "ep:" + r.Name, nil
+}
+
+// ResolveFakeTarget 假适配器共用的单集目标还原（"ep:<name>" → FakeRef）。
+func ResolveFakeTarget(target string) (source.Ref, error) {
+	name, ok := strings.CutPrefix(strings.TrimSpace(target), "ep:")
+	if !ok || name == "" {
+		return nil, &source.Error{Kind: source.InvalidLink, Message: "无效的分集目标"}
+	}
+	return json.Marshal(FakeRef{Name: name})
+}
+
 // UpstreamErr 与真实的适配器一样：ctx 结束（超时、取消）时按 Upstream 失败。
 func UpstreamErr(ctx context.Context) error {
 	return &source.Error{Kind: source.Upstream, Message: "B 站接口异常", Err: ctx.Err()}
@@ -92,6 +113,12 @@ func (f *FakeCollector) Name() string {
 }
 
 func (f *FakeCollector) Describe(ref source.Ref) (source.Display, error) { return DescribeFake(ref) }
+
+func (f *FakeCollector) EncodeTarget(ref source.Ref) (string, error) { return EncodeFakeTarget(ref) }
+
+func (f *FakeCollector) ResolveTarget(target string) (source.Ref, error) {
+	return ResolveFakeTarget(target)
+}
 
 func (f *FakeCollector) Fetch(ctx context.Context, ref source.Ref) (source.Fetched, error) {
 	var r FakeRef
@@ -254,6 +281,12 @@ func (a *FakeLinkAdapter) Describe(ref source.Ref) (source.Display, error) {
 		d.URL = ""
 	}
 	return d, nil
+}
+
+func (a *FakeLinkAdapter) EncodeTarget(ref source.Ref) (string, error) { return EncodeFakeTarget(ref) }
+
+func (a *FakeLinkAdapter) ResolveTarget(target string) (source.Ref, error) {
+	return ResolveFakeTarget(target)
 }
 
 func (a *FakeLinkAdapter) ParseLink(_ context.Context, link string) (source.Ref, error) {
@@ -461,12 +494,10 @@ func (s *FakeSearcher) ListWorkEpisodes(_ context.Context, workID string) ([]sou
 	return eps, nil
 }
 
+func (s *FakeSearcher) EncodeTarget(ref source.Ref) (string, error) { return EncodeFakeTarget(ref) }
+
 func (s *FakeSearcher) ResolveTarget(target string) (source.Ref, error) {
-	name, ok := strings.CutPrefix(strings.TrimSpace(target), "ep:")
-	if !ok || name == "" {
-		return nil, &source.Error{Kind: source.InvalidLink, Message: "无效的分集目标"}
-	}
-	return json.Marshal(FakeRef{Name: name})
+	return ResolveFakeTarget(target)
 }
 
 func (s *FakeSearcher) ListCount() int {

@@ -115,6 +115,15 @@ func (a *Adapter) Describe(r source.Ref) (source.Display, error) {
 	}, nil
 }
 
+// EncodeTarget 将规范化单集 Ref 编码为 "<animeId>:<episodeId>"。
+func (a *Adapter) EncodeTarget(r source.Ref) (string, error) {
+	v, err := decodeRef(r)
+	if err != nil {
+		return "", err
+	}
+	return encodeTarget(v.AnimeID, v.EpisodeID), nil
+}
+
 // Fetch 拉取弹弹play 单集元数据与弹幕：先经 /api/v2/bangumi/{animeId} 校验作品与分集存在性并提取标题，
 // 再经 /api/v2/comment/{episodeId}?chConvert=0&withRelated=<cfg> 拉取原文弹幕。
 func (a *Adapter) Fetch(ctx context.Context, r source.Ref) (source.Fetched, error) {

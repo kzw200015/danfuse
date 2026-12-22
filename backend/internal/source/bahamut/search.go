@@ -121,15 +121,6 @@ func (a *Adapter) ListWorkEpisodes(ctx context.Context, workID string) ([]source
 	return out, nil
 }
 
-// ResolveTarget 校验并还原 ListWorkEpisodes 给出的不透明单集目标（十进制 videoSn）为规范化单集 Ref。
-func (a *Adapter) ResolveTarget(target string) (source.Ref, error) {
-	sn, err := parsePositiveSN(target, "无效的动画疯分集目标", "target")
-	if err != nil {
-		return nil, err
-	}
-	return ref{VideoSN: sn}.encode(), nil
-}
-
 func parsePositiveSN(raw, message, field string) (int64, error) {
 	sn, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 63)
 	if err != nil || sn == 0 {

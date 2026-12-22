@@ -17,8 +17,8 @@ import {
 } from '@/__tests__/utils'
 import {
   appendBindingFiles,
-  createBinding,
   createFileBinding,
+  createTargetBinding,
   deleteBinding,
   listBindingDanmaku,
   listBindingFiles,
@@ -39,6 +39,7 @@ import {
   type SeriesDetail,
 } from '@/api/series'
 import { getSettings } from '@/api/settings'
+import { resolveSourceLink } from '@/api/sources'
 import { seriesKeys } from '@/hooks/use-series'
 import { initLayout } from '@/stores/layout'
 
@@ -46,6 +47,7 @@ vi.mock('@/api/bindings')
 vi.mock('@/api/series')
 // 根布局会取最近一次同步和设置
 vi.mock('@/api/settings')
+vi.mock('@/api/sources')
 vi.mock('@/api/sync')
 
 const tv: SeriesDetail = {
@@ -482,15 +484,15 @@ describe('绑定', () => {
     expect(card10.queryByText(/弹幕源 .* \/ 本集/)).not.toBeInTheDocument()
   })
 
-  it('无源支持 link 能力时隐藏"绑定链接"入口，但保留剧头 B 站快捷搜索与文件上传', async () => {
+  it('无源支持链接/合集/搜索能力时隐藏"绑定链接"入口，但保留剧头快捷搜索与文件上传', async () => {
     all[0]!.seasons[1]!.episodes[1]!.bangumiEpisodeId = 800102
     vi.mocked(getSettings).mockResolvedValue(
       settings({
         sources: [
           {
-            id: 'only-col',
-            name: '仅合集',
-            capabilities: { link: false, collectionLink: true, search: false },
+            id: 'none',
+            name: '无能力源',
+            capabilities: { link: false, collectionLink: false, search: false },
             auth: null,
           },
         ],
@@ -532,11 +534,16 @@ describe('绑定', () => {
     all[0]!.seasons[1]!.episodes[1]!.bangumiEpisodeId = 800102
     const created = binding(9, {
       adapter: 'animeko',
-      sourceUrl: 'https://bgm.tv/ep/800102',
-      sourceLabel: 'Animeko',
+      sourceUrl: null,
+      sourceLabel: 'Animeko ep800102',
       danmakuCount: 42,
     })
-    vi.mocked(createBinding).mockImplementation(async () => {
+    vi.mocked(resolveSourceLink).mockResolvedValue({
+      kind: 'episode',
+      adapter: 'animeko',
+      target: '800102',
+    })
+    vi.mocked(createTargetBinding).mockImplementation(async () => {
       all[0]!.seasons[1]!.episodes[1]!.bindings.push(created)
       return created
     })
@@ -555,11 +562,19 @@ describe('绑定', () => {
     expect(prefilledForm.getByRole('textbox', { name: '弹幕源链接' })).toHaveValue(
       'https://bgm.tv/ep/800102',
     )
-    expect(createBinding).not.toHaveBeenCalled()
+    expect(resolveSourceLink).not.toHaveBeenCalled()
+    expect(createTargetBinding).not.toHaveBeenCalled()
 
-    // 用户手动点"绑定"才提交
+    // 用户手动点"绑定"才提交，先只读解析再一步直达创建绑定
     fireEvent.click(prefilledForm.getByRole('button', { name: '绑定' }))
-    await waitFor(() => expect(createBinding).toHaveBeenCalledWith(111, 'https://bgm.tv/ep/800102'))
+    await waitFor(() =>
+      expect(resolveSourceLink).toHaveBeenCalledWith(
+        'https://bgm.tv/ep/800102',
+        undefined,
+        expect.any(AbortSignal),
+      ),
+    )
+    await waitFor(() => expect(createTargetBinding).toHaveBeenCalledWith(111, 'animeko', '800102'))
   })
 
   it('集没有 Bangumi Episode ID 时不展示外链和快捷按钮', async () => {
@@ -569,14 +584,46 @@ describe('绑定', () => {
     expect(screen.queryByRole('button', { name: '从 Bangumi 绑定' })).not.toBeInTheDocument()
   })
 
-  it('电影有 Bangumi Subject ID 时在剧头展示直达条目外链', async () => {
+  it('电影有 Bangumi Subject ID 时仅在正片区展示 Bangumi 外链（剧头不重复展示）', async () => {
     all[1]!.seasons[0]!.bangumiSubjectId = 400201
     renderRoutes('/catalog/2')
 
-    expect(await screen.findByRole('link', { name: 'Bangumi #400201' })).toHaveAttribute(
-      'href',
-      'https://bgm.tv/subject/400201',
-    )
+    const links = await screen.findAllByRole('link', { name: 'Bangumi #400201' })
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', 'https://bgm.tv/subject/400201')
+  })
+
+  it('电影远端绑定数小于 2 时隐藏批量重新拉取，达到 2 个及以上时宽屏与窄屏菜单均可按全部或仅失效触发', async () => {
+    vi.mocked(refetchSeason).mockResolvedValue({ queued: 2, running: true })
+
+    // 仅 1 个远端绑定 + 1 个文件绑定：不展示批量重新拉取
+    all[1]!.seasons[0]!.episodes[0]!.bindings = [
+      binding(11, { title: '正片远端 1' }),
+      fileBinding(12, { title: '正片文件' }),
+    ]
+    renderRoutes('/catalog/2')
+    expect(await screen.findByRole('article', { name: '正片远端 1' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '批量重新拉取' })).not.toBeInTheDocument()
+    cleanup()
+
+    // 2 个远端绑定（含 1 个失效）：展示宽屏批量重新拉取按钮与窄屏菜单项
+    all[1]!.seasons[0]!.episodes[0]!.bindings = [
+      binding(11, { title: '正片远端 1' }),
+      binding(13, { title: '正片远端 2', status: 'dead' }),
+    ]
+    renderRoutes('/catalog/2')
+
+    fireEvent.click(await screen.findByRole('button', { name: '批量重新拉取' }))
+    fireEvent.click(await screen.findByRole('button', { name: /全部远端绑定（2）/ }))
+    await waitFor(() => expect(refetchSeason).toHaveBeenCalledWith(20, 'all'))
+    expect(await screen.findByText('已在后台开始批量重新拉取 2 个远端绑定')).toBeInTheDocument()
+
+    // 窄屏「本集更多操作」菜单中也可触发仅重试失效绑定
+    vi.mocked(refetchSeason).mockResolvedValueOnce({ queued: 1, running: true })
+    fireEvent.click(screen.getByRole('button', { name: '本集更多操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /仅重试失效绑定（1）/ }))
+    await waitFor(() => expect(refetchSeason).toHaveBeenCalledWith(20, 'dead'))
+    expect(await screen.findByText('已在后台开始批量重新拉取 1 个远端绑定')).toBeInTheDocument()
   })
 
   it('设置加载中默认显示"绑定链接"入口，有 link 能力时展示通用空状态提示', async () => {
@@ -735,65 +782,87 @@ describe('绑定', () => {
     )
   })
 
-  it('贴链接：进行中显示已用秒数、不能取消，成功后收起，用 toast 提示并显示新的绑定', async () => {
+  it('贴单集链接：进行中显示已用秒数、不能取消，成功后收起，用 toast 提示并显示新的绑定', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    const done = deferred<Binding>()
-    vi.mocked(createBinding).mockReturnValue(done.promise)
-    const input = await openLinkForm()
-    fireEvent.change(input, { target: { value: ' BV1xx411c7XX ' } })
-    fireEvent.click(screen.getByRole('button', { name: '绑定' }))
+    try {
+      const done = deferred<Binding>()
+      vi.mocked(resolveSourceLink).mockResolvedValue({
+        kind: 'episode',
+        adapter: 'bilibili',
+        target: 'av:294:1',
+      })
+      vi.mocked(createTargetBinding).mockReturnValue(done.promise)
+      const input = await openLinkForm()
+      fireEvent.change(input, { target: { value: ' BV1xx411c7XX ' } })
+      fireEvent.click(screen.getByRole('button', { name: '绑定' }))
 
-    expect(await screen.findByText('正在解析链接并拉取全部弹幕，最长约 25 秒…')).toBeInTheDocument()
-    expect(createBinding).toHaveBeenCalledWith(111, 'BV1xx411c7XX')
-    expect(input).toBeDisabled()
-    expect(screen.getByRole('button', { name: '取消' })).toBeDisabled()
-    await act(() => vi.advanceTimersByTimeAsync(3000))
-    expect(screen.getByRole('button', { name: /^拉取中/ })).toHaveTextContent('拉取中 3s')
+      expect(
+        await screen.findByText('正在解析链接并拉取全部弹幕，最长约 25 秒…'),
+      ).toBeInTheDocument()
+      expect(resolveSourceLink).toHaveBeenCalledWith(
+        'BV1xx411c7XX',
+        undefined,
+        expect.any(AbortSignal),
+      )
+      expect(createTargetBinding).toHaveBeenCalledWith(111, 'bilibili', 'av:294:1')
+      expect(input).toBeDisabled()
+      expect(screen.getByRole('button', { name: '取消' })).toBeDisabled()
+      await act(() => vi.advanceTimersByTimeAsync(3000))
+      expect(screen.getByRole('button', { name: /^拉取中/ })).toHaveTextContent('拉取中 3s')
 
-    act(() => {
-      const created = binding(9, { title: '新的弹幕源', danmakuCount: 2345 })
-      all[0]!.seasons[1]!.episodes[1]!.bindings.push(created)
-      done.resolve(created)
-    })
+      act(() => {
+        const created = binding(9, { title: '新的弹幕源', danmakuCount: 2345 })
+        all[0]!.seasons[1]!.episodes[1]!.bindings.push(created)
+        done.resolve(created)
+      })
 
-    expect(await screen.findByText('已绑定，拉取到 2,345 条弹幕')).toBeInTheDocument()
-    expect(await screen.findByRole('article', { name: '新的弹幕源' })).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: '绑定链接' })).not.toBeInTheDocument()
+      expect(await screen.findByText('已绑定，拉取到 2,345 条弹幕')).toBeInTheDocument()
+      expect(await screen.findByRole('article', { name: '新的弹幕源' })).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: '绑定链接' })).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
-  it('贴链接失败：提示显示在输入框下方，保留到下次提交或手动关闭', async () => {
+  it('贴链接失败：提示显示在输入框下方，改链接立即清理，也可手动关闭或重新提交', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    vi.mocked(createBinding).mockRejectedValue(new ApiError('视频不存在、已删除或不可见', 1, 422))
-    const input = await openLinkForm()
-    fireEvent.change(input, { target: { value: 'BV1xx411c7XX' } })
-    fireEvent.click(screen.getByRole('button', { name: '绑定' }))
+    try {
+      vi.mocked(resolveSourceLink).mockResolvedValue({
+        kind: 'episode',
+        adapter: 'bilibili',
+        target: 'av:294:1',
+      })
+      vi.mocked(createTargetBinding).mockRejectedValue(
+        new ApiError('视频不存在、已删除或不可见', 1, 422),
+      )
+      const input = await openLinkForm()
+      fireEvent.change(input, { target: { value: 'BV1xx411c7XX' } })
+      fireEvent.click(screen.getByRole('button', { name: '绑定' }))
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('视频不存在、已删除或不可见')
-    // 在输入框所在的表单里，排在输入框之后
-    expect(alert.closest('form')).toBe(input.closest('form'))
-    expect(input.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // 不会自动消失，改链接也不清除；链接保留，方便改了再试
-    expect(input).toHaveValue('BV1xx411c7XX')
-    await act(() => vi.advanceTimersByTimeAsync(10_000))
-    fireEvent.change(input, { target: { value: 'BV1xx411c7XY' } })
-    expect(screen.getByRole('alert')).toBeInTheDocument()
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('视频不存在、已删除或不可见')
+      // 在输入框所在的表单里，排在输入框之后
+      expect(alert.closest('form')).toBe(input.closest('form'))
+      expect(input.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      // 不会自动消失；手动关闭后清除
+      expect(input).toHaveValue('BV1xx411c7XX')
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+      fireEvent.click(within(alert).getByRole('button', { name: '关闭' }))
+      await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
 
-    // 手动关闭
-    fireEvent.click(within(alert).getByRole('button', { name: '关闭' }))
-    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
-
-    // 再失败一次，下次提交时清除
-    fireEvent.click(screen.getByRole('button', { name: '绑定' }))
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
-    vi.mocked(createBinding).mockReturnValue(new Promise(() => {}))
-    fireEvent.click(screen.getByRole('button', { name: '绑定' }))
-    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
-    expect(screen.getByRole('button', { name: /^拉取中/ })).toBeInTheDocument()
+      // 再失败一次，修改链接立即清空错误提示
+      fireEvent.click(screen.getByRole('button', { name: '绑定' }))
+      expect(await screen.findByRole('alert')).toBeInTheDocument()
+      fireEvent.change(input, { target: { value: 'BV1xx411c7XY' } })
+      await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('换一集时收起表单，不带着上一集的输入和失败提示', async () => {
-    vi.mocked(createBinding).mockRejectedValue(new ApiError('无法识别的链接', 1, 400))
+    vi.mocked(resolveSourceLink).mockRejectedValue(new ApiError('无法识别的链接', 1, 400))
     fireEvent.change(await openLinkForm(), { target: { value: 'abc' } })
     fireEvent.click(screen.getByRole('button', { name: '绑定' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('无法识别的链接')

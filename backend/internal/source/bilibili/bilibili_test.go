@@ -753,3 +753,46 @@ func TestAdapterMetadataAndAuthStatus(t *testing.T) {
 		}
 	})
 }
+
+func TestTargetCodec(t *testing.T) {
+	t.Parallel()
+	a := New(config.Bilibili{}, slog.New(slog.DiscardHandler))
+
+	validCases := []struct {
+		name   string
+		ref    source.Ref
+		target string
+	}{
+		{name: "番剧单集", ref: ref{Kind: kindEpisode, EpID: 508404}.encode(), target: "ep:508404"},
+		{name: "投稿 P1", ref: ref{Kind: kindVideo, Aid: 170001, Page: 1}.encode(), target: "av:170001:1"},
+		{name: "投稿多 P", ref: ref{Kind: kindVideo, Aid: 170001, Page: 3}.encode(), target: "av:170001:3"},
+	}
+	for _, tt := range validCases {
+		t.Run("roundtrip/"+tt.name, func(t *testing.T) {
+			t.Parallel()
+			gotTarget, err := a.EncodeTarget(tt.ref)
+			if err != nil {
+				t.Fatalf("EncodeTarget error = %v", err)
+			}
+			if gotTarget != tt.target {
+				t.Errorf("EncodeTarget = %q, want %q", gotTarget, tt.target)
+			}
+			gotRef, err := a.ResolveTarget(" " + gotTarget + " ")
+			if err != nil {
+				t.Fatalf("ResolveTarget(%q) error = %v", gotTarget, err)
+			}
+			if source.CanonicalRef(gotRef) != source.CanonicalRef(tt.ref) {
+				t.Errorf("ResolveTarget = %s, want %s", gotRef, tt.ref)
+			}
+		})
+	}
+
+	if _, err := a.EncodeTarget(source.Ref(`{"kind":"video","aid":0,"page":1}`)); err == nil {
+		t.Errorf("EncodeTarget(invalid ref) = nil, want error")
+	}
+
+	for _, bad := range []string{"", "508404", "ep:", "ep:0", "ep:-1", "ep:+1", "ep:abc", "av:170001", "av:0:1", "av:170001:0", "av:170001:-1", "av:2251799813685248:1", "av:170001:1:2", "bv:BV17x411w7KC"} {
+		_, err := a.ResolveTarget(bad)
+		assertErrorMessage(t, err, source.InvalidLink, "无效的 B 站分集目标")
+	}
+}

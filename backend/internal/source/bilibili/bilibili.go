@@ -20,7 +20,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
+	"strings"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -137,6 +139,41 @@ func (a *Adapter) Describe(r source.Ref) (source.Display, error) {
 		d.Label += " P" + strconv.Itoa(v.Page)
 	}
 	return d, nil
+}
+
+// EncodeTarget 将规范化单集 Ref 编码为不透明短字符串：番剧单集为 "ep:<epId>"，投稿为 "av:<aid>:<page>"。
+func (a *Adapter) EncodeTarget(r source.Ref) (string, error) {
+	v, err := decodeRef(r)
+	if err != nil {
+		return "", err
+	}
+	if v.Kind == kindEpisode {
+		return "ep:" + strconv.FormatInt(v.EpID, 10), nil
+	}
+	return fmt.Sprintf("av:%d:%d", v.Aid, v.Page), nil
+}
+
+// ResolveTarget 校验并还原 "ep:<epId>" 或 "av:<aid>:<page>" 为规范化单集 Ref。
+func (a *Adapter) ResolveTarget(target string) (source.Ref, error) {
+	s := strings.TrimSpace(target)
+	if rest, ok := strings.CutPrefix(s, "ep:"); ok {
+		if epID, ok := positiveInt(rest); ok {
+			return ref{Kind: kindEpisode, EpID: epID}.encode(), nil
+		}
+	} else if rest, ok := strings.CutPrefix(s, "av:"); ok {
+		if aidPart, pagePart, ok := strings.Cut(rest, ":"); ok {
+			aid, okAid := positiveInt(aidPart)
+			page, okPage := positiveInt(pagePart)
+			if okAid && validAid(aid) && okPage && page <= math.MaxInt {
+				return ref{Kind: kindVideo, Aid: aid, Page: int(page)}.encode(), nil
+			}
+		}
+	}
+	return nil, &source.Error{
+		Kind:    source.InvalidLink,
+		Message: "无效的 B 站分集目标",
+		Err:     fmt.Errorf("invalid bilibili target %q", target),
+	}
 }
 
 // ParseLink 接受投稿、番剧单集的链接和裸 ID（见 parseURL），以及 b23.tv、bili2233.cn 的短链。

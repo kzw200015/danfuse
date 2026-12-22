@@ -110,6 +110,13 @@ func TestResolveCollectionByWorkListEpisodesAndResolveTarget(t *testing.T) {
 	if got, want := source.CanonicalRef(resolvedRef), source.CanonicalRef(cands[0].Collection.Items[0].Ref); got != want {
 		t.Errorf("CanonicalRef = %s, want %s", got, want)
 	}
+	encoded, err := a.EncodeTarget(resolvedRef)
+	if err != nil || encoded != eps[0].Target {
+		t.Errorf("EncodeTarget = (%q, %v), want (%q, nil)", encoded, err, eps[0].Target)
+	}
+	if _, err := a.EncodeTarget(source.Ref(`{"animeId":0,"episodeId":1}`)); err == nil {
+		t.Errorf("EncodeTarget(invalid ref) = nil, want error")
+	}
 
 	// 非法 workId / target 与不存在作品的错误归类
 	for _, bad := range []string{"", "0", "-1", "abc"} {

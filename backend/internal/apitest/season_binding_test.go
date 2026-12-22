@@ -896,3 +896,46 @@ func TestSeasonBindingSearchAndDisambiguationAPI(t *testing.T) {
 		}
 	})
 }
+
+func TestMovieSeasonBindingRejectedAndLegacyCleanable(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		srv := seasonBindingServer(t, pool, &fakeAdapter{})
+
+		// 写入一部电影及其唯一的第 1 季与第 1 集
+		var movieSeasonID int64
+		err := pool.QueryRow(t.Context(), `
+			WITH s AS (
+				INSERT INTO series (type, title) VALUES ('movie', '长夜灯塔') RETURNING id
+			), se AS (
+				INSERT INTO seasons (series_id, number) SELECT id, 1 FROM s RETURNING id
+			), ep AS (
+				INSERT INTO episodes (season_id, number) SELECT id, 1 FROM se RETURNING season_id
+			)
+			SELECT season_id FROM ep`).Scan(&movieSeasonID)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		const wantMsg = "电影不支持季绑定，请在正片直接绑定"
+		base := fmt.Sprintf("/api/seasons/%d/season-bindings", movieSeasonID)
+		one := []danmakufile.File{danmakuXML("长夜灯塔/1.xml", "1")}
+		hash := sha256s(one[0])
+
+		assertAPIErrors(t, srv, []apiError{
+			{http.MethodPost, base + "/collection/preview", `{"link":"fakelist/s","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"]}`, http.StatusBadRequest, wantMsg},
+			{http.MethodPost, base + "/collection", `{"link":"fakelist/s","mappingFrom":1,"mappingTo":1,"episodePatterns":["(\\d+)"]}`, http.StatusBadRequest, wantMsg},
+			{http.MethodPost, base + "/folder/preview", `{"folder":"长夜灯塔","entries":[{"label":"1","sha256s":` + hash + `}],` + folderRules(1) + `}`, http.StatusBadRequest, wantMsg},
+		})
+		if msg, _ := sendMultipart(t, srv, http.MethodPost, base+"/folder", one, map[string]string{"form": `{` + folderRules(1) + `}`}, http.StatusBadRequest); msg != wantMsg {
+			t.Errorf("POST %s/folder message = %q, want %q", base, msg, wantMsg)
+		}
+
+		// 历史已存在的电影季绑定仍可正常读取与删除
+		legacyID := testenv.InsertCollectionSeasonBinding(t, pool, movieSeasonID, "legacy", 1, 1)
+		legacyPath := fmt.Sprintf("/api/season-bindings/%d", legacyID)
+		call(t, srv, http.MethodGet, legacyPath, "", http.StatusOK)
+		call(t, srv, http.MethodDelete, legacyPath, "", http.StatusOK)
+		testenv.AssertInvariants(t, pool)
+	})
+}

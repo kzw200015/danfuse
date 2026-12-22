@@ -176,6 +176,13 @@ func TestResolveCollectionByWorkListEpisodesAndResolveTarget(t *testing.T) {
 		if got, want := source.CanonicalRef(resolvedRef), source.CanonicalRef(linkRef); got != want {
 			t.Errorf("CanonicalRef vs ParseLink = %s, want %s", got, want)
 		}
+		encoded, err := a.EncodeTarget(resolvedRef)
+		if err != nil || encoded != eps[0].Target {
+			t.Errorf("EncodeTarget = (%q, %v), want (%q, nil)", encoded, err, eps[0].Target)
+		}
+		if _, err := a.EncodeTarget(source.Ref(`{"videoSn":0}`)); err == nil {
+			t.Errorf("EncodeTarget(invalid ref) = nil, want error")
+		}
 	})
 
 	t.Run("非整数集号分集标题与错误归类", func(t *testing.T) {

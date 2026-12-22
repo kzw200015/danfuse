@@ -51,6 +51,14 @@ func (fakeAdapter) Describe(ref source.Ref) (source.Display, error) {
 	return source.Display{URL: "https://fake.test/" + r.Name, Label: "假弹幕源 " + r.Name}, err
 }
 
+func (fakeAdapter) EncodeTarget(ref source.Ref) (string, error) {
+	return testenv.EncodeFakeTarget(ref)
+}
+
+func (fakeAdapter) ResolveTarget(target string) (source.Ref, error) {
+	return testenv.ResolveFakeTarget(target)
+}
+
 func (fakeAdapter) ParseLink(_ context.Context, link string) (source.Ref, error) {
 	name, ok := strings.CutPrefix(link, "fake/")
 	if !ok {

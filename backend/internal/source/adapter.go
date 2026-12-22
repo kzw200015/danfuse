@@ -56,6 +56,10 @@ type Adapter interface {
 	Name() string
 	// Describe 由 ref 生成展示用的弹幕源链接和标签，纯计算，不联网。Display.URL 允许为空串。
 	Describe(ref Ref) (Display, error)
+	// EncodeTarget 将规范化单集 ref 编码为不透明短字符串目标（供前端回传创建绑定），纯计算，不联网。
+	EncodeTarget(ref Ref) (string, error)
+	// ResolveTarget 校验并还原不透明单集目标为规范化单集 ref，纯计算，不联网；非法目标返回 Kind 为 InvalidLink 的 *Error。
+	ResolveTarget(target string) (Ref, error)
 	// Fetch 按 ref 重新解析出当前的弹幕源（例如 B 站每次重新取 cid），取标题、时长和全部弹幕。
 	// 每条弹幕自带 Platform 与 SourceID。全有或全无：任何一个请求最终失败，整次返回 *Error，不返回部分弹幕。
 	// 重试已在内部做完；总时限由调用方的 ctx 决定，超时也返回 Kind 为 Upstream 的 *Error。

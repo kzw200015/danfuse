@@ -80,6 +80,24 @@ func (a *Adapter) Describe(r source.Ref) (source.Display, error) {
 	}, nil
 }
 
+// EncodeTarget 将规范化单集 Ref 编码为十进制正整数 "<videoSn>"。
+func (a *Adapter) EncodeTarget(r source.Ref) (string, error) {
+	v, err := decodeRef(r)
+	if err != nil {
+		return "", err
+	}
+	return strconv.FormatInt(v.VideoSN, 10), nil
+}
+
+// ResolveTarget 校验并还原十进制正整数 "<videoSn>" 为规范化单集 Ref。
+func (a *Adapter) ResolveTarget(target string) (source.Ref, error) {
+	sn, err := parsePositiveSN(target, "无效的动画疯分集目标", "target")
+	if err != nil {
+		return nil, err
+	}
+	return ref{VideoSN: sn}.encode(), nil
+}
+
 // ParseLink 识别集面板粘贴的动画疯单集链接；作品页链接提示去季面板绑定合集。
 func (a *Adapter) ParseLink(_ context.Context, link string) (source.Ref, error) {
 	t, err := parseLink(link)

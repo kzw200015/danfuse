@@ -51,7 +51,7 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 	if err := ValidateOverrides(f.Overrides, false); err != nil {
 		return Detail{}, err
 	}
-	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
+	if _, err := ensureTVSeason(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Detail{}, err
 	}
 	upload, err := readFolder(files)
@@ -67,7 +67,7 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 			return err
 		}
 		q := s.q.WithTx(tx)
-		if err := ensureSeasonExists(ctx, q, seasonID, errSeasonDeleted); err != nil {
+		if _, err := ensureTVSeason(ctx, q, seasonID, errSeasonDeleted); err != nil {
 			return err
 		}
 		sb, err := q.InsertFolderSeasonBinding(ctx, dao.InsertFolderSeasonBindingParams{
@@ -186,7 +186,7 @@ func (s *Service) PreviewNewFolder(ctx context.Context, seasonID int64, p Picked
 	if err := ValidateOverrides(f.Overrides, true); err != nil {
 		return Preview{}, err
 	}
-	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
+	if _, err := ensureTVSeason(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Preview{}, err
 	}
 	entries := make([]formEntry, len(p.Entries))

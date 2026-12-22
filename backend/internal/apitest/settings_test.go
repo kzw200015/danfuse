@@ -30,6 +30,8 @@ func (a fakeAuthAdapter) ID() string                                  { return a
 func (a fakeAuthAdapter) Name() string                                { return a.name }
 func (a fakeAuthAdapter) AuthStatus() *source.AuthStatus              { return a.auth }
 func (a fakeAuthAdapter) Describe(source.Ref) (source.Display, error) { return source.Display{}, nil }
+func (a fakeAuthAdapter) EncodeTarget(source.Ref) (string, error)     { return "", nil }
+func (a fakeAuthAdapter) ResolveTarget(string) (source.Ref, error)    { return nil, nil }
 
 func (a fakeAuthAdapter) Fetch(context.Context, source.Ref) (source.Fetched, error) {
 	return source.Fetched{}, nil
@@ -51,10 +53,6 @@ func (a fakeSearchAdapter) ResolveCollectionByWork(context.Context, string) ([]s
 }
 
 func (a fakeSearchAdapter) ListWorkEpisodes(context.Context, string) ([]source.WorkEpisode, error) {
-	return nil, nil
-}
-
-func (a fakeSearchAdapter) ResolveTarget(string) (source.Ref, error) {
 	return nil, nil
 }
 
@@ -308,5 +306,115 @@ func TestSourceSearch(t *testing.T) {
 				}
 			})
 		}
+	})
+}
+
+func TestResolveSourceLink(t *testing.T) {
+	t.Parallel()
+	const bgmLink = "https://bgm.tv/subject/400602"
+	animekoRef := testenv.FakeSearchCollectionRef("400602", "MAIN")
+	dandanRef := testenv.FakeSearchCollectionRef("17617", "MAIN")
+
+	linkOnly := &testenv.FakeLinkAdapter{AdapterID: "linkonly", DisplayName: "仅单集源", Prefix: "ep-only/"}
+	animeko := &testenv.FakeSearcher{
+		AdapterID:      "animeko",
+		DisplayName:    "Animeko",
+		SharedPrefixes: []string{"https://bgm.tv/subject/"},
+		LinkCollections: map[string][]source.CollectionCandidate{
+			bgmLink: {{Kind: "MAIN", Ref: animekoRef}},
+		},
+		Collections: map[string]source.Collection{
+			"400602:MAIN": {
+				Title: "剧场版 铃芽之旅",
+				Items: []source.CollectionItem{
+					{Ref: source.Ref(`{"name":"ani-1"}`), Number: 1, Label: "剧场版 铃芽之旅 / 正片"},
+				},
+			},
+		},
+	}
+	dandan := &testenv.FakeSearcher{
+		AdapterID:      "dandanplay",
+		DisplayName:    "弹弹play",
+		Auth:           &source.AuthStatus{Configured: true},
+		SharedPrefixes: []string{"https://bgm.tv/subject/"},
+		LinkCollections: map[string][]source.CollectionCandidate{
+			bgmLink: {{Kind: "MAIN", Ref: dandanRef}},
+		},
+		Collections: map[string]source.Collection{
+			"17617:MAIN": {
+				Title: "铃芽之旅",
+				Items: []source.CollectionItem{
+					{Ref: source.Ref(`{"name":"dd-1"}`), Number: 1, Label: "铃芽之旅 / 剧场版"},
+				},
+			},
+		},
+	}
+	broken := &testenv.FakeCollector{
+		AdapterID:   "broken",
+		DisplayName: "故障源",
+		ListErr:     &source.Error{Kind: source.Upstream, Message: "上游异常"},
+	}
+
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(&config.Config{}, source.NewRegistry(
+			linkOnly,
+			&fakeAdapter{},
+			animeko,
+			dandan,
+			broken,
+		)),
+	}, nil)
+
+	t.Run("单集链接返回 episode", func(t *testing.T) {
+		rec := serve(t, srv, http.MethodPost, "/api/sources/resolve-link", `{"link":" ep-only/mv1 "}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200, body = %s", rec.Code, rec.Body)
+		}
+		testutil.AssertJSON(t, rec.Body.Bytes(), `{"code":0,"message":"ok","data":{"kind":"episode","adapter":"linkonly","target":"ep:mv1"}}`)
+	})
+
+	t.Run("单源合集链接展开分组列表", func(t *testing.T) {
+		rec := serve(t, srv, http.MethodPost, "/api/sources/resolve-link", `{"link":"fakelist/movie"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200, body = %s", rec.Code, rec.Body)
+		}
+		testutil.AssertJSON(t, rec.Body.Bytes(), `{"code":0,"message":"ok","data":{`+
+			`"kind":"collection","adapter":"fake","adapterName":"假源","title":"合集 movie",`+
+			`"groups":[{"group":"list","groupLabel":"假合集 movie","items":[`+
+			`{"episodeNumber":"1","title":"movie1","target":"ep:movie1"},`+
+			`{"episodeNumber":"2","title":"movie2","target":"ep:movie2"},`+
+			`{"episodeNumber":"SP","title":"moviesp","target":"ep:moviesp"}`+
+			`]}]}}`)
+	})
+
+	t.Run("多源共享链接零上游请求返回 adapters，显式指定 adapter 直达展开", func(t *testing.T) {
+		rec := serve(t, srv, http.MethodPost, "/api/sources/resolve-link", `{"link":"`+bgmLink+`"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200, body = %s", rec.Code, rec.Body)
+		}
+		testutil.AssertJSON(t, rec.Body.Bytes(), `{"code":0,"message":"ok","data":{`+
+			`"kind":"adapters","adapters":[{"id":"animeko","name":"Animeko"},{"id":"dandanplay","name":"弹弹play"}]}}`)
+		if animeko.ParseCount() != 0 || dandan.ParseCount() != 0 {
+			t.Errorf("ambiguous link must not call upstream, got parses=(%d, %d)", animeko.ParseCount(), dandan.ParseCount())
+		}
+
+		recAni := serve(t, srv, http.MethodPost, "/api/sources/resolve-link", `{"link":"`+bgmLink+`","adapter":"animeko"}`)
+		if recAni.Code != http.StatusOK {
+			t.Fatalf("explicit animeko status = %d, want 200, body = %s", recAni.Code, recAni.Body)
+		}
+		testutil.AssertJSON(t, recAni.Body.Bytes(), `{"code":0,"message":"ok","data":{`+
+			`"kind":"collection","adapter":"animeko","adapterName":"Animeko","title":"剧场版 铃芽之旅",`+
+			`"groups":[{"group":"MAIN","groupLabel":"本篇","items":[{"episodeNumber":"1","title":"正片","target":"ep:ani-1"}]}]}}`)
+	})
+
+	t.Run("参数校验与错误状态码映射", func(t *testing.T) {
+		assertAPIErrors(t, srv, []apiError{
+			{http.MethodPost, "/api/sources/resolve-link", `{"link":"  "}`, http.StatusBadRequest, "请粘贴链接"},
+			{http.MethodPost, "/api/sources/resolve-link", `{"link":"https://example.com/unknown"}`, http.StatusBadRequest, "无法识别的链接"},
+			{http.MethodPost, "/api/sources/resolve-link", `{"link":"` + bgmLink + `","adapter":"missing"}`, http.StatusNotFound, "找不到这个弹幕源"},
+			{http.MethodPost, "/api/sources/resolve-link", `{"link":"` + bgmLink + `","adapter":"linkonly"}`, http.StatusBadRequest, "该弹幕源不支持合集链接解析"},
+			{http.MethodPost, "/api/sources/resolve-link", `{"link":"fakelist/gone"}`, http.StatusUnprocessableEntity, "合集不存在或已删除"},
+			{http.MethodPost, "/api/sources/resolve-link", `{"link":"list/x","adapter":"broken"}`, http.StatusBadGateway, "上游异常"},
+		})
 	})
 }

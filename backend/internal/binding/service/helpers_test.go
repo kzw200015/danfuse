@@ -71,6 +71,14 @@ func (a *fakeAdapter) Describe(ref source.Ref) (source.Display, error) {
 	return d, nil
 }
 
+func (a *fakeAdapter) EncodeTarget(ref source.Ref) (string, error) {
+	return testenv.EncodeFakeTarget(ref)
+}
+
+func (a *fakeAdapter) ResolveTarget(target string) (source.Ref, error) {
+	return testenv.ResolveFakeTarget(target)
+}
+
 func (a *fakeAdapter) ParseLink(ctx context.Context, link string) (source.Ref, error) {
 	if a.parseHang || a.parseDelay > 0 {
 		if _, ok := ctx.Deadline(); !ok {

@@ -4,15 +4,29 @@ import { Link, useNavigate } from 'react-router'
 
 import { episodeExportUrl } from '@/api/export'
 import { deleteEpisode, type Episode, type Season, type SeriesDetail } from '@/api/series'
+import { ErrorNote } from '@/components/ErrorNote'
 import { Tip } from '@/components/Tip'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { hasSourceCapability, usableSearchSources, useSettings } from '@/hooks/use-settings'
+import {
+  bangumiCollectionSources,
+  hasSourceCapability,
+  usableSearchSources,
+  useSettings,
+} from '@/hooks/use-settings'
 import { formatDuration } from '@/lib/time'
 
 import AddFileBindingForm from './AddFileBindingForm'
 import AddLinkBindingForm from './AddLinkBindingForm'
+import { BatchRefetchButton, BatchRefetchMenuItems, useBatchRefetch } from './BatchRefetchButton'
 import BindingCard from './BindingCard'
-import { bangumiEpisodeUrl, hasDanmaku, isEditableTarget, seasonLabel, seasonName } from './catalog'
+import {
+  bangumiEpisodeUrl,
+  bangumiSubjectUrl,
+  hasDanmaku,
+  isEditableTarget,
+  seasonLabel,
+  seasonName,
+} from './catalog'
 import DeleteButton from './DeleteButton'
 import ExportButton, { ExportMenuItems } from './ExportButton'
 import { PlatformSearchLinks, SeriesHeader } from './SeriesColumn'
@@ -44,20 +58,40 @@ export default function EpisodePanel({
   const navigate = useNavigate()
   const movie = series.type === 'movie'
   const { data: settings } = useSettings()
-  const canLink = hasSourceCapability(settings, 'link')
-  const canRemote = canLink || usableSearchSources(settings).length > 0
+  const canSingleLink = hasSourceCapability(settings, 'link')
+  const canPasteLink = canSingleLink || hasSourceCapability(settings, 'collectionLink')
+  const canRemote = canPasteLink || usableSearchSources(settings).length > 0
+  const bangumiSources = bangumiCollectionSources(settings)
   // 展开的添加表单；父级以 episode.id 为 key，切集时组件自然重置
   const [adding, setAdding] = useState<
-    { kind: 'remote'; initialLink?: string; seq: number } | { kind: 'file' } | null
+    | {
+        kind: 'remote'
+        initialLink?: string
+        initialAdapter?: string
+        autoResolve?: boolean
+        seq: number
+      }
+    | { kind: 'file' }
+    | null
   >(null)
   const open = adding !== null && (adding.kind !== 'remote' || canRemote) ? adding : null
   const close = () => setAdding(null)
-  const openRemote = (initialLink?: string) =>
+  const openRemote = (initialLink?: string, initialAdapter?: string, autoResolve = false) =>
     setAdding((prev) => ({
       kind: 'remote',
       initialLink,
+      initialAdapter,
+      autoResolve,
       seq: prev?.kind === 'remote' ? prev.seq + 1 : 1,
     }))
+
+  const batchRefetch = useBatchRefetch({
+    seasonId: season.id,
+    episodes: [episode],
+    enabled: movie,
+    minRemoteCount: 2,
+    subjectLabel: '这部电影',
+  })
 
   const currentIdx = season.episodes.findIndex((e) => e.id === episode.id)
   const prevEpisode = !movie && currentIdx > 0 ? season.episodes[currentIdx - 1] : undefined
@@ -142,12 +176,26 @@ export default function EpisodePanel({
             <div className="text-xs text-muted-foreground">
               时长 {formatDuration(episode.duration)} · 集 ID {episode.id}
             </div>
-            <BangumiQuickLink
-              id={episode.bangumiEpisodeId}
-              urlOf={bangumiEpisodeUrl}
-              bindIcon={<LinkIcon />}
-              onBind={canLink ? openRemote : undefined}
-            />
+            {movie ? (
+              <BangumiQuickLink
+                id={season.bangumiSubjectId}
+                urlOf={bangumiSubjectUrl}
+                bindIcon={<LinkIcon />}
+                sources={bangumiSources}
+                onBind={
+                  bangumiSources.length > 0
+                    ? (href, adapterId) => openRemote(href, adapterId, true)
+                    : undefined
+                }
+              />
+            ) : (
+              <BangumiQuickLink
+                id={episode.bangumiEpisodeId}
+                urlOf={bangumiEpisodeUrl}
+                bindIcon={<LinkIcon />}
+                onBind={canSingleLink ? (href) => openRemote(href) : undefined}
+              />
+            )}
             {!movie && compact && (
               <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                 <span>搜索弹幕源：</span>
@@ -169,7 +217,8 @@ export default function EpisodePanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-medium">绑定（{episode.bindings.length}）</h3>
             <div className="flex flex-wrap items-center gap-1">
-              <div className="hidden @md:block">
+              <div className="hidden items-center gap-1 @md:flex">
+                <BatchRefetchButton refetch={batchRefetch} />
                 <ExportButton
                   label="导出弹幕"
                   title="导出这一集的弹幕（可选原始 ZIP 或合并单 XML）"
@@ -197,18 +246,31 @@ export default function EpisodePanel({
                 <UploadIcon />
                 上传弹幕文件
               </Button>
-              <OverflowMenu label="本集更多操作" contentClassName="w-auto min-w-56">
+              <OverflowMenu
+                label="本集更多操作"
+                loading={batchRefetch.isPending}
+                contentClassName="w-auto min-w-56"
+              >
+                <BatchRefetchMenuItems refetch={batchRefetch} />
                 <ExportMenuItems label="导出弹幕" options={exportOptions} disabled={!canExport} />
               </OverflowMenu>
             </div>
           </div>
+          {batchRefetch.error && (
+            <ErrorNote onClose={batchRefetch.resetError}>{batchRefetch.error.message}</ErrorNote>
+          )}
           {open?.kind === 'remote' && (
             <AddLinkBindingForm
               key={open.seq}
               episodeId={episode.id}
+              seriesId={series.id}
+              seasonId={season.id}
+              isMovie={movie}
               seriesTitle={series.title}
               originalTitle={series.originalTitle}
               initialLink={open.initialLink}
+              initialAdapter={open.initialAdapter}
+              autoResolve={open.autoResolve}
               onClose={close}
             />
           )}

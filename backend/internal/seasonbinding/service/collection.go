@@ -152,7 +152,7 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 	if err != nil {
 		return Detail{}, err
 	}
-	if err := ensureSeasonExists(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
+	if _, err := ensureTVSeason(ctx, s.q, seasonID, errSeasonNotFound); err != nil {
 		return Detail{}, err
 	}
 	r, err := s.resolve(ctx, loc, f.CollectionKind, "", nil)
@@ -175,8 +175,8 @@ func (s *Service) CreateCollection(ctx context.Context, seasonID int64, f Collec
 			return err
 		}
 		q := s.q.WithTx(tx)
-		// 确认这一季仍存在：已持结构共享锁，期间删不掉它
-		if err := ensureSeasonExists(ctx, q, seasonID, errSeasonDeleted); err != nil {
+		// 确认这一季仍存在且非电影：已持结构共享锁，期间删不掉它
+		if _, err := ensureTVSeason(ctx, q, seasonID, errSeasonDeleted); err != nil {
 			return err
 		}
 		follow := true
@@ -367,14 +367,11 @@ func (s *Service) PreviewNewCollection(ctx context.Context, seasonID int64, f Co
 	if err != nil {
 		return Preview{}, err
 	}
-	seasonNumber, err := s.q.GetSeasonNumber(ctx, seasonID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Preview{}, errSeasonNotFound
-	}
+	seasonNumber, err := ensureTVSeason(ctx, s.q, seasonID, errSeasonNotFound)
 	if err != nil {
-		return Preview{}, fmt.Errorf("get season %d: %w", seasonID, err)
+		return Preview{}, err
 	}
-	target := collectionPreviewTarget{seasonID: seasonID, seasonNumber: int(seasonNumber)}
+	target := collectionPreviewTarget{seasonID: seasonID, seasonNumber: seasonNumber}
 	if !f.Refresh {
 		if adapter, listed, cached := s.getPreviewCache(loc.cacheKey()); cached {
 			return s.renderCollectionPreview(ctx, target, f, adapter, listed)

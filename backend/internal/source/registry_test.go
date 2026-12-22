@@ -29,6 +29,18 @@ func (a *fakeAdapter) Describe(Ref) (Display, error) {
 	return Display{}, nil
 }
 
+func (a *fakeAdapter) EncodeTarget(r Ref) (string, error) {
+	return strings.Trim(string(r), `"`), nil
+}
+
+func (a *fakeAdapter) ResolveTarget(target string) (Ref, error) {
+	t := strings.TrimSpace(target)
+	if t == "" {
+		return nil, &Error{Kind: InvalidLink, Message: "无效的分集目标"}
+	}
+	return Ref(`"` + t + `"`), nil
+}
+
 func (a *fakeAdapter) Fetch(context.Context, Ref) (Fetched, error) {
 	return Fetched{}, nil
 }
@@ -139,10 +151,6 @@ func (s *fakeSearcher) ResolveCollectionByWork(context.Context, string) ([]Colle
 }
 
 func (s *fakeSearcher) ListWorkEpisodes(context.Context, string) ([]WorkEpisode, error) {
-	return nil, nil
-}
-
-func (s *fakeSearcher) ResolveTarget(string) (Ref, error) {
 	return nil, nil
 }
 
@@ -499,6 +507,239 @@ func TestRegistryResolveCollectionLink(t *testing.T) {
 		srcErr, ok := errors.AsType[*Error](err)
 		if !ok || srcErr.Kind != InvalidLink {
 			t.Fatalf("err = %v, want InvalidLink", err)
+		}
+	})
+}
+
+type fakeResolvableAdapter struct {
+	fakeAdapter
+	parseLinkFn func(link string) (Ref, error)
+	matchFn     func(link string) bool
+	parseColFn  func(link string) ([]CollectionCandidate, error)
+	listColFn   func(ref CollectionRef) (Collection, error)
+	colAsked    int
+	listAsked   int
+}
+
+var (
+	_ LinkResolver          = (*fakeResolvableAdapter)(nil)
+	_ CollectionAdapter     = (*fakeResolvableAdapter)(nil)
+	_ CollectionLinkMatcher = (*fakeResolvableAdapter)(nil)
+)
+
+func (f *fakeResolvableAdapter) ParseLink(_ context.Context, link string) (Ref, error) {
+	if f.parseLinkFn == nil {
+		return nil, ErrUnrecognized
+	}
+	return f.parseLinkFn(link)
+}
+
+func (f *fakeResolvableAdapter) MatchCollectionLink(link string) bool {
+	if f.matchFn == nil {
+		return false
+	}
+	return f.matchFn(link)
+}
+
+func (f *fakeResolvableAdapter) ParseCollectionLink(_ context.Context, link string) ([]CollectionCandidate, error) {
+	f.colAsked++
+	if f.parseColFn == nil {
+		return nil, ErrUnrecognized
+	}
+	return f.parseColFn(link)
+}
+
+func (f *fakeResolvableAdapter) ListCollection(_ context.Context, ref CollectionRef) (Collection, error) {
+	f.listAsked++
+	if f.listColFn == nil {
+		return Collection{}, nil
+	}
+	return f.listColFn(ref)
+}
+
+func (f *fakeResolvableAdapter) DescribeCollection(ref CollectionRef) (Display, error) {
+	return Display{Label: f.Name() + " " + strings.Trim(string(ref), `"`)}, nil
+}
+
+func TestRegistryResolveLink(t *testing.T) {
+	t.Run("单集链接直接返回 episode 不触发合集解析", func(t *testing.T) {
+		a := &fakeResolvableAdapter{
+			id: "bili", name: "B 站",
+			parseLinkFn: func(link string) (Ref, error) {
+				if link == "https://bili/ep1" {
+					return Ref(`"ep:1"`), nil
+				}
+				return nil, ErrUnrecognized
+			},
+			parseColFn: func(string) ([]CollectionCandidate, error) {
+				t.Fatalf("unexpected ParseCollectionLink call")
+				return nil, nil
+			},
+		}
+		r := NewRegistry(a)
+
+		got, err := r.ResolveLink(t.Context(), "https://bili/ep1", "")
+		if err != nil {
+			t.Fatalf("ResolveLink error = %v", err)
+		}
+		want := LinkResolveResult{
+			Kind:    ResolveLinkEpisode,
+			Adapter: "bili",
+			Target:  "ep:1",
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("ResolveLink (-want +got):\n%s", diff)
+		}
+		if a.colAsked != 0 {
+			t.Errorf("colAsked = %d, want 0", a.colAsked)
+		}
+	})
+
+	t.Run("单集解析返回非 InvalidLink 错误时直接透传不回退合集", func(t *testing.T) {
+		a := &fakeResolvableAdapter{
+			id: "bili", name: "B 站",
+			parseLinkFn: func(string) (Ref, error) {
+				return nil, &Error{Kind: Upstream, Message: "短链请求失败"}
+			},
+		}
+		r := NewRegistry(a)
+
+		_, err := r.ResolveLink(t.Context(), "https://b23.tv/abc", "")
+		srcErr, ok := errors.AsType[*Error](err)
+		if !ok || srcErr.Kind != Upstream || srcErr.Message != "短链请求失败" {
+			t.Fatalf("err = %v, want Upstream 短链请求失败", err)
+		}
+		if a.colAsked != 0 {
+			t.Errorf("colAsked = %d, want 0", a.colAsked)
+		}
+	})
+
+	t.Run("作品链接被单集解析拒收后回退合集，多源共享零上游请求返回 adapters", func(t *testing.T) {
+		animeko := &fakeResolvableAdapter{
+			id: "animeko", name: "Animeko",
+			parseLinkFn: func(link string) (Ref, error) {
+				if strings.HasPrefix(link, "https://bgm.tv/subject/") {
+					return nil, &Error{Kind: InvalidLink, Message: "Bangumi 作品链接请在季面板绑定合集"}
+				}
+				return nil, ErrUnrecognized
+			},
+			matchFn: func(link string) bool { return strings.HasPrefix(link, "https://bgm.tv/subject/") },
+		}
+		dandan := &fakeSharedCollector{
+			id: "dandanplay", name: "弹弹play",
+			prefixes: []string{"https://bgm.tv/subject/"},
+			auth:     &AuthStatus{Configured: true},
+		}
+		r := NewRegistry(animeko, dandan)
+
+		got, err := r.ResolveLink(t.Context(), "https://bgm.tv/subject/400602", "")
+		if err != nil {
+			t.Fatalf("ResolveLink error = %v", err)
+		}
+		want := LinkResolveResult{
+			Kind: ResolveLinkAdapters,
+			Adapters: []AdapterOption{
+				{ID: "animeko", Name: "Animeko"},
+				{ID: "dandanplay", Name: "弹弹play"},
+			},
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("ResolveLink (-want +got):\n%s", diff)
+		}
+		if animeko.colAsked != 0 || dandan.asked != 0 {
+			t.Errorf("upstream calls = (%d, %d), want (0, 0)", animeko.colAsked, dandan.asked)
+		}
+	})
+
+	t.Run("单源或显式指定 adapter 展开合集：复用预取结果、去重保序并清洗分组与标题", func(t *testing.T) {
+		prefilled := Collection{
+			Title: "剧场版 铃芽之旅",
+			Items: []CollectionItem{
+				{Ref: Ref(`"ep1"`), Number: 1, Label: "剧场版 铃芽之旅 / 第1话 正片"},
+				{Ref: Ref(`"ep1"`), Number: 1, Label: "剧场版 铃芽之旅 / 重复项应去掉"},
+				{Ref: Ref(`"epSp"`), Unmatched: NotInteger("電影"), Label: "剧场版 铃芽之旅 / [電影]"},
+			},
+		}
+		a := &fakeResolvableAdapter{
+			id: "bahamut", name: "动画疯",
+			parseLinkFn: func(string) (Ref, error) {
+				return nil, &Error{Kind: InvalidLink, Message: "请在季面板绑定"}
+			},
+			parseColFn: func(string) ([]CollectionCandidate, error) {
+				return []CollectionCandidate{
+					{Kind: "category:1", Ref: CollectionRef(`"电影"`), Collection: &prefilled},
+					{Kind: "category:4", Ref: CollectionRef(`"中文电影"`)},
+				}, nil
+			},
+			listColFn: func(CollectionRef) (Collection, error) {
+				return Collection{
+					Title:          "剧场版 铃芽之旅",
+					NumberedByRule: true,
+					Items: []CollectionItem{
+						{Ref: Ref(`"epZh"`), Label: "剧场版 铃芽之旅 / 中文配音正片"},
+					},
+				}, nil
+			},
+		}
+		r := NewRegistry(a)
+
+		got, err := r.ResolveLink(t.Context(), "https://ani.gamer.com.tw/animeRef.php?sn=100", "")
+		if err != nil {
+			t.Fatalf("ResolveLink error = %v", err)
+		}
+		want := LinkResolveResult{
+			Kind:        ResolveLinkCollection,
+			Adapter:     "bahamut",
+			AdapterName: "动画疯",
+			Title:       "剧场版 铃芽之旅",
+			Groups: []ResolvedGroup{
+				{
+					Group:      "category:1",
+					GroupLabel: "电影",
+					Items: []ResolvedEpisode{
+						{EpisodeNumber: "1", Title: "第1话 正片", Target: "ep1"},
+						{EpisodeNumber: "電影", Title: "[電影]", Target: "epSp"},
+					},
+				},
+				{
+					Group:      "category:4",
+					GroupLabel: "中文电影",
+					Items: []ResolvedEpisode{
+						{EpisodeNumber: "", Title: "中文配音正片", Target: "epZh"},
+					},
+				},
+			},
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("ResolveLink (-want +got):\n%s", diff)
+		}
+		if a.listAsked != 1 {
+			t.Errorf("listAsked = %d, want 1 (prefilled candidate must not refetch)", a.listAsked)
+		}
+
+		// 显式指定 adapter 直接展开，不走 ParseLink
+		gotExplicit, err := r.ResolveLink(t.Context(), "https://ani.gamer.com.tw/animeRef.php?sn=100", "bahamut")
+		if err != nil {
+			t.Fatalf("ResolveLink(explicit) error = %v", err)
+		}
+		if diff := cmp.Diff(want, gotExplicit); diff != "" {
+			t.Errorf("ResolveLink(explicit) (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("显式指定非法 adapter 或都不认识时返回预期错误", func(t *testing.T) {
+		r := NewRegistry(newFakeLinkOnly("linkonly"))
+
+		if _, err := r.ResolveLink(t.Context(), "https://example.com", "missing"); !errors.Is(err, ErrAdapterNotFound) {
+			t.Errorf("missing adapter err = %v, want ErrAdapterNotFound", err)
+		}
+		if _, err := r.ResolveLink(t.Context(), "https://example.com", "linkonly"); !errors.Is(err, ErrCollectionUnsupported) {
+			t.Errorf("unsupported collection err = %v, want ErrCollectionUnsupported", err)
+		}
+		_, err := r.ResolveLink(t.Context(), "https://example.com", "")
+		srcErr, ok := errors.AsType[*Error](err)
+		if !ok || srcErr.Kind != InvalidLink {
+			t.Errorf("unrecognized err = %v, want InvalidLink", err)
 		}
 	})
 }

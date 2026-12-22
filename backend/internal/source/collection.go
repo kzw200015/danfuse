@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // CollectionAdapter 支持合集季绑定的源适配器。
@@ -77,9 +78,27 @@ type CollectionItem struct {
 	BangumiEpisodeID int64  // 可选：条目在 Bangumi 上的剧集编号，0 表示无
 }
 
+const (
+	notIntegerPrefix = "集号「"
+	notIntegerSuffix = "」不是整数"
+)
+
 // NotInteger 认出的集号 s 不是整数时条目对不上的原因。
 func NotInteger(s string) string {
-	return fmt.Sprintf("集号「%s」不是整数", s)
+	return fmt.Sprintf("%s%s%s", notIntegerPrefix, s, notIntegerSuffix)
+}
+
+// parseNotInteger 从 NotInteger 生成的提示文本中还原原始非整数集号，与 NotInteger 成对维护。
+func parseNotInteger(reason string) (string, bool) {
+	rest, ok := strings.CutPrefix(reason, notIntegerPrefix)
+	if !ok {
+		return "", false
+	}
+	raw, ok := strings.CutSuffix(rest, notIntegerSuffix)
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(raw), true
 }
 
 // LabelSeparator 条目标签里两级标题之间的分隔，如"稿件标题 / 分 P 标题"。默认集号规则认紧跟它、在结尾的数字（下级标题只写了集号）。

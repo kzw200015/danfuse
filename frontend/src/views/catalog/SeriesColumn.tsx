@@ -12,7 +12,6 @@ import { cn } from '@/lib/utils'
 import {
   bahamutSearchUrl,
   bangumiSearchUrl,
-  bangumiSubjectUrl,
   bilibiliSearchUrl,
   seasonLabel,
   seasonName,
@@ -86,16 +85,9 @@ export function SeriesHeader({
 }) {
   const path = useCatalogPath()
   const tmdb = tmdbUrl(series)
-  const movieBangumiSubjectId =
-    series.type === 'movie' ? (series.seasons[0]?.bangumiSubjectId ?? null) : null
   const metaLinks = [
     // 核对 Jellyfin 识别得对不对；同步按 TMDB ID 对应这部剧
     tmdb && { href: tmdb, label: 'TMDB' },
-    // 电影没有单独的季面板，直接在剧头展示同步到的 Bangumi 条目外链
-    movieBangumiSubjectId !== null && {
-      href: bangumiSubjectUrl(movieBangumiSubjectId),
-      label: `Bangumi #${movieBangumiSubjectId}`,
-    },
     // 回到目录源里这部剧的页面
     series.sourceLink && { href: series.sourceLink.url, label: series.sourceLink.label },
   ].filter((link) => !!link)

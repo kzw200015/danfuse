@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
@@ -797,6 +798,62 @@ func TestPreviewDefaultSelected(t *testing.T) {
 		}
 		if diff := cmp.Diff([]string{"sp"}, selectedKinds(editPrev)); diff != "" {
 			t.Errorf("edit refresh defaultSelected (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestMovieSeasonBindingRejected(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{"s": {Title: "合集 s", Items: []source.CollectionItem{entry("s1", 1)}}},
+			Videos:      testenv.FakeVideos("s1"),
+		}
+		env := newSeasonEnv(t, pool, src, 1)
+
+		var movieSeasonID int64
+		err := pool.QueryRow(t.Context(), `
+			WITH s AS (
+				INSERT INTO series (type, title) VALUES ('movie', '长夜灯塔') RETURNING id
+			), se AS (
+				INSERT INTO seasons (series_id, number) SELECT id, 1 FROM s RETURNING id
+			), ep AS (
+				INSERT INTO episodes (season_id, number) SELECT id, 1 FROM se RETURNING season_id
+			)
+			SELECT season_id FROM ep`).Scan(&movieSeasonID)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		const wantMsg = "电影不支持季绑定，请在正片直接绑定"
+		if _, err := env.svc.PreviewNewCollection(t.Context(), movieSeasonID, collectionForm("list/s")); err == nil {
+			t.Fatalf("PreviewNewCollection(movie) = nil, want 400")
+		} else {
+			testutil.AssertAppError(t, err, http.StatusBadRequest, wantMsg)
+		}
+		if _, err := env.svc.CreateCollection(t.Context(), movieSeasonID, collectionForm("list/s")); err == nil {
+			t.Fatalf("CreateCollection(movie) = nil, want 400")
+		} else {
+			testutil.AssertAppError(t, err, http.StatusBadRequest, wantMsg)
+		}
+
+		folderForm := service.FolderForm{Mapping: seasonbinding.Mapping{From: 1, To: 1}, Rule: seasonbinding.DefaultEpisodeRule()}
+		picked := service.PickedFolder{Folder: "长夜灯塔", Entries: []service.EntryHashes{{Label: "1"}}}
+		if _, err := env.svc.PreviewNewFolder(t.Context(), movieSeasonID, picked, folderForm); err == nil {
+			t.Fatalf("PreviewNewFolder(movie) = nil, want 400")
+		} else {
+			testutil.AssertAppError(t, err, http.StatusBadRequest, wantMsg)
+		}
+		if _, err := env.svc.CreateFolder(t.Context(), movieSeasonID, []danmakufile.File{testenv.Snapshot1("长夜灯塔/1.xml")}, folderForm); err == nil {
+			t.Fatalf("CreateFolder(movie) = nil, want 400")
+		} else {
+			testutil.AssertAppError(t, err, http.StatusBadRequest, wantMsg)
+		}
+		if src.ListCount() != 0 {
+			t.Errorf("ListCount = %d, want 0 (movie rejected before calling source)", src.ListCount())
+		}
+		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM season_bindings`); n != 0 {
+			t.Errorf("season_bindings count = %d, want 0", n)
 		}
 	})
 }
