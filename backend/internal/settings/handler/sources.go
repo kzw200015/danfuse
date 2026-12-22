@@ -99,12 +99,6 @@ func (h *Handler) ResolveSourceLink(w http.ResponseWriter, r *http.Request) erro
 
 	res, err := h.sources.ResolveLink(ctx, req.Link, req.Adapter)
 	if err != nil {
-		switch {
-		case errors.Is(err, source.ErrAdapterNotFound):
-			return apierr.ErrNotFound.WithMessage("找不到这个弹幕源")
-		case errors.Is(err, source.ErrCollectionUnsupported):
-			return apierr.ErrBadRequest.WithMessage("该弹幕源不支持合集链接解析")
-		}
 		return mapSourceError(err)
 	}
 
@@ -206,18 +200,20 @@ func (h *Handler) ListSourceWorkEpisodes(w http.ResponseWriter, r *http.Request)
 func (h *Handler) getSearcher(id string) (source.Searcher, error) {
 	searcher, err := h.sources.GetSearcher(id)
 	if err != nil {
-		switch {
-		case errors.Is(err, source.ErrAdapterNotFound):
-			return nil, apierr.ErrNotFound.WithMessage("找不到这个弹幕源")
-		case errors.Is(err, source.ErrSearchUnsupported):
-			return nil, apierr.ErrBadRequest.WithMessage("该弹幕源不支持搜索")
-		}
-		return nil, err
+		return nil, mapSourceError(err)
 	}
 	return searcher, nil
 }
 
 func mapSourceError(err error) error {
+	switch {
+	case errors.Is(err, source.ErrAdapterNotFound):
+		return apierr.ErrNotFound.WithMessage("找不到这个弹幕源")
+	case errors.Is(err, source.ErrSearchUnsupported):
+		return apierr.ErrBadRequest.WithMessage("该弹幕源不支持搜索")
+	case errors.Is(err, source.ErrCollectionUnsupported):
+		return apierr.ErrBadRequest.WithMessage("该弹幕源不支持合集链接解析")
+	}
 	srcErr, ok := errors.AsType[*source.Error](err)
 	if !ok {
 		return err

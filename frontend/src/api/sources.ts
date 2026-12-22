@@ -19,8 +19,8 @@ export interface SourceWorkEpisode {
   target: string
 }
 
-/** 集面板只读链接解析：多源共享链接消歧候选项 */
-export interface ResolvedLinkAdapter {
+/** 链接命中多个可用源适配器时返回的候选项（季绑定预览与集面板链接解析共用） */
+export interface AdapterOption {
   id: string
   name: string
 }
@@ -42,7 +42,7 @@ export interface ResolvedLinkGroup {
 /** 集面板只读链接解析响应：单集直达、多源消歧、或合集分集展开 */
 export type ResolveLinkResult =
   | { kind: 'episode'; adapter: string; target: string }
-  | { kind: 'adapters'; adapters: ResolvedLinkAdapter[] }
+  | { kind: 'adapters'; adapters: AdapterOption[] }
   | {
       kind: 'collection'
       adapter: string
@@ -51,13 +51,14 @@ export type ResolveLinkResult =
       groups: ResolvedLinkGroup[]
     }
 
-/** 集面板统一只读链接解析（不写库） */
-export function resolveSourceLink(link: string, adapter?: string) {
+/** 集面板统一只读链接解析（不写库）；支持传入 AbortSignal 中止在途请求 */
+export function resolveSourceLink(link: string, adapter?: string, signal?: AbortSignal) {
   return request<ResolveLinkResult>({
     url: '/sources/resolve-link',
     method: 'POST',
     data: adapter ? { link, adapter } : { link },
     timeout: slowRequestTimeout,
+    signal,
   })
 }
 

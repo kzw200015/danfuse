@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { createTargetBinding } from '@/api/bindings'
 import {
   resolveSourceLink,
-  type ResolvedLinkAdapter,
+  type AdapterOption,
   type ResolveLinkResult,
   type SourceWorkEpisode,
 } from '@/api/sources'
@@ -49,8 +49,8 @@ export default function AddLinkBindingForm({
   episodeId,
   seriesId,
   seasonId,
-  isMovie = false,
-  seriesTitle = '',
+  isMovie,
+  seriesTitle,
   originalTitle,
   initialLink,
   initialAdapter,
@@ -58,10 +58,10 @@ export default function AddLinkBindingForm({
   onClose,
 }: {
   episodeId: number
-  seriesId?: number
-  seasonId?: number
-  isMovie?: boolean
-  seriesTitle?: string
+  seriesId: number
+  seasonId: number
+  isMovie: boolean
+  seriesTitle: string
   originalTitle?: string | null
   initialLink?: string
   initialAdapter?: string
@@ -82,17 +82,14 @@ export default function AddLinkBindingForm({
   )
 
   const [link, setLink] = useState(initialLink ?? '')
-  const [selectedAdapter, setSelectedAdapter] = useState<string | undefined>(initialAdapter)
-  const [disambigAdapters, setDisambigAdapters] = useState<ResolvedLinkAdapter[]>([])
+  const [selectedAdapter, setSelectedAdapter] = useState<string | undefined>(undefined)
+  const [disambigAdapters, setDisambigAdapters] = useState<AdapterOption[]>([])
   const [resolvedCollection, setResolvedCollection] = useState<ResolvedCollection | null>(null)
   const [filterText, setFilterText] = useState('')
   const [expandedWork, setExpandedWork] = useState<{
     adapter: string
     workId: string
   } | null>(null)
-
-  // 序号防串台：用户改链接、切换来源或关闭表单时作废在途解析结果
-  const resolveSeqRef = useRef(0)
 
   const create = useMutation({
     mutationFn: (input: CreateTargetInput) =>
@@ -105,50 +102,72 @@ export default function AddLinkBindingForm({
   })
 
   const resolve = useMutation({
-    mutationFn: ({ url, adapter }: { url: string; adapter?: string; seq: number }) =>
-      resolveSourceLink(url, adapter),
-    onSuccess: (res, vars) => {
-      if (vars.seq !== resolveSeqRef.current) return
-      if (res.kind === 'episode') {
-        create.mutate({ adapter: res.adapter, target: res.target, fromSingleLink: true })
-        return
-      }
-      if (res.kind === 'adapters') {
-        setDisambigAdapters(res.adapters)
-        setSelectedAdapter(undefined)
-        setResolvedCollection(null)
-        setFilterText('')
-        return
-      }
-      setResolvedCollection(res)
-      setSelectedAdapter(res.adapter)
-      setFilterText('')
-    },
+    mutationFn: ({
+      url,
+      adapter,
+      signal,
+    }: {
+      url: string
+      adapter?: string
+      signal: AbortSignal
+    }) => resolveSourceLink(url, adapter, signal),
   })
 
-  const { reset: resetCreate } = create
+  const abortRef = useRef<AbortController | null>(null)
+  const { mutate: triggerCreate, reset: resetCreate } = create
   const { mutate: triggerResolve, reset: resetResolve } = resolve
 
+  const abortResolve = useCallback(() => {
+    abortRef.current?.abort()
+    abortRef.current = null
+    resetResolve()
+  }, [resetResolve])
+
+  // 使用 AbortController 中止旧的在途解析 + mutate per-call onSuccess 屏蔽过期回调与卸载后幽灵建绑定
   const runResolve = useCallback(
     (rawLink: string, adapter?: string) => {
       const trimmed = rawLink.trim()
       if (!trimmed) return
-      const seq = ++resolveSeqRef.current
+      abortRef.current?.abort()
+      const controller = new AbortController()
+      abortRef.current = controller
       resetCreate()
-      resetResolve()
-      triggerResolve({ url: trimmed, adapter, seq })
+      triggerResolve(
+        { url: trimmed, adapter, signal: controller.signal },
+        {
+          onSuccess: (res) => {
+            if (res.kind === 'episode') {
+              triggerCreate({ adapter: res.adapter, target: res.target, fromSingleLink: true })
+              return
+            }
+            if (res.kind === 'adapters') {
+              setDisambigAdapters(res.adapters)
+              setSelectedAdapter(undefined)
+              setResolvedCollection(null)
+              setFilterText('')
+              return
+            }
+            setResolvedCollection(res)
+            setFilterText('')
+          },
+          onSettled: () => {
+            if (abortRef.current === controller) {
+              abortRef.current = null
+            }
+          },
+        },
+      )
     },
-    [resetCreate, resetResolve, triggerResolve],
+    [resetCreate, triggerCreate, triggerResolve],
   )
 
-  // 电影点「从 Bangumi 绑定」时自动发起只读展开，避免用户多点一次提交
+  // 电影点「从 Bangumi 绑定」时自动发起只读展开；任意场景卸载或重挂均中止在途解析请求
   useEffect(() => {
-    if (!autoResolve || !initialLink?.trim()) return
-    runResolve(initialLink, initialAdapter)
-    return () => {
-      resolveSeqRef.current += 1
+    if (autoResolve && initialLink?.trim()) {
+      runResolve(initialLink, initialAdapter)
     }
-  }, [autoResolve, initialAdapter, initialLink, runResolve])
+    return () => abortResolve()
+  }, [abortResolve, autoResolve, initialAdapter, initialLink, runResolve])
 
   const busy = resolve.isPending || create.isPending
   const elapsed = useElapsed(busy)
@@ -208,8 +227,7 @@ export default function AddLinkBindingForm({
           mode={activeMode}
           disabled={busy}
           onChange={(nextMode) => {
-            resolveSeqRef.current += 1
-            resolve.reset()
+            abortResolve()
             create.reset()
             setExpandedWork(null)
             setMode(nextMode)
@@ -223,7 +241,7 @@ export default function AddLinkBindingForm({
             className="grid gap-1.5"
             onSubmit={(e) => {
               e.preventDefault()
-              runResolve(link, disambigAdapters.length > 0 ? selectedAdapter : undefined)
+              runResolve(link, disambigAdapters.length > 1 ? selectedAdapter : undefined)
             }}
           >
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -235,8 +253,7 @@ export default function AddLinkBindingForm({
                 disabled={busy}
                 onChange={(e) => {
                   setLink(e.target.value)
-                  resolveSeqRef.current += 1
-                  resolve.reset()
+                  abortResolve()
                   create.reset()
                   setDisambigAdapters([])
                   setSelectedAdapter(undefined)
@@ -298,7 +315,7 @@ export default function AddLinkBindingForm({
                 <span className="text-muted-foreground">点选一集创建绑定</span>
               </div>
 
-              {!isMovie && seriesId !== undefined && seasonId !== undefined && (
+              {!isMovie && (
                 <p className="text-xs text-muted-foreground">
                   此处仅绑定单集；如需批量绑定整季各集，可
                   <Link

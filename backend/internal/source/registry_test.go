@@ -517,8 +517,6 @@ type fakeResolvableAdapter struct {
 	matchFn     func(link string) bool
 	parseColFn  func(link string) ([]CollectionCandidate, error)
 	listColFn   func(ref CollectionRef) (Collection, error)
-	descColFn   func(ref CollectionRef) (Display, error)
-	auth        *AuthStatus
 	colAsked    int
 	listAsked   int
 }
@@ -527,10 +525,7 @@ var (
 	_ LinkResolver          = (*fakeResolvableAdapter)(nil)
 	_ CollectionAdapter     = (*fakeResolvableAdapter)(nil)
 	_ CollectionLinkMatcher = (*fakeResolvableAdapter)(nil)
-	_ AuthReporter          = (*fakeResolvableAdapter)(nil)
 )
-
-func (f *fakeResolvableAdapter) AuthStatus() *AuthStatus { return f.auth }
 
 func (f *fakeResolvableAdapter) ParseLink(_ context.Context, link string) (Ref, error) {
 	if f.parseLinkFn == nil {
@@ -563,9 +558,6 @@ func (f *fakeResolvableAdapter) ListCollection(_ context.Context, ref Collection
 }
 
 func (f *fakeResolvableAdapter) DescribeCollection(ref CollectionRef) (Display, error) {
-	if f.descColFn != nil {
-		return f.descColFn(ref)
-	}
 	return Display{Label: f.Name() + " " + strings.Trim(string(ref), `"`)}, nil
 }
 
@@ -591,10 +583,9 @@ func TestRegistryResolveLink(t *testing.T) {
 			t.Fatalf("ResolveLink error = %v", err)
 		}
 		want := LinkResolveResult{
-			Kind:        ResolveLinkEpisode,
-			Adapter:     "bili",
-			AdapterName: "B 站",
-			Target:      "ep:1",
+			Kind:    ResolveLinkEpisode,
+			Adapter: "bili",
+			Target:  "ep:1",
 		}
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("ResolveLink (-want +got):\n%s", diff)

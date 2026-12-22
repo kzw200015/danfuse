@@ -1,6 +1,7 @@
 package source
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -229,32 +230,25 @@ func (r *Registry) ResolveCollectionLink(ctx context.Context, link, adapterID st
 //     单集解析遇到非 InvalidLink 错误时直接透传，仅在 InvalidLink 时回退到 ResolveCollectionLink，
 //     多源共享返回 adapters（不发上游请求），单源则展开全部候选合集分组。
 func (r *Registry) ResolveLink(ctx context.Context, link, adapterID string) (LinkResolveResult, error) {
-	if adapterID != "" {
-		colRes, err := r.ResolveCollectionLink(ctx, link, adapterID)
-		if err != nil {
+	if adapterID == "" {
+		epAdapter, ref, err := r.ParseLink(ctx, link)
+		if err == nil {
+			target, err := epAdapter.EncodeTarget(ref)
+			if err != nil {
+				return LinkResolveResult{}, fmt.Errorf("encode target for %s: %w", epAdapter.ID(), err)
+			}
+			return LinkResolveResult{
+				Kind:    ResolveLinkEpisode,
+				Adapter: epAdapter.ID(),
+				Target:  target,
+			}, nil
+		}
+		if srcErr, ok := errors.AsType[*Error](err); !ok || srcErr.Kind != InvalidLink {
 			return LinkResolveResult{}, err
 		}
-		return expandCollectionCandidates(ctx, colRes.Adapter, colRes.Candidates)
 	}
 
-	epAdapter, ref, err := r.ParseLink(ctx, link)
-	if err == nil {
-		target, err := epAdapter.EncodeTarget(ref)
-		if err != nil {
-			return LinkResolveResult{}, fmt.Errorf("encode target for %s: %w", epAdapter.ID(), err)
-		}
-		return LinkResolveResult{
-			Kind:        ResolveLinkEpisode,
-			Adapter:     epAdapter.ID(),
-			AdapterName: epAdapter.Name(),
-			Target:      target,
-		}, nil
-	}
-	if srcErr, ok := errors.AsType[*Error](err); !ok || srcErr.Kind != InvalidLink {
-		return LinkResolveResult{}, err
-	}
-
-	colRes, err := r.ResolveCollectionLink(ctx, link, "")
+	colRes, err := r.ResolveCollectionLink(ctx, link, adapterID)
 	if err != nil {
 		return LinkResolveResult{}, err
 	}
@@ -314,37 +308,34 @@ func resolveGroupLabel(adapter CollectionAdapter, cand CollectionCandidate) (str
 	if err != nil {
 		return "", fmt.Errorf("describe collection for %s: %w", adapter.ID(), err)
 	}
-	label := strings.TrimSpace(strings.TrimPrefix(d.Label, adapter.Name()))
-	if label != "" {
-		return label, nil
-	}
-	if s := strings.TrimSpace(d.Label); s != "" {
-		return s, nil
-	}
-	return cand.Kind, nil
+	return cmp.Or(
+		strings.TrimSpace(strings.TrimPrefix(d.Label, adapter.Name())),
+		strings.TrimSpace(d.Label),
+		cand.Kind,
+	), nil
 }
 
 func expandCollectionItems(adapter Adapter, col Collection) ([]ResolvedEpisode, error) {
 	seen := make(map[string]struct{}, len(col.Items))
 	items := make([]ResolvedEpisode, 0, len(col.Items))
+	title := strings.TrimSpace(col.Title)
 	titlePrefix := ""
-	if t := strings.TrimSpace(col.Title); t != "" {
-		titlePrefix = t + LabelSeparator
+	if title != "" {
+		titlePrefix = title + LabelSeparator
 	}
 	for _, it := range col.Items {
-		canon := CanonicalRef(it.Ref)
-		if _, dup := seen[canon]; dup {
-			continue
-		}
-		seen[canon] = struct{}{}
-
 		target, err := adapter.EncodeTarget(it.Ref)
 		if err != nil {
 			return nil, fmt.Errorf("encode target for %s: %w", adapter.ID(), err)
 		}
+		if _, dup := seen[target]; dup {
+			continue
+		}
+		seen[target] = struct{}{}
+
 		items = append(items, ResolvedEpisode{
 			EpisodeNumber: resolvedEpisodeNumber(col.NumberedByRule, it),
-			Title:         resolvedEpisodeTitle(it.Label, titlePrefix, col.Title),
+			Title:         resolvedEpisodeTitle(it.Label, titlePrefix, title),
 			Target:        target,
 		})
 	}
@@ -376,10 +367,7 @@ func resolvedEpisodeTitle(label, titlePrefix, fallback string) string {
 			}
 		}
 	}
-	if s != "" {
-		return s
-	}
-	return strings.TrimSpace(fallback)
+	return cmp.Or(s, fallback)
 }
 
 func (r *Registry) resolveMatchedCollection(ctx context.Context, target string) (CollectionLinkResult, bool, error) {

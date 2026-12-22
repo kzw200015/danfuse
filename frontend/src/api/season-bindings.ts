@@ -1,4 +1,7 @@
 import { request, slowRequestTimeout, uploadProgressConfig, uploadRequestTimeout } from './request'
+import type { AdapterOption } from './sources'
+
+export type { AdapterOption }
 
 export type SeasonBindingStatus = 'active' | 'dead'
 
@@ -170,12 +173,6 @@ export interface Candidate {
   /** 是否存在第 1 层同层手动指定集号冲突 */
   hasPinConflict: boolean
   summary: Summary
-}
-
-/** 链接命中多个可用源适配器时返回的候选项 */
-export interface AdapterOption {
-  id: string
-  name: string
 }
 
 /** 预览：合集按候选各一组，文件夹只有一组。不保存任何东西 */

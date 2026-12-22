@@ -568,7 +568,11 @@ describe('绑定', () => {
     // 用户手动点"绑定"才提交，先只读解析再一步直达创建绑定
     fireEvent.click(prefilledForm.getByRole('button', { name: '绑定' }))
     await waitFor(() =>
-      expect(resolveSourceLink).toHaveBeenCalledWith('https://bgm.tv/ep/800102', undefined),
+      expect(resolveSourceLink).toHaveBeenCalledWith(
+        'https://bgm.tv/ep/800102',
+        undefined,
+        expect.any(AbortSignal),
+      ),
     )
     await waitFor(() => expect(createTargetBinding).toHaveBeenCalledWith(111, 'animeko', '800102'))
   })
@@ -795,7 +799,11 @@ describe('绑定', () => {
       expect(
         await screen.findByText('正在解析链接并拉取全部弹幕，最长约 25 秒…'),
       ).toBeInTheDocument()
-      expect(resolveSourceLink).toHaveBeenCalledWith('BV1xx411c7XX', undefined)
+      expect(resolveSourceLink).toHaveBeenCalledWith(
+        'BV1xx411c7XX',
+        undefined,
+        expect.any(AbortSignal),
+      )
       expect(createTargetBinding).toHaveBeenCalledWith(111, 'bilibili', 'av:294:1')
       expect(input).toBeDisabled()
       expect(screen.getByRole('button', { name: '取消' })).toBeDisabled()

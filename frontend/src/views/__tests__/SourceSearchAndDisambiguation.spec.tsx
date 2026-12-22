@@ -951,7 +951,11 @@ describe('集面板作品/合集链接展开与电影 Bangumi 快捷绑定', () 
       'https://bgm.tv/subject/400999',
     )
     await waitFor(() =>
-      expect(resolveSourceLink).toHaveBeenCalledWith('https://bgm.tv/subject/400999', 'animeko'),
+      expect(resolveSourceLink).toHaveBeenCalledWith(
+        'https://bgm.tv/subject/400999',
+        'animeko',
+        expect.any(AbortSignal),
+      ),
     )
     expect(await multiForm.findByRole('button', { name: /1.*剧场版/ })).toBeInTheDocument()
     cleanup()
@@ -964,7 +968,11 @@ describe('集面板作品/合集链接展开与电影 Bangumi 快捷绑定', () 
     renderRoutes('/catalog/2')
     fireEvent.click(await screen.findByRole('button', { name: '从 Bangumi 绑定' }))
     await waitFor(() =>
-      expect(resolveSourceLink).toHaveBeenCalledWith('https://bgm.tv/subject/400999', undefined),
+      expect(resolveSourceLink).toHaveBeenCalledWith(
+        'https://bgm.tv/subject/400999',
+        undefined,
+        expect.any(AbortSignal),
+      ),
     )
     expect(await screen.findByRole('button', { name: /1.*剧场版/ })).toBeInTheDocument()
     cleanup()
@@ -975,5 +983,34 @@ describe('集面板作品/合集链接展开与电影 Bangumi 快捷绑定', () 
     expect(await screen.findByRole('heading', { name: '正片' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Bangumi #/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '从 Bangumi 绑定' })).not.toBeInTheDocument()
+  })
+
+  it('解析在途时卸载表单会主动中止 AbortSignal，过期单集响应不会触发幽灵创建绑定', async () => {
+    const pending = deferred<Awaited<ReturnType<typeof resolveSourceLink>>>()
+    let capturedSignal: AbortSignal | undefined
+    vi.mocked(resolveSourceLink).mockImplementation((_link, _adapter, signal) => {
+      capturedSignal = signal
+      return pending.promise
+    })
+
+    renderRoutes('/catalog/1/11/110')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定链接' }))
+    const form = within(await screen.findByRole('region', { name: '绑定链接' }))
+    fireEvent.change(form.getByRole('textbox', { name: '弹幕源链接' }), {
+      target: { value: 'https://bgm.tv/ep/1227087' },
+    })
+    fireEvent.click(form.getByRole('button', { name: '绑定' }))
+
+    await waitFor(() => expect(capturedSignal).toBeInstanceOf(AbortSignal))
+    expect(capturedSignal?.aborted).toBe(false)
+
+    // 卸载表单（如切集/离开页面）后立即中止在途解析请求
+    cleanup()
+    expect(capturedSignal?.aborted).toBe(true)
+
+    // 即使旧响应随后返回 episode，也不会幽灵触发创建绑定
+    pending.resolve({ kind: 'episode', adapter: 'animeko', target: '1227087' })
+    await Promise.resolve()
+    expect(createTargetBinding).not.toHaveBeenCalled()
   })
 })

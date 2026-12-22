@@ -85,15 +85,11 @@ export default function EpisodePanel({
       seq: prev?.kind === 'remote' ? prev.seq + 1 : 1,
     }))
 
-  const remoteCount = episode.bindings.filter((b) => b.kind === 'remote').length
-  const deadCount = episode.bindings.filter(
-    (b) => b.kind === 'remote' && b.status === 'dead',
-  ).length
-  const showBatchRefetch = movie && remoteCount >= 2
   const batchRefetch = useBatchRefetch({
     seasonId: season.id,
-    remoteCount: showBatchRefetch ? remoteCount : 0,
-    deadCount: showBatchRefetch ? deadCount : 0,
+    episodes: [episode],
+    enabled: movie,
+    minRemoteCount: 2,
     subjectLabel: '这部电影',
   })
 
@@ -185,7 +181,7 @@ export default function EpisodePanel({
                 id={season.bangumiSubjectId}
                 urlOf={bangumiSubjectUrl}
                 bindIcon={<LinkIcon />}
-                sources={bangumiSources.length > 1 ? bangumiSources : undefined}
+                sources={bangumiSources}
                 onBind={
                   bangumiSources.length > 0
                     ? (href, adapterId) => openRemote(href, adapterId, true)
@@ -222,13 +218,7 @@ export default function EpisodePanel({
             <h3 className="text-sm font-medium">绑定（{episode.bindings.length}）</h3>
             <div className="flex flex-wrap items-center gap-1">
               <div className="hidden items-center gap-1 @md:flex">
-                <BatchRefetchButton
-                  options={batchRefetch.options}
-                  open={batchRefetch.menuOpen}
-                  onOpenChange={batchRefetch.setMenuOpen}
-                  isPending={batchRefetch.isPending}
-                  onSelect={batchRefetch.trigger}
-                />
+                <BatchRefetchButton refetch={batchRefetch} />
                 <ExportButton
                   label="导出弹幕"
                   title="导出这一集的弹幕（可选原始 ZIP 或合并单 XML）"
@@ -261,11 +251,7 @@ export default function EpisodePanel({
                 loading={batchRefetch.isPending}
                 contentClassName="w-auto min-w-56"
               >
-                <BatchRefetchMenuItems
-                  options={batchRefetch.options}
-                  isPending={batchRefetch.isPending}
-                  onSelect={batchRefetch.trigger}
-                />
+                <BatchRefetchMenuItems refetch={batchRefetch} />
                 <ExportMenuItems label="导出弹幕" options={exportOptions} disabled={!canExport} />
               </OverflowMenu>
             </div>
