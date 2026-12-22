@@ -55,8 +55,8 @@ func (a *Adapter) SearchWorks(ctx context.Context, keyword string) ([]source.Sea
 	return out, nil
 }
 
-// ResolveCollectionByWork 按 SearchWork.WorkID（十进制 animeId）解析该作品的候选合集列表。
-func (a *Adapter) ResolveCollectionByWork(ctx context.Context, workID string) ([]source.CollectionCandidate, error) {
+// WorkCollections 按 SearchWork.WorkID（十进制 animeId）解析该作品的候选合集列表。
+func (a *Adapter) WorkCollections(ctx context.Context, workID string) ([]source.CollectionCandidate, error) {
 	animeID, err := parseWorkID(workID)
 	if err != nil {
 		return nil, err
@@ -68,8 +68,8 @@ func (a *Adapter) ResolveCollectionByWork(ctx context.Context, workID string) ([
 	return buildCandidates(b)
 }
 
-// ListWorkEpisodes 按 SearchWork.WorkID 列出按 MAIN / SPECIAL 整理的可选分集及不透明单集目标标识。
-func (a *Adapter) ListWorkEpisodes(ctx context.Context, workID string) ([]source.WorkEpisode, error) {
+// WorkEpisodes 按 SearchWork.WorkID 列出按 MAIN / SPECIAL 整理的可选分集及不透明单集目标标识。
+func (a *Adapter) WorkEpisodes(ctx context.Context, workID string) ([]source.WorkEpisode, error) {
 	animeID, err := parseWorkID(workID)
 	if err != nil {
 		return nil, err
@@ -96,7 +96,7 @@ func (a *Adapter) ListWorkEpisodes(ctx context.Context, workID string) ([]source
 	return out, nil
 }
 
-// ResolveTarget 校验并还原 ListWorkEpisodes 给出的不透明目标（"<animeId>:<episodeId>"）为规范化单集 Ref。
+// ResolveTarget 校验并还原 WorkEpisodes 给出的不透明目标（"<animeId>:<episodeId>"）为规范化单集 Ref。
 func (a *Adapter) ResolveTarget(target string) (source.Ref, error) {
 	animePart, epPart, ok := strings.Cut(strings.TrimSpace(target), ":")
 	if !ok {

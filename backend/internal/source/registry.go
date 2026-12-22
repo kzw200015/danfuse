@@ -64,7 +64,7 @@ type Registry struct {
 	adapters []Adapter
 }
 
-// NewRegistry 按给定顺序注册，ParseLink / ParseCollectionLink 也按这个顺序询问。
+// NewRegistry 按给定顺序注册，ParseEpisodeLink 与合集链接回退询问也按这个顺序进行。
 func NewRegistry(adapters ...Adapter) *Registry {
 	registered := make([]Adapter, 0, len(adapters))
 	for _, a := range adapters {
@@ -94,7 +94,7 @@ type AdapterOption struct {
 //   - 命中单个适配器：Adapter 与 Candidates 非空，Adapters 为空；
 //   - 未指定 adapter 且命中多个可用适配器：Adapters 包含全部候选适配器（不发任何上游请求），Adapter 为 nil。
 type CollectionLinkResult struct {
-	Adapter    CollectionAdapter
+	Adapter    Collector
 	Candidates []CollectionCandidate
 	Adapters   []AdapterOption
 }
@@ -108,15 +108,15 @@ const (
 	ResolveLinkCollection ResolveLinkKind = "collection"
 )
 
-// ResolvedGroup 作品/合集链接展开后的单个分组。
-type ResolvedGroup struct {
+// EpisodeGroup 作品/合集链接展开后的单个分组。
+type EpisodeGroup struct {
 	Group      string
 	GroupLabel string
-	Items      []ResolvedEpisode
+	Items      []EpisodeOption
 }
 
-// ResolvedEpisode 作品/合集链接展开后的单个可选分集。
-type ResolvedEpisode struct {
+// EpisodeOption 作品/合集链接展开后的单个可选分集。
+type EpisodeOption struct {
 	EpisodeNumber string
 	Title         string
 	Target        string
@@ -130,20 +130,20 @@ type LinkResolveResult struct {
 	Target      string
 	Title       string
 	Adapters    []AdapterOption
-	Groups      []ResolvedGroup
+	Groups      []EpisodeGroup
 }
 
-// GetCollection 按 season_binding_collections.adapter 取支持合集的适配器；未注册返回 ErrAdapterNotFound，不支持合集返回 ErrCollectionUnsupported。
-func (r *Registry) GetCollection(id string) (CollectionAdapter, error) {
+// GetCollector 按 season_binding_collections.adapter 取支持合集的适配器；未注册返回 ErrAdapterNotFound，不支持合集返回 ErrCollectionUnsupported。
+func (r *Registry) GetCollector(id string) (Collector, error) {
 	a, err := r.Get(id)
 	if err != nil {
 		return nil, err
 	}
-	ca, ok := a.(CollectionAdapter)
+	c, ok := a.(Collector)
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrCollectionUnsupported, id)
 	}
-	return ca, nil
+	return c, nil
 }
 
 // GetSearcher 按适配器 ID 取支持搜索能力的适配器；未注册返回 ErrAdapterNotFound，不支持返回 ErrSearchUnsupported。
@@ -159,34 +159,25 @@ func (r *Registry) GetSearcher(id string) (Searcher, error) {
 	return s, nil
 }
 
-// ParseLink 依次交给实现 LinkResolver 的适配器，返回第一个认识这个链接的适配器和规范化的 ref。
+// ParseEpisodeLink 依次交给实现 EpisodeLinker 的适配器，返回第一个认识这个链接的适配器和规范化的 ref。
 // 原文都不认识时，尝试从分享文本提取首个 HTTP(S) URL 再询问一次。
 // 适配器返回 ErrUnrecognized 以外的错误时直接返回；都不认识时返回 Kind 为 InvalidLink 的 *Error（"无法识别的链接"）。
-func (r *Registry) ParseLink(ctx context.Context, link string) (LinkResolver, Ref, error) {
-	return firstRecognized(r.adapters, link, "", false, func(a LinkResolver, target string) (Ref, error) {
-		return a.ParseLink(ctx, target)
-	})
-}
-
-// ParseCollectionLink 依次交给实现 CollectionAdapter 的适配器，返回第一个认识这个链接的适配器和它给出的候选。
-// 原文都不认识时，尝试从分享文本提取首个 HTTP(S) URL 再询问一次。
-// 适配器返回 ErrUnrecognized 以外的错误时直接返回；都不认识时返回 Kind 为 InvalidLink 的 *Error（"无法识别的链接"）。
-func (r *Registry) ParseCollectionLink(ctx context.Context, link string) (CollectionAdapter, []CollectionCandidate, error) {
-	return firstRecognized(r.adapters, link, "", false, func(a CollectionAdapter, target string) ([]CollectionCandidate, error) {
-		return a.ParseCollectionLink(ctx, target)
+func (r *Registry) ParseEpisodeLink(ctx context.Context, link string) (EpisodeLinker, Ref, error) {
+	return firstRecognized(r.adapters, link, "", false, func(a EpisodeLinker, target string) (Ref, error) {
+		return a.ParseEpisodeLink(ctx, target)
 	})
 }
 
 // ResolveCollectionLink 解析合集链接，支持显式指定 adapter 与共享链接的无网络预认领消歧：
 //   - adapterID 非空时直达该适配器（未注册返回 ErrAdapterNotFound，不支持合集返回 ErrCollectionUnsupported），
 //     原文不认领时尝试提取分享文本中的首个 URL 再试一次，仍不认领返回 InvalidLink；
-//   - adapterID 为空时，先用所有实现 CollectionLinkMatcher 的适配器在本地无网络预认领：
+//   - adapterID 为空时，先用所有实现 SharedLinkMatcher 的适配器在本地无网络预认领：
 //     命中多个当前可用源时直接返回 Adapters 候选清单（不发任何上游请求）；
 //     命中 1 个可用源时直接由该源解析；全部认领源均未配置凭据时返回 AuthRequired；
 //     无预认领命中时退回按注册顺序逐个询问，全部不认领则提取分享文本中的 URL 重试一次。
 func (r *Registry) ResolveCollectionLink(ctx context.Context, link, adapterID string) (CollectionLinkResult, error) {
 	if adapterID != "" {
-		a, err := r.GetCollection(adapterID)
+		a, err := r.GetCollector(adapterID)
 		if err != nil {
 			return CollectionLinkResult{}, err
 		}
@@ -215,7 +206,7 @@ func (r *Registry) ResolveCollectionLink(ctx context.Context, link, adapterID st
 		}
 	}
 
-	adapter, cands, err := firstRecognized(r.adapters, link, extracted, true, func(a CollectionAdapter, target string) ([]CollectionCandidate, error) {
+	adapter, cands, err := firstRecognized(r.adapters, link, extracted, true, func(a Collector, target string) ([]CollectionCandidate, error) {
 		return a.ParseCollectionLink(ctx, target)
 	})
 	if err != nil {
@@ -226,12 +217,12 @@ func (r *Registry) ResolveCollectionLink(ctx context.Context, link, adapterID st
 
 // ResolveLink 集面板统一的只读链接解析入口：
 //   - 显式指定 adapterID 时直接按合集链接交给该适配器解析并展开分组；
-//   - 未指定 adapterID 时先尝试单集链接（ParseLink），命中则返回 episode；
+//   - 未指定 adapterID 时先尝试单集链接（ParseEpisodeLink），命中则返回 episode；
 //     单集解析遇到非 InvalidLink 错误时直接透传，仅在 InvalidLink 时回退到 ResolveCollectionLink，
 //     多源共享返回 adapters（不发上游请求），单源则展开全部候选合集分组。
 func (r *Registry) ResolveLink(ctx context.Context, link, adapterID string) (LinkResolveResult, error) {
 	if adapterID == "" {
-		epAdapter, ref, err := r.ParseLink(ctx, link)
+		epAdapter, ref, err := r.ParseEpisodeLink(ctx, link)
 		if err == nil {
 			target, err := epAdapter.EncodeTarget(ref)
 			if err != nil {
@@ -261,8 +252,8 @@ func (r *Registry) ResolveLink(ctx context.Context, link, adapterID string) (Lin
 	return expandCollectionCandidates(ctx, colRes.Adapter, colRes.Candidates)
 }
 
-func expandCollectionCandidates(ctx context.Context, adapter CollectionAdapter, candidates []CollectionCandidate) (LinkResolveResult, error) {
-	groups := make([]ResolvedGroup, 0, len(candidates))
+func expandCollectionCandidates(ctx context.Context, adapter Collector, candidates []CollectionCandidate) (LinkResolveResult, error) {
+	groups := make([]EpisodeGroup, 0, len(candidates))
 	var workTitle string
 	for _, cand := range candidates {
 		var (
@@ -288,7 +279,7 @@ func expandCollectionCandidates(ctx context.Context, adapter CollectionAdapter, 
 		if err != nil {
 			return LinkResolveResult{}, err
 		}
-		groups = append(groups, ResolvedGroup{
+		groups = append(groups, EpisodeGroup{
 			Group:      cand.Kind,
 			GroupLabel: groupLabel,
 			Items:      items,
@@ -303,7 +294,7 @@ func expandCollectionCandidates(ctx context.Context, adapter CollectionAdapter, 
 	}, nil
 }
 
-func resolveGroupLabel(adapter CollectionAdapter, cand CollectionCandidate) (string, error) {
+func resolveGroupLabel(adapter Collector, cand CollectionCandidate) (string, error) {
 	d, err := adapter.DescribeCollection(cand.Ref)
 	if err != nil {
 		return "", fmt.Errorf("describe collection for %s: %w", adapter.ID(), err)
@@ -315,9 +306,9 @@ func resolveGroupLabel(adapter CollectionAdapter, cand CollectionCandidate) (str
 	), nil
 }
 
-func expandCollectionItems(adapter Adapter, col Collection) ([]ResolvedEpisode, error) {
+func expandCollectionItems(adapter Adapter, col Collection) ([]EpisodeOption, error) {
 	seen := make(map[string]struct{}, len(col.Items))
-	items := make([]ResolvedEpisode, 0, len(col.Items))
+	items := make([]EpisodeOption, 0, len(col.Items))
 	title := strings.TrimSpace(col.Title)
 	titlePrefix := ""
 	if title != "" {
@@ -333,7 +324,7 @@ func expandCollectionItems(adapter Adapter, col Collection) ([]ResolvedEpisode, 
 		}
 		seen[target] = struct{}{}
 
-		items = append(items, ResolvedEpisode{
+		items = append(items, EpisodeOption{
 			EpisodeNumber: resolvedEpisodeNumber(col.NumberedByRule, it),
 			Title:         resolvedEpisodeTitle(it.Label, titlePrefix, title),
 			Target:        target,
@@ -371,9 +362,9 @@ func resolvedEpisodeTitle(label, titlePrefix, fallback string) string {
 }
 
 func (r *Registry) resolveMatchedCollection(ctx context.Context, target string) (CollectionLinkResult, bool, error) {
-	var allMatched, availableMatched []CollectionAdapter
+	var allMatched, availableMatched []Collector
 	for _, raw := range r.adapters {
-		m, ok := raw.(CollectionLinkMatcher)
+		m, ok := raw.(SharedLinkMatcher)
 		if !ok || !m.MatchCollectionLink(target) {
 			continue
 		}
@@ -405,8 +396,8 @@ func (r *Registry) resolveMatchedCollection(ctx context.Context, target string) 
 			return CollectionLinkResult{}, true, err
 		}
 		msg := fmt.Sprintf("%s 未配置凭据", allMatched[0].Name())
-		if reporter, ok := allMatched[0].(AuthReporter); ok {
-			if st := reporter.AuthStatus(); st != nil && st.Detail != "" {
+		if auth, ok := allMatched[0].(Authenticator); ok {
+			if st := auth.AuthStatus(); st != nil && st.Detail != "" {
 				msg = st.Detail
 			}
 		}
@@ -416,11 +407,11 @@ func (r *Registry) resolveMatchedCollection(ctx context.Context, target string) 
 
 // isAdapterAvailable 判定适配器当前是否可用：无需凭据，或凭据已配置。
 func isAdapterAvailable(a Adapter) bool {
-	reporter, ok := a.(AuthReporter)
+	auth, ok := a.(Authenticator)
 	if !ok {
 		return true
 	}
-	st := reporter.AuthStatus()
+	st := auth.AuthStatus()
 	return st == nil || st.Configured
 }
 
@@ -430,11 +421,11 @@ func (r *Registry) CheckAuth(ctx context.Context, adapterID string) (*AuthStatus
 	if err != nil {
 		return nil, err
 	}
-	checker, ok := a.(AuthChecker)
-	if !ok {
+	auth, ok := a.(Authenticator)
+	if !ok || auth.AuthStatus() == nil {
 		return nil, fmt.Errorf("%w: %q", ErrAuthCheckUnsupported, adapterID)
 	}
-	status, err := checker.CheckAuth(ctx)
+	status, err := auth.CheckAuth(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -450,16 +441,15 @@ func (r *Registry) CheckAuth(ctx context.Context, adapterID string) (*AuthStatus
 func (r *Registry) Descriptors() []Descriptor {
 	out := make([]Descriptor, 0, len(r.adapters))
 	for _, a := range r.adapters {
-		_, canLink := a.(LinkResolver)
-		_, canCollection := a.(CollectionAdapter)
+		_, canLink := a.(EpisodeLinker)
+		_, canCollection := a.(Collector)
 		_, canSearch := a.(Searcher)
-		_, checkable := a.(AuthChecker)
-		var auth *AuthStatus
-		if reporter, ok := a.(AuthReporter); ok {
-			if raw := reporter.AuthStatus(); raw != nil {
+		var authStatus *AuthStatus
+		if auth, ok := a.(Authenticator); ok {
+			if raw := auth.AuthStatus(); raw != nil {
 				cp := *raw
-				cp.Checkable = checkable
-				auth = &cp
+				cp.Checkable = true
+				authStatus = &cp
 			}
 		}
 		out = append(out, Descriptor{
@@ -470,7 +460,7 @@ func (r *Registry) Descriptors() []Descriptor {
 				CollectionLink: canCollection,
 				Search:         canSearch,
 			},
-			Auth: auth,
+			Auth: authStatus,
 		})
 	}
 	return out

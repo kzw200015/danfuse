@@ -277,7 +277,7 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *
 	if row.Adapter == nil {
 		return fmt.Errorf("season binding %d: missing collection adapter", r.id)
 	}
-	adapter, err := s.sources.GetCollection(*row.Adapter)
+	adapter, err := s.sources.GetCollector(*row.Adapter)
 	if err != nil {
 		return err
 	}
@@ -367,7 +367,7 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *
 
 // backfillItem 新建或替换一个槽位：在事务之外拉取，再写入（见 saveSlot）。
 // 拉取失败时：限流置 r.rateLimited 结束这一轮；其他错误记在条目上，继续下一个。
-func (s *Service) backfillItem(lease *database.Lease, r *backfillRound, adapter source.CollectionAdapter, it Item) error {
+func (s *Service) backfillItem(lease *database.Lease, r *backfillRound, adapter source.Collector, it Item) error {
 	ctx := lease.Context()
 	ref := source.Ref(it.Entry.Source) // 规范化的 ref 是合法的 JSON，原样交给适配器
 	fetchCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)

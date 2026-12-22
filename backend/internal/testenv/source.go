@@ -63,7 +63,7 @@ func FakeVideos(names ...string) map[string]source.Fetched {
 	return videos
 }
 
-// FakeCollector 实现 LinkResolver 与 CollectionAdapter 的假适配器，不联网，ID 为 fake；单集链接默认不认识。
+// FakeCollector 实现 Collector 的假适配器，不联网，ID 为 fake。
 //   - 合集链接 "list/<名字>" 识别为一个种类为 list 的候选 {"list":"<名字>"}；
 //     "both/<名字>" 识别为两个候选：种类 pages 的 {"pages":"<名字>"} 在前，种类 list 的 {"list":"<名字>"} 在后；
 //     "series/<名字>" 为 InvalidLink"暂不支持系列"；其他链接认不出。
@@ -91,7 +91,7 @@ type FakeCollector struct {
 	fetched []string // Fetch 过的弹幕源名字，按调用顺序
 }
 
-var _ source.CollectionAdapter = (*FakeCollector)(nil)
+var _ source.Collector = (*FakeCollector)(nil)
 
 type fakeCollectionRef struct {
 	List  string `json:"list,omitempty"`
@@ -244,7 +244,7 @@ func (f *FakeCollector) FetchedNames() []string {
 	return slices.Clone(f.fetched)
 }
 
-// FakeLinkAdapter 仅支持单集贴链接（LinkResolver，不实现 CollectionAdapter）的假适配器。
+// FakeLinkAdapter 仅支持单集贴链接（EpisodeLinker，不实现 Collector）的假适配器。
 // 通过 Videos 中预设的 source.Fetched，支持测试多平台（Platform）、无时长（Duration=nil）、
 // 无网页链接（EmptyURL=true）以及非整数字符串 SourceID。
 type FakeLinkAdapter struct {
@@ -256,7 +256,7 @@ type FakeLinkAdapter struct {
 	FetchErrs   map[string]error
 }
 
-var _ source.LinkResolver = (*FakeLinkAdapter)(nil)
+var _ source.EpisodeLinker = (*FakeLinkAdapter)(nil)
 
 func (a *FakeLinkAdapter) ID() string {
 	if a.AdapterID != "" {
@@ -289,7 +289,7 @@ func (a *FakeLinkAdapter) ResolveTarget(target string) (source.Ref, error) {
 	return ResolveFakeTarget(target)
 }
 
-func (a *FakeLinkAdapter) ParseLink(_ context.Context, link string) (source.Ref, error) {
+func (a *FakeLinkAdapter) ParseEpisodeLink(_ context.Context, link string) (source.Ref, error) {
 	prefix := a.Prefix
 	if prefix == "" {
 		prefix = "link/"
@@ -316,23 +316,23 @@ func (a *FakeLinkAdapter) Fetch(_ context.Context, ref source.Ref) (source.Fetch
 	return v, nil
 }
 
-// FakeSearcher 实现 CollectionAdapter、CollectionLinkMatcher、Searcher 与 AuthReporter 的假适配器，
+// FakeSearcher 实现 Collector、SharedLinkMatcher、Searcher 与 Authenticator 的假适配器，
 // 用于测试源搜索、单集结构化目标绑定、无链接季绑定与共享链接多源消歧。
 type FakeSearcher struct {
-	AdapterID       string
-	DisplayName     string
-	Auth            *source.AuthStatus
-	SharedPrefixes  []string
-	Works           []source.SearchWork
-	SearchErr       error
-	WorkCollections map[string][]source.CollectionCandidate
-	WorkEpisodes    map[string][]source.WorkEpisode
-	EpisodesErr     error
-	LinkCollections map[string][]source.CollectionCandidate
-	Collections     map[string]source.Collection
-	ListErr         error
-	Videos          map[string]source.Fetched
-	FetchErrs       map[string]error
+	AdapterID         string
+	DisplayName       string
+	Auth              *source.AuthStatus
+	SharedPrefixes    []string
+	Works             []source.SearchWork
+	SearchErr         error
+	CollectionsByWork map[string][]source.CollectionCandidate
+	EpisodesByWork    map[string][]source.WorkEpisode
+	EpisodesErr       error
+	LinkCollections   map[string][]source.CollectionCandidate
+	Collections       map[string]source.Collection
+	ListErr           error
+	Videos            map[string]source.Fetched
+	FetchErrs         map[string]error
 
 	mu     sync.Mutex
 	lists  int
@@ -340,9 +340,9 @@ type FakeSearcher struct {
 }
 
 var (
-	_ source.CollectionLinkMatcher = (*FakeSearcher)(nil)
-	_ source.Searcher              = (*FakeSearcher)(nil)
-	_ source.AuthReporter          = (*FakeSearcher)(nil)
+	_ source.SharedLinkMatcher = (*FakeSearcher)(nil)
+	_ source.Searcher          = (*FakeSearcher)(nil)
+	_ source.Authenticator     = (*FakeSearcher)(nil)
 )
 
 type fakeSearchCollectionRef struct {
@@ -371,6 +371,8 @@ func (s *FakeSearcher) Name() string {
 }
 
 func (s *FakeSearcher) AuthStatus() *source.AuthStatus { return s.Auth }
+
+func (s *FakeSearcher) CheckAuth(context.Context) (*source.AuthStatus, error) { return s.Auth, nil }
 
 func (s *FakeSearcher) Describe(ref source.Ref) (source.Display, error) {
 	var r FakeRef
@@ -466,28 +468,28 @@ func (s *FakeSearcher) SearchWorks(_ context.Context, keyword string) ([]source.
 	return out, nil
 }
 
-func (s *FakeSearcher) ResolveCollectionByWork(_ context.Context, workID string) ([]source.CollectionCandidate, error) {
+func (s *FakeSearcher) WorkCollections(_ context.Context, workID string) ([]source.CollectionCandidate, error) {
 	s.mu.Lock()
 	s.parses++
 	s.mu.Unlock()
 	if strings.TrimSpace(workID) == "" || workID == "bad" {
 		return nil, &source.Error{Kind: source.InvalidLink, Message: "无效的作品编号"}
 	}
-	cands, ok := s.WorkCollections[workID]
+	cands, ok := s.CollectionsByWork[workID]
 	if !ok {
 		return nil, &source.Error{Kind: source.NotFound, Message: "作品不存在"}
 	}
 	return cands, nil
 }
 
-func (s *FakeSearcher) ListWorkEpisodes(_ context.Context, workID string) ([]source.WorkEpisode, error) {
+func (s *FakeSearcher) WorkEpisodes(_ context.Context, workID string) ([]source.WorkEpisode, error) {
 	if s.EpisodesErr != nil {
 		return nil, s.EpisodesErr
 	}
 	if strings.TrimSpace(workID) == "" || workID == "bad" {
 		return nil, &source.Error{Kind: source.InvalidLink, Message: "无效的作品编号"}
 	}
-	eps, ok := s.WorkEpisodes[workID]
+	eps, ok := s.EpisodesByWork[workID]
 	if !ok {
 		return nil, &source.Error{Kind: source.NotFound, Message: "作品不存在"}
 	}

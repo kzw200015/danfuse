@@ -220,7 +220,7 @@ func (s *Service) view(row dao.GetSeasonBindingSummaryRow, overrides []Override)
 	if row.Adapter == nil || row.NumberedByRule == nil || row.Finished == nil || row.Follow == nil || row.Status == nil {
 		return View{}, fmt.Errorf("season binding %d: missing collection row", sb.ID)
 	}
-	adapter, err := s.sources.GetCollection(*row.Adapter)
+	adapter, err := s.sources.GetCollector(*row.Adapter)
 	if err != nil {
 		return View{}, fmt.Errorf("season binding %d: %w", sb.ID, err)
 	}

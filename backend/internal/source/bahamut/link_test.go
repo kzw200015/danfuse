@@ -29,7 +29,7 @@ func TestAdapterMetadataAndRegistry(t *testing.T) {
 	}
 }
 
-func TestParseLinkAndDescribe(t *testing.T) {
+func TestParseEpisodeLinkAndDescribe(t *testing.T) {
 	a := testAdapter(t, "")
 	reg := source.NewRegistry(a)
 
@@ -64,9 +64,9 @@ func TestParseLinkAndDescribe(t *testing.T) {
 	}
 	for _, tt := range valid {
 		t.Run(tt.name, func(t *testing.T) {
-			gotAdapter, gotRef, err := reg.ParseLink(t.Context(), tt.link)
+			gotAdapter, gotRef, err := reg.ParseEpisodeLink(t.Context(), tt.link)
 			if err != nil {
-				t.Fatalf("ParseLink(%q) err = %v", tt.link, err)
+				t.Fatalf("ParseEpisodeLink(%q) err = %v", tt.link, err)
 			}
 			if gotAdapter != a {
 				t.Errorf("adapter mismatch")
@@ -99,7 +99,7 @@ func TestParseLinkAndDescribe(t *testing.T) {
 	}
 	for _, tt := range invalid {
 		t.Run(tt.name, func(t *testing.T) {
-			_, _, err := reg.ParseLink(t.Context(), tt.link)
+			_, _, err := reg.ParseEpisodeLink(t.Context(), tt.link)
 			assertSourceErr(t, err, source.InvalidLink, tt.wantMsg)
 		})
 	}

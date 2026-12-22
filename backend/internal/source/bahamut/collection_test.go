@@ -18,13 +18,14 @@ func TestParseCollectionLinkMultiCategoryAndPreferredOrder(t *testing.T) {
 		a := ft.adapter()
 		reg := source.NewRegistry(a)
 
-		gotAdapter, cands, err := reg.ParseCollectionLink(t.Context(), "https://ani.gamer.com.tw/animeVideo.php?sn=29686")
+		res, err := reg.ResolveCollectionLink(t.Context(), "https://ani.gamer.com.tw/animeVideo.php?sn=29686", "")
 		if err != nil {
-			t.Fatalf("ParseCollectionLink() err = %v", err)
+			t.Fatalf("ResolveCollectionLink() err = %v", err)
 		}
-		if gotAdapter != a {
+		if res.Adapter != a {
 			t.Errorf("adapter mismatch")
 		}
+		cands := res.Candidates
 		wantKinds := []string{"category:3", "category:0"}
 		gotKinds := make([]string, len(cands))
 		for i, c := range cands {
@@ -63,10 +64,11 @@ func TestParseCollectionLinkMultiCategoryAndPreferredOrder(t *testing.T) {
 		ft := newFakeTransport(t, map[string][]fakeResponse{
 			"/anime/v1/video.php?animeSn=112904": {jsonResp(loadFixture(t, "anime-112904.json"))},
 		})
-		_, cands, err := source.NewRegistry(ft.adapter()).ParseCollectionLink(t.Context(), "https://ani.gamer.com.tw/animeRef.php?sn=112904")
+		res, err := source.NewRegistry(ft.adapter()).ResolveCollectionLink(t.Context(), "https://ani.gamer.com.tw/animeRef.php?sn=112904", "")
 		if err != nil {
-			t.Fatalf("ParseCollectionLink() err = %v", err)
+			t.Fatalf("ResolveCollectionLink() err = %v", err)
 		}
+		cands := res.Candidates
 		wantKinds := []string{"category:0", "category:3"}
 		gotKinds := make([]string, len(cands))
 		for i, c := range cands {
@@ -113,7 +115,7 @@ func TestParseCollectionLinkMultiCategoryAndPreferredOrder(t *testing.T) {
 }
 
 func TestListCollectionFinishedOngoingAndNonIntegerEpisodes(t *testing.T) {
-	t.Run("已完结作品：去掉分集后缀且单集 ref 与 ParseLink 一致", func(t *testing.T) {
+	t.Run("已完结作品：去掉分集后缀且单集 ref 与 ParseEpisodeLink 一致", func(t *testing.T) {
 		ft := newFakeTransport(t, map[string][]fakeResponse{
 			"/anime/v1/video.php?animeSn=113360": {jsonResp(loadFixture(t, "anime-113360.json"))},
 		})
@@ -135,10 +137,10 @@ func TestListCollectionFinishedOngoingAndNonIntegerEpisodes(t *testing.T) {
 			t.Fatalf("unexpected items: %+v", col.Items)
 		}
 
-		// 验证单集 ParseLink 与合集条目产出完全相同的规范化 ref
-		singleRef, err := a.ParseLink(t.Context(), "https://ani.gamer.com.tw/animeVideo.php?sn=35363")
+		// 验证单集 ParseEpisodeLink 与合集条目产出完全相同的规范化 ref
+		singleRef, err := a.ParseEpisodeLink(t.Context(), "https://ani.gamer.com.tw/animeVideo.php?sn=35363")
 		if err != nil {
-			t.Fatalf("ParseLink() err = %v", err)
+			t.Fatalf("ParseEpisodeLink() err = %v", err)
 		}
 		if source.CanonicalRef(singleRef) != source.CanonicalRef(col.Items[0].Ref) {
 			t.Errorf("ref mismatch: single=%s, collection=%s", singleRef, col.Items[0].Ref)

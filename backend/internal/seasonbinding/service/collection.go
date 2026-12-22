@@ -428,7 +428,7 @@ func (s *Service) previewCollectionLocal(ctx context.Context, sb dao.GetSeasonBi
 	if len(itemRows) == 0 {
 		return Preview{}, false, nil
 	}
-	adapter, err := s.sources.GetCollection(*sb.Adapter)
+	adapter, err := s.sources.GetCollector(*sb.Adapter)
 	if err != nil {
 		return Preview{}, false, fmt.Errorf("season binding %d: %w", sb.SeasonBinding.ID, err)
 	}
@@ -484,7 +484,7 @@ func (s *Service) renderCollectionPreview(
 	ctx context.Context,
 	target collectionPreviewTarget,
 	f CollectionForm,
-	adapter source.CollectionAdapter,
+	adapter source.Collector,
 	listed []listedCandidate,
 ) (Preview, error) {
 	episodes, err := episodeSlots(ctx, s.q, target.seasonID, target.seasonBindingID, adapter.ID())
@@ -505,7 +505,7 @@ type listedCandidate struct {
 }
 
 // fetchCandidateCollection 获取候选合集内容：若识别时已顺带拿到合集则直接复用，否则请求适配器列出。
-func fetchCandidateCollection(ctx context.Context, adapter source.CollectionAdapter, c source.CollectionCandidate) (source.Collection, error) {
+func fetchCandidateCollection(ctx context.Context, adapter source.Collector, c source.CollectionCandidate) (source.Collection, error) {
 	if c.Collection != nil {
 		return *c.Collection, nil
 	}
@@ -531,18 +531,18 @@ func (s *Service) locateCandidates(ctx context.Context, loc collectionLocator) (
 		if err != nil {
 			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
 		}
-		colAdapter, err := s.sources.GetCollection(loc.adapter)
+		colAdapter, err := s.sources.GetCollector(loc.adapter)
 		if err != nil {
 			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
 		}
-		cands, err := searcher.ResolveCollectionByWork(ctx, loc.workID)
+		cands, err := searcher.WorkCollections(ctx, loc.workID)
 		if err != nil {
 			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
 		}
 		return source.CollectionLinkResult{Adapter: colAdapter, Candidates: cands}, nil
 
 	case locateBySavedRef:
-		colAdapter, err := s.sources.GetCollection(loc.adapter)
+		colAdapter, err := s.sources.GetCollector(loc.adapter)
 		if err != nil {
 			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
 		}
@@ -567,7 +567,7 @@ func fillCandidateMeta(c *Candidate, col source.Collection, d source.Display, cu
 
 // collectionPreview 每个候选按 f 的集号规则编号、按 f 的集号对应和 episodes 派生，填上候选的信息；
 // current 不为 nil 时标出 ref 与它相同的候选（编辑时保存的合集），并按 seasonNumber 与候选分组语义标出默认选中项。
-func collectionPreview(adapter source.CollectionAdapter, listed []listedCandidate, f CollectionForm, episodes map[int]Episode, current source.CollectionRef, seasonNumber int) (Preview, error) {
+func collectionPreview(adapter source.Collector, listed []listedCandidate, f CollectionForm, episodes map[int]Episode, current source.CollectionRef, seasonNumber int) (Preview, error) {
 	var currentCanonical string
 	if current != nil {
 		currentCanonical = source.CanonicalRef(source.Ref(current))
@@ -627,7 +627,7 @@ func defaultSelectedIndex(listed []listedCandidate, candidates []Candidate, seas
 
 // resolved 按定位方式和种类选定、列出的合集。
 type resolved struct {
-	adapter source.CollectionAdapter
+	adapter source.Collector
 	ref     source.CollectionRef
 	col     source.Collection
 }

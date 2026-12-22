@@ -7,17 +7,17 @@ type Searcher interface {
 	Adapter
 	// SearchWorks 按关键词搜索可绑定的作品列表（仅包含该适配器支持的主库条目）。
 	SearchWorks(ctx context.Context, keyword string) ([]SearchWork, error)
-	// ResolveCollectionByWork 按 SearchWork.WorkID 解析该作品的候选合集列表（供无链接季绑定复用）。
+	// WorkCollections 按 SearchWork.WorkID 解析该作品的候选合集列表（供无链接季绑定复用）。
 	// 作品标识非法返回 InvalidLink，作品不存在返回 NotFound。
-	ResolveCollectionByWork(ctx context.Context, workID string) ([]CollectionCandidate, error)
-	// ListWorkEpisodes 按 SearchWork.WorkID 列出可供单集绑定的分集列表（按分组有序）。
+	WorkCollections(ctx context.Context, workID string) ([]CollectionCandidate, error)
+	// WorkEpisodes 按 SearchWork.WorkID 列出可供单集绑定的分集列表（按分组有序）。
 	// 作品标识非法返回 InvalidLink，作品不存在返回 NotFound。
-	ListWorkEpisodes(ctx context.Context, workID string) ([]WorkEpisode, error)
+	WorkEpisodes(ctx context.Context, workID string) ([]WorkEpisode, error)
 }
 
 // SearchWork 搜索返回的一部作品。
 type SearchWork struct {
-	WorkID       string // 不透明作品标识，由同一适配器的 ResolveCollectionByWork / ListWorkEpisodes 消费
+	WorkID       string // 不透明作品标识，由同一适配器的 WorkCollections / WorkEpisodes 消费
 	Title        string
 	Type         string // 可选：类型描述（如 TV动画、剧场版）
 	EpisodeCount int    // 可选：总集数，0 表示未知

@@ -59,5 +59,5 @@ func NotFoundAs(err error, message string) error {
 	return err
 }
 
-// ErrUnrecognized 适配器不认识这个链接（ParseLink、ParseCollectionLink），Registry 会接着交给下一个适配器。
+// ErrUnrecognized 适配器不认识这个链接（ParseEpisodeLink、ParseCollectionLink），Registry 会接着交给下一个适配器。
 var ErrUnrecognized = errors.New("source: unrecognized link")

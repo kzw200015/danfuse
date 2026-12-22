@@ -66,7 +66,7 @@ type listedSnapshot struct {
 }
 
 type cachedPreview struct {
-	adapter  source.CollectionAdapter
+	adapter  source.Collector
 	listed   []listedCandidate
 	cachedAt time.Time
 }
@@ -97,7 +97,7 @@ func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindings
 	}
 }
 
-func (s *Service) getPreviewCache(key string) (source.CollectionAdapter, []listedCandidate, bool) {
+func (s *Service) getPreviewCache(key string) (source.Collector, []listedCandidate, bool) {
 	now := time.Now()
 	s.previewMu.Lock()
 	entry, ok := s.previewCache[key]
@@ -112,7 +112,7 @@ func (s *Service) getPreviewCache(key string) (source.CollectionAdapter, []liste
 	return entry.adapter, entry.listed, true
 }
 
-func (s *Service) putPreviewCache(key string, adapter source.CollectionAdapter, listed []listedCandidate) {
+func (s *Service) putPreviewCache(key string, adapter source.Collector, listed []listedCandidate) {
 	now := time.Now()
 	s.previewMu.Lock()
 	defer s.previewMu.Unlock()

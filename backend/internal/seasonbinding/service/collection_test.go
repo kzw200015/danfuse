@@ -417,7 +417,7 @@ func TestCollectionNullableLinkAndSourceURL(t *testing.T) {
 			DisplayName:    "弹弹play",
 			Auth:           &source.AuthStatus{Configured: true},
 			SharedPrefixes: []string{"https://bgm.tv/subject/"},
-			WorkCollections: map[string][]source.CollectionCandidate{
+			CollectionsByWork: map[string][]source.CollectionCandidate{
 				"17617": {{Kind: "MAIN", Ref: mainRef}},
 			},
 			LinkCollections: map[string][]source.CollectionCandidate{
@@ -604,7 +604,7 @@ func TestLinklessCollectionLifecycle(t *testing.T) {
 			AdapterID:   "dandanplay",
 			DisplayName: "弹弹play",
 			Auth:        &source.AuthStatus{Configured: true},
-			WorkCollections: map[string][]source.CollectionCandidate{
+			CollectionsByWork: map[string][]source.CollectionCandidate{
 				"17617": {{Kind: "MAIN", Ref: ref1}},
 				"18000": {{Kind: "MAIN", Ref: ref2}},
 			},

@@ -89,12 +89,12 @@ func TestParseShortLink(t *testing.T) {
 			fake := newFake(t, map[string][]response{tt.sample: {tt.resp}})
 			a := fake.adapter()
 
-			adapter, ref, err := source.NewRegistry(a).ParseLink(t.Context(), tt.link)
+			adapter, ref, err := source.NewRegistry(a).ParseEpisodeLink(t.Context(), tt.link)
 
 			switch {
 			case tt.want != "":
 				if err != nil || adapter != a || string(ref) != tt.want {
-					t.Errorf("ParseLink() = (%s, %v), want %s", ref, err, tt.want)
+					t.Errorf("ParseEpisodeLink() = (%s, %v), want %s", ref, err, tt.want)
 				}
 			case tt.message != "":
 				assertErrorMessage(t, err, tt.kind, tt.message)

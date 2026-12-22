@@ -61,7 +61,7 @@ var liveCases = []struct {
 	name        string
 	link        string
 	ref         string      // 期望的规范化 ref；为空表示链接被拒绝
-	kind        source.Kind // 不为 0 时期望这一类错误：InvalidLink 来自 ParseLink，其余来自 Fetch
+	kind        source.Kind // 不为 0 时期望这一类错误：InvalidLink 来自 ParseEpisodeLink，其余来自 Fetch
 	message     string      // 不为空时期望错误的提示是它
 	parseOnly   bool        // 只解析链接：ref 与别的用例相同，不重复拉取
 	title       string
@@ -260,7 +260,7 @@ func checkCases(t *testing.T, a *Adapter, requests func() int) map[string]source
 	for _, tc := range liveCases {
 		t.Run(tc.name, func(t *testing.T) {
 			before := requests()
-			_, ref, err := registry.ParseLink(t.Context(), tc.link)
+			_, ref, err := registry.ParseEpisodeLink(t.Context(), tc.link)
 			if tc.kind == source.InvalidLink {
 				assertErrorMessage(t, err, tc.kind, tc.message)
 				if n := requests() - before; n != 0 {
@@ -269,7 +269,7 @@ func checkCases(t *testing.T, a *Adapter, requests func() int) map[string]source
 				return
 			}
 			if err != nil || string(ref) != tc.ref {
-				t.Fatalf("ParseLink(%q) = (%s, %v), want %s", tc.link, ref, err, tc.ref)
+				t.Fatalf("ParseEpisodeLink(%q) = (%s, %v), want %s", tc.link, ref, err, tc.ref)
 			}
 			if tc.parseOnly {
 				return
@@ -326,17 +326,18 @@ func checkCollectionCases(t *testing.T, a *Adapter) {
 	registry := source.NewRegistry(a)
 	for _, tc := range liveCollectionCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, candidates, err := registry.ParseCollectionLink(t.Context(), tc.link)
+			res, err := registry.ResolveCollectionLink(t.Context(), tc.link, "")
 			if tc.candidates == nil {
 				assertErrorMessage(t, err, tc.kind, tc.message)
 				return
 			}
+			candidates := res.Candidates
 			var refs []string
 			for _, c := range candidates {
 				refs = append(refs, string(c.Ref))
 			}
 			if err != nil || !slices.Equal(refs, tc.candidates) {
-				t.Fatalf("ParseCollectionLink(%q) = (%q, %v), want %q", tc.link, refs, err, tc.candidates)
+				t.Fatalf("ResolveCollectionLink(%q) = (%q, %v), want %q", tc.link, refs, err, tc.candidates)
 			}
 
 			got, err := a.ListCollection(t.Context(), candidates[0].Ref)

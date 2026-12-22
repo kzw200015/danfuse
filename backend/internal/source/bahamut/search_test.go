@@ -119,7 +119,7 @@ func TestSearchWorks(t *testing.T) {
 	})
 }
 
-func TestResolveCollectionByWorkListEpisodesAndResolveTarget(t *testing.T) {
+func TestWorkCollectionsEpisodesAndResolveTarget(t *testing.T) {
 	t.Parallel()
 
 	t.Run("多分组作品展开合集与分集并校验目标还原一致性", func(t *testing.T) {
@@ -129,9 +129,9 @@ func TestResolveCollectionByWorkListEpisodesAndResolveTarget(t *testing.T) {
 		})
 		a := ft.adapter()
 
-		cands, err := a.ResolveCollectionByWork(t.Context(), "112904")
+		cands, err := a.WorkCollections(t.Context(), "112904")
 		if err != nil {
-			t.Fatalf("ResolveCollectionByWork error = %v", err)
+			t.Fatalf("WorkCollections error = %v", err)
 		}
 		if len(cands) != 2 || cands[0].Kind != "category:0" || cands[1].Kind != "category:3" {
 			t.Fatalf("cands = %+v, want [category:0, category:3]", cands)
@@ -140,9 +140,9 @@ func TestResolveCollectionByWorkListEpisodesAndResolveTarget(t *testing.T) {
 			t.Fatalf("candidate[0].Collection not prefilled")
 		}
 
-		eps, err := a.ListWorkEpisodes(t.Context(), "112904")
+		eps, err := a.WorkEpisodes(t.Context(), "112904")
 		if err != nil {
-			t.Fatalf("ListWorkEpisodes error = %v", err)
+			t.Fatalf("WorkEpisodes error = %v", err)
 		}
 		if len(eps) != 9 {
 			t.Fatalf("len(eps) = %d, want 9 (4 本篇 + 5 中文配音)", len(eps))
@@ -161,20 +161,20 @@ func TestResolveCollectionByWorkListEpisodesAndResolveTarget(t *testing.T) {
 			t.Errorf("eps[4] = %+v", eps[4])
 		}
 
-		// Target 经 ResolveTarget 还原后必须与 ParseLink 及合集条目的 Ref 完全一致
+		// Target 经 ResolveTarget 还原后必须与 ParseEpisodeLink 及合集条目的 Ref 完全一致
 		resolvedRef, err := a.ResolveTarget(eps[0].Target)
 		if err != nil {
 			t.Fatalf("ResolveTarget(%q) error = %v", eps[0].Target, err)
 		}
-		linkRef, err := a.ParseLink(t.Context(), "https://ani.gamer.com.tw/animeVideo.php?sn=26319")
+		linkRef, err := a.ParseEpisodeLink(t.Context(), "https://ani.gamer.com.tw/animeVideo.php?sn=26319")
 		if err != nil {
-			t.Fatalf("ParseLink error = %v", err)
+			t.Fatalf("ParseEpisodeLink error = %v", err)
 		}
 		if got, want := source.CanonicalRef(resolvedRef), source.CanonicalRef(cands[0].Collection.Items[0].Ref); got != want {
 			t.Errorf("CanonicalRef vs collection = %s, want %s", got, want)
 		}
 		if got, want := source.CanonicalRef(resolvedRef), source.CanonicalRef(linkRef); got != want {
-			t.Errorf("CanonicalRef vs ParseLink = %s, want %s", got, want)
+			t.Errorf("CanonicalRef vs ParseEpisodeLink = %s, want %s", got, want)
 		}
 		encoded, err := a.EncodeTarget(resolvedRef)
 		if err != nil || encoded != eps[0].Target {
@@ -209,9 +209,9 @@ func TestResolveCollectionByWorkListEpisodesAndResolveTarget(t *testing.T) {
 		})
 		a := ft.adapter()
 
-		eps, err := a.ListWorkEpisodes(t.Context(), "9001")
+		eps, err := a.WorkEpisodes(t.Context(), "9001")
 		if err != nil {
-			t.Fatalf("ListWorkEpisodes(9001) error = %v", err)
+			t.Fatalf("WorkEpisodes(9001) error = %v", err)
 		}
 		want := []source.WorkEpisode{
 			{Group: "category:0", GroupLabel: "本篇", EpisodeNumber: "12.5", Title: "第 12.5 集", Target: "101"},
@@ -219,25 +219,25 @@ func TestResolveCollectionByWorkListEpisodesAndResolveTarget(t *testing.T) {
 			{Group: "category:0", GroupLabel: "本篇", EpisodeNumber: "", Title: "測試番劇", Target: "103"},
 		}
 		if diff := cmp.Diff(want, eps); diff != "" {
-			t.Errorf("ListWorkEpisodes (-want +got):\n%s", diff)
+			t.Errorf("WorkEpisodes (-want +got):\n%s", diff)
 		}
 
 		for _, bad := range []string{"", "0", "-1", "+1", "abc"} {
-			_, err := a.ResolveCollectionByWork(t.Context(), bad)
+			_, err := a.WorkCollections(t.Context(), bad)
 			assertSourceErr(t, err, source.InvalidLink, "")
-			_, err = a.ListWorkEpisodes(t.Context(), bad)
+			_, err = a.WorkEpisodes(t.Context(), bad)
 			assertSourceErr(t, err, source.InvalidLink, "")
 			_, err = a.ResolveTarget(bad)
 			assertSourceErr(t, err, source.InvalidLink, "")
 		}
 
-		_, err = a.ResolveCollectionByWork(t.Context(), "999999999")
+		_, err = a.WorkCollections(t.Context(), "999999999")
 		assertSourceErr(t, err, source.NotFound, "动画疯")
-		_, err = a.ListWorkEpisodes(t.Context(), "999999999")
+		_, err = a.WorkEpisodes(t.Context(), "999999999")
 		assertSourceErr(t, err, source.NotFound, "动画疯")
-		_, err = a.ResolveCollectionByWork(t.Context(), "9002")
+		_, err = a.WorkCollections(t.Context(), "9002")
 		assertSourceErr(t, err, source.Upstream, "")
-		_, err = a.ListWorkEpisodes(t.Context(), "9002")
+		_, err = a.WorkEpisodes(t.Context(), "9002")
 		assertSourceErr(t, err, source.Upstream, "")
 		_, err = a.ListCollection(t.Context(), collectionRef{AnimeSN: 9002, Category: "0"}.encode())
 		assertSourceErr(t, err, source.Upstream, "")

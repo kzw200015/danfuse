@@ -831,7 +831,7 @@ func TestSeasonBindingSearchAndDisambiguationAPI(t *testing.T) {
 			LinkCollections: map[string][]source.CollectionCandidate{
 				bgmLink: {{Kind: "MAIN", Ref: dandanRef}},
 			},
-			WorkCollections: map[string][]source.CollectionCandidate{
+			CollectionsByWork: map[string][]source.CollectionCandidate{
 				"17617": {{Kind: "MAIN", Ref: dandanRef}},
 			},
 			Collections: map[string]source.Collection{

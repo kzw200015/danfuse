@@ -39,7 +39,7 @@ func (s *Service) Create(ctx context.Context, episodeID int64, link string) (Vie
 	// 解析短链也要联网：解析链接与拉取共用 source.FetchTimeout，从解析开始计时；查库和写入事务仍用 ctx
 	netCtx, cancel := context.WithTimeout(ctx, source.FetchTimeout)
 	defer cancel()
-	adapter, ref, err := s.sources.ParseLink(netCtx, link)
+	adapter, ref, err := s.sources.ParseEpisodeLink(netCtx, link)
 	if err != nil {
 		return View{}, SourceAPIError(err)
 	}

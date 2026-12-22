@@ -1,7 +1,7 @@
 // Package animeko Animeko 自有弹幕源适配器。
 //
 // 文件划分：
-//   - animeko.go：Adapter 核心方法（ID、Name、Describe、ParseLink、Fetch）与单集 ref；
+//   - animeko.go：Adapter 核心方法（ID、Name、Describe、ParseEpisodeLink、Fetch）与单集 ref；
 //   - link.go：Bangumi（bgm.tv、bangumi.tv、chii.in）单集页（/ep/{id}）与作品页（/subject/{id}）链接解析；
 //   - client.go：HTTP 客户端（可配置基地址、全局限流间隔、可选独立代理、重试退避与错误归类）；
 //   - episode.go：单集元数据查询（/v2/episodes/{id}）、标题回退与时长解析；
@@ -44,16 +44,16 @@ func (v ref) encode() source.Ref {
 	return b
 }
 
-// Adapter Animeko 自有弹幕源适配器，实现单集链接绑定与合集季绑定；免登录，不实现 AuthReporter。
+// Adapter Animeko 自有弹幕源适配器，实现单集链接绑定与合集季绑定；免登录，不实现 Authenticator。
 type Adapter struct {
 	client *client
 }
 
 var (
-	_ source.Adapter               = (*Adapter)(nil)
-	_ source.LinkResolver          = (*Adapter)(nil)
-	_ source.CollectionAdapter     = (*Adapter)(nil)
-	_ source.CollectionLinkMatcher = (*Adapter)(nil)
+	_ source.Adapter           = (*Adapter)(nil)
+	_ source.EpisodeLinker     = (*Adapter)(nil)
+	_ source.Collector         = (*Adapter)(nil)
+	_ source.SharedLinkMatcher = (*Adapter)(nil)
 )
 
 // New 构造 Animeko 适配器，不做网络 IO；同一进程只应有一个实例以共用全局限流器。
@@ -100,8 +100,8 @@ func (a *Adapter) ResolveTarget(target string) (source.Ref, error) {
 	return ref{EpisodeID: int64(id)}.encode(), nil
 }
 
-// ParseLink 识别集面板粘贴的 Bangumi 单集链接；作品页链接提示去季面板绑定合集。
-func (a *Adapter) ParseLink(_ context.Context, link string) (source.Ref, error) {
+// ParseEpisodeLink 识别集面板粘贴的 Bangumi 单集链接；作品页链接提示去季面板绑定合集。
+func (a *Adapter) ParseEpisodeLink(_ context.Context, link string) (source.Ref, error) {
 	t, err := parseLink(link)
 	if err != nil {
 		return nil, err

@@ -71,7 +71,7 @@ func TestSearchWorksFixtureAndTMDBFiltering(t *testing.T) {
 	})
 }
 
-func TestResolveCollectionByWorkListEpisodesAndResolveTarget(t *testing.T) {
+func TestWorkCollectionsEpisodesAndResolveTarget(t *testing.T) {
 	t.Parallel()
 
 	tr := newFakeTransport(t, map[string][]fakeResponse{
@@ -80,17 +80,17 @@ func TestResolveCollectionByWorkListEpisodesAndResolveTarget(t *testing.T) {
 	})
 	a := tr.adapter()
 
-	cands, err := a.ResolveCollectionByWork(t.Context(), "17617")
+	cands, err := a.WorkCollections(t.Context(), "17617")
 	if err != nil {
-		t.Fatalf("ResolveCollectionByWork error = %v", err)
+		t.Fatalf("WorkCollections error = %v", err)
 	}
 	if len(cands) != 2 || cands[0].Kind != collectionTypeMain || cands[1].Kind != collectionTypeSpecial {
 		t.Fatalf("cands = %+v, want [MAIN, SPECIAL]", cands)
 	}
 
-	eps, err := a.ListWorkEpisodes(t.Context(), "17617")
+	eps, err := a.WorkEpisodes(t.Context(), "17617")
 	if err != nil {
-		t.Fatalf("ListWorkEpisodes error = %v", err)
+		t.Fatalf("WorkEpisodes error = %v", err)
 	}
 	if len(eps) != 8 {
 		t.Fatalf("len(eps) = %d, want 8 (4 MAIN + 4 SPECIAL, C1/C2 filtered)", len(eps))
@@ -120,12 +120,12 @@ func TestResolveCollectionByWorkListEpisodesAndResolveTarget(t *testing.T) {
 
 	// 非法 workId / target 与不存在作品的错误归类
 	for _, bad := range []string{"", "0", "-1", "abc"} {
-		_, err := a.ResolveCollectionByWork(t.Context(), bad)
+		_, err := a.WorkCollections(t.Context(), bad)
 		assertSourceErr(t, err, source.InvalidLink, "")
-		_, err = a.ListWorkEpisodes(t.Context(), bad)
+		_, err = a.WorkEpisodes(t.Context(), bad)
 		assertSourceErr(t, err, source.InvalidLink, "")
 	}
-	_, err = a.ListWorkEpisodes(t.Context(), "999999999")
+	_, err = a.WorkEpisodes(t.Context(), "999999999")
 	assertSourceErr(t, err, source.NotFound, "弹弹play")
 
 	for _, badTarget := range []string{"", "17617", "0:1", "1:0", "a:b", "1:2:3"} {

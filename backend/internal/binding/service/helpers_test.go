@@ -33,13 +33,13 @@ func getBinding(t *testing.T, pool *pgxpool.Pool, id int64) dao.GetBindingRow {
 	return b
 }
 
-// fakeAdapter 只有单集链接能力的假适配器，不联网；不实现 CollectionAdapter。
+// fakeAdapter 只有单集链接能力的假适配器，不联网；不实现 Collector。
 // 链接 "fake/<名字>" 与 "alias/<名字>" 是同一个弹幕源的两种写法（像 B 站的 BV 号与 av 号），ref 都是 {"name":"<名字>"}。
 // Fetch 返回 sources 里这个名字的结果，没有这个名字时返回 NotFound；err 不为 nil 时一律返回 err。
 // emptyURL 为 true 时 Describe 返回空网页链接。
 // started 不为 nil 时，Fetch 开始时先在 started 上报到，再等 release 关闭，用来在拉取期间插入别的操作。
 // hang 为 true 时，Fetch 一直等到 ctx 结束，像上游一直不响应。
-// parseDelay 让 ParseLink 先耗时这么久、parseHang 让它一直等到 ctx 结束，像跟随短链时上游响应慢、一直不响应。
+// parseDelay 让 ParseEpisodeLink 先耗时这么久、parseHang 让它一直等到 ctx 结束，像跟随短链时上游响应慢、一直不响应。
 type fakeAdapter struct {
 	sources    map[string]source.Fetched
 	err        error
@@ -52,9 +52,9 @@ type fakeAdapter struct {
 	fetches    atomic.Int32 // Fetch 被调用的次数
 }
 
-var _ source.LinkResolver = (*fakeAdapter)(nil)
+var _ source.EpisodeLinker = (*fakeAdapter)(nil)
 
-// errNoDeadline 一直等待的 Fetch、ParseLink 收到的 ctx 没有截止时间：总时限没有生效。立即返回，免得测试一直挂着。
+// errNoDeadline 一直等待的 Fetch、ParseEpisodeLink 收到的 ctx 没有截止时间：总时限没有生效。立即返回，免得测试一直挂着。
 var errNoDeadline = errors.New("ctx 没有截止时间")
 
 func (a *fakeAdapter) ID() string   { return "fake" }
@@ -79,7 +79,7 @@ func (a *fakeAdapter) ResolveTarget(target string) (source.Ref, error) {
 	return testenv.ResolveFakeTarget(target)
 }
 
-func (a *fakeAdapter) ParseLink(ctx context.Context, link string) (source.Ref, error) {
+func (a *fakeAdapter) ParseEpisodeLink(ctx context.Context, link string) (source.Ref, error) {
 	if a.parseHang || a.parseDelay > 0 {
 		if _, ok := ctx.Deadline(); !ok {
 			return nil, errNoDeadline

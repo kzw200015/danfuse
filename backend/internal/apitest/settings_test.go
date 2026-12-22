@@ -15,15 +15,16 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
-// fakeAuthAdapter 仅用于测试 GET /api/settings 的三态凭据输出。
+// fakeAuthAdapter 仅用于测试 GET /api/settings 的三态凭据输出与 POST /api/sources/{id}/auth-check。
 type fakeAuthAdapter struct {
 	id, name string
 	auth     *source.AuthStatus
+	check    func(context.Context) (*source.AuthStatus, error)
 }
 
 var (
-	_ source.Adapter      = fakeAuthAdapter{}
-	_ source.AuthReporter = fakeAuthAdapter{}
+	_ source.Adapter       = fakeAuthAdapter{}
+	_ source.Authenticator = fakeAuthAdapter{}
 )
 
 func (a fakeAuthAdapter) ID() string                                  { return a.id }
@@ -32,6 +33,13 @@ func (a fakeAuthAdapter) AuthStatus() *source.AuthStatus              { return a
 func (a fakeAuthAdapter) Describe(source.Ref) (source.Display, error) { return source.Display{}, nil }
 func (a fakeAuthAdapter) EncodeTarget(source.Ref) (string, error)     { return "", nil }
 func (a fakeAuthAdapter) ResolveTarget(string) (source.Ref, error)    { return nil, nil }
+
+func (a fakeAuthAdapter) CheckAuth(ctx context.Context) (*source.AuthStatus, error) {
+	if a.check != nil {
+		return a.check(ctx)
+	}
+	return a.auth, nil
+}
 
 func (a fakeAuthAdapter) Fetch(context.Context, source.Ref) (source.Fetched, error) {
 	return source.Fetched{}, nil
@@ -48,11 +56,11 @@ func (a fakeSearchAdapter) SearchWorks(context.Context, string) ([]source.Search
 	return nil, nil
 }
 
-func (a fakeSearchAdapter) ResolveCollectionByWork(context.Context, string) ([]source.CollectionCandidate, error) {
+func (a fakeSearchAdapter) WorkCollections(context.Context, string) ([]source.CollectionCandidate, error) {
 	return nil, nil
 }
 
-func (a fakeSearchAdapter) ListWorkEpisodes(context.Context, string) ([]source.WorkEpisode, error) {
+func (a fakeSearchAdapter) WorkEpisodes(context.Context, string) ([]source.WorkEpisode, error) {
 	return nil, nil
 }
 
@@ -120,8 +128,8 @@ func TestSettings(t *testing.T) {
 			wantData: `{"dandanplayToken":null,"catalogSource":null,"syncInterval":0,"sources":[` +
 				`{"id":"fake","name":"合集假源","capabilities":{"link":false,"collectionLink":true,"search":false},"auth":null},` +
 				`{"id":"linkonly","name":"仅单集假源","capabilities":{"link":true,"collectionLink":false,"search":false},"auth":null},` +
-				`{"id":"searcher","name":"搜索假源","capabilities":{"link":false,"collectionLink":false,"search":true},"auth":{"configured":true}},` +
-				`{"id":"unauthed","name":"未配置凭据源","capabilities":{"link":false,"collectionLink":false,"search":false},"auth":{"configured":false,"detail":"可能受限"}}` +
+				`{"id":"searcher","name":"搜索假源","capabilities":{"link":false,"collectionLink":false,"search":true},"auth":{"configured":true,"checkable":true}},` +
+				`{"id":"unauthed","name":"未配置凭据源","capabilities":{"link":false,"collectionLink":false,"search":false},"auth":{"configured":false,"detail":"可能受限","checkable":true}}` +
 				`]}`,
 		},
 	}
@@ -168,24 +176,13 @@ func TestSettings(t *testing.T) {
 	}
 }
 
-type fakeCheckableAuthAdapter struct {
-	fakeAuthAdapter
-	check func(context.Context) (*source.AuthStatus, error)
-}
-
-var _ source.AuthChecker = fakeCheckableAuthAdapter{}
-
-func (a fakeCheckableAuthAdapter) CheckAuth(ctx context.Context) (*source.AuthStatus, error) {
-	return a.check(ctx)
-}
-
 func TestSourceAuthCheck(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(&config.Config{}, source.NewRegistry(
-			fakeAuthAdapter{id: "plain", name: "不支持检测", auth: &source.AuthStatus{Configured: true}},
-			fakeCheckableAuthAdapter{
+			&testenv.FakeCollector{AdapterID: "plain", DisplayName: "不支持检测"},
+			fakeAuthAdapter{
 				id: "bili", name: "B 站", auth: &source.AuthStatus{Configured: true},
 				check: func(context.Context) (*source.AuthStatus, error) {
 					return &source.AuthStatus{Configured: true, Health: "valid", Detail: "登录态有效", CheckedAt: &now}, nil
@@ -218,7 +215,7 @@ func TestSourceSearch(t *testing.T) {
 			{WorkID: "17617", Title: "葬送的芙莉莲", Type: "TV动画", EpisodeCount: 28, StartDate: "2023-09-29"},
 			{WorkID: "18000", Title: "葬送的芙莉莲 特别篇"},
 		},
-		WorkEpisodes: map[string][]source.WorkEpisode{
+		EpisodesByWork: map[string][]source.WorkEpisode{
 			"17617": {
 				{Group: "MAIN", GroupLabel: "本篇", EpisodeNumber: "1", Title: "第1话 冒险的终点", Target: "ep:frieren-1"},
 				{Group: "SPECIAL", GroupLabel: "特别篇", EpisodeNumber: "S1", Title: "番外篇", Target: "ep:frieren-s1"},
