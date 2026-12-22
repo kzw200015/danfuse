@@ -47,7 +47,7 @@ func (v ref) encode() source.Ref {
 	return b
 }
 
-// Adapter 弹弹play 远端弹幕源适配器，实现合集季绑定、作品搜索与凭据健康态上报/检测，不实现单集 LinkResolver。
+// Adapter 弹弹play 远端弹幕源适配器，实现合集季绑定、作品搜索与凭据健康态上报/检测，不实现单集 EpisodeLinker。
 type Adapter struct {
 	client      *client
 	withRelated bool
@@ -55,12 +55,11 @@ type Adapter struct {
 }
 
 var (
-	_ source.Adapter               = (*Adapter)(nil)
-	_ source.CollectionAdapter     = (*Adapter)(nil)
-	_ source.CollectionLinkMatcher = (*Adapter)(nil)
-	_ source.Searcher              = (*Adapter)(nil)
-	_ source.AuthReporter          = (*Adapter)(nil)
-	_ source.AuthChecker           = (*Adapter)(nil)
+	_ source.Adapter           = (*Adapter)(nil)
+	_ source.Collector         = (*Adapter)(nil)
+	_ source.SharedLinkMatcher = (*Adapter)(nil)
+	_ source.Searcher          = (*Adapter)(nil)
+	_ source.Authenticator     = (*Adapter)(nil)
 )
 
 // New 构造弹弹play 适配器，不做网络 IO；同一进程只应有一个实例以共用全局限流器。

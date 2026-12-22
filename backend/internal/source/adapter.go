@@ -1,7 +1,10 @@
 // Package source 源适配器的接口：与某个平台通信，把用户贴的链接认成弹幕源或合集，拉取弹幕、列出合集。
 // 适配器只负责请求、限速、重试、解析，不含匹配、缓存和存储决策，不访问数据库。
 // 各平台的适配器在子包里（bilibili、bahamut、animeko、dandanplay），由 app 注册进 Registry；业务代码只依赖这里的接口。
-//   - adapter.go：适配器的接口与交换的类型（Ref、Fetched）；collection.go：合集的类型；search.go：搜索能力接口与类型；
+//   - adapter.go：核心接口（Adapter、EpisodeLinker）、单集交换类型（Ref、Display、Fetched）与超时常量；
+//   - collection.go：合集能力接口（Collector、SharedLinkMatcher）与合集类型；
+//   - search.go：搜索能力接口（Searcher）与类型；
+//   - auth.go：凭据能力接口（Authenticator）、状态类型与内存健康追踪器（AuthTracker）；
 //   - error.go：适配器的错误；http.go：跨适配器共用的限速、重试与响应体读取原语；
 //   - registry.go：按链接与能力分发给适配器的注册表。
 package source
@@ -48,7 +51,7 @@ func CanonicalRef(ref Ref) string {
 
 // Adapter 源适配器的最小核心接口。
 // 只适用于按 ref 能重新拉取的弹幕源：弹幕文件没有链接、不能重新拉取，不是这个接口的实现。
-// 贴链接解析（LinkResolver）、合集（CollectionAdapter）和凭据状态上报（AuthReporter）均为可选能力接口。
+// 单集贴链接（EpisodeLinker）、合集（Collector / SharedLinkMatcher）、搜索（Searcher）和凭据（Authenticator）均为可选能力接口。
 type Adapter interface {
 	// ID 存入 binding_remotes.adapter、season_binding_collections.adapter，一经发布不能再改。
 	ID() string
@@ -66,41 +69,13 @@ type Adapter interface {
 	Fetch(ctx context.Context, ref Ref) (Fetched, error)
 }
 
-// LinkResolver 支持单集贴链接的源适配器。
-type LinkResolver interface {
+// EpisodeLinker 支持单集贴链接的源适配器。
+type EpisodeLinker interface {
 	Adapter
-	// ParseLink 识别集面板贴的链接并返回规范化的 ref：同一个弹幕源不论链接怎么写，ref 都相同。
+	// ParseEpisodeLink 识别集面板贴的链接并返回规范化的 ref：同一个弹幕源不论链接怎么写，ref 都相同。
 	// 不是本平台的链接返回 ErrUnrecognized；是本平台的但不能绑定（例如番剧一季的链接）返回 Kind 为 InvalidLink 的 *Error。
 	// 可能联网，例如跟随短链跳转。
-	ParseLink(ctx context.Context, link string) (Ref, error)
-}
-
-// AuthHealth 源适配器凭据的内存态健康状态。
-type AuthHealth string
-
-const (
-	AuthHealthValid   AuthHealth = "valid"
-	AuthHealthInvalid AuthHealth = "invalid"
-)
-
-// AuthStatus 源适配器的凭据配置与健康状态。
-type AuthStatus struct {
-	Configured bool
-	Detail     string
-	Health     AuthHealth // 内存态健康状态：""（未知）、"valid"（有效）、"invalid"（失效）
-	CheckedAt  *time.Time // 最近一次健康检测或状态变更时间
-	Checkable  bool       // 是否支持按需检测（由 Registry 自动填充）
-}
-
-// AuthReporter 上报源适配器凭据配置状态的可选接口；AuthStatus 返回 nil 表示该适配器无需凭据。
-type AuthReporter interface {
-	AuthStatus() *AuthStatus
-}
-
-// AuthChecker 支持按需检测当前凭据有效性的可选接口，由 Registry 统一收口探测。
-type AuthChecker interface {
-	AuthReporter
-	CheckAuth(ctx context.Context) (*AuthStatus, error)
+	ParseEpisodeLink(ctx context.Context, link string) (Ref, error)
 }
 
 // FetchTimeout 调用方给一次拉取的总时限，创建绑定时也包括解析链接（跟随短链也要联网），季绑定的预览、创建与补建也用它限定

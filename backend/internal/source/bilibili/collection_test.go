@@ -175,15 +175,15 @@ func TestParseCollectionLink(t *testing.T) {
 			fake := newFake(t, tt.samples)
 			a := fake.adapter()
 
-			adapter, candidates, err := source.NewRegistry(a).ParseCollectionLink(t.Context(), tt.link)
+			res, err := source.NewRegistry(a).ResolveCollectionLink(t.Context(), tt.link, "")
 
 			if tt.want != nil {
 				var got []candidate
-				for _, c := range candidates {
+				for _, c := range res.Candidates {
 					got = append(got, candidate{c.Kind, string(c.Ref)})
 				}
-				if err != nil || adapter != a || !slices.Equal(got, tt.want) {
-					t.Errorf("ParseCollectionLink() = (%v, %v), want %v", got, err, tt.want)
+				if err != nil || res.Adapter != a || !slices.Equal(got, tt.want) {
+					t.Errorf("ResolveCollectionLink() = (%v, %v), want %v", got, err, tt.want)
 				}
 			} else {
 				assertErrorMessage(t, err, tt.kind, tt.message)

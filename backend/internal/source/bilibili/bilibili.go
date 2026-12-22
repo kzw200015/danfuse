@@ -72,11 +72,10 @@ type Adapter struct {
 }
 
 var (
-	_ source.Adapter           = (*Adapter)(nil)
-	_ source.LinkResolver      = (*Adapter)(nil)
-	_ source.CollectionAdapter = (*Adapter)(nil)
-	_ source.AuthReporter      = (*Adapter)(nil)
-	_ source.AuthChecker       = (*Adapter)(nil)
+	_ source.Adapter       = (*Adapter)(nil)
+	_ source.EpisodeLinker = (*Adapter)(nil)
+	_ source.Collector     = (*Adapter)(nil)
+	_ source.Authenticator = (*Adapter)(nil)
 )
 
 // New 不连 B 站。同一个进程里只应有一个 Adapter：令牌桶在它里面，所有绑定共用。
@@ -176,11 +175,11 @@ func (a *Adapter) ResolveTarget(target string) (source.Ref, error) {
 	}
 }
 
-// ParseLink 接受投稿、番剧单集的链接和裸 ID（见 parseURL），以及 b23.tv、bili2233.cn 的短链。
+// ParseEpisodeLink 接受投稿、番剧单集的链接和裸 ID（见 parseURL），以及 b23.tv、bili2233.cn 的短链。
 // 只有短链要联网：请求一次，按跳转到的长链接解析。同一个弹幕源不论链接怎么写，ref 都相同；
 // 投稿链接不联网，所以番剧的稿件（av、BV）与它的 ep 是不同的 ref，拉取时才按番剧处理。
 // 番剧一季的 ss 链接、作品页与空间里的合集页返回 InvalidLink，提示到季面板绑定；系列页与其他链接一样认不出。
-func (a *Adapter) ParseLink(ctx context.Context, link string) (source.Ref, error) {
+func (a *Adapter) ParseEpisodeLink(ctx context.Context, link string) (source.Ref, error) {
 	t, err := a.resolve(ctx, link)
 	if err != nil {
 		return nil, err

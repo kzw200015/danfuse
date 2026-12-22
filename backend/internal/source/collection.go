@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// CollectionAdapter 支持合集季绑定的源适配器。
-type CollectionAdapter interface {
+// Collector 支持合集季绑定的源适配器。
+type Collector interface {
 	Adapter
 	// ParseCollectionLink 识别季面板贴的链接，返回一个或多个候选合集，按适配器认为合适的顺序排列。
 	// 同一个合集不论链接怎么写，候选的 ref 都相同。不是本平台的链接返回 ErrUnrecognized；
@@ -20,11 +20,11 @@ type CollectionAdapter interface {
 	DescribeCollection(ref CollectionRef) (Display, error)
 }
 
-// CollectionLinkMatcher 支持无网络本地判定合集链接归属的可选能力接口（伴随 CollectionAdapter 使用）。
+// SharedLinkMatcher 支持无网络本地预认领共享链接的可选能力接口（伴随 Collector 使用）。
 // 当多个适配器共享同一链接模式（如 bgm.tv/subject/{id}）时，Registry 先在本地收集全部认领该链接的可用适配器，
 // 命中多个时直接返回候选适配器清单而不发上游网络请求。
-type CollectionLinkMatcher interface {
-	CollectionAdapter
+type SharedLinkMatcher interface {
+	Collector
 	MatchCollectionLink(link string) bool
 }
 

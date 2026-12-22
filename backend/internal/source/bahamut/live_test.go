@@ -111,19 +111,19 @@ func TestLive(t *testing.T) {
 	if len(works) == 0 {
 		t.Fatal("SearchWorks(葬送的芙莉莲) returned empty")
 	}
-	workCands, err := a.ResolveCollectionByWork(t.Context(), works[0].WorkID)
+	workCands, err := a.WorkCollections(t.Context(), works[0].WorkID)
 	if err != nil {
-		t.Fatalf("ResolveCollectionByWork(%s): %v", works[0].WorkID, err)
+		t.Fatalf("WorkCollections(%s): %v", works[0].WorkID, err)
 	}
 	if len(workCands) == 0 || workCands[0].Collection == nil || len(workCands[0].Collection.Items) == 0 {
-		t.Fatalf("ResolveCollectionByWork(%s) = %+v", works[0].WorkID, workCands)
+		t.Fatalf("WorkCollections(%s) = %+v", works[0].WorkID, workCands)
 	}
-	eps, err := a.ListWorkEpisodes(t.Context(), works[0].WorkID)
+	eps, err := a.WorkEpisodes(t.Context(), works[0].WorkID)
 	if err != nil {
-		t.Fatalf("ListWorkEpisodes(%s): %v", works[0].WorkID, err)
+		t.Fatalf("WorkEpisodes(%s): %v", works[0].WorkID, err)
 	}
 	if len(eps) == 0 {
-		t.Fatalf("ListWorkEpisodes(%s) returned empty", works[0].WorkID)
+		t.Fatalf("WorkEpisodes(%s) returned empty", works[0].WorkID)
 	}
 	resolvedRef, err := a.ResolveTarget(eps[0].Target)
 	if err != nil {

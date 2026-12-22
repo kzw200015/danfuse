@@ -24,8 +24,8 @@ func TestAdapterIdentityCapabilitiesAndDescribe(t *testing.T) {
 	if a.ID() != "dandanplay" || a.Name() != "弹弹play" {
 		t.Fatalf("ID/Name = (%q, %q), want (dandanplay, 弹弹play)", a.ID(), a.Name())
 	}
-	if _, ok := any(a).(source.LinkResolver); ok {
-		t.Fatal("弹弹play 不应实现 LinkResolver")
+	if _, ok := any(a).(source.EpisodeLinker); ok {
+		t.Fatal("弹弹play 不应实现 EpisodeLinker")
 	}
 
 	d, err := a.Describe(source.Ref(`{"animeId":17617,"episodeId":176170001}`))

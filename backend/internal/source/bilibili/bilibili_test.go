@@ -28,9 +28,9 @@ const testView = "view-170001"
 // fetch 用 link 解析出的 ref 拉取。
 func fetch(t *testing.T, a *Adapter, link string) (source.Fetched, error) {
 	t.Helper()
-	ref, err := a.ParseLink(t.Context(), link)
+	ref, err := a.ParseEpisodeLink(t.Context(), link)
 	if err != nil {
-		t.Fatalf("ParseLink(%q) error = %v", link, err)
+		t.Fatalf("ParseEpisodeLink(%q) error = %v", link, err)
 	}
 	return a.Fetch(t.Context(), ref)
 }
@@ -58,8 +58,8 @@ func assertErrorMessage(t *testing.T, err error, kind source.Kind, wantMessage s
 	}
 }
 
-// TestParseLink 不是短链的链接只做字符串解析，不请求上游。
-func TestParseLink(t *testing.T) {
+// TestParseEpisodeLink 不是短链的链接只做字符串解析，不请求上游。
+func TestParseEpisodeLink(t *testing.T) {
 	const p1, p2, p3 = `{"kind":"video","aid":170001,"page":1}`, `{"kind":"video","aid":170001,"page":2}`, `{"kind":"video","aid":170001,"page":3}`
 	const ep = `{"kind":"episode","epId":508404}`
 	const wholeSeason = "整季或合集的链接请在季面板绑定"
@@ -176,16 +176,16 @@ func TestParseLink(t *testing.T) {
 			fake := newFake(t, nil)
 			a := fake.adapter()
 
-			adapter, ref, err := source.NewRegistry(a).ParseLink(t.Context(), tt.link)
+			adapter, ref, err := source.NewRegistry(a).ParseEpisodeLink(t.Context(), tt.link)
 
 			if !strings.HasPrefix(tt.want, "{") {
 				reject := cmp.Or(tt.want, "无法识别的链接")
 				srcErr, ok := errors.AsType[*source.Error](err)
 				if !ok || srcErr.Kind != source.InvalidLink || srcErr.Message != reject {
-					t.Errorf("ParseLink() = (%s, %v), want InvalidLink「%s」", ref, err, reject)
+					t.Errorf("ParseEpisodeLink() = (%s, %v), want InvalidLink「%s」", ref, err, reject)
 				}
 			} else if err != nil || adapter != a || string(ref) != tt.want {
-				t.Errorf("ParseLink() = (%s, %v), want %s", ref, err, tt.want)
+				t.Errorf("ParseEpisodeLink() = (%s, %v), want %s", ref, err, tt.want)
 			}
 			if got := fake.requested(); len(got) != 0 {
 				t.Errorf("链接解析不应请求上游，请求了 %q", got)
@@ -218,17 +218,17 @@ func TestDescribe(t *testing.T) {
 func TestDescribeRoundTrip(t *testing.T) {
 	a := New(config.Bilibili{}, discardLogger)
 	for _, link := range []string{"av170001", "av170001?p=7", "BV1ZY4y187fA", "av1", "av2251799813685247", "ep508404", "ep1"} {
-		ref, err := a.ParseLink(t.Context(), link)
+		ref, err := a.ParseEpisodeLink(t.Context(), link)
 		if err != nil {
-			t.Fatalf("ParseLink(%q) error = %v", link, err)
+			t.Fatalf("ParseEpisodeLink(%q) error = %v", link, err)
 		}
 		d, err := a.Describe(ref)
 		if err != nil {
 			t.Fatalf("Describe(%s) error = %v", ref, err)
 		}
-		again, err := a.ParseLink(t.Context(), d.URL)
+		again, err := a.ParseEpisodeLink(t.Context(), d.URL)
 		if err != nil || string(again) != string(ref) {
-			t.Errorf("ParseLink(%q) = (%s, %v), want %s", d.URL, again, err, ref)
+			t.Errorf("ParseEpisodeLink(%q) = (%s, %v), want %s", d.URL, again, err, ref)
 		}
 	}
 }
@@ -590,7 +590,7 @@ func TestFetchTimeout(t *testing.T) {
 			<-r.Context().Done() // 一直不响应
 			return statusResponse(http.StatusGatewayTimeout), true
 		})
-		ref, err := fake.adapter().ParseLink(t.Context(), "av170001")
+		ref, err := fake.adapter().ParseEpisodeLink(t.Context(), "av170001")
 		if err != nil {
 			t.Fatal(err)
 		}

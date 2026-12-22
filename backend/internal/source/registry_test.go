@@ -45,27 +45,29 @@ func (a *fakeAdapter) Fetch(context.Context, Ref) (Fetched, error) {
 	return Fetched{}, nil
 }
 
-// fakeAuthAdapter 额外实现 AuthReporter 的最小适配器。
+// fakeAuthAdapter 额外实现 Authenticator 的最小适配器。
 type fakeAuthAdapter struct {
 	fakeAdapter
 	auth *AuthStatus
 }
 
 var (
-	_ Adapter      = (*fakeAuthAdapter)(nil)
-	_ AuthReporter = (*fakeAuthAdapter)(nil)
+	_ Adapter       = (*fakeAuthAdapter)(nil)
+	_ Authenticator = (*fakeAuthAdapter)(nil)
 )
 
 func (a *fakeAuthAdapter) AuthStatus() *AuthStatus { return a.auth }
 
-// fakeLinkOnly 仅实现 LinkResolver（不实现 CollectionAdapter）。
+func (a *fakeAuthAdapter) CheckAuth(context.Context) (*AuthStatus, error) { return a.auth, nil }
+
+// fakeLinkOnly 仅实现 EpisodeLinker（不实现 Collector）。
 type fakeLinkOnly struct {
 	fakeAdapter
 	prefix string
 	asked  int
 }
 
-var _ LinkResolver = (*fakeLinkOnly)(nil)
+var _ EpisodeLinker = (*fakeLinkOnly)(nil)
 
 func newFakeLinkOnly(id string) *fakeLinkOnly {
 	l := &fakeLinkOnly{prefix: id + ":"}
@@ -73,7 +75,7 @@ func newFakeLinkOnly(id string) *fakeLinkOnly {
 	return l
 }
 
-func (l *fakeLinkOnly) ParseLink(_ context.Context, link string) (Ref, error) {
+func (l *fakeLinkOnly) ParseEpisodeLink(_ context.Context, link string) (Ref, error) {
 	ref, err := parseFakePrefixed(&l.asked, l.prefix, link)
 	if err != nil {
 		return nil, err
@@ -81,7 +83,7 @@ func (l *fakeLinkOnly) ParseLink(_ context.Context, link string) (Ref, error) {
 	return Ref(ref), nil
 }
 
-// fakeLinker 同时实现 LinkResolver 和 CollectionAdapter。
+// fakeLinker 同时实现 EpisodeLinker 和 Collector。
 type fakeLinker struct {
 	fakeAdapter
 	prefix string
@@ -89,9 +91,9 @@ type fakeLinker struct {
 }
 
 var (
-	_ Adapter           = (*fakeLinker)(nil)
-	_ LinkResolver      = (*fakeLinker)(nil)
-	_ CollectionAdapter = (*fakeLinker)(nil)
+	_ Adapter       = (*fakeLinker)(nil)
+	_ EpisodeLinker = (*fakeLinker)(nil)
+	_ Collector     = (*fakeLinker)(nil)
 )
 
 func newFakeLinker(id string) *fakeLinker {
@@ -111,7 +113,7 @@ func parseFakePrefixed(asked *int, prefix, link string) (string, error) {
 	return `"` + strings.TrimPrefix(link, prefix) + `"`, nil
 }
 
-func (l *fakeLinker) ParseLink(_ context.Context, link string) (Ref, error) {
+func (l *fakeLinker) ParseEpisodeLink(_ context.Context, link string) (Ref, error) {
 	ref, err := parseFakePrefixed(&l.asked, l.prefix, link)
 	if err != nil {
 		return nil, err
@@ -146,15 +148,15 @@ func (s *fakeSearcher) SearchWorks(context.Context, string) ([]SearchWork, error
 	return nil, nil
 }
 
-func (s *fakeSearcher) ResolveCollectionByWork(context.Context, string) ([]CollectionCandidate, error) {
+func (s *fakeSearcher) WorkCollections(context.Context, string) ([]CollectionCandidate, error) {
 	return nil, nil
 }
 
-func (s *fakeSearcher) ListWorkEpisodes(context.Context, string) ([]WorkEpisode, error) {
+func (s *fakeSearcher) WorkEpisodes(context.Context, string) ([]WorkEpisode, error) {
 	return nil, nil
 }
 
-// fakeSharedCollector 实现 CollectionLinkMatcher 与可选 AuthReporter，用于测试多源共享链接消歧。
+// fakeSharedCollector 实现 SharedLinkMatcher 与可选 Authenticator，用于测试多源共享链接消歧。
 type fakeSharedCollector struct {
 	fakeAdapter
 	prefixes []string
@@ -164,12 +166,14 @@ type fakeSharedCollector struct {
 }
 
 var (
-	_ CollectionAdapter     = (*fakeSharedCollector)(nil)
-	_ CollectionLinkMatcher = (*fakeSharedCollector)(nil)
-	_ AuthReporter          = (*fakeSharedCollector)(nil)
+	_ Collector         = (*fakeSharedCollector)(nil)
+	_ SharedLinkMatcher = (*fakeSharedCollector)(nil)
+	_ Authenticator     = (*fakeSharedCollector)(nil)
 )
 
 func (f *fakeSharedCollector) AuthStatus() *AuthStatus { return f.auth }
+
+func (f *fakeSharedCollector) CheckAuth(context.Context) (*AuthStatus, error) { return f.auth, nil }
 
 func (f *fakeSharedCollector) MatchCollectionLink(link string) bool {
 	for _, p := range f.prefixes {
@@ -199,7 +203,7 @@ func (f *fakeSharedCollector) DescribeCollection(CollectionRef) (Display, error)
 	return Display{}, nil
 }
 
-func TestRegistryGetAndGetCollection(t *testing.T) {
+func TestRegistryGetAndGetCollector(t *testing.T) {
 	plain := &fakeAdapter{id: "plain"}
 	linkOnly := newFakeLinkOnly("linkonly")
 	linker := newFakeLinker("site")
@@ -214,16 +218,16 @@ func TestRegistryGetAndGetCollection(t *testing.T) {
 		t.Errorf("Get(未注册的 ID) = (%v, %v), want (nil, 指出 other 的错误)", got, err)
 	}
 
-	if got, err := r.GetCollection("site"); err != nil || got != linker {
-		t.Errorf("GetCollection(\"site\") = (%v, %v), want (%v, nil)", got, err, linker)
+	if got, err := r.GetCollector("site"); err != nil || got != linker {
+		t.Errorf("GetCollector(\"site\") = (%v, %v), want (%v, nil)", got, err, linker)
 	}
 	for _, id := range []string{"plain", "linkonly"} {
-		if got, err := r.GetCollection(id); err == nil || got != nil {
-			t.Errorf("GetCollection(%q) = (%v, %v), want error for unsupported collection", id, got, err)
+		if got, err := r.GetCollector(id); err == nil || got != nil {
+			t.Errorf("GetCollector(%q) = (%v, %v), want error for unsupported collection", id, got, err)
 		}
 	}
-	if got, err := r.GetCollection("other"); err == nil || !strings.Contains(err.Error(), `"other"`) || got != nil {
-		t.Errorf("GetCollection(\"other\") = (%v, %v), want unknown adapter error", got, err)
+	if got, err := r.GetCollector("other"); err == nil || !strings.Contains(err.Error(), `"other"`) || got != nil {
+		t.Errorf("GetCollector(\"other\") = (%v, %v), want unknown adapter error", got, err)
 	}
 }
 
@@ -243,20 +247,20 @@ func TestRegistryGetSearcher(t *testing.T) {
 	}
 }
 
-// TestRegistryParse ParseLink 只问 LinkResolver、ParseCollectionLink 只问 CollectionAdapter，均按注册顺序匹配。
+// TestRegistryParse ParseEpisodeLink 只问 EpisodeLinker、ResolveCollectionLink 只问 Collector，均按注册顺序匹配。
 func TestRegistryParse(t *testing.T) {
 	methods := map[string]func(ctx context.Context, r *Registry, link string) (Adapter, string, error){
-		"ParseLink": func(ctx context.Context, r *Registry, link string) (Adapter, string, error) {
-			adapter, ref, err := r.ParseLink(ctx, link)
+		"ParseEpisodeLink": func(ctx context.Context, r *Registry, link string) (Adapter, string, error) {
+			adapter, ref, err := r.ParseEpisodeLink(ctx, link)
 			return adapter, string(ref), err
 		},
-		"ParseCollectionLink": func(ctx context.Context, r *Registry, link string) (Adapter, string, error) {
-			adapter, candidates, err := r.ParseCollectionLink(ctx, link)
-			switch len(candidates) {
+		"ResolveCollectionLink": func(ctx context.Context, r *Registry, link string) (Adapter, string, error) {
+			res, err := r.ResolveCollectionLink(ctx, link, "")
+			switch len(res.Candidates) {
 			case 0:
-				return adapter, "", err
+				return res.Adapter, "", err
 			case 1:
-				return adapter, string(candidates[0].Ref), err
+				return res.Adapter, string(res.Candidates[0].Ref), err
 			}
 			return nil, "", errors.New("候选不止一个")
 		},
@@ -297,7 +301,7 @@ func TestRegistryParse(t *testing.T) {
 					t.Errorf("询问次数 = %v, want %v", got, tt.wantAsked)
 				}
 				wantLinkOnlyAsked := 0
-				if method == "ParseLink" {
+				if method == "ParseEpisodeLink" {
 					wantLinkOnlyAsked = 1
 				}
 				if linkOnly.asked != wantLinkOnlyAsked {
@@ -341,8 +345,8 @@ func TestRegistryDescriptors(t *testing.T) {
 			{ID: "full", Name: "full", Capabilities: Capabilities{Link: true, CollectionLink: true, Search: false}, Auth: nil},
 			{ID: "search", Name: "可搜源", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: true}, Auth: nil},
 			{ID: "noauth", Name: "无需凭据", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: false}, Auth: nil},
-			{ID: "authed", Name: "已配置", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: false}, Auth: &AuthStatus{Configured: true}},
-			{ID: "unauthed", Name: "未配置", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: false}, Auth: &AuthStatus{Configured: false, Detail: "缺少 Token"}},
+			{ID: "authed", Name: "已配置", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: false}, Auth: &AuthStatus{Configured: true, Checkable: true}},
+			{ID: "unauthed", Name: "未配置", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: false}, Auth: &AuthStatus{Configured: false, Detail: "缺少 Token", Checkable: true}},
 		}
 		got := r.Descriptors()
 		if diff := cmp.Diff(want, got); diff != "" {
@@ -355,20 +359,20 @@ func TestRegistryExtractURLFromShareText(t *testing.T) {
 	a := newFakeLinker("https")
 	r := NewRegistry(a)
 
-	gotAdapter, ref, err := r.ParseLink(t.Context(), "【星海旅人 第1集】 https://b23.tv/abc123，快来看！")
+	gotAdapter, ref, err := r.ParseEpisodeLink(t.Context(), "【星海旅人 第1集】 https://b23.tv/abc123，快来看！")
 	if err != nil {
-		t.Fatalf("ParseLink(share text) err = %v", err)
+		t.Fatalf("ParseEpisodeLink(share text) err = %v", err)
 	}
 	if gotAdapter != a || string(ref) != `"//b23.tv/abc123"` {
-		t.Errorf("ParseLink = (%v, %s), want (https, \"//b23.tv/abc123\")", gotAdapter, ref)
+		t.Errorf("ParseEpisodeLink = (%v, %s), want (https, \"//b23.tv/abc123\")", gotAdapter, ref)
 	}
 
-	gotColAdapter, cands, err := r.ParseCollectionLink(t.Context(), "分享合集：https://b23.tv/abc123）")
+	gotColRes, err := r.ResolveCollectionLink(t.Context(), "分享合集：https://b23.tv/abc123）", "")
 	if err != nil {
-		t.Fatalf("ParseCollectionLink(share text) err = %v", err)
+		t.Fatalf("ResolveCollectionLink(share text) err = %v", err)
 	}
-	if gotColAdapter != a || len(cands) != 1 || string(cands[0].Ref) != `"//b23.tv/abc123"` {
-		t.Errorf("ParseCollectionLink = (%v, %+v)", gotColAdapter, cands)
+	if gotColRes.Adapter != a || len(gotColRes.Candidates) != 1 || string(gotColRes.Candidates[0].Ref) != `"//b23.tv/abc123"` {
+		t.Errorf("ResolveCollectionLink = %+v", gotColRes)
 	}
 }
 
@@ -522,12 +526,12 @@ type fakeResolvableAdapter struct {
 }
 
 var (
-	_ LinkResolver          = (*fakeResolvableAdapter)(nil)
-	_ CollectionAdapter     = (*fakeResolvableAdapter)(nil)
-	_ CollectionLinkMatcher = (*fakeResolvableAdapter)(nil)
+	_ EpisodeLinker     = (*fakeResolvableAdapter)(nil)
+	_ Collector         = (*fakeResolvableAdapter)(nil)
+	_ SharedLinkMatcher = (*fakeResolvableAdapter)(nil)
 )
 
-func (f *fakeResolvableAdapter) ParseLink(_ context.Context, link string) (Ref, error) {
+func (f *fakeResolvableAdapter) ParseEpisodeLink(_ context.Context, link string) (Ref, error) {
 	if f.parseLinkFn == nil {
 		return nil, ErrUnrecognized
 	}
@@ -692,11 +696,11 @@ func TestRegistryResolveLink(t *testing.T) {
 			Adapter:     "bahamut",
 			AdapterName: "动画疯",
 			Title:       "剧场版 铃芽之旅",
-			Groups: []ResolvedGroup{
+			Groups: []EpisodeGroup{
 				{
 					Group:      "category:1",
 					GroupLabel: "电影",
-					Items: []ResolvedEpisode{
+					Items: []EpisodeOption{
 						{EpisodeNumber: "1", Title: "第1话 正片", Target: "ep1"},
 						{EpisodeNumber: "電影", Title: "[電影]", Target: "epSp"},
 					},
@@ -704,7 +708,7 @@ func TestRegistryResolveLink(t *testing.T) {
 				{
 					Group:      "category:4",
 					GroupLabel: "中文电影",
-					Items: []ResolvedEpisode{
+					Items: []EpisodeOption{
 						{EpisodeNumber: "", Title: "中文配音正片", Target: "epZh"},
 					},
 				},
@@ -717,7 +721,7 @@ func TestRegistryResolveLink(t *testing.T) {
 			t.Errorf("listAsked = %d, want 1 (prefilled candidate must not refetch)", a.listAsked)
 		}
 
-		// 显式指定 adapter 直接展开，不走 ParseLink
+		// 显式指定 adapter 直接展开，不走 ParseEpisodeLink
 		gotExplicit, err := r.ResolveLink(t.Context(), "https://ani.gamer.com.tw/animeRef.php?sn=100", "bahamut")
 		if err != nil {
 			t.Fatalf("ResolveLink(explicit) error = %v", err)

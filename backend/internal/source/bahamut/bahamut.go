@@ -1,7 +1,7 @@
 // Package bahamut 巴哈姆特动画疯源适配器。
 //
 // 文件划分：
-//   - bahamut.go：Adapter 核心方法（ID、Name、Describe、ParseLink、Fetch）与单集 ref；
+//   - bahamut.go：Adapter 核心方法（ID、Name、Describe、ParseEpisodeLink、Fetch）与单集 ref；
 //   - link.go：动画疯单集页（animeVideo.php）与作品页（animeRef.php）链接解析；
 //   - client.go：HTTP 客户端（移动端 UA、可选独立代理、全局令牌桶、重试退避与错误归类）；
 //   - video.go：单集与作品元数据查询（video.php）及分集集号解码；
@@ -44,16 +44,16 @@ func (v ref) encode() source.Ref {
 	return b
 }
 
-// Adapter 动画疯源适配器，实现单集链接绑定、合集季绑定与作品/分集搜索；无需登录凭据，不实现 AuthReporter。
+// Adapter 动画疯源适配器，实现单集链接绑定、合集季绑定与作品/分集搜索；无需登录凭据，不实现 Authenticator。
 type Adapter struct {
 	client *client
 }
 
 var (
-	_ source.Adapter           = (*Adapter)(nil)
-	_ source.LinkResolver      = (*Adapter)(nil)
-	_ source.CollectionAdapter = (*Adapter)(nil)
-	_ source.Searcher          = (*Adapter)(nil)
+	_ source.Adapter       = (*Adapter)(nil)
+	_ source.EpisodeLinker = (*Adapter)(nil)
+	_ source.Collector     = (*Adapter)(nil)
+	_ source.Searcher      = (*Adapter)(nil)
 )
 
 // New 构造动画疯适配器，不做网络 IO；同一进程只应有一个实例以共用令牌桶。
@@ -98,8 +98,8 @@ func (a *Adapter) ResolveTarget(target string) (source.Ref, error) {
 	return ref{VideoSN: sn}.encode(), nil
 }
 
-// ParseLink 识别集面板粘贴的动画疯单集链接；作品页链接提示去季面板绑定合集。
-func (a *Adapter) ParseLink(_ context.Context, link string) (source.Ref, error) {
+// ParseEpisodeLink 识别集面板粘贴的动画疯单集链接；作品页链接提示去季面板绑定合集。
+func (a *Adapter) ParseEpisodeLink(_ context.Context, link string) (source.Ref, error) {
 	t, err := parseLink(link)
 	if err != nil {
 		return nil, err

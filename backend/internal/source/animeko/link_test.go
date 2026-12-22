@@ -28,9 +28,9 @@ func TestParseLinkAndRegistryShareText(t *testing.T) {
 		}
 		const wantRef = `{"episodeId":1227087}`
 		for _, link := range links {
-			got, err := a.ParseLink(t.Context(), link)
+			got, err := a.ParseEpisodeLink(t.Context(), link)
 			if err != nil {
-				t.Errorf("ParseLink(%q) error = %v", link, err)
+				t.Errorf("ParseEpisodeLink(%q) error = %v", link, err)
 				continue
 			}
 			if source.CanonicalRef(got) != wantRef {
@@ -40,9 +40,9 @@ func TestParseLinkAndRegistryShareText(t *testing.T) {
 	})
 
 	t.Run("经 Registry 识别含链接的分享文本", func(t *testing.T) {
-		resolved, got, err := reg.ParseLink(t.Context(), "【葬送的芙莉莲 第1话】 https://bgm.tv/ep/1227087 快来看！")
+		resolved, got, err := reg.ParseEpisodeLink(t.Context(), "【葬送的芙莉莲 第1话】 https://bgm.tv/ep/1227087 快来看！")
 		if err != nil {
-			t.Fatalf("Registry.ParseLink error = %v", err)
+			t.Fatalf("Registry.ParseEpisodeLink error = %v", err)
 		}
 		if resolved.ID() != "animeko" || source.CanonicalRef(got) != `{"episodeId":1227087}` {
 			t.Errorf("resolved=(%q, %s), want (animeko, {\"episodeId\":1227087})", resolved.ID(), got)
@@ -55,7 +55,7 @@ func TestParseLinkAndRegistryShareText(t *testing.T) {
 			"https://www.bangumi.tv/subject/400602/",
 			"chii.in/subject/400602",
 		} {
-			_, err := a.ParseLink(t.Context(), link)
+			_, err := a.ParseEpisodeLink(t.Context(), link)
 			assertSourceErr(t, err, source.InvalidLink, "季面板")
 		}
 	})
@@ -71,9 +71,9 @@ func TestParseLinkAndRegistryShareText(t *testing.T) {
 			"ftp://bgm.tv/ep/1227087",
 			"not-a-url",
 		} {
-			_, err := a.ParseLink(t.Context(), link)
+			_, err := a.ParseEpisodeLink(t.Context(), link)
 			if !errors.Is(err, source.ErrUnrecognized) {
-				t.Errorf("ParseLink(%q) err = %v, want ErrUnrecognized", link, err)
+				t.Errorf("ParseEpisodeLink(%q) err = %v, want ErrUnrecognized", link, err)
 			}
 		}
 	})
@@ -92,7 +92,7 @@ func TestParseLinkAndRegistryShareText(t *testing.T) {
 			"https://bgm.tv/subject/400602/reviews",
 			"https://bgm.tv/user/12345",
 		} {
-			_, err := a.ParseLink(t.Context(), link)
+			_, err := a.ParseEpisodeLink(t.Context(), link)
 			assertSourceErr(t, err, source.InvalidLink, "")
 		}
 	})
@@ -122,8 +122,8 @@ func TestDescribeAndDescribeCollection(t *testing.T) {
 	if a.ID() != "animeko" || a.Name() != "Animeko" {
 		t.Fatalf("ID/Name = (%q, %q), want (animeko, Animeko)", a.ID(), a.Name())
 	}
-	if _, ok := any(a).(source.AuthReporter); ok {
-		t.Fatal("Animeko 不应实现 AuthReporter")
+	if _, ok := any(a).(source.Authenticator); ok {
+		t.Fatal("Animeko 不应实现 Authenticator")
 	}
 
 	d, err := a.Describe(source.Ref(`{"episodeId":1227087}`))

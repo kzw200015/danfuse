@@ -67,8 +67,8 @@ func (a *Adapter) searchAnime(ctx context.Context, kw string) ([]source.SearchWo
 	return out, nil
 }
 
-// ResolveCollectionByWork 按 SearchWork.WorkID（十进制 animeSn）解析该作品的候选合集列表。
-func (a *Adapter) ResolveCollectionByWork(ctx context.Context, workID string) ([]source.CollectionCandidate, error) {
+// WorkCollections 按 SearchWork.WorkID（十进制 animeSn）解析该作品的候选合集列表。
+func (a *Adapter) WorkCollections(ctx context.Context, workID string) ([]source.CollectionCandidate, error) {
 	animeSN, err := parsePositiveSN(workID, "无效的动画疯作品编号", "workId")
 	if err != nil {
 		return nil, err
@@ -80,8 +80,8 @@ func (a *Adapter) ResolveCollectionByWork(ctx context.Context, workID string) ([
 	return buildCollectionCandidates(info, 0)
 }
 
-// ListWorkEpisodes 按 SearchWork.WorkID 列出按分组有序的可选分集及不透明单集目标标识（videoSn）。
-func (a *Adapter) ListWorkEpisodes(ctx context.Context, workID string) ([]source.WorkEpisode, error) {
+// WorkEpisodes 按 SearchWork.WorkID 列出按分组有序的可选分集及不透明单集目标标识（videoSn）。
+func (a *Adapter) WorkEpisodes(ctx context.Context, workID string) ([]source.WorkEpisode, error) {
 	animeSN, err := parsePositiveSN(workID, "无效的动画疯作品编号", "workId")
 	if err != nil {
 		return nil, err

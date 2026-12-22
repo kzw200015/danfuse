@@ -24,8 +24,8 @@ type fakeAdapter struct {
 }
 
 var (
-	_ source.LinkResolver      = (*fakeAdapter)(nil)
-	_ source.CollectionAdapter = (*fakeAdapter)(nil)
+	_ source.EpisodeLinker = (*fakeAdapter)(nil)
+	_ source.Collector     = (*fakeAdapter)(nil)
 )
 
 type fakeRef struct {
@@ -59,7 +59,7 @@ func (fakeAdapter) ResolveTarget(target string) (source.Ref, error) {
 	return testenv.ResolveFakeTarget(target)
 }
 
-func (fakeAdapter) ParseLink(_ context.Context, link string) (source.Ref, error) {
+func (fakeAdapter) ParseEpisodeLink(_ context.Context, link string) (source.Ref, error) {
 	name, ok := strings.CutPrefix(link, "fake/")
 	if !ok {
 		return nil, source.ErrUnrecognized

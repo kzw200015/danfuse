@@ -186,7 +186,7 @@ func (h *Handler) ListSourceWorkEpisodes(w http.ResponseWriter, r *http.Request)
 	ctx, cancel := context.WithTimeout(r.Context(), source.FetchTimeout)
 	defer cancel()
 
-	eps, err := searcher.ListWorkEpisodes(ctx, workID)
+	eps, err := searcher.WorkEpisodes(ctx, workID)
 	if err != nil {
 		return mapSourceError(err)
 	}
