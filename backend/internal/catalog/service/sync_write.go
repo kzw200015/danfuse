@@ -21,7 +21,7 @@ func (s *SyncService) syncCatalog(lease *database.Lease, run *syncRun) error {
 	ctx := lease.Context()
 	knownRows, err := s.q.ListKnownPosterTags(ctx)
 	if err != nil {
-		return fmt.Errorf("读取已有海报标记失败：%w", err)
+		return fmt.Errorf("list known poster tags: %w", err)
 	}
 	knownPosterTags := make(map[string]string, len(knownRows))
 	for _, r := range knownRows {
@@ -67,7 +67,7 @@ func (s *SyncService) saveProgress(lease *database.Lease, run *syncRun) error {
 	if err := lease.InTx(ctx, func(tx pgx.Tx) error {
 		return s.q.WithTx(tx).UpdateSyncRun(ctx, p)
 	}); err != nil {
-		return fmt.Errorf("保存同步进度失败：%w", err)
+		return fmt.Errorf("save sync progress: %w", err)
 	}
 	run.savedWarnings = len(run.warnings)
 	return nil
@@ -89,7 +89,7 @@ func (s *SyncService) syncItem(lease *database.Lease, run *syncRun, item catalog
 
 	created, err := s.writeSeries(lease, *item.Series)
 	if err != nil {
-		return fmt.Errorf("写入「%s」失败：%w", item.Name, err)
+		return fmt.Errorf("write series %q: %w", item.Name, err)
 	}
 	if err := item.Series.PosterErr; err != nil {
 		run.warn(fmt.Sprintf("%s：下载海报失败：%s", item.Name, failureReason(err)))

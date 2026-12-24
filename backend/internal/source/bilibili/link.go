@@ -43,7 +43,7 @@ func (t target) unsupported(message string) error {
 	if t.short == "" {
 		return source.ErrUnrecognized
 	}
-	return &source.Error{Kind: source.InvalidLink, Message: message, Err: fmt.Errorf("%s 跳转到 %s", t.short, t.to)}
+	return &source.Error{Kind: source.InvalidLink, Message: message, Err: fmt.Errorf("%s redirects to %s", t.short, t.to)}
 }
 
 const (

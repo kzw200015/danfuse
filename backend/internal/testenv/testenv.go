@@ -24,16 +24,18 @@ import (
 	chconvertsvc "github.com/kzw200015/danfuse/backend/internal/chconvert/service"
 	dandansvc "github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	exportsvc "github.com/kzw200015/danfuse/backend/internal/export/service"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
-// Env 按 app.New 的依赖关系组装好的各领域 service。后台循环（同步、补建、定时拉取）都不运行，
-// 要它们时测试自己构造、用 RunInBackground 运行。
+// Env 按 app.New 的依赖关系组装好的各领域 service。常驻后台任务默认未注册，
+// 需要时在 synctest 气泡里调用 StartBackground 启动；测试结束时自动 Shutdown Background。
 type Env struct {
 	Pool           *pgxpool.Pool
+	Background     *background.Manager
 	Bindings       *bindingsvc.Service
 	SeasonBindings *seasonbindingsvc.Service // 追更的时间规则取配置项的默认值
 	Catalog        *catalogsvc.Service
@@ -55,12 +57,15 @@ func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *
 	t.Helper()
 	logger := Logger(t)
 	sources := source.NewRegistry(adapters...)
-	bindings := bindingsvc.NewService(pool, sources, logger)
-	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, config.Defaults().Follow, logger)
+	bg := background.NewManager()
+	t.Cleanup(bg.Shutdown) // 在关闭连接池之前停掉在途后台任务
+	bindings := bindingsvc.NewService(pool, sources, bg, logger)
+	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, config.Defaults().Follow, logger)
 	blockedWords := blockwordsvc.NewService(pool)
 	chConverts := chconvertsvc.NewService(pool)
 	return &Env{
 		Pool:           pool,
+		Background:     bg,
 		Bindings:       bindings,
 		SeasonBindings: seasonBindings,
 		Catalog:        catalogsvc.NewService(pool, &FakeCatalog{}, bindings, seasonBindings),
@@ -211,21 +216,18 @@ func AssertInvariants(t testing.TB, pool *pgxpool.Pool) {
 	}
 }
 
-// RunInBackground 在后台运行 svc.Run，等它做完启动时的清理再返回（要在 synctest 的气泡里调用）。
-// 返回的 stop 取消 Run 并等它返回；测试结束时也会自动调用。
-func RunInBackground(t testing.TB, svc interface{ Run(context.Context) }) (stop func()) {
+// StartBackground 依次调用 starters.Start 注册常驻任务并登记测试结束时的优雅停机，
+// 等启动初始化收尾后返回（要在 synctest 的气泡里调用）。
+// 返回的 stop 关闭后台管理器并等全部任务退出；测试结束时也会自动调用。
+func StartBackground(t testing.TB, bg *background.Manager, starters ...interface{ Start() error }) (stop func()) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		svc.Run(ctx)
-	}()
-	stop = sync.OnceFunc(func() {
-		cancel()
-		<-done
-	})
+	stop = bg.Shutdown
 	t.Cleanup(stop) // 在关闭连接池之前
+	for _, s := range starters {
+		if err := s.Start(); err != nil {
+			t.Fatalf("start background service %T: %v", s, err)
+		}
+	}
 	synctest.Wait()
 	return stop
 }

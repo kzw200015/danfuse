@@ -37,7 +37,7 @@ func seasonBindingServer(t *testing.T, pool *pgxpool.Pool, adapter source.Adapte
 	seedCatalog(t, pool)
 
 	env := testenv.NewWithPool(t, pool, adapter)
-	testenv.RunInBackground(t, env.SeasonBindings)
+	testenv.StartBackground(t, env.Background, env.SeasonBindings)
 
 	return newServer(app.Handlers{
 		Catalog:       cataloghandler.NewHandler(env.Catalog),
@@ -634,7 +634,7 @@ func TestSeasonBindingOffsetAPI(t *testing.T) {
 		}
 		env := testenv.NewWithPool(t, pool, src)
 		testenv.SeedEpisodes(t, pool)
-		testenv.RunInBackground(t, env.SeasonBindings)
+		testenv.StartBackground(t, env.Background, env.SeasonBindings)
 
 		srv := newServer(app.Handlers{
 			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, uploadLimits),
@@ -840,7 +840,7 @@ func TestSeasonBindingSearchAndDisambiguationAPI(t *testing.T) {
 			Videos: testenv.FakeVideos("dd1"),
 		}
 		env := testenv.NewWithPool(t, pool, animeko, dandan)
-		testenv.RunInBackground(t, env.SeasonBindings)
+		testenv.StartBackground(t, env.Background, env.SeasonBindings)
 		srv := newServer(app.Handlers{
 			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, uploadLimits),
 		}, nil)

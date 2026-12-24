@@ -111,7 +111,7 @@ func (a *Adapter) ParseEpisodeLink(_ context.Context, link string) (source.Ref, 
 		return nil, &source.Error{
 			Kind:    source.InvalidLink,
 			Message: "动画疯作品链接请在季面板绑定合集",
-			Err:     fmt.Errorf("animeRef sn %d 是作品页", t.sn),
+			Err:     fmt.Errorf("bahamut: animeRef sn %d is a collection page", t.sn),
 		}
 	}
 	return nil, source.ErrUnrecognized

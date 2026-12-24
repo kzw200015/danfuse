@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -57,20 +58,16 @@ const (
 // 拉取（网络请求）都在事务之外，拉完才开写入事务，写入事务开头按全局偏序获取事务级咨询锁（结构共享锁 → 绑定对象锁），
 // 并发靠事务级咨询锁、外键级联和唯一约束。
 type Service struct {
-	pool        *pgxpool.Pool
-	q           *dao.Queries
-	sources     *source.Registry
-	logger      *slog.Logger
-	refetchLoop *background.Loop
+	pool    *pgxpool.Pool
+	q       *dao.Queries
+	sources *source.Registry
+	bg      *background.Manager
+	logger  *slog.Logger
+	taskSeq atomic.Uint64
 }
 
-func NewService(pool *pgxpool.Pool, sources *source.Registry, logger *slog.Logger) *Service {
-	return &Service{pool: pool, q: dao.New(pool), sources: sources, logger: logger, refetchLoop: background.NewLoop()}
-}
-
-// Run 运行按季批量重新拉取的后台循环，阻塞到 ctx 取消并等待进行中的批量重拉收尾。
-func (s *Service) Run(ctx context.Context) {
-	s.refetchLoop.Run(ctx, nil, nil)
+func NewService(pool *pgxpool.Pool, sources *source.Registry, bg *background.Manager, logger *slog.Logger) *Service {
+	return &Service{pool: pool, q: dao.New(pool), sources: sources, bg: bg, logger: logger}
 }
 
 // inTx 在短事务里执行 fn；持有租约时先校验 fencing token 并收紧服务端事务超时。

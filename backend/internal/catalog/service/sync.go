@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -46,11 +47,15 @@ var (
 // internalErrorMessage 同步遇到服务器内部错误时存在同步记录上给管理界面看的原因，完整的错误进日志。
 const internalErrorMessage = "服务器内部错误，详见日志"
 
+// syncScheduleTaskID 定时同步在后台任务管理器里的唯一标识。
+const syncScheduleTaskID = "catalog:sync:schedule"
+
 // SyncService 同步：触发、定时、互斥、同步核心（按剧写入目录，见 sync_write.go）、同步记录。
 //
-// 生命周期：App.Run 运行 Run(ctx)；手动触发经 Trigger 交给 Run 的循环（background.Loop），同步开始后返回。每次同步在独立的 goroutine 里执行，
-// 用的是 Run 的 ctx（应用级），不是 HTTP 请求的 ctx。ctx 取消时这次同步记为 interrupted，Run 等它写完记录再返回，
-// 之后 main 才关闭连接池。
+// 生命周期：Start 向中心后台任务管理器（background.Manager）注册清理与定时同步任务；
+// 手动触发与定时到点均经 Manager.Add 启动独立生命周期的同步子任务，同步开始后返回。
+// 每次同步在独立的 goroutine 里执行，使用的是子任务独立的后台 ctx，不是 HTTP 请求的 ctx。
+// ctx 取消时这次同步记为 interrupted，Manager.Shutdown 等它写完记录再返回，之后 main 才关闭连接池。
 //
 // 互斥靠同步的租约（database.LeaseSync），多实例同样成立：每次同步持有租约直到结束，用租约的 ctx 执行，
 // 租约丢失时这次同步同样记为 interrupted。已有同步在跑时，定时的触发被丢弃、只记日志，手动的触发返回 409。
@@ -58,52 +63,99 @@ type SyncService struct {
 	pool          *pgxpool.Pool // 开事务，拿同步的租约
 	q             *dao.Queries
 	catalogSource catalog.Source // nil 表示未配置目录源
+	bg            *background.Manager
 	interval      time.Duration
 	keepRuns      int32 // 同步记录保留最近几次
 	logger        *slog.Logger
-	loop          *background.Loop // Run 的循环：定时与手动触发，进行中的同步
+	taskSeq       atomic.Uint64
 }
 
-func NewSyncService(pool *pgxpool.Pool, catalogSource catalog.Source, cfg config.Sync, logger *slog.Logger) *SyncService {
+func NewSyncService(pool *pgxpool.Pool, catalogSource catalog.Source, bg *background.Manager, cfg config.Sync, logger *slog.Logger) *SyncService {
 	return &SyncService{
 		pool:          pool,
 		q:             dao.New(pool),
 		catalogSource: catalogSource,
+		bg:            bg,
 		interval:      cfg.Interval,
 		keepRuns:      cfg.KeepRuns,
 		logger:        logger,
-		loop:          background.NewLoop(),
 	}
 }
 
-// Run 后台循环，阻塞到 ctx 取消；返回前等进行中的同步写完最终状态。只能调用一次。
-// 启动时先清理残留的 running；配置了目录源且 interval > 0 时，距最近一次同步（含手动触发的，按开始时间）满一个间隔就定时同步：
+// Start 向后台任务管理器注册启动清理与定时同步任务。
+// 任务启动时先清理残留的 running；配置了目录源且 interval > 0 时，距最近一次同步（含手动触发的，按开始时间）满一个间隔就定时同步：
 // 下一次的时间从同步记录算，重启不会推迟，启动时已经到期（或从没同步过）就立即同步。
-func (s *SyncService) Run(ctx context.Context) {
-	s.cleanupStale(ctx)
+func (s *SyncService) Start() error {
+	return s.bg.Add(syncScheduleTaskID, s.runSchedule)
+}
 
-	if s.catalogSource == nil || s.interval <= 0 {
-		s.loop.Run(ctx, nil, nil)
+func (s *SyncService) runSchedule(ctx context.Context) {
+	s.cleanupStale(ctx)
+	if ctx.Err() != nil || s.catalogSource == nil || s.interval <= 0 {
 		return
 	}
-	timer := time.NewTimer(s.untilDue(ctx))
-	defer timer.Stop()
-	s.loop.Run(ctx, timer.C, func(ctx context.Context) {
-		// 到点时再算一次：定时器设下之后可能有过手动触发的同步。开始了的话距下一次正好一个间隔，
-		// 没开始（其他实例或手动触发的同步在跑）时从那次同步算；仍然到期（开始失败）时等一个间隔再试，不连续重试
+
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+
+	for {
+		// 启动时和每次到点时都重算：定时器设下之后可能有过手动触发的同步。
 		d := s.untilDue(ctx)
-		var task background.Task
+		if ctx.Err() != nil {
+			return
+		}
 		if d <= 0 {
-			task = s.startScheduled(ctx)
-			if d = s.untilDue(ctx); d <= 0 {
-				d = s.interval
+			next, ok := s.nextAfterScheduled(ctx)
+			if !ok {
+				return
 			}
+			d = next
 		}
-		timer.Reset(d)
-		if task != nil {
-			task(ctx)
+		if ctx.Err() != nil {
+			return
 		}
-	})
+
+		if timer == nil {
+			timer = time.NewTimer(d)
+		} else {
+			timer.Reset(d)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// nextAfterScheduled 发起一次定时同步并算出距下一次检查的等待时长；管理器关闭或 ctx 取消时返回 ok=false。
+func (s *SyncService) nextAfterScheduled(ctx context.Context) (time.Duration, bool) {
+	next, err := s.startScheduled()
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, background.ErrStopped) {
+			return 0, false
+		}
+		s.logger.Error("schedule sync task failed", "error", err)
+		return s.interval, true
+	}
+	// 已有同步在跑（next == 0）时按正在进行的那次同步算下一次；仍到期则兜底一个间隔，不连续重试。
+	if next <= 0 {
+		if next = s.untilDue(ctx); next <= 0 {
+			next = s.interval
+		}
+	}
+	return next, true
+}
+
+func (s *SyncService) nextTaskID(trigger string) string {
+	return fmt.Sprintf("catalog:sync:%s:%d", trigger, s.taskSeq.Add(1))
 }
 
 // untilDue 距下一次定时同步还有多久：最近一次同步的开始时间加一个间隔，减去现在；已经到期时不大于 0，从没同步过时为 0。
@@ -124,25 +176,55 @@ func (s *SyncService) untilDue(ctx context.Context) time.Duration {
 
 // Trigger 手动触发一次同步，同步开始后立即返回它的 ID，同步在后台进行。
 // 未配置目录源返回 errNoCatalogSource；已有同步在跑（包括其他实例）返回 errSyncRunning；
-// Run 已经返回（服务正在关闭）时返回 errShuttingDown（503），不拖住优雅关闭。
+// 后台管理器已停止接收（服务正在关闭）时返回 errShuttingDown（503），不拖住优雅关闭。
 func (s *SyncService) Trigger(ctx context.Context) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	if s.catalogSource == nil {
 		return 0, errNoCatalogSource
 	}
-	var runID int64
-	err := s.loop.Start(ctx, func(ctx context.Context) (background.Task, error) {
-		lease, err := s.acquire(ctx)
+	type triggerResult struct {
+		runID int64
+		err   error
+	}
+	ready := make(chan triggerResult, 1)
+	err := s.bg.Add(s.nextTaskID(triggerManual), func(taskCtx context.Context) {
+		lease, err := s.acquire(taskCtx)
 		if err != nil {
-			return nil, err
+			if taskCtx.Err() != nil {
+				ready <- triggerResult{err: errShuttingDown.Wrap(err)}
+				return
+			}
+			ready <- triggerResult{err: err}
+			return
 		}
-		var task background.Task
-		runID, task, err = s.prepareStart(lease, triggerManual)
-		return task, err
+		runID, err := s.createRun(lease, triggerManual)
+		if err != nil {
+			lease.Release()
+			if taskCtx.Err() != nil {
+				ready <- triggerResult{err: errShuttingDown.Wrap(err)}
+				return
+			}
+			ready <- triggerResult{err: err}
+			return
+		}
+		ready <- triggerResult{runID: runID}
+		defer lease.Release()
+		s.execute(lease, runID)
 	})
 	if errors.Is(err, background.ErrStopped) {
 		return 0, errShuttingDown.Wrap(err)
 	}
-	return runID, err
+	if err != nil {
+		return 0, fmt.Errorf("start manual sync task: %w", err)
+	}
+	select {
+	case res := <-ready:
+		return res.runID, res.err
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
 }
 
 // SyncRunSummary 同步记录的列表项，不含警告正文。
@@ -247,26 +329,54 @@ func (s *SyncService) interruptStaleInTx(ctx context.Context, q *dao.Queries) er
 	return nil
 }
 
-// startScheduled 准备一次定时同步，出错（包括已有同步在跑）只记日志并返回 nil。
+// startScheduled 向后台任务管理器提交一次定时同步子任务，等待其完成拿租约与写初始记录后返回下一次检查的等待时长，
+// 业务出错（包括已有同步在跑）只记日志。
 // 拿到租约之后再确认一次仍然到期（判定到期之后、拿到租约之前，其他实例可能刚做完一次同步），不到期时什么都不做，
 // 多实例同时到点时不会接连同步两次。
-func (s *SyncService) startScheduled(ctx context.Context) background.Task {
-	lease, err := s.acquire(ctx)
-	var task background.Task
-	if err == nil {
-		if s.untilDue(lease.Context()) > 0 {
-			lease.Release()
-			return nil
+func (s *SyncService) startScheduled() (time.Duration, error) {
+	ready := make(chan time.Duration, 1)
+	err := s.bg.Add(s.nextTaskID(triggerSchedule), func(taskCtx context.Context) {
+		lease, runID, next := s.prepareScheduled(taskCtx)
+		ready <- next
+		if lease == nil {
+			return
 		}
-		_, task, err = s.prepareStart(lease, triggerSchedule)
+		defer lease.Release()
+		s.execute(lease, runID)
+	})
+	if err != nil {
+		return 0, err
 	}
-	switch {
-	case errors.Is(err, errSyncRunning):
-		s.logger.Info("sync already running, skipped", "trigger", triggerSchedule)
-	case err != nil && ctx.Err() == nil:
-		s.logger.Error("start sync failed", "trigger", triggerSchedule, "error", err)
+	return <-ready, nil
+}
+
+// prepareScheduled 持租约准备一次定时同步：成功返回 (lease, runID, s.interval)；
+// 跳过或出错时释放租约并返回 lease=nil 及下一次等待时长（已有同步在跑返回 0，交由调用方按那次同步算）。
+func (s *SyncService) prepareScheduled(ctx context.Context) (*database.Lease, int64, time.Duration) {
+	lease, err := s.acquire(ctx)
+	if err != nil {
+		if errors.Is(err, errSyncRunning) {
+			s.logger.Info("sync already running, skipped", "trigger", triggerSchedule)
+			return nil, 0, 0
+		}
+		if ctx.Err() == nil {
+			s.logger.Error("start sync failed", "trigger", triggerSchedule, "error", err)
+		}
+		return nil, 0, s.interval
 	}
-	return task
+	if d := s.untilDue(lease.Context()); d > 0 {
+		lease.Release()
+		return nil, 0, d
+	}
+	runID, err := s.createRun(lease, triggerSchedule)
+	if err != nil {
+		lease.Release()
+		if ctx.Err() == nil {
+			s.logger.Error("start sync failed", "trigger", triggerSchedule, "error", err)
+		}
+		return nil, 0, s.interval
+	}
+	return lease, runID, s.interval
 }
 
 // acquire 拿同步的租约；拿不到时返回 errSyncRunning。
@@ -279,20 +389,6 @@ func (s *SyncService) acquire(ctx context.Context) (*database.Lease, error) {
 		return nil, errSyncRunning
 	}
 	return lease, nil
-}
-
-// prepareStart 持有同步的租约时准备一次同步：清理残留的 running → 删掉最近 sync.keep_runs 次以前的记录 → 插入 running 记录 →
-// 返回这次同步的 ID 与后台执行任务。租约交给任务持有到结束，开始失败时释放。
-func (s *SyncService) prepareStart(lease *database.Lease, trigger string) (int64, background.Task, error) {
-	runID, err := s.createRun(lease, trigger)
-	if err != nil {
-		lease.Release()
-		return 0, nil, err
-	}
-	return runID, func(context.Context) {
-		defer lease.Release()
-		s.execute(lease, runID)
-	}, nil
 }
 
 func (s *SyncService) createRun(lease *database.Lease, trigger string) (int64, error) {

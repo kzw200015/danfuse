@@ -10,6 +10,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 )
@@ -106,11 +107,12 @@ func Item(s *catalog.Series, warnings ...string) catalog.Item {
 	return catalog.Item{Name: s.Title, Series: s, Warnings: warnings}
 }
 
-// StartSync 构造不开定时同步的 SyncService 并在后台运行 Run（要在 synctest 的气泡里调用）。src 为 nil 表示未配置目录源。
+// StartSync 构造不开定时同步的 SyncService 并启动后台管理器（要在 synctest 的气泡里调用）。src 为 nil 表示未配置目录源。
 func StartSync(t *testing.T, pool *pgxpool.Pool, src catalog.Source) *catalogsvc.SyncService {
 	t.Helper()
-	svc := catalogsvc.NewSyncService(pool, src, config.Defaults().Sync, Logger(t))
-	RunInBackground(t, svc)
+	bg := background.NewManager()
+	svc := catalogsvc.NewSyncService(pool, src, bg, config.Defaults().Sync, Logger(t))
+	StartBackground(t, bg, svc)
 	return svc
 }
 

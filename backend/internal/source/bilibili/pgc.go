@@ -56,7 +56,7 @@ func (a *Adapter) episodeMeta(ctx context.Context, epID int64) (meta, error) {
 	all := s.allEpisodes()
 	i := slices.IndexFunc(all, func(e pgcEpisode) bool { return e.ID == epID })
 	if i < 0 {
-		return meta{}, sourceError(source.NotFound, fmt.Errorf("ep%d 不在 ss%d 的单集列表里", epID, s.SeasonID))
+		return meta{}, sourceError(source.NotFound, fmt.Errorf("ep%d not found in ss%d episode list", epID, s.SeasonID))
 	}
 	return s.meta(all[i])
 }
@@ -73,7 +73,7 @@ func (s seasonData) allEpisodes() []pgcEpisode {
 // meta 这一季里的一集：标题为"番剧名 集标题"（见 label）；时长从毫秒四舍五入到秒。
 func (s seasonData) meta(e pgcEpisode) (meta, error) {
 	if e.CID <= 0 {
-		return meta{}, sourceError(source.Upstream, fmt.Errorf("ep%d 没有 cid", e.ID))
+		return meta{}, sourceError(source.Upstream, fmt.Errorf("ep%d missing cid", e.ID))
 	}
 	return meta{cid: e.CID, title: joinNonEmpty(s.Title, e.label()), duration: int((e.Duration + 500) / 1000)}, nil
 }

@@ -435,8 +435,6 @@ func TestRefetchSeasonAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		testenv.RunInBackground(t, env.Bindings)
-
 		srv := newServer(app.Handlers{
 			Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits),
 		}, nil)

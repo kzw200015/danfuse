@@ -31,38 +31,42 @@ const (
 // internalErrorMessage 补建遇到服务器内部错误时存在季绑定、条目上给管理界面看的原因，完整的错误进日志。
 const internalErrorMessage = "服务器内部错误，详见日志"
 
-// Run 后台循环，阻塞到 ctx 取消；返回前等进行中的扫描和补建停下。只能调用一次。
-// 每隔 follow.scan_interval 在后台开始一次追更的扫描（见 scan），启动时不立即扫描；手动触发拿到租约就在后台开始补建，
-// 不同季绑定的补建互不等待（对平台的请求由适配器自己限速）。
-func (s *Service) Run(ctx context.Context) {
-	ticker := time.NewTicker(s.follow.ScanInterval)
-	defer ticker.Stop()
-	s.loop.Run(ctx, ticker.C, s.scan)
+// followTaskID 追更定时扫描在后台任务管理器里的唯一标识。
+const followTaskID = "season-binding:follow"
+
+// Start 向后台任务管理器注册追更定时扫描任务：每隔 follow.scan_interval 扫描一次，启动时不立即扫描。
+func (s *Service) Start() error {
+	return s.bg.Add(followTaskID, background.Periodic(s.follow.ScanInterval, s.scan))
 }
 
-// trigger 请 Run 的循环立即在后台补建一次。正在补建时返回 errBackfillRunning；
-// Run 停止接收（服务正在关闭）时返回 errShuttingDown（503），它包着 background.ErrStopped。
-func (s *Service) trigger(ctx context.Context, id int64, initial *listedSnapshot) error {
-	err := s.loop.Start(ctx, func(ctx context.Context) (background.Task, error) {
-		lease, err := s.tryBackfillLease(ctx, id)
+// trigger 立即向后台任务管理器提交一次补建子任务。正在补建时返回 errBackfillRunning；
+// 管理器停止接收（服务正在关闭）时返回 errShuttingDown（503），它包着 background.ErrStopped。
+func (s *Service) trigger(id int64, initial *listedSnapshot) error {
+	ready := make(chan error, 1)
+	taskID := fmt.Sprintf("season-binding:backfill:%d:%d", id, s.taskSeq.Add(1))
+	err := s.bg.Add(taskID, func(taskCtx context.Context) {
+		lease, err := s.tryBackfillLease(taskCtx, id)
 		if err != nil {
-			return nil, err
+			ready <- err
+			return
 		}
-		return func(context.Context) {
-			defer lease.Release()
-			s.backfill(lease, id, triggerManual, nil, initial)
-		}, nil
+		ready <- nil
+		defer lease.Release()
+		s.backfill(lease, id, triggerManual, nil, initial)
 	})
 	if errors.Is(err, background.ErrStopped) {
 		return errShuttingDown.Wrap(err)
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("start backfill task %d: %w", id, err)
+	}
+	return <-ready
 }
 
 // startBackfill 创建、保存、打开追更之后随即在后台补建一次：正在补建时不另起一轮；服务正在关闭时不补建，
 // 追更开着的季绑定重启后由扫描接着做。都不是这次请求的错误，只记日志。
 func (s *Service) startBackfill(ctx context.Context, id int64, initial *listedSnapshot) {
-	err := s.trigger(ctx, id, initial)
+	err := s.trigger(id, initial)
 	if err != nil && !errors.Is(err, errBackfillRunning) && !errors.Is(err, background.ErrStopped) && ctx.Err() == nil {
 		s.logger.ErrorContext(ctx, "start backfill failed", "season_binding_id", id, "error", err)
 	}
@@ -80,8 +84,9 @@ func (s *Service) tryBackfillLease(ctx context.Context, id int64) (*database.Lea
 	return lease, nil
 }
 
-// scan 追更的扫描，Run 每隔 follow.scan_interval 在后台开始一次：按上次检查时间从早到晚、一次一个地补建到期的季绑定（ListDueSeasonBindings）。
-// 上一次扫描还没做完时两次扫描同时进行：正在补建的（另一次扫描、手动触发或其他实例）跳过，
+// scan 追更的扫描，每隔 follow.scan_interval 执行一次：先做只读短查询列出到期的季绑定（ListDueSeasonBindings），
+// 无到期项时直接返回不创建子任务；有到期项时交给后台任务管理器异步按上次检查时间从早到晚、一次一个地补建。
+// 上一次补建还没做完时两次扫描可并发进行：正在补建的（另一次扫描、手动触发或其他实例）跳过，
 // 列出之后才检查过的（拿到租约之后再确认一次）也跳过，同一个季绑定不会重复补建。
 // 与同步不耦合：新集靠"这一季里有集晚于上次检查时间建出"在一个扫描间隔内被发现。
 // 有到期的季绑定时，扫描做完记一条 "follow scan finished"：到期几个、补建了几个、跳过了几个；没有到期的不记，免得每次扫描一条。
@@ -94,9 +99,18 @@ func (s *Service) scan(ctx context.Context) {
 		}
 		return
 	}
-	if len(due) == 0 {
+	if len(due) == 0 || ctx.Err() != nil {
 		return
 	}
+	taskID := fmt.Sprintf("season-binding:follow-scan:%d", s.taskSeq.Add(1))
+	if err := s.bg.Add(taskID, func(taskCtx context.Context) {
+		s.backfillDue(taskCtx, due, start)
+	}); err != nil && ctx.Err() == nil && !errors.Is(err, background.ErrStopped) {
+		s.logger.ErrorContext(ctx, "start follow scan failed", "error", err)
+	}
+}
+
+func (s *Service) backfillDue(ctx context.Context, due []dao.ListDueSeasonBindingsRow, start time.Time) {
 	backfilled := 0
 	for _, d := range due {
 		if ctx.Err() != nil {

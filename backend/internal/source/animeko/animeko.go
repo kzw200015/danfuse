@@ -113,7 +113,7 @@ func (a *Adapter) ParseEpisodeLink(_ context.Context, link string) (source.Ref, 
 		return nil, &source.Error{
 			Kind:    source.InvalidLink,
 			Message: "Bangumi 作品链接请在季面板绑定合集",
-			Err:     fmt.Errorf("bangumi subject %d 是作品页", t.id),
+			Err:     fmt.Errorf("animeko: bangumi subject %d is a collection page", t.id),
 		}
 	}
 	return nil, source.ErrUnrecognized

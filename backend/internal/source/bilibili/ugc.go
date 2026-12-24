@@ -62,11 +62,11 @@ func (a *Adapter) videoMeta(ctx context.Context, aid int64, page int) (meta, err
 	}
 	i := slices.IndexFunc(data.Pages, func(p viewPage) bool { return p.Page == page })
 	if i < 0 {
-		return meta{}, sourceError(source.NotFound, fmt.Errorf("av%d 没有 P%d，共 %d 个分 P", aid, page, len(data.Pages)))
+		return meta{}, sourceError(source.NotFound, fmt.Errorf("av%d has no page %d (total %d)", aid, page, len(data.Pages)))
 	}
 	p := data.Pages[i]
 	if p.CID <= 0 {
-		return meta{}, sourceError(source.Upstream, fmt.Errorf("av%d 的 P%d 没有 cid", aid, page))
+		return meta{}, sourceError(source.Upstream, fmt.Errorf("av%d page %d missing cid", aid, page))
 	}
 
 	if ep, ok := redirectEpisode(data.RedirectURL); ok {

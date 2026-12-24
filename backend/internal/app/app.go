@@ -5,7 +5,6 @@ package app
 import (
 	"context"
 	"log/slog"
-	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -25,6 +24,7 @@ import (
 	exportsvc "github.com/kzw200015/danfuse/backend/internal/export/service"
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
 	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
@@ -45,12 +45,13 @@ type httpServer interface {
 	Start(ctx context.Context) error
 }
 
-// App 装配完成的应用：HTTP 服务与后台循环。
+// App 装配完成的应用：HTTP 服务与中心后台任务管理器。
 type App struct {
 	server httpServer
-	// background 与 HTTP 服务一起运行的后台循环：同步、季绑定的补建（追更的扫描）、定时拉取。
-	// Run 在 HTTP 排空后再取消它们，并等它们收尾完才返回。
-	background []func(context.Context)
+	bg     *background.Manager
+	// startTasks 应用启动时向 bg 注册常驻后台任务（同步、追更、定时拉取）。
+	// Run 在 HTTP 排空后再关闭 bg 并等所有后台任务收尾才返回。
+	startTasks []func() error
 }
 
 // New 组装各领域的 service 和 handler。pool 已连通、已迁移，由调用方在 Run 返回之后关闭；
@@ -67,11 +68,12 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 	)
 	catalogSource := newCatalogSource(cfg.CatalogSource)
 
-	bindings := bindingsvc.NewService(pool, sources, log)
-	scheduledFetch := bindingsvc.NewScheduledFetchService(pool, bindings, cfg.ScheduledFetch, log)
-	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, cfg.Follow, log)
+	bg := background.NewManager()
+	bindings := bindingsvc.NewService(pool, sources, bg, log)
+	scheduledFetch := bindingsvc.NewScheduledFetchService(pool, bindings, bg, cfg.ScheduledFetch, log)
+	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, cfg.Follow, log)
 	catalogs := catalogsvc.NewService(pool, catalogSource, bindings, seasonBindings)
-	syncs := catalogsvc.NewSyncService(pool, catalogSource, cfg.Sync, log)
+	syncs := catalogsvc.NewSyncService(pool, catalogSource, bg, cfg.Sync, log)
 	blockedWords := blockwordsvc.NewService(pool)
 	chConverts := chconvertsvc.NewService(pool)
 	dandans := dandansvc.NewService(pool, bindings, blockedWords, chConverts)
@@ -93,7 +95,8 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 	}
 	return &App{
 		server:     server.New(cfg.Server, log, handlers.Mounts(cfg.Server.MaxBodyBytes), web.FS(), handlers.ServerOptions()),
-		background: []func(context.Context){syncs.Run, seasonBindings.Run, scheduledFetch.Run, bindings.Run},
+		bg:         bg,
+		startTasks: []func() error{syncs.Start, seasonBindings.Start, scheduledFetch.Start},
 	}
 }
 
@@ -107,22 +110,18 @@ func newCatalogSource(cfg config.CatalogSource) catalog.Source {
 	}
 }
 
-// Run 同时运行 HTTP 服务、后台同步、季绑定的补建（追更的扫描）与定时拉取并阻塞。
-// 关闭顺序：ctx 取消时先让 HTTP 服务优雅排空在途请求（期间后台循环仍存活，响应在途请求的 Start），
-// HTTP 服务停止（或启动出错返回）后再取消后台循环并等它们收尾（进行中的同步记为 interrupted，进行中的补建与定时拉取停下）。
-// Run 等后台循环都停下才返回，调用方之后才能关闭连接池。
+// Run 同时运行 HTTP 服务与中心后台任务管理器并阻塞。
+// 关闭顺序：ctx 取消时先让 HTTP 服务优雅排空在途请求（期间后台管理器仍存活，响应在途请求的 Add），
+// HTTP 服务停止（或启动出错返回）后再关闭后台管理器并等全部任务收尾（进行中的同步记为 interrupted，进行中的补建与定时拉取停下）。
+// Run 等后台管理器全部任务停下才返回，调用方之后才能关闭连接池。
 func (a *App) Run(ctx context.Context) error {
-	// 后台循环使用独立 ctx：不随外部信号立刻取消，等 HTTP 排空后再由 cancelBg 停止。
-	bgCtx, cancelBg := context.WithCancel(context.Background())
-	var bgWg sync.WaitGroup
-	for _, bg := range a.background {
-		bgWg.Go(func() {
-			bg(bgCtx)
-		})
+	defer a.bg.Shutdown()
+
+	for _, start := range a.startTasks {
+		if err := start(); err != nil {
+			return err
+		}
 	}
 
-	err := a.server.Start(ctx)
-	cancelBg()
-	bgWg.Wait()
-	return err
+	return a.server.Start(ctx)
 }

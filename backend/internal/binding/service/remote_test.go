@@ -16,6 +16,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -204,7 +205,9 @@ func TestCreateBindingTimeout(t *testing.T) {
 			t.Parallel()
 			testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 				testenv.SeedEpisodes(t, pool)
-				svc := service.NewService(pool, source.NewRegistry(tt.adapter), testenv.Logger(t))
+				bg := background.NewManager()
+				t.Cleanup(bg.Shutdown)
+				svc := service.NewService(pool, source.NewRegistry(tt.adapter), bg, testenv.Logger(t))
 
 				start := time.Now()
 				_, err := svc.Create(t.Context(), 1, "fake/s1")
@@ -476,7 +479,9 @@ func TestRefetchTimeout(t *testing.T) {
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		testenv.SeedEpisodes(t, pool)
 		adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-		svc := service.NewService(pool, source.NewRegistry(adapter), testenv.Logger(t))
+		bg := background.NewManager()
+		t.Cleanup(bg.Shutdown)
+		svc := service.NewService(pool, source.NewRegistry(adapter), bg, testenv.Logger(t))
 		id := createS1(t, svc)
 		before := getBinding(t, pool, id)
 		adapter.hang = true

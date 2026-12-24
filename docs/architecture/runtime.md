@@ -3,10 +3,10 @@
 ## 启动流程
 
 - `cmd/server/main.go` 依次做默认日志初始化 → 配置加载（`UnmarshalExact`）→ 日志 → 连接数据库（`database.Connect`）→ 按需自动迁移（`-migrate-only` 或 `database.auto_migrate`，带 `database.migrate_timeout`），再用 `app.New` 组装、`App.Run` 运行，不连目录源和 B 站。
-- `App.Run` 在独立的后台 context 下启动后台同步（`catalog.SyncService.Run`）、季绑定的补建（`seasonbinding.Service.Run`）与定时拉取（`binding.ScheduledFetchService.Run`，见 [`scheduled-fetch.md`](scheduled-fetch.md)），并运行 HTTP 服务；收到退出信号或 HTTP 服务出错后，先排空 HTTP 在途请求（期间后台循环保持可用），再取消后台 context 并等待后台任务全部退出。
-- 同步与补建的 Run 共用 `internal/infra/background` 的 `Loop`：定时与手动触发都在循环里处理，后台任务用循环的 ctx，循环返回前等它们结束。
+- `App.Run` 使用中心后台任务管理器（`internal/infra/background.Manager`），启动时依次注册后台同步（`catalog.SyncService.Start`）、追更扫描（`seasonbinding.Service.Start`）与定时拉取（`binding.ScheduledFetchService.Start`，见 [`scheduled-fetch.md`](scheduled-fetch.md)），并运行 HTTP 服务；收到退出信号或 HTTP 服务出错后，先排空 HTTP 在途请求（期间后台管理器仍可受理新的 `Add` 请求），再调用 `Manager.Shutdown` 取消全部子任务并等它们彻底退出。
+- `background.Manager` 用互斥锁保护任务注册表，支持按具名 ID `Add`（同名正在运行返回 `ErrTaskExists`）与 `Remove`（取消目标子任务并等待其真正结束，支持调用方 `ctx` 超时）；每个子任务拥有从管理器根 `ctx` 派生的独立生命周期，定时任务写作内部自带循环的普通后台任务（固定间隔可用 `background.Periodic`）。
 - 定时同步的时间从同步记录算（最近一次同步的开始时间加 `sync.interval`，开始时间取自应用的时钟），不从进程启动算：重启不会推迟，启动时已经到期就立即同步，手动同步也会把下一次推后。多实例同时到点时只有拿到同步租约的那个同步，拿到租约之后还会再确认一次仍然到期（同追更的扫描），不会接连同步两次。追更同样按季绑定的上次检查时间判断是否到期，扫描本身按 `follow.scan_interval` 从启动开始计时。
-- Run 等进行中的同步写完最终状态、补建与定时拉取停下才返回，之后 main 才关闭连接池（`defer pool.Close()`）。
+- `App.Run` 等进行中的同步写完最终状态、补建、按季重拉与定时拉取全部停下才返回，之后 main 才关闭连接池（`defer pool.Close()`）。
 
 ## 迁移锁与租约
 
