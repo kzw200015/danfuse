@@ -295,6 +295,48 @@ describe('CatalogView', () => {
     expect(await list.findByRole('link', { name: /长夜灯塔/ })).toBeInTheDocument()
   })
 
+  it('剧列表搜索框支持中文输入法组合态：组合期间保留本地输入不写地址栏，上屏后同步筛选，外部改地址栏也同步回输入框', async () => {
+    const { router } = renderRoutes('/catalog')
+    const list = within(await screen.findByRole('complementary'))
+    expect(await list.findByText('2 部')).toBeInTheDocument()
+
+    const input = list.getByRole('textbox', { name: '筛选剧名或原名' })
+
+    // 1. Chrome 顺序：compositionstart → 拼音 change → 上屏 change → compositionend
+    fireEvent.compositionStart(input)
+    fireEvent.change(input, { target: { value: 'xing' } })
+    expect(input).toHaveValue('xing')
+    expect(router.state.location.search).toBe('')
+    expect(list.getByText('2 部')).toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: '星' } })
+    expect(router.state.location.search).toBe('')
+    fireEvent.compositionEnd(input)
+    expect(input).toHaveValue('星')
+    expect(router.state.location.search).toBe('?q=%E6%98%9F')
+    expect(list.getByText('1 / 2 部')).toBeInTheDocument()
+    expect(list.getByRole('link', { name: /星海旅人/ })).toBeInTheDocument()
+    expect(list.queryByRole('link', { name: /长夜灯塔/ })).not.toBeInTheDocument()
+
+    // 2. Safari 顺序：compositionstart → 拼音 change → compositionend → 上屏 change
+    fireEvent.compositionStart(input)
+    fireEvent.change(input, { target: { value: '星hai' } })
+    expect(router.state.location.search).toBe('?q=%E6%98%9F')
+    fireEvent.compositionEnd(input)
+    fireEvent.change(input, { target: { value: '星海' } })
+    expect(input).toHaveValue('星海')
+    expect(router.state.location.search).toBe('?q=%E6%98%9F%E6%B5%B7')
+
+    // 3. 外部导航更改地址栏（如点击导航栏回到目录或前进/后退）时同步回输入框
+    await act(() => router.navigate('/catalog?q=%E7%81%AF%E5%A1%94'))
+    expect(input).toHaveValue('灯塔')
+    expect(list.getByRole('link', { name: /长夜灯塔/ })).toBeInTheDocument()
+
+    await act(() => router.navigate('/catalog'))
+    expect(input).toHaveValue('')
+    expect(list.getByText('2 部')).toBeInTheDocument()
+  })
+
   it.each([
     ['/catalog/3', '找不到这部剧', '返回目录', '/catalog'],
     ['/catalog/abc', '找不到这部剧', '返回目录', '/catalog'],

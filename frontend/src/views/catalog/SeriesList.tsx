@@ -1,4 +1,12 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import {
   ListFilterIcon,
   PanelLeftCloseIcon,
@@ -61,11 +69,23 @@ export default function SeriesList({
     () => parseCatalogQuery(searchParams),
     [searchParams],
   )
+  // setSearchParams 经 React Router 的 startTransition 调度，直接把 URL keyword 绑给受控 input
+  // 会在离散输入事件结束时被 React 回写旧值，打断中文输入法（IME）组合态；组合期间也暂不写 URL。
+  const [inputValue, setInputValue] = useState(keyword)
+  const composingRef = useRef(false)
+  const lastSubmittedRef = useRef(keyword)
   const path = useCatalogPath()
   const { data, error } = useSeriesList()
   const listRef = useRef<HTMLUListElement>(null)
   const restoredScrollRef = useRef(false)
   const hasData = Boolean(data)
+
+  useEffect(() => {
+    if (keyword === lastSubmittedRef.current) return
+    composingRef.current = false
+    lastSubmittedRef.current = keyword
+    setInputValue(keyword)
+  }, [keyword])
 
   const list = useMemo(
     () => (data ? filterSeries(data, { keyword, category, ...filters, sort }) : []),
@@ -93,7 +113,13 @@ export default function SeriesList({
     patch: Parameters<typeof updateCatalogSearch>[1],
     { replace = false }: { replace?: boolean } = {},
   ) => {
-    setSearchParams(updateCatalogSearch(searchParams, patch), { replace })
+    setSearchParams((prev) => updateCatalogSearch(prev, patch), { replace })
+  }
+
+  const commitKeyword = (next: string) => {
+    if (next === lastSubmittedRef.current) return
+    lastSubmittedRef.current = next
+    updateQuery({ keyword: next }, { replace: true })
   }
 
   const activeFilterChips = seriesFilterOptions.filter((o) => filters[o.key])
@@ -104,6 +130,9 @@ export default function SeriesList({
     sort !== 'premiere'
 
   const clearAll = () => {
+    composingRef.current = false
+    lastSubmittedRef.current = ''
+    setInputValue('')
     updateQuery({
       keyword: '',
       category: 'all',
@@ -127,8 +156,24 @@ export default function SeriesList({
             placeholder="筛选剧名 / 原名"
             aria-label="筛选剧名或原名"
             shortcut="/"
-            value={keyword}
-            onValueChange={(value) => updateQuery({ keyword: value }, { replace: true })}
+            value={inputValue}
+            onValueChange={(value) => {
+              setInputValue(value)
+              if (!composingRef.current) commitKeyword(value)
+            }}
+            onClear={() => {
+              composingRef.current = false
+              commitKeyword('')
+            }}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={(e) => {
+              composingRef.current = false
+              const value = e.currentTarget.value
+              setInputValue(value)
+              commitKeyword(value)
+            }}
           />
           <FiltersPopover
             filters={filters}
