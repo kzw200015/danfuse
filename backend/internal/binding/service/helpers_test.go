@@ -16,6 +16,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -159,7 +160,9 @@ func newBindingService(t *testing.T, adapter source.Adapter, logger *slog.Logger
 	pool := dbtest.Pool(t)
 	testenv.SeedEpisodes(t, pool)
 	t.Cleanup(func() { testenv.AssertInvariants(t, pool) }) // 在关闭连接池之前
-	return service.NewService(pool, source.NewRegistry(adapter), logger), pool
+	bg := background.NewManager()
+	t.Cleanup(bg.Shutdown)
+	return service.NewService(pool, source.NewRegistry(adapter), bg, logger), pool
 }
 
 // readDanmaku 一个绑定落库的弹幕，按 (platform, source_id) 排序。

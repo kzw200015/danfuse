@@ -13,7 +13,7 @@
 
 ## 运行
 
-- `Run` 由 `App.Run` 和同步、补建一起运行（见 [`runtime.md`](runtime.md)）。它没有手动触发，不用 `backgroundLoop`：每隔 `scheduledFetchScanInterval`（1 分钟，不设配置项）在自己的 goroutine 里扫描一次，一轮没做完时错过的扫描直接跳过。
+- `Start` 由 `App.Run` 注册到中心后台任务管理器（见 [`runtime.md`](runtime.md)），通过 `background.Periodic` 包装为内部自带循环的普通后台任务：每隔 `scheduledFetchScanInterval`（1 分钟，不设配置项）在任务自己的 goroutine 里扫描一次，上一轮结束后再等一个间隔，窗口为 0 时不注册任务。
 - 每次扫描先列出到期的绑定，有到期的才拿全局的租约 `scheduled_fetch`（`database.LeaseScheduledFetch`，同追更的扫描、定时同步：先判断到期再拿租约），其他实例正在拉取时拿不到，跳过这次扫描；没有到期的绑定时不写租约表。
 - 一轮里一个接一个地复用 `binding.Service.refetch`（只增不删），对平台的请求不并发；每个绑定拉取之前用同一条查询按 ID 再确认一次仍然到期（列出之后可能刚被手动重新拉取过、或已被删除），时间规则只写在 SQL 里。限流按适配器隔离：某个适配器触发 `RateLimited` 后只跳过该适配器本轮剩余的绑定，另一平台的到期绑定照常拉完，下一次扫描再继续被跳过适配器的剩余绑定。
 - 手动重新拉取不经过租约：两边同时拉同一个绑定时各拉一次，写入由 `lockBinding` 排队，只增不删所以结果仍然正确。
@@ -21,4 +21,4 @@
 
 ## 测试
 
-- 定时拉取的测试在 synctest 气泡里（`newFetchEnv`：两集，`ScheduledFetchService.Run` 在后台运行），用 SQL 写入绑定的建出与尝试拉取的时间，`time.Sleep` 推进扫描（`binding.ScheduledFetchScanInterval`，由 `export_test.go` 导出）和 12 小时、14 天的边界（时间规则用 `testScheduledFetch`，与配置的默认值一致）。适配器与季绑定的测试共用 `testenv.FakeCollector`，按名字记下拉取的顺序。
+- 定时拉取的测试在 synctest 气泡里（`newFetchEnv`：两集，`ScheduledFetchService.Start` 注册到后台管理器运行），用 SQL 写入绑定的建出与尝试拉取的时间，`time.Sleep` 推进扫描（`binding.ScheduledFetchScanInterval`，由 `export_test.go` 导出）和 12 小时、14 天的边界（时间规则用 `testScheduledFetch`，与配置的默认值一致）。适配器与季绑定的测试共用 `testenv.FakeCollector`，按名字记下拉取的顺序。

@@ -7,7 +7,7 @@
 //	func TestXxx(t *testing.T) {
 //		t.Parallel()
 //		pool := dbtest.Pool(t)
-//		svc := binding.NewService(pool, sources, logger)
+//		svc := binding.NewService(pool, sources, bg, logger)
 //		...
 //	}
 //

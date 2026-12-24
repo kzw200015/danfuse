@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -48,8 +49,8 @@ const (
 // folder.go 与 folder_upload.go 是文件夹与上传分组；条目覆盖的校验、过滤与持久化在 override.go；
 // 派生在 derive.go（纯计算）与 derive_input.go（组装输入）；JSON 的形状在 view.go。
 //
-// 后台补建的生命周期同同步（catalog.SyncService）：App.Run 运行 Run(ctx)（循环是 background.Loop），补建都用 Run 的 ctx，
-// 不用 HTTP 请求的 ctx；ctx 取消时进行中的扫描和补建停下，Run 等它们返回，之后 main 才关闭连接池。
+// 后台补建的生命周期统一由 background.Manager 管理：Start 注册追更扫描任务，手动触发经 Manager.Add 启动独立子任务，
+// 都使用各自独立的后台 ctx，不用 HTTP 请求的 ctx；关闭时 Manager 取消全部子任务并等它们返回，之后 main 才关闭连接池。
 // "补建中"以按季绑定的租约（database.LeaseSeasonBackfill）为准，多实例同样成立，季绑定上不存运行状态。
 // 网络请求都在事务之外；写入事务开头按全局偏序获取事务级咨询锁（结构锁 → 季绑定对象锁），
 // 删季绑定、保存表单、补建替换槽位等涉及级联删绑定/回收文件集的操作持结构排他锁，日常创建、补建新增与改偏移持结构共享锁。
@@ -76,23 +77,24 @@ type Service struct {
 	q        *dao.Queries
 	sources  *source.Registry
 	bindings *bindingsvc.Service // 槽位里的绑定由它写入
+	bg       *background.Manager // 中心后台任务管理器：追更扫描与手动补建子任务
 	follow   config.Follow       // 追更的时间规则
 	logger   *slog.Logger
-	loop     *background.Loop // Run 的循环：追更的扫描与手动触发，进行中的扫描和补建
+	taskSeq  atomic.Uint64
 
 	previewMu    sync.Mutex
 	previewCache map[string]cachedPreview // 预览结果短时缓存（按链接），调整集号规则/集号对应时零远端请求
 }
 
-func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindingsvc.Service, follow config.Follow, logger *slog.Logger) *Service {
+func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindingsvc.Service, bg *background.Manager, follow config.Follow, logger *slog.Logger) *Service {
 	return &Service{
 		pool:         pool,
 		q:            dao.New(pool),
 		sources:      sources,
 		bindings:     bindings,
+		bg:           bg,
 		follow:       follow,
 		logger:       logger,
-		loop:         background.NewLoop(),
 		previewCache: make(map[string]cachedPreview),
 	}
 }

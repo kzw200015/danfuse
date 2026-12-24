@@ -222,7 +222,7 @@ func (s *Service) Backfill(ctx context.Context, id int64) (Detail, error) {
 	}
 	switch row.SeasonBinding.Kind {
 	case KindCollection:
-		err = s.trigger(ctx, id, nil)
+		err = s.trigger(id, nil)
 	case KindFolder:
 		err = s.backfillFolder(ctx, id)
 	default:

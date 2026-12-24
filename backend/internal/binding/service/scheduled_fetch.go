@@ -18,11 +18,14 @@ import (
 // 不设配置项：与 scheduled_fetch.interval 相比只是一点延迟，没有调它的理由。
 const scheduledFetchScanInterval = time.Minute
 
+// scheduledFetchTaskID 定时拉取在后台任务管理器里的唯一标识。
+const scheduledFetchTaskID = "binding:scheduled-fetch"
+
 // ScheduledFetchService 定时拉取：能重新拉取的绑定，建出后 scheduled_fetch.window 之内，
 // 距上次尝试拉取满 scheduled_fetch.interval 时自动重新拉取，不论绑定是手动建的还是补建出的，与追更无关。
 //
-// App.Run 运行 Run(ctx)：每隔 scheduledFetchScanInterval 在 Run 的 goroutine 里扫描一次，上一轮没做完时这一次跳过；
-// ctx 取消时进行中的一轮停下，Run 随即返回。窗口为 0 时关闭，Run 只等 ctx 取消。
+// Start 向中心后台任务管理器注册定时拉取任务：每隔 scheduledFetchScanInterval 在任务自身循环里扫描一次，
+// 上一轮没做完时自然延后到本轮结束再等一个间隔；ctx 取消时进行中的一轮停下。窗口为 0 时关闭，不注册任务。
 //
 // 多实例时同一时间也只跑一轮：每轮持有全局的租约（database.LeaseScheduledFetch），拿不到就跳过这次扫描；
 // 一轮里一个接一个地拉取，对平台的请求不并发。写入靠 Service.refetch 的咨询锁，与手动重新拉取同时进行也不会出错。
@@ -30,27 +33,28 @@ type ScheduledFetchService struct {
 	pool     *pgxpool.Pool // 拿定时拉取的租约
 	q        *dao.Queries
 	bindings *Service // 复用它的 refetch
+	bg       *background.Manager
 	rule     config.ScheduledFetch
 	logger   *slog.Logger
 }
 
-func NewScheduledFetchService(pool *pgxpool.Pool, bindings *Service, rule config.ScheduledFetch, logger *slog.Logger) *ScheduledFetchService {
+func NewScheduledFetchService(pool *pgxpool.Pool, bindings *Service, bg *background.Manager, rule config.ScheduledFetch, logger *slog.Logger) *ScheduledFetchService {
 	return &ScheduledFetchService{
 		pool:     pool,
 		q:        dao.New(pool),
 		bindings: bindings,
+		bg:       bg,
 		rule:     rule,
 		logger:   logger,
 	}
 }
 
-// Run 后台循环，阻塞到 ctx 取消；返回前进行中的一轮已经停下。启动时不立即扫描。
-func (s *ScheduledFetchService) Run(ctx context.Context) {
+// Start 向后台任务管理器注册定时拉取任务。窗口为 0 时关闭，不注册。
+func (s *ScheduledFetchService) Start() error {
 	if s.rule.Window == 0 {
-		<-ctx.Done()
-		return
+		return nil
 	}
-	background.RunPeriodic(ctx, scheduledFetchScanInterval, scheduledFetchScanInterval, s.scan)
+	return s.bg.Add(scheduledFetchTaskID, background.Periodic(scheduledFetchScanInterval, s.scan))
 }
 
 // scan 一轮定时拉取：列出到期的绑定（ListDueScheduledFetches），有到期的才拿租约（其他实例正在拉取时拿不到，跳过这次扫描），

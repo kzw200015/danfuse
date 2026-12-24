@@ -10,6 +10,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -175,7 +176,9 @@ func newDanmakuService(t *testing.T, sql string) *service.Service {
 	if _, err := pool.Exec(t.Context(), sql); err != nil {
 		t.Fatal(err)
 	}
-	return service.NewService(pool, source.NewRegistry(), testenv.Logger(t))
+	bg := background.NewManager()
+	t.Cleanup(bg.Shutdown)
+	return service.NewService(pool, source.NewRegistry(), bg, testenv.Logger(t))
 }
 
 // TestEpisodeTracks 一集各绑定的弹幕，合并后就是弹弹 API 的 comment（屏蔽词由 danmaku 的测试覆盖）。

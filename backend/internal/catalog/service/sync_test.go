@@ -17,6 +17,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/service"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
@@ -719,9 +720,10 @@ func TestTriggerRejected(t *testing.T) {
 	t.Run("服务正在关闭", func(t *testing.T) {
 		t.Parallel()
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
-			svc := service.NewSyncService(pool, &testenv.FakeCatalog{}, config.Defaults().Sync, testenv.Logger(t))
-			stop := testenv.RunInBackground(t, svc)
-			stop() // Run 已返回：不再等它接收触发
+			bg := background.NewManager()
+			svc := service.NewSyncService(pool, &testenv.FakeCatalog{}, bg, config.Defaults().Sync, testenv.Logger(t))
+			stop := testenv.StartBackground(t, bg, svc)
+			stop() // 后台管理器已停止：不再接收触发
 
 			_, err := svc.Trigger(t.Context())
 			testutil.AssertAppError(t, err, http.StatusServiceUnavailable, "服务正在关闭")
@@ -755,9 +757,11 @@ func hourly() config.Sync {
 
 func TestScheduledSync(t *testing.T) {
 	t.Parallel()
-	// newScheduled 构造定时同步间隔为 1 小时的 catalog.SyncService（不运行），返回它和按时间先后列出同步记录的检查函数
-	newScheduled := func(t *testing.T, pool *pgxpool.Pool, src catalog.Source, logs io.Writer) (*service.SyncService, func(when string, want ...string)) {
-		svc := service.NewSyncService(pool, src, hourly(), testenv.SlogTo(logs))
+	// startScheduled 构造并启动定时同步间隔为 1 小时的 catalog.SyncService，返回服务和按时间先后列出同步记录的检查函数
+	startScheduled := func(t *testing.T, pool *pgxpool.Pool, src catalog.Source, logs io.Writer) (*service.SyncService, func(when string, want ...string)) {
+		bg := background.NewManager()
+		svc := service.NewSyncService(pool, src, bg, hourly(), testenv.SlogTo(logs))
+		testenv.StartBackground(t, bg, svc)
 		check := func(when string, want ...string) {
 			t.Helper()
 			synctest.Wait()
@@ -785,8 +789,7 @@ func TestScheduledSync(t *testing.T) {
 			src := src()
 			src.Gate = make(chan struct{})
 			var logs testenv.LockedBuffer
-			svc, check := newScheduled(t, pool, src, &logs)
-			testenv.RunInBackground(t, svc)
+			_, check := startScheduled(t, pool, src, &logs)
 
 			check("启动时", "schedule running")
 			time.Sleep(time.Hour)
@@ -809,8 +812,7 @@ func TestScheduledSync(t *testing.T) {
 		t.Parallel()
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			insertRun(t, pool, "succeeded", time.Now().Add(-40*time.Minute))
-			svc, check := newScheduled(t, pool, src(), t.Output())
-			testenv.RunInBackground(t, svc)
+			_, check := startScheduled(t, pool, src(), t.Output())
 
 			check("启动时间隔未到", "manual succeeded")
 			time.Sleep(20*time.Minute - time.Second)
@@ -824,8 +826,7 @@ func TestScheduledSync(t *testing.T) {
 		t.Parallel()
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			insertRun(t, pool, "succeeded", time.Now().Add(-3*time.Hour))
-			svc, check := newScheduled(t, pool, src(), t.Output())
-			testenv.RunInBackground(t, svc)
+			_, check := startScheduled(t, pool, src(), t.Output())
 
 			check("启动时", "manual succeeded", "schedule succeeded")
 		})
@@ -835,8 +836,7 @@ func TestScheduledSync(t *testing.T) {
 		t.Parallel()
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			insertRun(t, pool, "succeeded", time.Now())
-			svc, check := newScheduled(t, pool, src(), t.Output())
-			testenv.RunInBackground(t, svc)
+			svc, check := startScheduled(t, pool, src(), t.Output())
 
 			time.Sleep(30 * time.Minute)
 			testenv.TriggerSync(t, svc)
@@ -853,12 +853,11 @@ func TestScheduledSync(t *testing.T) {
 			insertRun(t, pool, "succeeded", time.Now().Add(-3*time.Hour))
 			// 启动时到期、定时同步拿到锁之前，另一个实例做完了一次同步：先拿走锁，插入它的记录，再放开
 			unlock := holdSyncLock(t, pool)
-			svc, check := newScheduled(t, pool, src(), t.Output())
-			testenv.RunInBackground(t, svc)
+			svc, check := startScheduled(t, pool, src(), t.Output())
 			insertRun(t, pool, "succeeded", time.Now())
 			unlock()
 
-			if err := svc.StartScheduled(t.Context()); err != nil {
+			if err := svc.StartScheduled(); err != nil {
 				t.Fatal(err)
 			}
 			check("拿到锁之后", "manual succeeded", "manual succeeded")
@@ -869,8 +868,9 @@ func TestScheduledSync(t *testing.T) {
 func TestNoScheduleWithoutSource(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
-		svc := service.NewSyncService(pool, nil, hourly(), testenv.Logger(t))
-		testenv.RunInBackground(t, svc)
+		bg := background.NewManager()
+		svc := service.NewSyncService(pool, nil, bg, hourly(), testenv.Logger(t))
+		testenv.StartBackground(t, bg, svc)
 
 		time.Sleep(3 * time.Hour)
 		synctest.Wait()
@@ -890,8 +890,9 @@ func TestSyncInterruptedOnShutdown(t *testing.T) {
 			},
 			Gate: make(chan struct{}),
 		}
-		svc := service.NewSyncService(pool, src, config.Defaults().Sync, testenv.Logger(t))
-		stop := testenv.RunInBackground(t, svc)
+		bg := background.NewManager()
+		svc := service.NewSyncService(pool, src, bg, config.Defaults().Sync, testenv.Logger(t))
+		stop := testenv.StartBackground(t, bg, svc)
 		id := testenv.TriggerSync(t, svc)
 		src.Gate <- struct{}{}
 		synctest.Wait()

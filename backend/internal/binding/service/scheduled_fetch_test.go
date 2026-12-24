@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -36,13 +37,14 @@ type fetchEnv struct {
 }
 
 // newFetchEnv 在 synctest 气泡里调用，pool 是气泡里新建的连接池。
-func newFetchEnv(t *testing.T, pool *pgxpool.Pool, src *testenv.FakeCollector) *fetchEnv {
+func newFetchEnv(t *testing.T, pool *pgxpool.Pool, adapters ...source.Adapter) *fetchEnv {
 	t.Helper()
 	testenv.SeedEpisodes(t, pool)
 	e := &fetchEnv{t: t, pool: pool}
 	logger := testenv.SlogTo(io.MultiWriter(t.Output(), &e.logs))
-	e.bindings = service.NewService(pool, source.NewRegistry(src), logger)
-	testenv.RunInBackground(t, service.NewScheduledFetchService(pool, e.bindings, testScheduledFetch, logger))
+	bg := background.NewManager()
+	e.bindings = service.NewService(pool, source.NewRegistry(adapters...), bg, logger)
+	testenv.StartBackground(t, bg, service.NewScheduledFetchService(pool, e.bindings, bg, testScheduledFetch, logger))
 	return e
 }
 
@@ -199,11 +201,7 @@ func TestScheduledFetchRateLimitIsolatedByAdapter(t *testing.T) {
 			AdapterID: "bahamut",
 			Videos:    testenv.FakeVideos("g1", "g2"),
 		}
-		testenv.SeedEpisodes(t, pool)
-		e := &fetchEnv{t: t, pool: pool}
-		logger := testenv.SlogTo(io.MultiWriter(t.Output(), &e.logs))
-		e.bindings = service.NewService(pool, source.NewRegistry(bili, baha), logger)
-		testenv.RunInBackground(t, service.NewScheduledFetchService(pool, e.bindings, testScheduledFetch, logger))
+		e := newFetchEnv(t, pool, bili, baha)
 
 		now := time.Now()
 		created := now.Add(-5 * 24 * time.Hour)

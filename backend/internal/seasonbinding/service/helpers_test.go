@@ -16,6 +16,7 @@ import (
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
@@ -94,10 +95,11 @@ func newSeasonEnvWithAdapters(t *testing.T, pool *pgxpool.Pool, adapters []sourc
 func (e *seasonEnv) start() {
 	sources := source.NewRegistry(e.adapters...)
 	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
-	e.bindingSvc = bindingsvc.NewService(e.pool, sources, logger)
-	e.svc = service.NewService(e.pool, sources, e.bindingSvc, testFollow, logger)
+	bg := background.NewManager()
+	e.bindingSvc = bindingsvc.NewService(e.pool, sources, bg, logger)
+	e.svc = service.NewService(e.pool, sources, e.bindingSvc, bg, testFollow, logger)
 	e.catalogSvc = catalogsvc.NewService(e.pool, nil, e.bindingSvc, e.svc)
-	e.stop = testenv.RunInBackground(e.t, e.svc)
+	e.stop = testenv.StartBackground(e.t, bg, e.svc)
 }
 
 // addEpisode 在第 1 季里新建一集，建出时间为现在（假时间），返回集 ID。

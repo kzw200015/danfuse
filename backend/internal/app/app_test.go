@@ -22,33 +22,31 @@ type fakeServer struct {
 
 func (s fakeServer) Start(ctx context.Context) error { return s.start(ctx) }
 
-// TestRunDrainsHTTPBeforeStoppingBackground 收到停止信号后，先等 HTTP 服务排空在途请求（期间后台循环仍可受理 Start），
-// HTTP 服务返回后才停止后台循环。
+// TestRunDrainsHTTPBeforeStoppingBackground 收到停止信号后，先等 HTTP 服务排空在途请求（期间后台管理器仍可受理 Add），
+// HTTP 服务返回后才停止后台管理器并等待所有子任务收尾。
 func TestRunDrainsHTTPBeforeStoppingBackground(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		loop := background.NewLoop()
+		bg := background.NewManager()
 		var order []string
+		started := make(chan struct{})
 
 		a := &App{
 			server: fakeServer{start: func(ctx context.Context) error {
 				<-ctx.Done()
-				// 模拟优雅关闭期间仍在处理的 HTTP 请求调用后台循环
-				if err := loop.Start(context.Background(), func(loopCtx context.Context) (background.Task, error) {
-					if loopCtx.Err() != nil {
-						return nil, errors.New("background loop already canceled")
-					}
+				// 模拟优雅关闭期间仍在处理的 HTTP 请求向后台管理器提交子任务
+				if err := bg.Add("inflight", func(taskCtx context.Context) {
 					order = append(order, "inflight-start")
-					return nil, nil
+					close(started)
+					<-taskCtx.Done()
+					order = append(order, "bg-stopped")
 				}); err != nil {
 					return err
 				}
+				<-started
 				order = append(order, "http-stopped")
 				return nil
 			}},
-			background: []func(context.Context){func(ctx context.Context) {
-				loop.Run(ctx, nil, nil)
-				order = append(order, "bg-stopped")
-			}},
+			bg: bg,
 		}
 
 		ctx, cancel := context.WithCancel(t.Context())
@@ -68,25 +66,31 @@ func TestRunDrainsHTTPBeforeStoppingBackground(t *testing.T) {
 	})
 }
 
-// TestRunStopsBackgroundWhenServerFails HTTP 服务启动失败时，后台循环也随之退出并把原错误返回。
+// TestRunStopsBackgroundWhenServerFails HTTP 服务启动失败时，后台任务也随之退出并把原错误返回。
 func TestRunStopsBackgroundWhenServerFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		wantErr := errors.New("address already in use")
+		bg := background.NewManager()
 		bgStopped := false
 
 		a := &App{
 			server: fakeServer{start: func(context.Context) error { return wantErr }},
-			background: []func(context.Context){func(ctx context.Context) {
-				<-ctx.Done()
-				bgStopped = true
-			}},
+			bg:     bg,
+			startTasks: []func() error{
+				func() error {
+					return bg.Add("permanent", func(taskCtx context.Context) {
+						<-taskCtx.Done()
+						bgStopped = true
+					})
+				},
+			},
 		}
 
 		if err := a.Run(t.Context()); !errors.Is(err, wantErr) {
 			t.Fatalf("Run = %v, want %v", err, wantErr)
 		}
 		if !bgStopped {
-			t.Error("HTTP 服务失败后后台循环未退出")
+			t.Error("HTTP 服务失败后后台任务未退出")
 		}
 	})
 }
