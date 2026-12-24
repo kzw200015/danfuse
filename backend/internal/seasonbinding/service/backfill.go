@@ -58,7 +58,7 @@ func (s *Service) trigger(id int64, initial *listedSnapshot) error {
 		return errShuttingDown.Wrap(err)
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("start backfill task %d: %w", id, err)
 	}
 	return <-ready
 }

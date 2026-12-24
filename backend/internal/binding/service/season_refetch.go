@@ -59,7 +59,7 @@ func (s *Service) RefetchSeason(ctx context.Context, seasonID int64, deadOnly bo
 		return SeasonRefetchResult{}, errShuttingDown.Wrap(err)
 	}
 	if err != nil {
-		return SeasonRefetchResult{}, err
+		return SeasonRefetchResult{}, fmt.Errorf("start season refetch task %d: %w", seasonID, err)
 	}
 	if err := <-ready; err != nil {
 		return SeasonRefetchResult{}, err

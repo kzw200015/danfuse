@@ -12,7 +12,7 @@
 | `derive_input.go` | 派生的输入从哪里来：`collectionEntries`、`storedCollection`、`folderEntries`、`episodeSlots`、`episodeSlotsBatch` |
 | `override.go` | 条目覆盖类型、格式/撞车校验 `ValidateOverrides`、保存过滤与读写（`loadOverrides`、`replaceOverrides`） |
 | `collection.go` | 合集的预览、创建、保存：`listCandidates`、`resolve`、`chooseCandidate`、`saveItems` |
-| `backfill.go` | 合集的后台循环、租约、追更的扫描、一轮补建 |
+| `backfill.go` | 合集的后台任务、租约、追更的扫描、一轮补建 |
 | `folder.go` | 文件夹的预览与事务写入（`applyFolder`、`writeEntries`、`writeFolderSlots`） |
 | `folder_upload.go` | 上传文件夹的纯内存路径分组（`groupFolder`）、解析、条目比对与多文件合并 |
 | `service.go` | `Service`、构造、错误、预览缓存与共用的取、锁 |
@@ -118,8 +118,8 @@
 
 ### 后台补建与追更
 
-- `Run` 由 `App.Run` 和同步一起运行（循环见 [`runtime.md`](runtime.md)）：
-  - 手动触发（创建、保存、立即补建、打开追更）经它的循环（`trigger`）拿到租约，立即在后台开始；不同季绑定的补建互不等待。
+- `Start` 由 `App.Run` 调用，向中心后台任务管理器（`background.Manager`，见 [`runtime.md`](runtime.md)）注册追更定时扫描任务：
+  - 手动触发（创建、保存、立即补建、打开追更）经 `trigger` 向后台任务管理器提交子任务拿到租约，立即在后台开始；不同季绑定的补建互不等待。
   - 立即补建正在补建时返回 409"正在补建"，服务正在关闭时返回 503；创建、保存、打开追更后的触发（`startBackfill`）遇到这两种只记日志。
 - 补建是异步的（立即补建返回 202 和详情），而创建绑定、重新拉取一个绑定是同步的：一轮补建的条目数不定、会遇到限流，放进请求里会超时，也需要租约防止同一个季绑定同时跑两轮。
 - "补建中"以按季绑定的租约为准（`leases` 表里有没有没过期的 `season_backfill:<ID>`，`database.LeaseSeasonBackfill`），季绑定上不存运行状态。保存表单也持有这个租约，所以保存与补建互斥。
@@ -137,7 +137,7 @@
      - 其他拉取失败：原因记在条目的 `last_error`、`last_error_at` 上（`setItemError`），继续下一个。
   4. 正常结束或因错误、限流结束时，`FinishSeasonBindingCheck` 把上次检查时间写为这一轮的开始时间：补建期间同步进来的集仍算上次检查之后才有的。被关闭服务或丢失租约打断时不写，下一次扫描接着做。结束时记一条 `backfill finished`，记下了错误时为 warn 级别。
 - 补建只建出绑定，不重新拉取已经建出的绑定：之后的重新拉取是定时拉取（[`scheduled-fetch.md`](scheduled-fetch.md)），与追更开关、季绑定的租约都无关。
-- 追更的扫描（`scan`）由同一个循环每隔 `follow.scan_interval`（默认 1 分钟）在后台开始一次，一次补建一个，不等上一次扫描做完（同一个季绑定靠它的租约不会重复补建）。
+- 追更的扫描（`scan`）由 `Start` 注册的定时任务（`background.Periodic`）每隔 `follow.scan_interval`（默认 1 分钟）执行一次，查到到期项时向后台任务管理器提交异步子任务、一次补建一个，不等上一次扫描做完（同一个季绑定靠它的租约不会重复补建）。
   - 到期的判定见 `ListDueSeasonBindings`：联合 `season_binding_collections` 查询 `WHERE sbc.follow`（天然跳过文件夹的季绑定），满足从没检查过、满一个检查周期 `follow.check_interval`（默认 12 小时）、季里有晚于上次检查建出的集、或限流短退避已到期。不因旧集更新 `bangumi_episode_id` 触发追更；修改旧集 Bangumi ID 并同步后，可在季面板点击「立即补建」即时生效并替换对应槽位。
   - 补建只读取 `season_binding_overrides`，绝不删除覆盖行；被忽略（`ignored`）的条目直接跳过且不影响完结自动关追更。
   - 拿到租约之后用同一条查询按 ID 再确认一次（`scanOne`），列出之后才被检查过的跳过。
@@ -232,7 +232,7 @@ DELETE /api/season-bindings/:id
 
 - `derive_test.go` 表驱动，不连数据库，覆盖派生的每一种判断。
 - 其余季绑定的测试都在 synctest 气泡里（`helpers_test.go` 的 `newSeasonEnv`）：
-  - 第 1 季的集按假时间写入建出时间，`seasonbinding.Service.Run` 在后台运行。
+  - 第 1 季的集按假时间写入建出时间，通过 `testenv.StartBackground` 调用 `seasonbinding.Service.Start` 注册追更扫描任务。
   - `synctest.Wait` 等后台的补建停下，`time.Sleep` 推进追更的扫描和 12 小时的边界（追更的时间规则用 `testFollow`，与配置的默认值一致）。
   - 读结果用 `states`（条目表）、`emptySlots`、`bindings`（库里的全部绑定）。
   - 文件夹的槽位可以由 `env.folder` 直接写入（`testenv.InsertFolderSeasonBinding` 加 `CreateFileSlotInTx`，不经过派生）。

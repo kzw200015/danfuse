@@ -47,11 +47,11 @@ var (
 // internalErrorMessage 同步遇到服务器内部错误时存在同步记录上给管理界面看的原因，完整的错误进日志。
 const internalErrorMessage = "服务器内部错误，详见日志"
 
-// SyncService 同步：触发、定时、互斥、同步核心（按剧写入目录，见 sync_write.go）、同步记录。
-//
 // syncScheduleTaskID 定时同步在后台任务管理器里的唯一标识。
 const syncScheduleTaskID = "catalog:sync:schedule"
 
+// SyncService 同步：触发、定时、互斥、同步核心（按剧写入目录，见 sync_write.go）、同步记录。
+//
 // 生命周期：Start 向中心后台任务管理器（background.Manager）注册清理与定时同步任务；
 // 手动触发与定时到点均经 Manager.Add 启动独立生命周期的同步子任务，同步开始后返回。
 // 每次同步在独立的 goroutine 里执行，使用的是子任务独立的后台 ctx，不是 HTTP 请求的 ctx。
@@ -91,36 +91,19 @@ func (s *SyncService) Start() error {
 
 func (s *SyncService) runSchedule(ctx context.Context) {
 	s.cleanupStale(ctx)
-
 	if ctx.Err() != nil || s.catalogSource == nil || s.interval <= 0 {
 		return
 	}
-	d := s.untilDue(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	if d <= 0 {
-		next, ok := s.nextAfterScheduled(ctx)
-		if !ok {
-			return
+
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
 		}
-		d = next
-	}
-	if ctx.Err() != nil {
-		return
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
+	}()
+
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		// 到点时再算一次：定时器设下之后可能有过手动触发的同步。
+		// 启动时和每次到点时都重算：定时器设下之后可能有过手动触发的同步。
 		d := s.untilDue(ctx)
 		if ctx.Err() != nil {
 			return
@@ -135,7 +118,20 @@ func (s *SyncService) runSchedule(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		timer.Reset(d)
+
+		if timer == nil {
+			timer = time.NewTimer(d)
+		} else {
+			timer.Reset(d)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if ctx.Err() != nil {
+			return
+		}
 	}
 }
 
@@ -210,7 +206,7 @@ func (s *SyncService) Trigger(_ context.Context) (int64, error) {
 		return 0, errShuttingDown.Wrap(err)
 	}
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("start manual sync task: %w", err)
 	}
 	res := <-ready
 	return res.runID, res.err
