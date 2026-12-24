@@ -56,7 +56,7 @@ const leadingLevelEpisode = `/ (?P<episode>\d{1,4})\s`
 var defaultRule = func() EpisodeRule {
 	r, err := ParseEpisodeRule(append(naming.EpisodePatterns(), lastLevelEpisode, leadingLevelEpisode))
 	if err != nil {
-		panic(err)
+		panic(fmt.Sprintf("seasonbinding: invalid default episode rule: %v", err))
 	}
 	return r
 }()

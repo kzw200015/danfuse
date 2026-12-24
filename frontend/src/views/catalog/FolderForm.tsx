@@ -203,8 +203,8 @@ function FolderFormBody({
       const { folder, entries, ignored } = grouped
       const hashes = await hashEntries(entries, (done, total) => setHashProgress({ done, total }))
       setPicked({ folder, entries, ignored, hashes })
-    } catch (e) {
-      setPickError(e instanceof Error ? e.message : String(e))
+    } catch {
+      setPickError('读取所选文件失败，请重新选择')
     } finally {
       setHashProgress(null)
     }

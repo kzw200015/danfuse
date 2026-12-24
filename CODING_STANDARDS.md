@@ -40,6 +40,7 @@
 - handler/service 出错直接 `return apierr.ErrXxx`，按需 `.WithMessage()` 改写提示、`.Wrap(err)` 附带底层原因；非业务错误用 `fmt.Errorf("...: %w", err)` 包装，由 `errorHandler` 统一当作 500 处理。
 - 业务码只在前端需要分支处理时才定义，按模块分段（每个模块 1000 个号段），`internal/infra/httpx/apierr/codes.go` 与前端 `src/api/errcode.ts` 同步新增，其余统一用 `CodeFail`。
 - 外部系统的错误由领域包自己定义类型（`*source.Error`、`*catalog.Error`），Message 给用户看，Err 只进日志。后台任务存给管理界面看的原因遇到其他错误时一律为 `internalErrorMessage`，完整的错误进日志。
+- 错误与 `panic` 语言约定：面向用户的错误提示统一用中文（`apierr`、`*source.Error.Message`、`*catalog.Error.Message`、`*danmakufile.Error.Message`、弹弹 API 与前端界面提示）；面向开发/运维的内部错误（`fmt.Errorf`、`errors.New`、适配器内部 `Err` 字段、CLI 与测试辅助工具）与 `panic` 统一用英文。
 - 请求上下文自动注入携带 `request_id` 的 logger（`logger.FromContext(ctx)`）；`infra/server/request_log.go` 记录后端请求日志（跳过静态资源与 `Options.SkipLogPaths`，敏感路径经 `Options.PathRedactor` 脱敏）。自行输出 5xx 响应而不经过 `errorHandler` 的 handler 必须调用 `response.LogServerError` 记日志；4xx 不记错误日志。
 
 ## handler、API 范式与配置

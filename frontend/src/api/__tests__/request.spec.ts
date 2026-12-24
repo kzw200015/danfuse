@@ -29,6 +29,12 @@ function mockNetworkError() {
   }
 }
 
+function mockTimeoutError() {
+  http.defaults.adapter = async (config) => {
+    throw new AxiosError('timeout of 15000ms exceeded', AxiosError.ECONNABORTED, config)
+  }
+}
+
 /** 断言请求失败并返回 ApiError 的关键字段 */
 async function failure(promise: Promise<unknown>) {
   const err = await promise.catch((e: unknown) => e)
@@ -68,14 +74,19 @@ describe('request', () => {
       want: { code: CODE_FAIL, status: 200, message: '响应格式错误' },
     },
     {
-      name: '错误响应不是统一结构：通用失败，保留 HTTP 状态码',
+      name: '错误响应不是统一结构：通用失败，返回中文状态码提示',
       mock: () => mockResponse(502, '<html>Bad Gateway</html>'),
-      want: { code: CODE_FAIL, status: 502, message: 'Request failed with status code 502' },
+      want: { code: CODE_FAIL, status: 502, message: '请求失败（HTTP 502）' },
+    },
+    {
+      name: '超时错误：通用失败，返回中文超时提示',
+      mock: mockTimeoutError,
+      want: { code: CODE_FAIL, status: 0, message: '请求超时，请稍后重试' },
     },
     {
       name: '网络错误：通用失败，status 为 0',
       mock: mockNetworkError,
-      want: { code: CODE_FAIL, status: 0, message: 'Network Error' },
+      want: { code: CODE_FAIL, status: 0, message: '网络错误' },
     },
   ])('$name → ApiError', async ({ mock, want }) => {
     mock()

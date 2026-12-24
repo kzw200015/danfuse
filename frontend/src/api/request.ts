@@ -1,4 +1,4 @@
-import axios, { type AxiosRequestConfig } from 'axios'
+import axios, { AxiosError, type AxiosRequestConfig } from 'axios'
 
 import { CODE_FAIL, CODE_OK } from './errcode'
 
@@ -58,6 +58,19 @@ export const http = axios.create({
   timeout: 15_000,
 })
 
+function formatTransportError(error: AxiosError, status: number): string {
+  if (error.code === AxiosError.ECONNABORTED || error.code === AxiosError.ETIMEDOUT) {
+    return '请求超时，请稍后重试'
+  }
+  if (error.code === AxiosError.ERR_CANCELED) {
+    return '请求已取消'
+  }
+  if (status > 0) {
+    return `请求失败（HTTP ${status}）`
+  }
+  return '网络错误'
+}
+
 http.interceptors.response.use(
   (resp) => {
     if (!isApiResponse(resp.data)) {
@@ -77,7 +90,7 @@ http.interceptors.response.use(
     if (isApiResponse(body)) {
       throw new ApiError(body.message, body.code, status)
     }
-    throw new ApiError(error.message || '网络错误', CODE_FAIL, status)
+    throw new ApiError(formatTransportError(error, status), CODE_FAIL, status)
   },
 )
 

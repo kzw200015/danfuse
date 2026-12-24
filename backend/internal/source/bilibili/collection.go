@@ -89,11 +89,11 @@ func (a *Adapter) ParseCollectionLink(ctx context.Context, link string) ([]sourc
 	case targetVideo:
 		return a.videoCandidates(ctx, t.id)
 	case targetSeries:
-		return nil, &source.Error{Kind: source.InvalidLink, Message: "暂不支持系列", Err: fmt.Errorf("%s 是系列", link)}
+		return nil, &source.Error{Kind: source.InvalidLink, Message: "暂不支持系列", Err: fmt.Errorf("%s is a series", link)}
 	case targetLists:
 		return nil, &source.Error{
 			Kind: source.InvalidLink, Message: "链接里没有写明是合集还是系列，请从合集页重新复制链接",
-			Err: fmt.Errorf("%s 没有 type", link),
+			Err: fmt.Errorf("%s missing type", link),
 		}
 	}
 	return nil, t.unsupported("短链指向的不是番剧、合集或投稿")
@@ -111,7 +111,7 @@ func (a *Adapter) bangumiByEpisode(ctx context.Context, epID int64) ([]source.Co
 		return nil, source.NotFoundAs(err, bangumiNotFound)
 	}
 	if s.SeasonID <= 0 {
-		return nil, sourceError(source.Upstream, fmt.Errorf("ep%d 所在的季 season_id 为 %d", epID, s.SeasonID))
+		return nil, sourceError(source.Upstream, fmt.Errorf("ep%d season has invalid season_id %d", epID, s.SeasonID))
 	}
 	col := buildBangumiCollection(s)
 	return []source.CollectionCandidate{candidate(collectionRef{Kind: collectionBangumi, SeasonID: s.SeasonID}, &col)}, nil
@@ -125,7 +125,7 @@ func (a *Adapter) ugcSeasonCandidates(ctx context.Context, seasonID int64) ([]so
 		return nil, err
 	}
 	if first.Meta.Mid <= 0 {
-		return nil, sourceError(source.Upstream, fmt.Errorf("合集 %d 的作者 mid 为 %d", seasonID, first.Meta.Mid))
+		return nil, sourceError(source.Upstream, fmt.Errorf("collection %d has invalid mid %d", seasonID, first.Meta.Mid))
 	}
 	col, err := a.fetchUGCSeason(ctx, seasonID, first)
 	if err != nil {
@@ -143,7 +143,7 @@ func (a *Adapter) mediaSeason(ctx context.Context, mediaID int64) (int64, error)
 	}
 	err := a.client.getJSON(ctx, fmt.Sprintf("%s/pgc/review/user?media_id=%d", apiURL, mediaID), &data)
 	if err == nil && data.Media.SeasonID <= 0 {
-		err = sourceError(source.NotFound, fmt.Errorf("md%d 的 season_id 为 0", mediaID))
+		err = sourceError(source.NotFound, fmt.Errorf("md%d has season_id 0", mediaID))
 	}
 	return data.Media.SeasonID, source.NotFoundAs(err, bangumiNotFound)
 }
@@ -164,14 +164,14 @@ func (a *Adapter) videoCandidates(ctx context.Context, aid int64) ([]source.Coll
 	}
 	if s := v.UGCSeason; s != nil {
 		if s.ID <= 0 || s.Mid <= 0 {
-			return nil, sourceError(source.Upstream, fmt.Errorf("av%d 所在的合集 id 为 %d、作者 mid 为 %d", aid, s.ID, s.Mid))
+			return nil, sourceError(source.Upstream, fmt.Errorf("av%d collection has invalid id %d or mid %d", aid, s.ID, s.Mid))
 		}
 		candidates = append(candidates, candidate(collectionRef{Kind: collectionUGCSeason, SeasonID: s.ID, Mid: s.Mid}, nil))
 	}
 	if len(candidates) == 0 {
 		return nil, &source.Error{
 			Kind: source.InvalidLink, Message: "这个稿件只有一个分 P，也不属于合集，请在集面板绑定",
-			Err: fmt.Errorf("av%d 只有 %d 个分 P，不属于合集", aid, len(v.Pages)),
+			Err: fmt.Errorf("av%d has %d page(s) and no collection", aid, len(v.Pages)),
 		}
 	}
 	return candidates, nil
@@ -315,7 +315,7 @@ func (a *Adapter) seasonPages(ctx context.Context, seasonID int64, entries []arc
 	if attempts == 0 {
 		return nil, nil
 	}
-	return nil, sourceError(source.Upstream, fmt.Errorf("合集 %d 的前 %d 个稿件都取不到带合集信息的 view", seasonID, attempts))
+	return nil, sourceError(source.Upstream, fmt.Errorf("collection %d: first %d archives returned no collection metadata", seasonID, attempts))
 }
 
 // pageLabel 投稿合集、多 P 投稿条目的标签"稿件标题 / 分 P 标题"；分 P 标题为空或与稿件标题相同时只有稿件标题。

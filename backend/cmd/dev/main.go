@@ -98,7 +98,7 @@ func chdirBackendRoot() error {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return errors.New("未找到 backend/go.mod，请在 backend/ 目录下执行")
+			return errors.New("backend/go.mod not found: run from the backend/ directory")
 		}
 		dir = parent
 	}

@@ -190,7 +190,7 @@ func (a *Adapter) ParseEpisodeLink(ctx context.Context, link string) (source.Ref
 	case targetEpisode:
 		return ref{Kind: kindEpisode, EpID: t.id}.encode(), nil
 	case targetSeason, targetMedia, targetUGCSeason:
-		return nil, &source.Error{Kind: source.InvalidLink, Message: "整季或合集的链接请在季面板绑定", Err: fmt.Errorf("%s %d 是合集", t.kind, t.id)}
+		return nil, &source.Error{Kind: source.InvalidLink, Message: "整季或合集的链接请在季面板绑定", Err: fmt.Errorf("%s %d is a collection", t.kind, t.id)}
 	}
 	return nil, t.unsupported("短链指向的不是投稿或番剧单集")
 }

@@ -143,7 +143,7 @@ func initServer() {
 
 	ctr, dsn, err := StartContainer(ctx, 0)
 	if err != nil {
-		serverErr = fmt.Errorf("数据库测试需要 Docker，启动 %s 容器失败：%w\n没有 Docker 时用 go test -short 跳过数据库测试。", image, err)
+		serverErr = fmt.Errorf("database tests require Docker; start %s container: %w (use go test -short to skip)", image, err)
 		return
 	}
 	if err := MigrateTemplate(ctx, dsn); err != nil {
