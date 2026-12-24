@@ -90,12 +90,11 @@ func (m *Manager) Add(id string, task Task) error {
 	}
 
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.stopped {
-		m.mu.Unlock()
 		return ErrStopped
 	}
 	if _, exists := m.tasks[id]; exists {
-		m.mu.Unlock()
 		return ErrTaskExists
 	}
 
@@ -114,7 +113,6 @@ func (m *Manager) Add(id string, task Task) error {
 		}()
 		task(taskCtx)
 	})
-	m.mu.Unlock()
 	return nil
 }
 
@@ -132,8 +130,8 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		m.mu.Unlock()
 		return ErrTaskNotFound
 	}
-	entry.cancel()
 	m.mu.Unlock()
+	entry.cancel()
 
 	select {
 	case <-entry.done:
@@ -146,10 +144,11 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 // Shutdown 停止接收新操作，取消全部在途子任务并等待它们彻底结束。可安全并发、重复调用。
 func (m *Manager) Shutdown() {
 	m.mu.Lock()
-	if !m.stopped {
-		m.stopped = true
+	first := !m.stopped
+	m.stopped = true
+	m.mu.Unlock()
+	if first {
 		m.cancel()
 	}
-	m.mu.Unlock()
 	m.wg.Wait()
 }

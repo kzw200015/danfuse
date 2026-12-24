@@ -177,7 +177,10 @@ func (s *SyncService) untilDue(ctx context.Context) time.Duration {
 // Trigger 手动触发一次同步，同步开始后立即返回它的 ID，同步在后台进行。
 // 未配置目录源返回 errNoCatalogSource；已有同步在跑（包括其他实例）返回 errSyncRunning；
 // 后台管理器已停止接收（服务正在关闭）时返回 errShuttingDown（503），不拖住优雅关闭。
-func (s *SyncService) Trigger(_ context.Context) (int64, error) {
+func (s *SyncService) Trigger(ctx context.Context) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	if s.catalogSource == nil {
 		return 0, errNoCatalogSource
 	}
@@ -189,12 +192,20 @@ func (s *SyncService) Trigger(_ context.Context) (int64, error) {
 	err := s.bg.Add(s.nextTaskID(triggerManual), func(taskCtx context.Context) {
 		lease, err := s.acquire(taskCtx)
 		if err != nil {
+			if taskCtx.Err() != nil {
+				ready <- triggerResult{err: errShuttingDown.Wrap(err)}
+				return
+			}
 			ready <- triggerResult{err: err}
 			return
 		}
 		runID, err := s.createRun(lease, triggerManual)
 		if err != nil {
 			lease.Release()
+			if taskCtx.Err() != nil {
+				ready <- triggerResult{err: errShuttingDown.Wrap(err)}
+				return
+			}
 			ready <- triggerResult{err: err}
 			return
 		}
@@ -208,8 +219,12 @@ func (s *SyncService) Trigger(_ context.Context) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("start manual sync task: %w", err)
 	}
-	res := <-ready
-	return res.runID, res.err
+	select {
+	case res := <-ready:
+		return res.runID, res.err
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
 }
 
 // SyncRunSummary 同步记录的列表项，不含警告正文。

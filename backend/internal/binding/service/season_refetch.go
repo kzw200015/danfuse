@@ -39,16 +39,28 @@ func (s *Service) RefetchSeason(ctx context.Context, seasonID int64, deadOnly bo
 		return SeasonRefetchResult{Queued: 0, Running: false}, nil
 	}
 
+	if err := ctx.Err(); err != nil {
+		return SeasonRefetchResult{}, err
+	}
 	ready := make(chan error, 1)
 	taskID := fmt.Sprintf("binding:season-refetch:%d:%d", seasonID, s.taskSeq.Add(1))
 	err = s.bg.Add(taskID, func(taskCtx context.Context) {
 		lease, ok, err := database.TryLease(taskCtx, s.pool, s.logger, database.LeaseSeasonRefetch(seasonID))
 		if err != nil {
+			if taskCtx.Err() != nil {
+				ready <- errShuttingDown.Wrap(err)
+				return
+			}
 			ready <- fmt.Errorf("acquire season refetch lease %d: %w", seasonID, err)
 			return
 		}
 		if !ok {
 			ready <- errSeasonRefetchRunning
+			return
+		}
+		if taskCtx.Err() != nil {
+			lease.Release()
+			ready <- errShuttingDown.Wrap(taskCtx.Err())
 			return
 		}
 		ready <- nil
@@ -61,10 +73,15 @@ func (s *Service) RefetchSeason(ctx context.Context, seasonID int64, deadOnly bo
 	if err != nil {
 		return SeasonRefetchResult{}, fmt.Errorf("start season refetch task %d: %w", seasonID, err)
 	}
-	if err := <-ready; err != nil {
-		return SeasonRefetchResult{}, err
+	select {
+	case err := <-ready:
+		if err != nil {
+			return SeasonRefetchResult{}, err
+		}
+		return SeasonRefetchResult{Queued: len(targets), Running: true}, nil
+	case <-ctx.Done():
+		return SeasonRefetchResult{}, ctx.Err()
 	}
-	return SeasonRefetchResult{Queued: len(targets), Running: true}, nil
 }
 
 func (s *Service) runSeasonRefetch(lease *database.Lease, seasonID int64, deadOnly bool, targets []dao.ListSeasonRemoteBindingsRow) {
