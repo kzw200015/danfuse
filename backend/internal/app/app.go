@@ -83,8 +83,8 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 		Catalog:       cataloghandler.NewHandler(catalogs),
 		Sync:          cataloghandler.NewSyncHandler(syncs),
 		BlockWord:     blockwordhandler.NewHandler(blockedWords),
-		SeasonBinding: seasonbindinghandler.NewHandler(seasonBindings, cfg.DanmakuFile),
-		Binding:       bindinghandler.NewHandler(bindings, cfg.DanmakuFile),
+		SeasonBinding: seasonbindinghandler.NewHandler(seasonBindings, settings.DanmakuFile),
+		Binding:       bindinghandler.NewHandler(bindings, settings.DanmakuFile),
 		Export:        exporthandler.NewHandler(exportsvc.NewService(pool)),
 		Dandan:        dandanhandler.NewHandler(dandans, settings.DandanplayToken, log),
 	}

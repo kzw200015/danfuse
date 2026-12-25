@@ -6,6 +6,7 @@
 //   - bootstrap.go：服务启动时逐组按行存在判定导入遗留配置或写入默认值，并对残留旧配置输出汇总警告
 //   - dandanplay.go：弹弹 API 访问令牌更新
 //   - ch_convert.go：简繁转换策略更新
+//   - danmaku_file.go：弹幕文件上传上限更新
 package service
 
 import (
