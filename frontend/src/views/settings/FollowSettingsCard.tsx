@@ -1,23 +1,154 @@
-import type { Settings } from '@/api/settings'
+import { useId, useState, type FormEvent } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Loader2Icon } from 'lucide-react'
+import { toast } from 'sonner'
+
+import { updateFollowSettings, type FollowSettings, type Settings } from '@/api/settings'
+import { ErrorNote } from '@/components/ErrorNote'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { settingsKeys } from '@/hooks/use-settings'
 import { followRuleText } from '@/lib/follow'
 import { formatSeconds } from '@/lib/time'
+
 import { CollapsibleSettingsCard } from './CollapsibleSettingsCard'
 
-/** 季绑定追更调优卡片（默认折叠；只读占位，后续由追更在线编辑替换） */
+const SECONDS_PER_MINUTE = 60
+const SECONDS_PER_HOUR = 3600
+
+function formatUnit(seconds: number, unitSeconds: number) {
+  return String(Number((seconds / unitSeconds).toFixed(4)))
+}
+
+function parseSeconds(raw: string, unitSeconds: number): number | null {
+  const trimmed = raw.trim()
+  if (trimmed === '') return null
+  const value = Number(trimmed)
+  if (!Number.isFinite(value)) return null
+  return Math.round(value * unitSeconds * 1000) / 1000
+}
+
+/** 季绑定追更调优卡片（默认折叠，支持分钟/小时数值编辑与独立保存） */
 export function FollowSettingsCard({ settings }: { settings: Settings }) {
+  const queryClient = useQueryClient()
+  const scanId = useId()
+  const checkId = useId()
   const { follow } = settings
+
+  const savedScan = formatUnit(follow.scanInterval, SECONDS_PER_MINUTE)
+  const savedCheck = formatUnit(follow.checkInterval, SECONDS_PER_HOUR)
+
+  const [scanDraft, setScanDraft] = useState(savedScan)
+  const [checkDraft, setCheckDraft] = useState(savedCheck)
+  const [prevSaved, setPrevSaved] = useState({ scan: savedScan, check: savedCheck })
+  const [validationError, setValidationError] = useState<string | null>(null)
+
+  if (savedScan !== prevSaved.scan || savedCheck !== prevSaved.check) {
+    setPrevSaved({ scan: savedScan, check: savedCheck })
+    setScanDraft(savedScan)
+    setCheckDraft(savedCheck)
+  }
+
+  const save = useMutation({
+    mutationFn: (next: FollowSettings) => updateFollowSettings(next),
+    onSuccess: (next) => {
+      queryClient.setQueryData(settingsKeys.detail, next)
+      toast.success('季绑定追更设置已保存')
+    },
+  })
+
+  const dirty = scanDraft !== savedScan || checkDraft !== savedCheck
   const summary = `扫描 ${formatSeconds(follow.scanInterval)} / 检查 ${formatSeconds(follow.checkInterval)}`
+  const errorMessage = validationError ?? save.error?.message ?? null
+
+  function clearError() {
+    if (validationError) setValidationError(null)
+    if (save.error) save.reset()
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (!dirty || save.isPending) return
+
+    const scanInterval = parseSeconds(scanDraft, SECONDS_PER_MINUTE)
+    if (scanInterval === null || scanInterval < 0.001) {
+      setValidationError('后台扫描间隔必须大于 0')
+      return
+    }
+    const checkInterval = parseSeconds(checkDraft, SECONDS_PER_HOUR)
+    if (checkInterval === null || checkInterval < 0.001) {
+      setValidationError('合集检查周期必须大于 0')
+      return
+    }
+
+    setValidationError(null)
+    save.mutate({ scanInterval, checkInterval })
+  }
 
   return (
     <CollapsibleSettingsCard title="季绑定追更" summary={summary}>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-        <dt className="text-muted-foreground">后台扫描间隔</dt>
-        <dd>{formatSeconds(follow.scanInterval)}</dd>
-        <dt className="text-muted-foreground">合集检查周期</dt>
-        <dd>{formatSeconds(follow.checkInterval)}</dd>
-        <dt className="text-muted-foreground">当前规则</dt>
-        <dd>{followRuleText(follow)}</dd>
-      </dl>
+      <form className="grid gap-3" noValidate onSubmit={handleSubmit}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-1.5">
+            <label htmlFor={scanId} className="text-sm font-medium">
+              后台扫描间隔
+            </label>
+            <div className="flex items-center gap-2">
+              <Input
+                id={scanId}
+                type="number"
+                min={0}
+                step="any"
+                inputMode="decimal"
+                value={scanDraft}
+                disabled={save.isPending}
+                onChange={(e) => {
+                  setScanDraft(e.target.value)
+                  clearError()
+                }}
+                className="min-w-0 flex-1 tabular-nums"
+              />
+              <span className="shrink-0 text-sm text-muted-foreground">分钟</span>
+            </div>
+            <p className="text-xs text-muted-foreground">目录同步进来新的集后最迟多久触发补建</p>
+          </div>
+
+          <div className="grid gap-1.5">
+            <label htmlFor={checkId} className="text-sm font-medium">
+              合集检查周期
+            </label>
+            <div className="flex items-center gap-2">
+              <Input
+                id={checkId}
+                type="number"
+                min={0}
+                step="any"
+                inputMode="decimal"
+                value={checkDraft}
+                disabled={save.isPending}
+                onChange={(e) => {
+                  setCheckDraft(e.target.value)
+                  clearError()
+                }}
+                className="min-w-0 flex-1 tabular-nums"
+              />
+              <span className="shrink-0 text-sm text-muted-foreground">小时</span>
+            </div>
+            <p className="text-xs text-muted-foreground">开启追更时定期重新检查合集更新的周期</p>
+          </div>
+        </div>
+
+        <p className="text-xs text-muted-foreground">当前规则：{followRuleText(follow)}</p>
+
+        <div className="flex items-center justify-end">
+          <Button type="submit" size="sm" disabled={!dirty || save.isPending}>
+            {save.isPending && <Loader2Icon className="size-3.5 animate-spin" />}
+            保存
+          </Button>
+        </div>
+
+        {errorMessage && <ErrorNote onClose={clearError}>{errorMessage}</ErrorNote>}
+      </form>
     </CollapsibleSettingsCard>
   )
 }

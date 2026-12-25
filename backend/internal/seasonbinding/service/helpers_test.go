@@ -21,6 +21,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -58,6 +59,7 @@ type seasonEnv struct {
 	t        *testing.T
 	pool     *pgxpool.Pool
 	adapters []source.Adapter
+	settings *settingssvc.Service
 	svc      *service.Service
 	// bindingSvc 与 svc 共用的 binding.Service，查看建出的绑定、写入文件夹的槽位用
 	bindingSvc *bindingsvc.Service
@@ -72,10 +74,15 @@ var testFollow = config.Defaults().Follow
 // newSeasonEnv 在 synctest 气泡里调用，pool 是气泡里新建的连接池。集的建出时间为现在（假时间），与追更比较的时间一致。
 func newSeasonEnv(t *testing.T, pool *pgxpool.Pool, src source.Adapter, episodes ...int) *seasonEnv {
 	t.Helper()
-	return newSeasonEnvWithAdapters(t, pool, []source.Adapter{src}, episodes...)
+	return newSeasonEnvWithFollow(t, pool, testFollow, []source.Adapter{src}, episodes...)
 }
 
 func newSeasonEnvWithAdapters(t *testing.T, pool *pgxpool.Pool, adapters []source.Adapter, episodes ...int) *seasonEnv {
+	t.Helper()
+	return newSeasonEnvWithFollow(t, pool, testFollow, adapters, episodes...)
+}
+
+func newSeasonEnvWithFollow(t *testing.T, pool *pgxpool.Pool, initialFollow config.Follow, adapters []source.Adapter, episodes ...int) *seasonEnv {
 	t.Helper()
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO series (type, title) VALUES ('tv', '星海旅人');
@@ -84,6 +91,13 @@ func newSeasonEnvWithAdapters(t *testing.T, pool *pgxpool.Pool, adapters []sourc
 		t.Fatal(err)
 	}
 	e := &seasonEnv{t: t, pool: pool, adapters: adapters}
+	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
+	e.settings = settingssvc.NewService(pool, logger)
+	cfg := config.Defaults()
+	cfg.Follow = initialFollow
+	if err := e.settings.Bootstrap(t.Context(), &cfg); err != nil {
+		t.Fatalf("Bootstrap settings: %v", err)
+	}
 	for _, n := range episodes {
 		e.addEpisode(n)
 	}
@@ -97,7 +111,8 @@ func (e *seasonEnv) start() {
 	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
 	bg := background.NewManager()
 	e.bindingSvc = bindingsvc.NewService(e.pool, sources, bg, logger)
-	e.svc = service.NewService(e.pool, sources, e.bindingSvc, bg, testFollow, logger)
+	e.svc = service.NewService(e.pool, sources, e.bindingSvc, bg, e.settings.Follow, logger)
+	e.settings.OnFollowUpdated(e.svc.WakeFollow)
 	e.catalogSvc = catalogsvc.NewService(e.pool, nil, e.bindingSvc, e.svc)
 	e.stop = testenv.StartBackground(e.t, bg, e.svc)
 }

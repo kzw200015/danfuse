@@ -66,7 +66,8 @@ func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *
 	bg := background.NewManager()
 	t.Cleanup(bg.Shutdown) // 在关闭连接池之前停掉在途后台任务
 	bindings := bindingsvc.NewService(pool, sources, bg, logger)
-	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, defaults.Follow, logger)
+	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, settings.Follow, logger)
+	settings.OnFollowUpdated(seasonBindings.WakeFollow)
 	blockedWords := blockwordsvc.NewService(pool)
 	return &Env{
 		Pool:           pool,

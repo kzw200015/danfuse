@@ -6,6 +6,8 @@
 //   - bootstrap.go：服务启动时逐组按行存在判定导入遗留配置或写入默认值，并对残留旧配置输出汇总警告
 //   - dandanplay.go：弹弹 API 访问令牌更新
 //   - ch_convert.go：简繁转换策略更新
+//   - scheduled_fetch.go：定时拉取设置更新与本机唤醒通知
+//   - follow.go：季绑定追更设置更新与本机唤醒通知
 package service
 
 import (
@@ -33,9 +35,11 @@ type Snapshot struct {
 
 // Service 管理全部系统设置表的初始化与读写。
 type Service struct {
-	pool *pgxpool.Pool
-	q    *dao.Queries
-	log  *slog.Logger
+	pool                    *pgxpool.Pool
+	q                       *dao.Queries
+	log                     *slog.Logger
+	onScheduledFetchUpdated func()
+	onFollowUpdated         func()
 }
 
 func NewService(pool *pgxpool.Pool, log *slog.Logger) *Service {
@@ -44,6 +48,16 @@ func NewService(pool *pgxpool.Pool, log *slog.Logger) *Service {
 		q:    dao.New(pool),
 		log:  log,
 	}
+}
+
+// OnScheduledFetchUpdated 注册定时拉取设置保存落库后的非阻塞唤醒回调（仅在应用装配阶段调用，保持零跨领域反向依赖）。
+func (s *Service) OnScheduledFetchUpdated(fn func()) {
+	s.onScheduledFetchUpdated = fn
+}
+
+// OnFollowUpdated 注册季绑定追更设置保存落库后的非阻塞唤醒回调（仅在应用装配阶段调用，保持零跨领域反向依赖）。
+func (s *Service) OnFollowUpdated(fn func()) {
+	s.onFollowUpdated = fn
 }
 
 func millisToDuration(ms int64) time.Duration {

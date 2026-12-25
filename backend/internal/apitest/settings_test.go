@@ -827,3 +827,73 @@ func TestResolveSourceLink(t *testing.T) {
 		})
 	})
 }
+
+func TestSettingsScheduledFetchAndFollowAPI(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	var sfWakes, followWakes atomic.Int32
+	env.Settings.OnScheduledFetchUpdated(func() { sfWakes.Add(1) })
+	env.Settings.OnFollowUpdated(func() { followWakes.Add(1) })
+
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry()),
+	}, nil)
+
+	// PUT /api/settings/scheduled-fetch：修改间隔与窗口、设为 0 关闭、非整秒均返回最新完整系统设置并触发本机唤醒
+	_, _, data := call(t, srv, http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":21600,"window":2592000}`, http.StatusOK)
+	obj := decodeObject(t, data)
+	testutil.AssertJSON(t, obj["scheduledFetch"], `{"interval":21600,"window":2592000}`)
+	testutil.AssertJSON(t, obj["follow"], `{"scanInterval":60,"checkInterval":43200}`)
+	if got := sfWakes.Load(); got != 1 {
+		t.Errorf("scheduled_fetch wakes = %d, want 1", got)
+	}
+
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":1.5,"window":0}`, http.StatusOK)
+	testutil.AssertJSON(t, decodeObject(t, data)["scheduledFetch"], `{"interval":1.5,"window":0}`)
+	if got := sfWakes.Load(); got != 2 {
+		t.Errorf("scheduled_fetch wakes = %d, want 2", got)
+	}
+
+	// PUT /api/settings/follow：修改扫描间隔与检查周期，返回最新完整系统设置并触发本机唤醒
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/follow", `{"scanInterval":120,"checkInterval":21600}`, http.StatusOK)
+	obj = decodeObject(t, data)
+	testutil.AssertJSON(t, obj["follow"], `{"scanInterval":120,"checkInterval":21600}`)
+	testutil.AssertJSON(t, obj["scheduledFetch"], `{"interval":1.5,"window":0}`)
+	if got := followWakes.Load(); got != 1 {
+		t.Errorf("follow wakes = %d, want 1", got)
+	}
+
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/follow", `{"scanInterval":0.5,"checkInterval":3600.25}`, http.StatusOK)
+	testutil.AssertJSON(t, decodeObject(t, data)["follow"], `{"scanInterval":0.5,"checkInterval":3600.25}`)
+	if got := followWakes.Load(); got != 2 {
+		t.Errorf("follow wakes = %d, want 2", got)
+	}
+
+	// 边界校验：缺字段、<= 0、< 1ms、负数、溢出、非数值均返回 400 且不触发唤醒
+	assertAPIErrors(t, srv, []apiError{
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"window":86400}`, http.StatusBadRequest, "缺少 interval 参数"},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":3600}`, http.StatusBadRequest, "缺少 window 参数"},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":0,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":-1,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":0.0001,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":1e15,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":3600,"window":-1}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":3600,"window":0.0001}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":3600,"window":1e15}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":"bad","window":0}`, http.StatusBadRequest, "请求参数错误"},
+		{http.MethodPut, "/api/settings/follow", `{"checkInterval":3600}`, http.StatusBadRequest, "缺少 scanInterval 参数"},
+		{http.MethodPut, "/api/settings/follow", `{"scanInterval":60}`, http.StatusBadRequest, "缺少 checkInterval 参数"},
+		{http.MethodPut, "/api/settings/follow", `{"scanInterval":0,"checkInterval":3600}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanInterval":-5,"checkInterval":3600}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanInterval":0.0005,"checkInterval":3600}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanInterval":1e15,"checkInterval":3600}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanInterval":60,"checkInterval":0}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanInterval":60,"checkInterval":-1}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanInterval":60,"checkInterval":0.0005}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanInterval":60,"checkInterval":1e15}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{`, http.StatusBadRequest, "请求参数错误"},
+	})
+	if sfWakes.Load() != 2 || followWakes.Load() != 2 {
+		t.Errorf("invalid requests triggered wakes: got (%d, %d), want (2, 2)", sfWakes.Load(), followWakes.Load())
+	}
+}
