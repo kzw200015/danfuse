@@ -1097,3 +1097,55 @@ func TestSkipUnchangedPosterByTag(t *testing.T) {
 		t.Errorf("海报变化的 s2 应发起图片下载请求：%q", fake.requested())
 	}
 }
+
+func TestListLibraries(t *testing.T) {
+	t.Run("返回排序后的全部媒体库并标注类型适用性", func(t *testing.T) {
+		fake := newFake(t, map[string]string{
+			"virtual-folders.json": `[
+				{"Name":"音乐","ItemId":"lib4","CollectionType":"music"},
+				{"Name":"番剧","ItemId":"lib1","CollectionType":"tvshows"},
+				{"Name":"电影","ItemId":"lib2","CollectionType":"movies"},
+				{"Name":"混合","ItemId":"lib3","CollectionType":""}
+			]`,
+		})
+		libs, err := ListLibraries(t.Context(), config.Jellyfin{
+			URL:         fake.url,
+			APIKey:      testAPIKey,
+			ListTimeout: time.Minute,
+		})
+		if err != nil {
+			t.Fatalf("ListLibraries: %v", err)
+		}
+		want := []Library{
+			{Name: "混合", CollectionType: "", Supported: true},
+			{Name: "电影", CollectionType: "movies", Supported: true},
+			{Name: "番剧", CollectionType: "tvshows", Supported: true},
+			{Name: "音乐", CollectionType: "music", Supported: false},
+		}
+		if diff := gocmp.Diff(want, libs); diff != "" {
+			t.Errorf("ListLibraries (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("401/403 包装 catalog.ErrUnauthorized 且提示检查 API Key", func(t *testing.T) {
+		for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(srv.Close)
+
+			_, err := ListLibraries(t.Context(), config.Jellyfin{
+				URL:         srv.URL,
+				APIKey:      "bad-key",
+				ListTimeout: time.Minute,
+			})
+			if !errors.Is(err, catalog.ErrUnauthorized) {
+				t.Errorf("status %d err = %v, want errors.Is(err, catalog.ErrUnauthorized)", status, err)
+			}
+			wantMsg := fmt.Sprintf("连接 Jellyfin 失败：Jellyfin 拒绝了请求，请检查 API Key（HTTP %d）", status)
+			if got := message(t, err); got != wantMsg {
+				t.Errorf("status %d message = %q, want %q", status, got, wantMsg)
+			}
+		}
+	})
+}

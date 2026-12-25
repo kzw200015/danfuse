@@ -111,7 +111,7 @@ func Item(s *catalog.Series, warnings ...string) catalog.Item {
 func StartSync(t *testing.T, pool *pgxpool.Pool, src catalog.Source) *catalogsvc.SyncService {
 	t.Helper()
 	bg := background.NewManager()
-	svc := catalogsvc.NewSyncService(pool, src, bg, config.Defaults().Sync, Logger(t))
+	svc := catalogsvc.NewSyncService(pool, catalog.StaticSource(src), bg, config.Defaults().Sync, Logger(t))
 	StartBackground(t, bg, svc)
 	return svc
 }

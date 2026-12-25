@@ -6,6 +6,7 @@
 //   - bootstrap.go：服务启动时逐组按行存在判定导入遗留配置或写入默认值，并对残留旧配置输出汇总警告
 //   - dandanplay.go：弹弹 API 访问令牌更新
 //   - ch_convert.go：简繁转换策略更新
+//   - catalog_source.go：目录源（Jellyfin）保存与连接测试
 package service
 
 import (
@@ -33,16 +34,42 @@ type Snapshot struct {
 
 // Service 管理全部系统设置表的初始化与读写。
 type Service struct {
-	pool *pgxpool.Pool
-	q    *dao.Queries
-	log  *slog.Logger
+	pool                   *pgxpool.Pool
+	q                      *dao.Queries
+	log                    *slog.Logger
+	jellyfinTester         JellyfinTester
+	onCatalogSourceChanged []func()
 }
 
-func NewService(pool *pgxpool.Pool, log *slog.Logger) *Service {
-	return &Service{
+// Option 构造 Service 时的可选装配项（例如注入外部适配器探测接口）。
+type Option func(*Service)
+
+// WithJellyfinTester 注入 Jellyfin 连接测试函数（由 internal/app 装配，遵守外部适配器边界）。
+func WithJellyfinTester(tester JellyfinTester) Option {
+	return func(s *Service) {
+		s.jellyfinTester = tester
+	}
+}
+
+func NewService(pool *pgxpool.Pool, log *slog.Logger, opts ...Option) *Service {
+	s := &Service{
 		pool: pool,
 		q:    dao.New(pool),
 		log:  log,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
+}
+
+// OnCatalogSourceChanged 注册目录源保存成功后的非阻塞回调（用于通知后台定时同步循环重新计算调度）。
+// 仅在应用装配阶段调用。
+func (s *Service) OnCatalogSourceChanged(fn func()) {
+	if fn != nil {
+		s.onCatalogSourceChanged = append(s.onCatalogSourceChanged, fn)
 	}
 }
 

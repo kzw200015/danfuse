@@ -721,7 +721,7 @@ func TestTriggerRejected(t *testing.T) {
 		t.Parallel()
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			bg := background.NewManager()
-			svc := service.NewSyncService(pool, &testenv.FakeCatalog{}, bg, config.Defaults().Sync, testenv.Logger(t))
+			svc := service.NewSyncService(pool, catalog.StaticSource(&testenv.FakeCatalog{}), bg, config.Defaults().Sync, testenv.Logger(t))
 			stop := testenv.StartBackground(t, bg, svc)
 			stop() // 后台管理器已停止：不再接收触发
 
@@ -760,7 +760,7 @@ func TestScheduledSync(t *testing.T) {
 	// startScheduled 构造并启动定时同步间隔为 1 小时的 catalog.SyncService，返回服务和按时间先后列出同步记录的检查函数
 	startScheduled := func(t *testing.T, pool *pgxpool.Pool, src catalog.Source, logs io.Writer) (*service.SyncService, func(when string, want ...string)) {
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, src, bg, hourly(), testenv.SlogTo(logs))
+		svc := service.NewSyncService(pool, catalog.StaticSource(src), bg, hourly(), testenv.SlogTo(logs))
 		testenv.StartBackground(t, bg, svc)
 		check := func(when string, want ...string) {
 			t.Helper()
@@ -891,7 +891,7 @@ func TestSyncInterruptedOnShutdown(t *testing.T) {
 			Gate: make(chan struct{}),
 		}
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, src, bg, config.Defaults().Sync, testenv.Logger(t))
+		svc := service.NewSyncService(pool, catalog.StaticSource(src), bg, config.Defaults().Sync, testenv.Logger(t))
 		stop := testenv.StartBackground(t, bg, svc)
 		id := testenv.TriggerSync(t, svc)
 		src.Gate <- struct{}{}
