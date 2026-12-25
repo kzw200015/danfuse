@@ -7,6 +7,7 @@
 //   - dandanplay.go：PUT /api/settings/dandanplay
 //   - ch_convert.go：PUT /api/settings/ch-convert
 //   - danmaku_file.go：PUT /api/settings/danmaku-file
+//   - source_bilibili.go：PUT /api/settings/sources/bilibili
 //   - sources.go：远端弹幕源链接解析与作品搜索辅助接口
 package handler
 
@@ -179,7 +180,10 @@ func (h *Handler) respondSettings(w http.ResponseWriter, r *http.Request) error 
 
 	var descs []source.Descriptor
 	if h.sources != nil {
-		descs = h.sources.Descriptors()
+		descs, err = h.sources.Descriptors(r.Context())
+		if err != nil {
+			return err
+		}
 	}
 	sources := make([]sourceSettings, 0, len(descs))
 	for _, desc := range descs {

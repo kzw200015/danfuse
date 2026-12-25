@@ -7,6 +7,7 @@ import { listSeries } from '@/api/series'
 import {
   checkSourceAuth,
   getSettings,
+  updateBilibiliSourceSettings,
   updateChConvertSettings,
   updateDandanplaySettings,
   updateDanmakuFileSettings,
@@ -715,5 +716,144 @@ describe('设置页', () => {
         }),
       ).not.toBeInTheDocument(),
     )
+  })
+
+  it('B 站卡片支持 SESSDATA 三态输入与清除、秒级超时与速率/突发/并发独立保存，并保留凭据检测', async () => {
+    let current = settings({
+      sources: [
+        {
+          id: 'bilibili',
+          name: 'B 站',
+          capabilities: { link: true, collectionLink: true, search: false },
+          auth: {
+            configured: true,
+            health: 'invalid',
+            detail: '最近拉取提示登录失效，请检测或更换 SESSDATA',
+            checkable: true,
+          },
+          bilibili: {
+            sessdataConfigured: true,
+            requestsPerSecond: 3,
+            burst: 10,
+            fetchConcurrency: 10,
+            requestTimeout: 10,
+          },
+        },
+      ],
+    })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateBilibiliSourceSettings).mockImplementation(async (params) => {
+      const prev = current.sources[0]!.bilibili!
+      const nextConfigured =
+        params.sessdata === undefined || params.sessdata === null
+          ? prev.sessdataConfigured
+          : params.sessdata !== ''
+      current = settings({
+        ...current,
+        sources: [
+          {
+            ...current.sources[0]!,
+            auth: nextConfigured
+              ? { configured: true, checkable: true }
+              : { configured: false, detail: '以未登录的身份拉取，弹幕可能不全', checkable: true },
+            bilibili: {
+              sessdataConfigured: nextConfigured,
+              requestsPerSecond: params.requestsPerSecond,
+              burst: params.burst,
+              fetchConcurrency: params.fetchConcurrency,
+              requestTimeout: params.requestTimeout,
+            },
+          },
+        ],
+      })
+      return structuredClone(current)
+    })
+
+    renderRoutes('/catalog')
+    const page = await openSettings()
+    const card = await within(page).findByRole('region', { name: 'B 站' })
+
+    // 保留能力标签、凭据健康徽标与「检测凭据」按钮
+    expect(await settingValue(card, '支持')).toBe('单集链接、合集链接')
+    expect(within(card).getByText('疑似失效')).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '检测凭据' })).toBeInTheDocument()
+
+    const sessdataInput = within(card).getByLabelText('SESSDATA')
+    const rpsInput = within(card).getByLabelText('平均请求速率')
+    const burstInput = within(card).getByLabelText('突发上限')
+    const concurrencyInput = within(card).getByLabelText('拉取并发数')
+    const timeoutInput = within(card).getByLabelText('单次请求超时')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+
+    expect(sessdataInput).toHaveAttribute('placeholder', '已配置，留空保持不变')
+    expect(sessdataInput).toHaveValue('')
+    expect(rpsInput).toHaveValue(3)
+    expect(burstInput).toHaveValue(10)
+    expect(concurrencyInput).toHaveValue(10)
+    expect(timeoutInput).toHaveValue(10)
+    expect(saveButton).toBeDisabled()
+
+    // 1. 仅修改速率、突发、并发与秒级超时，不触碰 SESSDATA：请求体必须省略 sessdata 字段
+    fireEvent.change(rpsInput, { target: { value: '1.5' } })
+    fireEvent.change(burstInput, { target: { value: '6' } })
+    fireEvent.change(concurrencyInput, { target: { value: '4' } })
+    fireEvent.change(timeoutInput, { target: { value: '15' } })
+    expect(saveButton).toBeEnabled()
+    fireEvent.click(saveButton)
+
+    await waitFor(() =>
+      expect(updateBilibiliSourceSettings).toHaveBeenCalledWith({
+        requestsPerSecond: 1.5,
+        burst: 6,
+        fetchConcurrency: 4,
+        requestTimeout: 15,
+      }),
+    )
+    const firstCallArg = vi.mocked(updateBilibiliSourceSettings).mock.calls[0]![0]
+    expect('sessdata' in firstCallArg).toBe(false)
+    expect(await screen.findByText('B 站设置已保存')).toBeInTheDocument()
+    // 后端重建适配器后，过时的「疑似失效」徽标已被清除
+    expect(within(card).queryByText('疑似失效')).not.toBeInTheDocument()
+
+    // 2. 填写新的 SESSDATA 并保存：请求体包含新值，保存后输入框清空
+    fireEvent.change(sessdataInput, { target: { value: '  new-cookie%2C1  ' } })
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateBilibiliSourceSettings).toHaveBeenCalledWith({
+        sessdata: 'new-cookie%2C1',
+        requestsPerSecond: 1.5,
+        burst: 6,
+        fetchConcurrency: 4,
+        requestTimeout: 15,
+      }),
+    )
+    await waitFor(() => expect(sessdataInput).toHaveValue(''))
+
+    // 3. 显式清除 SESSDATA（先点清除再点撤销，再点清除并保存）
+    fireEvent.click(within(card).getByRole('button', { name: '清除凭据' }))
+    expect(within(card).getByText('保存后将清除已配置的 SESSDATA')).toBeInTheDocument()
+    fireEvent.click(within(card).getByRole('button', { name: '撤销清除' }))
+    expect(within(card).queryByText('保存后将清除已配置的 SESSDATA')).not.toBeInTheDocument()
+    expect(saveButton).toBeDisabled()
+
+    fireEvent.click(within(card).getByRole('button', { name: '清除凭据' }))
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateBilibiliSourceSettings).toHaveBeenCalledWith({
+        sessdata: '',
+        requestsPerSecond: 1.5,
+        burst: 6,
+        fetchConcurrency: 4,
+        requestTimeout: 15,
+      }),
+    )
+    await waitFor(() => expect(sessdataInput).toHaveAttribute('placeholder', '未配置'))
+    expect(within(card).queryByRole('button', { name: '检测凭据' })).not.toBeInTheDocument()
+
+    // 4. 保存失败时就地显示错误提示
+    vi.mocked(updateBilibiliSourceSettings).mockRejectedValueOnce(new Error('SESSDATA 格式非法'))
+    fireEvent.change(sessdataInput, { target: { value: 'bad;cookie' } })
+    fireEvent.click(saveButton)
+    expect(await within(card).findByRole('alert')).toHaveTextContent('SESSDATA 格式非法')
   })
 })

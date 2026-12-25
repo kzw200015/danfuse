@@ -78,6 +78,11 @@ func (a *Adapter) ID() string { return "dandanplay" }
 // Name 展示给用户的平台名称。
 func (a *Adapter) Name() string { return "弹弹play" }
 
+// CloseIdleConnections 释放底层 HTTP 连接池中的空闲连接（不影响在途请求）。
+func (a *Adapter) CloseIdleConnections() {
+	a.client.http.CloseIdleConnections()
+}
+
 // AuthStatus 上报弹弹play AppId/AppSecret 配置及内存态健康状态。
 func (a *Adapter) AuthStatus() *source.AuthStatus {
 	return a.auth.Status(a.client.configured(), "需要配置 AppId 和 AppSecret")

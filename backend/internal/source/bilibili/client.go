@@ -72,7 +72,8 @@ type client struct {
 func newClient(cfg config.Bilibili, logger *slog.Logger, auth *source.AuthTracker) *client {
 	return &client{
 		http: &http.Client{
-			Timeout: cfg.RequestTimeout,
+			Timeout:   cfg.RequestTimeout,
+			Transport: source.NewTransport(""),
 			// 不自动跟随跳转：短链只读 Location 再自己解析，其他接口本来就不跳转
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
