@@ -20,6 +20,7 @@ import (
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	blockwordsvc "github.com/kzw200015/danfuse/backend/internal/blockword/service"
+	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	dandansvc "github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	exportsvc "github.com/kzw200015/danfuse/backend/internal/export/service"
@@ -66,7 +67,8 @@ func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *
 	bg := background.NewManager()
 	t.Cleanup(bg.Shutdown) // 在关闭连接池之前停掉在途后台任务
 	bindings := bindingsvc.NewService(pool, sources, bg, logger)
-	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, defaults.Follow, logger)
+	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, settings.Follow, logger)
+	settings.OnFollowUpdated(seasonBindings.WakeFollow)
 	blockedWords := blockwordsvc.NewService(pool)
 	return &Env{
 		Pool:           pool,
@@ -74,7 +76,7 @@ func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *
 		Settings:       settings,
 		Bindings:       bindings,
 		SeasonBindings: seasonBindings,
-		Catalog:        catalogsvc.NewService(pool, &FakeCatalog{}, bindings, seasonBindings),
+		Catalog:        catalogsvc.NewService(pool, catalog.StaticSource(&FakeCatalog{}), bindings, seasonBindings),
 		BlockedWords:   blockedWords,
 		Dandan:         dandansvc.NewService(pool, bindings, blockedWords, settings),
 		Export:         exportsvc.NewService(pool),

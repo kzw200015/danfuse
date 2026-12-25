@@ -15,6 +15,8 @@ import {
   updateDandanplaySettings,
   updateDandanplaySourceSettings,
   updateDanmakuFileSettings,
+  updateFollowSettings,
+  updateScheduledFetchSettings,
   type ChConvertMode,
 } from '@/api/settings'
 import { getLatestSyncRun, getSyncRun, listSyncRuns, type SyncRunDetail } from '@/api/sync'
@@ -25,6 +27,7 @@ import {
   mockRootLayout,
   mockViewport,
   renderRoutes,
+  seasonBinding,
   settings,
   syncRun,
 } from './utils'
@@ -86,6 +89,10 @@ beforeEach(() => {
   vi.mocked(updateChConvertSettings).mockImplementation(async (mode) =>
     settings({ chConvert: mode }),
   )
+  vi.mocked(updateScheduledFetchSettings).mockImplementation(async (scheduledFetch) =>
+    settings({ scheduledFetch }),
+  )
+  vi.mocked(updateFollowSettings).mockImplementation(async (follow) => settings({ follow }))
   vi.mocked(updateDanmakuFileSettings).mockImplementation(async (limits) =>
     settings({ danmakuFile: { extensions: ['.xml', '.json'], ...limits } }),
   )
@@ -382,11 +389,17 @@ describe('设置页', () => {
     const page = await openSettings()
 
     // 常用展开区直接可见
-    expect(await settingValue(page, '种类')).toBe('Jellyfin')
-    expect(await settingValue(page, '接口地址')).toBe('http://jellyfin:8096')
-    expect(await settingValue(page, '公网地址')).toBe('https://media.example.com/jellyfin')
-    expect(await settingValue(page, '媒体库')).toBe('番剧电影')
-    expect(await settingValue(page, 'API key')).toBe('已配置')
+    const catalogCard = await within(page).findByRole('region', { name: '目录源' })
+    expect(
+      within(catalogCard).getByRole('switch', { name: '启用 Jellyfin 目录源' }),
+    ).toHaveAttribute('aria-checked', 'true')
+    expect(within(catalogCard).getByLabelText('接口地址')).toHaveValue('http://jellyfin:8096')
+    expect(within(catalogCard).getByLabelText('公网地址')).toHaveValue(
+      'https://media.example.com/jellyfin',
+    )
+    expect(within(catalogCard).getByText('番剧')).toBeInTheDocument()
+    expect(within(catalogCard).getByText('电影')).toBeInTheDocument()
+    expect(within(catalogCard).getByText('已配置')).toBeInTheDocument()
     expect(await settingValue(page, '同步间隔')).toBe('每 24 小时')
     expect(await settingValue(page, '保留记录')).toBe('20 次')
 
@@ -408,13 +421,15 @@ describe('设置页', () => {
     expect(scheduledFetchToggle).toHaveAttribute('aria-expanded', 'true')
     expect(
       within(page).getByText(
-        '绑定建出后 60 天内按前密后疏阶梯拉取（0–3 天每 12 小时、3–7 天每 24 小时、7–14 天每 48 小时、14 天后每 96 小时），连续 3 次无新增自动停止',
+        '当前规则：绑定建出后 60 天内按前密后疏阶梯拉取（0–3 天每 12 小时、3–7 天每 24 小时、7–14 天每 48 小时、14 天后每 96 小时），连续 3 次无新增自动停止',
       ),
     ).toBeInTheDocument()
 
     fireEvent.click(followToggle)
     expect(followToggle).toHaveAttribute('aria-expanded', 'true')
-    expect(await settingValue(page, '后台扫描间隔')).toBe('1 分钟')
+    const followRegion = within(page).getByRole('region', { name: '季绑定追更' })
+    expect(within(followRegion).getByLabelText('后台扫描间隔')).toHaveValue(1)
+    expect(within(followRegion).getByLabelText('合集检查周期')).toHaveValue(12)
 
     fireEvent.click(uploadToggle)
     expect(uploadToggle).toHaveAttribute('aria-expanded', 'true')
@@ -472,7 +487,7 @@ describe('设置页', () => {
     expect(await settingValue(unauthedPlain, '凭据')).toBe('未配置')
   })
 
-  it('未配置公网地址时，提示访问时使用接口地址', async () => {
+  it('未配置公网地址时，公网地址输入框留空并提示沿用接口地址', async () => {
     vi.mocked(getSettings).mockResolvedValue(
       settings({
         catalogSource: {
@@ -489,8 +504,11 @@ describe('设置页', () => {
     renderRoutes('/catalog')
 
     const page = await openSettings()
+    const catalogCard = await within(page).findByRole('region', { name: '目录源' })
 
-    expect(await settingValue(page, '公网地址')).toBe('未配置，访问时使用接口地址')
+    const publicUrlInput = within(catalogCard).getByLabelText('公网地址')
+    expect(publicUrlInput).toHaveValue('')
+    expect(publicUrlInput).toHaveAttribute('placeholder', '留空则访问时使用接口地址')
   })
 
   it('未配置目录源、源凭据，关闭定时拉取', async () => {
@@ -501,11 +519,176 @@ describe('设置页', () => {
 
     const page = await openSettings()
 
-    expect(await within(page).findByText('未配置目录源')).toBeInTheDocument()
+    expect(await within(page).findByText(/未配置目录源/)).toBeInTheDocument()
     expect(await settingValue(page, '凭据')).toBe('未配置，以未登录的身份拉取，弹幕可能不全')
     const scheduledFetchToggle = within(page).getByRole('button', { name: /定时拉取/ })
     fireEvent.click(scheduledFetchToggle)
-    expect(await settingValue(page, '拉取规则')).toBe('关闭')
+    const sfRegion = within(page).getByRole('region', { name: '定时拉取' })
+    expect(within(sfRegion).getByLabelText('有效窗口')).toHaveValue(0)
+    expect(within(sfRegion).getByText('当前规则：关闭')).toBeInTheDocument()
+  })
+
+  it('定时拉取折叠卡片支持按小时/天编辑、设为 0 关闭与独立保存，并刷新规则说明', async () => {
+    let current = settings({ scheduledFetch: { interval: 43200, window: 5184000 } })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateScheduledFetchSettings).mockImplementation(async (sf) => {
+      current = settings({ ...current, scheduledFetch: sf })
+      return structuredClone(current)
+    })
+    renderRoutes('/catalog')
+
+    const page = await openSettings()
+    const card = await within(page).findByRole('region', { name: '定时拉取' })
+    const toggle = within(card).getByRole('button', { name: /定时拉取/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(card).getByText('有效窗口 1440 小时')).toBeInTheDocument()
+
+    // 展开编辑
+    fireEvent.click(toggle)
+    const intervalInput = within(card).getByLabelText('基础间隔')
+    const windowInput = within(card).getByLabelText('有效窗口')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+    expect(intervalInput).toHaveValue(12)
+    expect(windowInput).toHaveValue(60)
+    expect(within(card).getByText(/设为 0 关闭/)).toBeInTheDocument()
+    expect(saveButton).toBeDisabled()
+
+    // 客户端校验：基础间隔 <= 0 或有效窗口 < 0 不发请求并显示错误提示
+    fireEvent.change(intervalInput, { target: { value: '0' } })
+    fireEvent.click(saveButton)
+    expect(await within(card).findByRole('alert')).toHaveTextContent('定时拉取间隔必须大于 0')
+    expect(updateScheduledFetchSettings).not.toHaveBeenCalled()
+
+    fireEvent.change(intervalInput, { target: { value: '6' } })
+    fireEvent.change(windowInput, { target: { value: '-1' } })
+    fireEvent.click(saveButton)
+    expect(await within(card).findByRole('alert')).toHaveTextContent('有效窗口不能为负数')
+    expect(updateScheduledFetchSettings).not.toHaveBeenCalled()
+
+    // 改为 6 小时 / 30 天并保存
+    fireEvent.change(windowInput, { target: { value: '30' } })
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateScheduledFetchSettings).toHaveBeenCalledWith({
+        interval: 21600,
+        window: 2592000,
+      }),
+    )
+    expect(await screen.findByText('定时拉取设置已保存')).toBeInTheDocument()
+    expect(
+      within(card).getByText(
+        '当前规则：绑定建出后 30 天内按前密后疏阶梯拉取（0–3 天每 6 小时、3–7 天每 12 小时、7–14 天每 24 小时、14 天后每 48 小时），连续 3 次无新增自动停止',
+      ),
+    ).toBeInTheDocument()
+    expect(saveButton).toBeDisabled()
+
+    // 设为 0 关闭定时拉取
+    fireEvent.change(windowInput, { target: { value: '0' } })
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateScheduledFetchSettings).toHaveBeenCalledWith({
+        interval: 21600,
+        window: 0,
+      }),
+    )
+    expect(within(card).getByText('当前规则：关闭')).toBeInTheDocument()
+
+    // 收起后摘要同步变为关闭
+    fireEvent.click(toggle)
+    expect(within(card).getByText('关闭')).toBeInTheDocument()
+
+    // 服务端报错时显示错误提示
+    fireEvent.click(toggle)
+    vi.mocked(updateScheduledFetchSettings).mockRejectedValueOnce(new Error('定时拉取保存失败'))
+    fireEvent.change(within(card).getByLabelText('有效窗口'), { target: { value: '15' } })
+    fireEvent.click(within(card).getByRole('button', { name: '保存' }))
+    expect(await within(card).findByRole('alert')).toHaveTextContent('定时拉取保存失败')
+  })
+
+  it('季绑定追更折叠卡片支持按分钟/小时编辑与独立保存，并同步更新目录季绑定卡片的追更说明文案', async () => {
+    let current = settings({ follow: { scanInterval: 60, checkInterval: 43200 } })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateFollowSettings).mockImplementation(async (follow) => {
+      current = settings({ ...current, follow })
+      return structuredClone(current)
+    })
+    const tvSeries: SeriesDetail = {
+      id: 1,
+      type: 'tv',
+      title: '星海旅人',
+      originalTitle: null,
+      year: 2025,
+      premiereDate: null,
+      tmdbId: 1001,
+      posterHash: null,
+      sourceLink: null,
+      seasons: [
+        {
+          id: 11,
+          number: 1,
+          title: null,
+          bangumiSubjectId: null,
+          seasonBindings: [seasonBinding(1)],
+          episodes: [
+            {
+              id: 101,
+              number: 1,
+              title: '第一集',
+              duration: 1420,
+              bangumiEpisodeId: null,
+              bindings: [],
+            },
+          ],
+        },
+      ],
+    }
+    mockCatalog(() => [tvSeries])
+    mockViewport('desktop')
+    renderRoutes('/settings')
+
+    const page = await screen.findByRole('main')
+    const card = await within(page).findByRole('region', { name: '季绑定追更' })
+    const toggle = within(card).getByRole('button', { name: /季绑定追更/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+
+    // 展开编辑
+    fireEvent.click(toggle)
+    const scanInput = within(card).getByLabelText('后台扫描间隔')
+    const checkInput = within(card).getByLabelText('合集检查周期')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+    expect(scanInput).toHaveValue(1)
+    expect(checkInput).toHaveValue(12)
+    expect(saveButton).toBeDisabled()
+
+    // 非法输入拦截
+    fireEvent.change(scanInput, { target: { value: '0' } })
+    fireEvent.click(saveButton)
+    expect(await within(card).findByRole('alert')).toHaveTextContent('后台扫描间隔必须大于 0')
+    expect(updateFollowSettings).not.toHaveBeenCalled()
+
+    // 修改为 5 分钟 / 6 小时并保存
+    fireEvent.change(scanInput, { target: { value: '5' } })
+    fireEvent.change(checkInput, { target: { value: '6' } })
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateFollowSettings).toHaveBeenCalledWith({
+        scanInterval: 300,
+        checkInterval: 21600,
+      }),
+    )
+    expect(await screen.findByText('季绑定追更设置已保存')).toBeInTheDocument()
+    expect(
+      within(card).getByText('当前规则：每 6 小时检查一次合集、目录同步进来新的集后 5 分钟内补建'),
+    ).toBeInTheDocument()
+
+    // 切到目录页打开该季的季绑定卡片，追更说明已直接从刷新后的 settings 缓存同步更新
+    fireEvent.click(screen.getByRole('link', { name: '目录' }))
+    fireEvent.click(await screen.findByRole('link', { name: /星海旅人/ }))
+    const sbCard = await screen.findByRole('article', { name: '星海旅人 第一季' })
+    fireEvent.click(within(sbCard).getByRole('button', { name: '追更说明' }))
+    expect(
+      await screen.findByText('开着时每 6 小时检查一次合集、目录同步进来新的集后 5 分钟内补建'),
+    ).toBeInTheDocument()
   })
 
   it('弹弹 API 卡片支持编辑、清空、独立保存访问令牌，并实时更新可复制的完整地址', async () => {

@@ -30,11 +30,11 @@ var (
 type Service struct {
 	pool           *pgxpool.Pool
 	q              *dao.Queries
-	catalogSource  catalog.Source            // 剧详情里跳回目录源的链接；未配置目录源时为 nil
+	catalogSource  catalog.SourceProvider    // 剧详情里跳回目录源的链接提供器；为 nil 或返回 nil 表示未配置目录源
 	bindings       *bindingsvc.Service       // 剧详情里各集的绑定
 	seasonBindings *seasonbindingsvc.Service // 剧详情里各季的季绑定
 }
 
-func NewService(pool *pgxpool.Pool, catalogSource catalog.Source, bindings *bindingsvc.Service, seasonBindings *seasonbindingsvc.Service) *Service {
+func NewService(pool *pgxpool.Pool, catalogSource catalog.SourceProvider, bindings *bindingsvc.Service, seasonBindings *seasonbindingsvc.Service) *Service {
 	return &Service{pool: pool, q: dao.New(pool), catalogSource: catalogSource, bindings: bindings, seasonBindings: seasonBindings}
 }

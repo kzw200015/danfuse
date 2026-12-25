@@ -14,6 +14,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -30,21 +31,36 @@ var testScheduledFetch = config.Defaults().ScheduledFetch
 
 // fetchEnv 定时拉取测试的环境：两集（testenv.SeedEpisodes），源适配器只注册了 src，binding.ScheduledFetchService 在后台运行。
 type fetchEnv struct {
-	t        *testing.T
-	pool     *pgxpool.Pool
-	bindings *service.Service
-	logs     testenv.LockedBuffer // 服务的日志，同时写进测试输出
+	t              *testing.T
+	pool           *pgxpool.Pool
+	settings       *settingssvc.Service
+	bindings       *service.Service
+	scheduledFetch *service.ScheduledFetchService
+	logs           testenv.LockedBuffer // 服务的日志，同时写进测试输出
 }
 
 // newFetchEnv 在 synctest 气泡里调用，pool 是气泡里新建的连接池。
 func newFetchEnv(t *testing.T, pool *pgxpool.Pool, adapters ...source.Adapter) *fetchEnv {
 	t.Helper()
+	return newFetchEnvWithRule(t, pool, testScheduledFetch, adapters...)
+}
+
+func newFetchEnvWithRule(t *testing.T, pool *pgxpool.Pool, initial config.ScheduledFetch, adapters ...source.Adapter) *fetchEnv {
+	t.Helper()
 	testenv.SeedEpisodes(t, pool)
 	e := &fetchEnv{t: t, pool: pool}
 	logger := testenv.SlogTo(io.MultiWriter(t.Output(), &e.logs))
+	e.settings = settingssvc.NewService(pool, logger)
+	cfg := config.Defaults()
+	cfg.ScheduledFetch = initial
+	if err := e.settings.Bootstrap(t.Context(), &cfg); err != nil {
+		t.Fatalf("Bootstrap settings: %v", err)
+	}
 	bg := background.NewManager()
 	e.bindings = service.NewService(pool, source.NewRegistry(adapters...), bg, logger)
-	testenv.StartBackground(t, bg, service.NewScheduledFetchService(pool, e.bindings, bg, testScheduledFetch, logger))
+	e.scheduledFetch = service.NewScheduledFetchService(pool, e.bindings, bg, e.settings.ScheduledFetch, logger)
+	e.settings.OnScheduledFetchUpdated(e.scheduledFetch.Wake)
+	testenv.StartBackground(t, bg, e.scheduledFetch)
 	return e
 }
 
@@ -221,5 +237,158 @@ func TestScheduledFetchRateLimitIsolatedByAdapter(t *testing.T) {
 		synctest.Wait()
 		assertFetched(t, "第二轮 bilibili", bili, "b1", "b2")
 		assertFetched(t, "第二轮 bahamut 不重复拉取", baha, "g1", "g2")
+	})
+}
+
+// TestScheduledFetchHotReloadWindowAndInterval 验证：
+//  1. window=0 启动时安全休眠不拉取；经本机 wake 热开启后无需等待 1 分钟立即拉取；再热关闭后停止拉取；
+//  2. 多实例路径（不触发本机 wake，由另一实例直接改库）最迟 1 分钟兜底感知新窗口与新间隔并拉取。
+func TestScheduledFetchHotReloadWindowAndInterval(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{Videos: testenv.FakeVideos("a")}
+		env := newFetchEnvWithRule(t, pool, config.ScheduledFetch{
+			Interval: 12 * time.Hour,
+			Window:   0,
+		}, src)
+
+		now := time.Now()
+		// 已过 13 小时，若定时拉取开启则已到期
+		env.bind("a", now.Add(-24*time.Hour), now.Add(-13*time.Hour))
+
+		// window=0 时安全休眠，推进多轮扫描也不拉取
+		time.Sleep(3 * service.ScheduledFetchScanInterval)
+		synctest.Wait()
+		assertFetched(t, "window=0 时不拉取", src)
+
+		// 本机热开启（触发 wake）：不推进时间即刻拉取
+		if err := env.settings.UpdateScheduledFetch(t.Context(), config.ScheduledFetch{
+			Interval: 12 * time.Hour,
+			Window:   60 * 24 * time.Hour,
+		}); err != nil {
+			t.Fatalf("enable scheduled fetch: %v", err)
+		}
+		synctest.Wait()
+		assertFetched(t, "本机 wake 热开启后立即拉取", src, "a")
+
+		// 本机热关闭后，即使超过 12 小时也不再拉取
+		if err := env.settings.UpdateScheduledFetch(t.Context(), config.ScheduledFetch{
+			Interval: 12 * time.Hour,
+			Window:   0,
+		}); err != nil {
+			t.Fatalf("disable scheduled fetch: %v", err)
+		}
+		synctest.Wait()
+		time.Sleep(13 * time.Hour)
+		synctest.Wait()
+		assertFetched(t, "热关闭后超过原间隔也不拉取", src, "a")
+
+		// 多实例场景：另一实例改库（无本机 wake），缩短 interval 为 2h 并重新开启 window，最迟 1 分钟兜底生效
+		peerSettings := settingssvc.NewService(pool, testenv.Logger(t))
+		if err := peerSettings.UpdateScheduledFetch(t.Context(), config.ScheduledFetch{
+			Interval: 2 * time.Hour,
+			Window:   60 * 24 * time.Hour,
+		}); err != nil {
+			t.Fatalf("peer update scheduled fetch: %v", err)
+		}
+		time.Sleep(service.ScheduledFetchScanInterval)
+		synctest.Wait()
+		assertFetched(t, "多实例改库后 1 分钟兜底拉取", src, "a", "a")
+
+		// 按新间隔 2 小时（此时绑定建出不到 3 天，属 1x 阶梯）再次拉取
+		time.Sleep(2 * time.Hour)
+		synctest.Wait()
+		assertFetched(t, "按缩短后的 2 小时新间隔再次拉取", src, "a", "a", "a")
+	})
+}
+
+// TestScheduledFetchNonOverlappingAndHotReloadSafe 验证：
+//  1. 上一轮拉取仍在途时，无论本机 wake 还是跨过 1 分钟定时扫描均跳过，同实例绝不重叠并发拉取；
+//  2. 在途期间热关闭（window=0）触发调度重读，不打断正在进行的单轮拉取，且本轮结束后后续不再触发新拉取。
+func TestScheduledFetchNonOverlappingAndHotReloadSafe(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{Videos: testenv.FakeVideos("a", "b", "c", "d")}
+		src.Gate()
+		env := newFetchEnv(t, pool, src)
+
+		now := time.Now()
+		a := env.bind("a", now.Add(-24*time.Hour), now.Add(-16*time.Hour))
+		b := env.bind("b", now.Add(-24*time.Hour), now.Add(-15*time.Hour))
+		c := env.bind("c", now.Add(-24*time.Hour), now.Add(-14*time.Hour))
+		d := env.bind("d", now.Add(-24*time.Hour), now.Add(-13*time.Hour))
+
+		assertNoExtraFetch := func(phase string) {
+			t.Helper()
+			select {
+			case extra := <-src.Started:
+				t.Fatalf("%s：上一轮未结束却并发启动了新拉取：%q", phase, extra)
+			default:
+			}
+		}
+
+		// t=1m：触发第一轮，停在拉取 a 上
+		time.Sleep(service.ScheduledFetchScanInterval)
+		if name := <-src.Started; name != "a" {
+			t.Fatalf("first fetch = %q, want a", name)
+		}
+
+		// 在途期间触发本机 wake（保持 window > 0），同实例防重入跳过，不启动第二轮
+		if err := env.settings.UpdateScheduledFetch(t.Context(), config.ScheduledFetch{
+			Interval: 6 * time.Hour,
+			Window:   60 * 24 * time.Hour,
+		}); err != nil {
+			t.Fatalf("update during in-flight fetch: %v", err)
+		}
+		synctest.Wait()
+		assertNoExtraFetch("本机 wake 期间")
+
+		// 逐项推进每次 20s（低于 25s 单次 FetchTimeout），使总耗时跨过下一次 1 分钟定时扫描（t=2m）
+		time.Sleep(20 * time.Second)
+		src.Release <- struct{}{}
+		if name := <-src.Started; name != "b" {
+			t.Fatalf("second fetch = %q, want b", name)
+		}
+		time.Sleep(20 * time.Second)
+		src.Release <- struct{}{}
+		if name := <-src.Started; name != "c" {
+			t.Fatalf("third fetch = %q, want c", name)
+		}
+		// 此时 t=1m40s，再推进 20s 到达 t=2m00s 触发新一轮 1 分钟扫描，但 c 仍在途 -> 必须跳过不重叠
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		assertNoExtraFetch("跨过 1 分钟定时扫描期间")
+
+		// 在途期间将 window 改为 0 并触发 wake，不打断正在进行的这一轮
+		if err := env.settings.UpdateScheduledFetch(t.Context(), config.ScheduledFetch{
+			Interval: testScheduledFetch.Interval,
+			Window:   0,
+		}); err != nil {
+			t.Fatalf("disable during in-flight fetch: %v", err)
+		}
+		synctest.Wait()
+
+		// 放行 c 与 d，整轮平稳完成
+		src.Release <- struct{}{}
+		if name := <-src.Started; name != "d" {
+			t.Fatalf("fourth fetch = %q, want d", name)
+		}
+		src.Release <- struct{}{}
+		synctest.Wait()
+
+		assertFetched(t, "在途拉取平稳完成", src, "a", "b", "c", "d")
+		for _, id := range []int64{a, b, c, d} {
+			if got := getBinding(t, pool, id); got.Binding.DanmakuCount != 2 {
+				t.Errorf("binding %d 弹幕数 = %d, want 2", id, got.Binding.DanmakuCount)
+			}
+		}
+		if logs := env.logs.String(); strings.Contains(logs, "interrupted") || strings.Contains(logs, "level=ERROR") {
+			t.Errorf("在途拉取不应被中断或报错：\n%s", logs)
+		}
+
+		// 之后推进超过原间隔，已关闭的定时拉取不再发起新轮次
+		time.Sleep(testScheduledFetch.Interval + 2*service.ScheduledFetchScanInterval)
+		synctest.Wait()
+		assertFetched(t, "热关闭后不再拉取", src, "a", "b", "c", "d")
 	})
 }

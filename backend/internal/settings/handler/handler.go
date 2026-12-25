@@ -6,6 +6,9 @@
 //   - handler.go：Handler 骨架、GET /api/settings、全量设置视图构造与代理脱敏、凭据检测
 //   - dandanplay.go：PUT /api/settings/dandanplay
 //   - ch_convert.go：PUT /api/settings/ch-convert
+//   - catalog_source.go：PUT /api/settings/catalog-source、POST /api/settings/catalog-source/test
+//   - scheduled_fetch.go：PUT /api/settings/scheduled-fetch
+//   - follow.go：PUT /api/settings/follow
 //   - danmaku_file.go：PUT /api/settings/danmaku-file
 //   - source_bilibili.go：PUT /api/settings/sources/bilibili
 //   - source_bahamut.go：PUT /api/settings/sources/bahamut
@@ -17,6 +20,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -309,6 +313,24 @@ func redactProxy(raw string) (string, bool) {
 	redacted.User = nil
 	// url.User("***").String() 会将 * 编码为 %2A，手动插入明文 *** 占位符保持可读性。
 	return strings.Replace(redacted.String(), "://", "://***@", 1), true
+}
+
+// maxDurationSeconds 允许从 JSON 秒数转换到 time.Duration 的安全上限，避免乘以纳秒时溢出 int64。
+const maxDurationSeconds = float64((math.MaxInt64 / int64(time.Second)) - 1024)
+
+// parseSecondsDuration 将 JSON 传入的秒数安全转为毫秒精度的 time.Duration。
+// allowZero 为 true 时接受 0（表示关闭）；非零值必须 >= 1ms 且不超过 time.Duration 安全上限。
+func parseSecondsDuration(sec float64, allowZero bool) (time.Duration, bool) {
+	if math.IsNaN(sec) || math.IsInf(sec, 0) || sec > maxDurationSeconds {
+		return 0, false
+	}
+	if sec == 0 {
+		return 0, allowZero
+	}
+	if sec < 0 || sec < 0.001 {
+		return 0, false
+	}
+	return time.Duration(math.Round(sec*1000)) * time.Millisecond, true
 }
 
 // CheckSourceAuth POST /api/sources/{id}/auth-check
