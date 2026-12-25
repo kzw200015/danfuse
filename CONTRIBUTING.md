@@ -18,7 +18,7 @@ danfuse 由 `backend/`（Go · net/http + chi/v5 · pgx/v5 · sqlc · goose · v
 .
 ├── backend/
 │   ├── cmd/dev/        # 跨平台开发任务入口（run/build/test/schema/lint 等）
-│   ├── cmd/server/     # 程序入口：默认日志 → 配置 → 日志 → 连库 → 迁移 → app.New(...).Run
+│   ├── cmd/server/     # 程序入口：默认日志 → 启动配置 → 日志 → 连库 → 迁移 → 系统设置初始化 → app.New(...).Run
 │   ├── configs/        # 配置模板（与代码默认值同步）
 │   ├── db/             # 数据库迁移（也是 sqlc 的 schema），以及由迁移生成的全部表结构 schema.sql
 │   ├── internal/       # 应用代码：
@@ -27,8 +27,8 @@ danfuse 由 `backend/`（Go · net/http + chi/v5 · pgx/v5 · sqlc · goose · v
 │   │   ├── app/          # 组装各领域 service/handler、集中注册路由（routes.go），管理启动与优雅关闭顺序
 │   │   ├── infra/        # 基础设施（不依赖业务包）：server、background、config、database、httpx、logger、testutil
 │   │   ├── testenv/      # 测试环境：在独立数据库上组装各领域 service 与假适配器
-│   │   └── ...           # 业务领域（catalog、binding、seasonbinding、dandan、export、blockword、chconvert、health、settings、logs）
-│   │                     #   及纯计算包（source、danmaku、danmakufile、naming）
+│   │   └── ...           # 业务领域（catalog、binding、seasonbinding、dandan、export、blockword、settings、health、logs）
+│   │                     #   及纯计算包（chconvert、source、danmaku、danmakufile、naming）
 │   └── web/            # 内嵌的前端构建产物与占位页
 ├── frontend/
 │   └── src/
@@ -68,7 +68,7 @@ go run ./cmd/dev run
 go run ./cmd/server -config configs/config.yaml -migrate-only
 ```
 
-要同步目录，在配置里填上 `catalog_source`。探针接口为 `/api/livez`（存活）与 `/api/readyz`（就绪）。
+服务启动后在管理界面「设置」页（`/settings`）在线配置 Jellyfin 目录源、弹弹 API 令牌与远端弹幕源，免重启生效。探针接口为 `/api/livez`（存活）与 `/api/readyz`（就绪）。
 
 ### 3. 启动前端
 
@@ -171,7 +171,7 @@ DANFUSE_SOURCES_DANDANPLAY_APP_ID=... DANFUSE_SOURCES_DANDANPLAY_APP_SECRET=... 
 
 ## 数据库迁移
 
-- 迁移文件在 `backend/db/migrations`，用 `go run ./cmd/dev migration <name>` 新建（采用 goose 默认的 14 位 UTC 时间戳版本号，兼容既有 `00001`–`00022` 递增编号，且运行时开启 `AllowOutofOrder` 支持并行分支补跑迁移），写好 `-- +goose Up` 与 `-- +goose Down`。迁移内嵌进二进制，服务启动时自动执行（可通过 `database.auto_migrate` 关闭或用 `-migrate-only` 单独执行），升级只靠它。
+- 迁移文件在 `backend/db/migrations`，用 `go run ./cmd/dev migration <name>` 新建（采用 goose 默认的 14 位 UTC 时间戳版本号，兼容既有 `00001`–`00023` 递增编号，且运行时开启 `AllowOutofOrder` 支持并行分支补跑迁移），写好 `-- +goose Up` 与 `-- +goose Down`。迁移内嵌进二进制，服务启动时自动执行（可通过 `database.auto_migrate` 关闭或用 `-migrate-only` 单独执行），升级只靠它。
 - sqlc 直接把迁移文件当作 schema 读取：改表结构就是新增一个迁移，再 `go run ./cmd/dev generate`。全部表的最终结构看 `backend/db/schema.sql`：由 `go run ./cmd/dev schema` 把迁移执行到临时的 `postgres:18` 容器后用 `pg_dump --schema-only` 导出（跳过 `goose_db_version` 与 `goose_lock`，去掉会话 `SET` 和注释噪音）；不手改，CI 检查它与迁移同步。
 - **SQL 迁移文件推到 main 之后就算已经发布，不再修改**（推送 main 会发布镜像，用户的数据库已经执行过它）；改表结构一律新增迁移。
 - 已有数据需要用 Go 重新计算时，在同一目录按时间戳版本号新增 Go 迁移，经 `migrations.GoMigrations()` 传入 `goose.WithGoMigrations` 与 SQL 迁移统一按版本号执行。当后续迁移已删除某个历史 Go 数据迁移的目标列/表、依赖的旧计算包被移除时，保留同版本号的 Go 迁移占位为空操作，确保历史数据库升级序列连续。
@@ -180,7 +180,7 @@ DANFUSE_SOURCES_DANDANPLAY_APP_ID=... DANFUSE_SOURCES_DANDANPLAY_APP_SECRET=... 
 
 ## 文档
 
-- README 面向使用者，只写中文。新增或修改配置项时，同步更新 README 的配置项表、`backend/configs/config.example.yaml`（`config_test` 校验它与代码默认值同步），需要时还有 `compose.yaml`。新增配置项还要在 `backend/internal/infra/config` 的 `setDefaults` 里登记默认值并在 `validate` 做校验（`config.Load` 使用 `UnmarshalExact` 拒绝未知键）。
+- README 面向使用者，只写中文。新增或修改启动配置项时，同步更新 README 的启动配置项表、`backend/configs/config.example.yaml`（`config_test` 校验它与代码启动配置默认值同步），需要时还有 `compose.yaml`。新增启动配置项还要在 `backend/internal/infra/config` 的 `setDefaults` 里登记默认值并在 `validate` 做校验（`config.Load` 使用 `UnmarshalExact` 拒绝未知键）；业务系统设置归 `settings` 领域分表持久化并在管理界面在线编辑（见 ADR 0018）。
 - README 和其他文档里不写 B 站的接口地址和参数，只说"贴 B 站链接"。
 
 ## 提交约定
