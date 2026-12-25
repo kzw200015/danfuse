@@ -9,6 +9,7 @@ import {
   getSettings,
   updateChConvertSettings,
   updateDandanplaySettings,
+  updateDanmakuFileSettings,
   type ChConvertMode,
 } from '@/api/settings'
 import { getLatestSyncRun, getSyncRun, listSyncRuns, type SyncRunDetail } from '@/api/sync'
@@ -37,6 +38,9 @@ beforeEach(() => {
   )
   vi.mocked(updateChConvertSettings).mockImplementation(async (mode) =>
     settings({ chConvert: mode }),
+  )
+  vi.mocked(updateDanmakuFileSettings).mockImplementation(async (limits) =>
+    settings({ danmakuFile: { extensions: ['.xml', '.json'], ...limits } }),
   )
   vi.mocked(listSyncRuns).mockResolvedValue([])
 })
@@ -367,7 +371,7 @@ describe('设置页', () => {
 
     fireEvent.click(uploadToggle)
     expect(uploadToggle).toHaveAttribute('aria-expanded', 'true')
-    expect(await settingValue(page, '单次最多文件数')).toBe('50 份')
+    expect(within(page).getByLabelText('单次最多文件数')).toHaveValue('50')
   })
 
   it('动态渲染多个远端源及三态凭据状态（auth 为 null 时不显示凭据行）', async () => {
@@ -565,6 +569,82 @@ describe('设置页', () => {
     vi.mocked(updateChConvertSettings).mockRejectedValueOnce(new Error('保存失败'))
     fireEvent.click(within(group).getByRole('button', { name: '转繁体' }))
     expect(await within(page).findByRole('alert')).toHaveTextContent('保存失败')
+  })
+
+  it('弹幕文件上传上限卡片默认折叠，展开后支持编辑五项上限、校验、独立保存并刷新全站设置缓存', async () => {
+    let current = settings()
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateDanmakuFileSettings).mockImplementation(async (limits) => {
+      current = settings({
+        ...current,
+        danmakuFile: { ...current.danmakuFile, ...limits },
+      })
+      return structuredClone(current)
+    })
+    renderRoutes('/catalog')
+
+    const page = await openSettings()
+    const card = await within(page).findByRole('region', { name: '弹幕文件上传上限' })
+    const toggle = within(card).getByRole('button', { name: /弹幕文件上传上限/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(card).getByText('单次 50 份 / 50 MB')).toBeInTheDocument()
+
+    // 展开卡片，展示支持扩展名与五项上限输入，无改动时保存禁用
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(within(card).getByText('.xml .json')).toBeInTheDocument()
+
+    const maxFilesInput = within(card).getByLabelText('单次最多文件数')
+    const maxFileMbInput = within(card).getByLabelText('单份文件上限')
+    const maxUploadMbInput = within(card).getByLabelText('单次合计上限')
+    const seasonMaxFilesInput = within(card).getByLabelText('按季最多文件数')
+    const seasonMaxUploadMbInput = within(card).getByLabelText('按季合计上限')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+
+    expect(maxFilesInput).toHaveValue('50')
+    expect(maxFileMbInput).toHaveValue('10')
+    expect(maxUploadMbInput).toHaveValue('50')
+    expect(seasonMaxFilesInput).toHaveValue('500')
+    expect(seasonMaxUploadMbInput).toHaveValue('200')
+    expect(saveButton).toBeDisabled()
+
+    // 本地校验：填入 0 时报错且不发请求
+    fireEvent.change(maxFilesInput, { target: { value: '0' } })
+    expect(saveButton).toBeEnabled()
+    fireEvent.click(saveButton)
+    expect(await within(card).findByRole('alert')).toHaveTextContent(/大于等于 1/)
+    expect(updateDanmakuFileSettings).not.toHaveBeenCalled()
+
+    // 修改五项为有效正整数并保存，成功后更新全站设置缓存与折叠摘要
+    fireEvent.change(maxFilesInput, { target: { value: '20' } })
+    fireEvent.change(maxFileMbInput, { target: { value: '5' } })
+    fireEvent.change(maxUploadMbInput, { target: { value: '30' } })
+    fireEvent.change(seasonMaxFilesInput, { target: { value: '200' } })
+    fireEvent.change(seasonMaxUploadMbInput, { target: { value: '120' } })
+    fireEvent.click(saveButton)
+
+    await waitFor(() =>
+      expect(updateDanmakuFileSettings).toHaveBeenCalledWith({
+        maxFiles: 20,
+        maxFileMb: 5,
+        maxUploadMb: 30,
+        seasonMaxFiles: 200,
+        seasonMaxUploadMb: 120,
+      }),
+    )
+    expect(await screen.findByText('弹幕文件上传上限已保存')).toBeInTheDocument()
+    await waitFor(() => expect(saveButton).toBeDisabled())
+
+    // 折叠后摘要同步反映最新缓存值
+    fireEvent.click(toggle)
+    expect(within(card).getByText('单次 20 份 / 30 MB')).toBeInTheDocument()
+
+    // 展开并模拟接口失败：展示错误提示
+    fireEvent.click(toggle)
+    vi.mocked(updateDanmakuFileSettings).mockRejectedValueOnce(new Error('服务器保存失败'))
+    fireEvent.change(within(card).getByLabelText('单次最多文件数'), { target: { value: '25' } })
+    fireEvent.click(within(card).getByRole('button', { name: '保存' }))
+    expect(await within(card).findByRole('alert')).toHaveTextContent('服务器保存失败')
   })
 
   it('进入设置页刷新运行期凭据状态，手动检测凭据后即时更新展示与导航红点', async () => {

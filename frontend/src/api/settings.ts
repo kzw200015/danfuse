@@ -166,6 +166,17 @@ export function updateChConvertSettings(mode: ChConvertMode) {
   })
 }
 
+/** 更新弹幕文件上传上限请求参数（五项均须 >= 1） */
+export type UpdateDanmakuFileInput = Omit<DanmakuFileSettings, 'extensions'>
+
+export function updateDanmakuFileSettings(input: UpdateDanmakuFileInput) {
+  return request<Settings>({
+    url: '/settings/danmaku-file',
+    method: 'PUT',
+    data: input,
+  })
+}
+
 /** 按需检测指定源适配器的登录凭据是否有效（纯内存更新，不触碰数据库） */
 export function checkSourceAuth(sourceId: string) {
   return request<SourceAuth>({
