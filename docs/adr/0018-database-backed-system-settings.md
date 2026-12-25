@@ -18,12 +18,12 @@
    - `GET /api/settings` 直接经单条 SQL 查数据库（保证多实例刷新设置页永远看到最新真值），顺手同步本机内存缓存与变化组通知；各 `PUT /api/settings/*` 落库并完成同步通知后直接返回最新内存快照，避免重复全库查询；所有运行期业务路径一律无锁同步读内存快照。
    - `settings.Service` 暴露统一的 `Subscribe(group Group, fn func(Snapshot))`，彻底取代分散的 `On*` 回调，并保证本机 `PUT` 返回 200 时所有下游已完成重载与唤醒。
 4. **下游全面回归纯同步无错读取与通知驱动对象重载**：
-   - **远端弹幕源适配器（`sourceManager`）**：`source.Registry` 的 `Get(id)`、`GetCollector(id)`、`GetSearcher(id)`、`Descriptors()` 保持纯同步形态（无 `ctx`、`Descriptors` 无 `error`）。`app/source_manager.go` 的 `sourceManager` 启动时直接用初始快照构造全部 4 个适配器（零网络 IO），订阅 `GroupSourceBilibili` / `GroupSourceBahamut` / `GroupSourceAnimeko` / `GroupSourceDandanplay` 变更通知，在通知到来时原地原子重建变更源（重置其 `AuthTracker` 并对旧实例调用 `CloseIdleConnections()`），未变源完全不受影响，在途请求持旧引用平稳完成。
+   - **远端弹幕源适配器（`app/source_manager.go`）**：`source.Registry` 内置 `atomic.Pointer[[]Adapter]`（读路径无锁零分配）与 `Replace(next Adapter) Adapter`（写时复制替换并返回旧实例），`Get(id)`、`GetCollector(id)`、`GetSearcher(id)`、`Descriptors()` 保持纯同步形态（无 `ctx`、`Descriptors` 无 `error`）。`app/source_manager.go` 的 `newSourceRegistry` 启动时直接用初始快照构造全部 4 个适配器注册进 `source.Registry`（零网络 IO），订阅 `GroupSourceBilibili` / `GroupSourceBahamut` / `GroupSourceAnimeko` / `GroupSourceDandanplay` 变更通知，在通知到来时经 `Registry.Replace` 原地原子替换变更源（重置其 `AuthTracker` 并对旧实例调用 `CloseIdleConnections()`），未变源完全不受影响，在途请求持旧引用平稳完成。
    - **目录源（`app/catalog_source.go`）**：由 `app.NewCatalogSourceProvider` 维护 `atomic.Pointer[catalog.Source]`，按初始快照构造并订阅 `GroupCatalogSource` 变更通知原地原子重建或置空，对外暴露纯同步无错 `catalog.SourceProvider`（`func() catalog.Source`）；连接测试媒体库类型 `catalog.Library` 下沉至 `catalog` 根包供适配器与设置层共用。
    - **无状态参数**：`dandan/handler` 令牌校验退化为 `func() string`（零 500 分支），`dandan/service` 简繁策略退化为 `func() chconvert.Policy`，`binding/handler` 与 `seasonbinding/handler` 上传上限退化为 `func() config.DanmakuFile`，全部业务领域不再直接依赖 `settings/service`。
 5. **动态弹弹 API 令牌路由与独立路径脱敏组件**：
    - `/dandanplay/api/v2/*` 与 `/dandanplay/{token}/api/v2/*` 统一常驻挂载，每次请求无锁比对内存快照中的令牌放行或返回 404（均携带 CORS 头）。
-   - 路径脱敏由 `dandan/handler` 内的独立组件 `PathRedactor`（接收无锁 `TokenGetter`）实现，保留 `/dandanplay/api/...` 在 `token != "api"` 时不脱敏的边界；`infra/server` 保持纯标准 HTTP 管道语义，`server.New(cfg, logger, mounts, opts)` 由 `app.New` 直接通过 `server.Options{UI, SkipLogPaths, PathRedactor}` 完整组装。
+   - 路径脱敏由 `dandan/handler` 内的独立组件 `PathRedactor`（接收无锁 `func() string` 令牌回调）实现，保留 `/dandanplay/api/...` 在 `token != "api"` 时不脱敏的边界；`infra/server` 保持纯标准 HTTP 管道语义，`server.New(cfg, logger, mounts, opts)` 由 `app.New` 直接通过 `server.Options{UI, SkipLogPaths, PathRedactor}` 完整组装。
 6. **按行存在判定自动迁移与 `-migrate-only` 隔离**：
    - 建表迁移（`00023`）不在 SQL 中插入默认行，而是由正常启动路径在数据库迁移之后执行 `settings.Bootstrap(ctx, pool, cfg, log)` 逐组判定目标表是否存在 `id = 1` 行：缺行时对遗留业务配置完成规整与严格校验（非法即 fail-fast 退出）并并发幂等写入（`ON CONFLICT DO NOTHING` / `LockCatalogSource`）；已有行时以数据库为准，不因残留或残缺旧配置阻断启动，仅汇总输出不含敏感值的 `WARN` 日志提醒清理；最后读取并返回初始完整 `Snapshot` 传入 `app.New`，守住 `app.New` 100% 零 IO 且彻底消除冷启动空快照窗口。
    - `-migrate-only` 通过 `config.LoadDatabase` 仅加载数据库配置并执行结构迁移后退出，不提前写入默认行，确保先跑独立迁移容器再启动带旧环境变量主容器的部署方式同样完成无感自动迁移。
