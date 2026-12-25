@@ -112,7 +112,7 @@ func TestSourceManagerNotificationRebuildAndInflightSafety(t *testing.T) {
 		inflightResume = make(chan struct{})
 	)
 
-	factory := SourceAdapterFactory{
+	factory := sourceAdapterFactory{
 		NewBilibili: func(cfg config.Bilibili, _ *slog.Logger) source.Adapter {
 			mu.Lock()
 			defer mu.Unlock()
@@ -163,7 +163,7 @@ func TestSourceManagerNotificationRebuildAndInflightSafety(t *testing.T) {
 		},
 	}
 
-	reg := source.NewDynamicRegistry(newSourceManager(settings, discard, factory))
+	reg := newSourceRegistry(settings, discard, factory)
 
 	// 1. 构造阶段直接用初始快照构造全部 4 个适配器（零数据库/网络 IO）
 	if len(biliInstances) != 1 || len(bahaInstances) != 1 || len(aniInstances) != 1 || len(ddInstances) != 1 {
@@ -297,13 +297,13 @@ func TestSourceManagerPreservesAdaptersWhenRefreshFails(t *testing.T) {
 	closedPool := dbtest.Open(t, pool.Config())
 	settings := settingssvc.NewService(closedPool, nil, initial, nil, discard)
 	var builds atomic.Int32
-	factory := SourceAdapterFactory{
+	factory := sourceAdapterFactory{
 		NewBilibili: func(config.Bilibili, *slog.Logger) source.Adapter {
 			builds.Add(1)
 			return &trackedFakeAdapter{id: "bilibili", name: "B 站"}
 		},
 	}
-	reg := source.NewDynamicRegistry(newSourceManager(settings, discard, factory))
+	reg := newSourceRegistry(settings, discard, factory)
 
 	first, err := reg.Get("bilibili")
 	if err != nil {
@@ -474,7 +474,7 @@ func TestSourceManagerRebuildsBahamutAnimekoDandanplayIndependently(t *testing.T
 
 	const bgmLink = "https://bgm.tv/subject/400602"
 
-	factory := SourceAdapterFactory{
+	factory := sourceAdapterFactory{
 		NewBilibili: func(cfg config.Bilibili, _ *slog.Logger) source.Adapter {
 			mu.Lock()
 			defer mu.Unlock()
@@ -517,7 +517,7 @@ func TestSourceManagerRebuildsBahamutAnimekoDandanplayIndependently(t *testing.T
 		},
 	}
 
-	reg := source.NewDynamicRegistry(newSourceManager(settings, discard, factory))
+	reg := newSourceRegistry(settings, discard, factory)
 
 	// 初始：将 B 站与弹弹play 标为 valid
 	if _, err := reg.CheckAuth(t.Context(), "bilibili"); err != nil {

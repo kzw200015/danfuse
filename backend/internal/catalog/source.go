@@ -29,13 +29,6 @@ type Source interface {
 // SourceProvider 同步无锁返回当前启用的目录源；未启用目录源时返回 nil。
 type SourceProvider func() Source
 
-// StaticSource 构造始终返回固定目录源的 SourceProvider（供测试使用）。
-func StaticSource(src Source) SourceProvider {
-	return func() Source {
-		return src
-	}
-}
-
 // ErrUnauthorized 标记目录源上游拒绝鉴权（如 HTTP 401/403），供调用方区分凭据错误（400）与连通性/上游故障（502）。
 var ErrUnauthorized = errors.New("catalog source unauthorized")
 

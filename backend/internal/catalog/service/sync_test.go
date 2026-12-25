@@ -722,7 +722,7 @@ func TestTriggerRejected(t *testing.T) {
 		t.Parallel()
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			bg := background.NewManager()
-			svc := service.NewSyncService(pool, catalog.StaticSource(&testenv.FakeCatalog{}), service.StaticSyncSettings(config.Defaults().Sync), bg, testenv.Logger(t))
+			svc := service.NewSyncService(pool, testutil.Static[catalog.Source](&testenv.FakeCatalog{}), testutil.Static(config.Defaults().Sync), bg, testenv.Logger(t))
 			stop := testenv.StartBackground(t, bg, svc)
 			stop() // 后台管理器已停止：不再接收触发
 
@@ -761,7 +761,7 @@ func TestScheduledSync(t *testing.T) {
 	// startScheduled 构造并启动定时同步间隔为 1 小时的 catalog.SyncService，返回服务和按时间先后列出同步记录的检查函数
 	startScheduled := func(t *testing.T, pool *pgxpool.Pool, src catalog.Source, logs io.Writer) (*service.SyncService, func(when string, want ...string)) {
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, catalog.StaticSource(src), service.StaticSyncSettings(hourly()), bg, testenv.SlogTo(logs))
+		svc := service.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(hourly()), bg, testenv.SlogTo(logs))
 		testenv.StartBackground(t, bg, svc)
 		check := func(when string, want ...string) {
 			t.Helper()
@@ -870,7 +870,7 @@ func TestNoScheduleWithoutSource(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, nil, service.StaticSyncSettings(hourly()), bg, testenv.Logger(t))
+		svc := service.NewSyncService(pool, nil, testutil.Static(hourly()), bg, testenv.Logger(t))
 		testenv.StartBackground(t, bg, svc)
 
 		time.Sleep(3 * time.Hour)
@@ -892,7 +892,7 @@ func TestSyncInterruptedOnShutdown(t *testing.T) {
 			Gate: make(chan struct{}),
 		}
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, catalog.StaticSource(src), service.StaticSyncSettings(config.Defaults().Sync), bg, testenv.Logger(t))
+		svc := service.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(config.Defaults().Sync), bg, testenv.Logger(t))
 		stop := testenv.StartBackground(t, bg, svc)
 		id := testenv.TriggerSync(t, svc)
 		src.Gate <- struct{}{}
@@ -1273,7 +1273,7 @@ func TestSyncKeepRunsLiveUpdate(t *testing.T) {
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		env := testenv.NewWithPool(t, pool)
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, catalog.StaticSource(&testenv.FakeCatalog{}), env.Settings.Sync, bg, testenv.Logger(t))
+		svc := service.NewSyncService(pool, testutil.Static[catalog.Source](&testenv.FakeCatalog{}), env.Settings.Sync, bg, testenv.Logger(t))
 		testenv.StartBackground(t, bg, svc)
 
 		for range 5 {

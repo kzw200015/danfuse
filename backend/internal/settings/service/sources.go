@@ -50,7 +50,7 @@ func (s *Service) UpdateSourceBilibili(ctx context.Context, p UpdateSourceBilibi
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidFetchConcurrencyMessage)
 	}
 
-	return s.updateLocked(func(next *Snapshot) error {
+	return s.updateLocked(func() (func(*Snapshot), error) {
 		row, err := s.q.UpdateSourceBilibiliSettings(ctx, dao.UpdateSourceBilibiliSettingsParams{
 			Sessdata:          sessdata,
 			RequestsPerSecond: p.RequestsPerSecond,
@@ -60,16 +60,16 @@ func (s *Service) UpdateSourceBilibili(ctx context.Context, p UpdateSourceBilibi
 			UpdatedAt:         time.Now(),
 		})
 		if err != nil {
-			return fmt.Errorf("update source_bilibili_settings: %w", err)
+			return nil, fmt.Errorf("update source_bilibili_settings: %w", err)
 		}
-		next.Sources.Bilibili = config.Bilibili{
+		saved := config.Bilibili{
 			Sessdata:          row.Sessdata,
 			RequestsPerSecond: row.RequestsPerSecond,
 			Burst:             int(row.Burst),
 			FetchConcurrency:  int(row.FetchConcurrency),
 			RequestTimeout:    millisToDuration(row.RequestTimeoutMs),
 		}
-		return nil
+		return func(next *Snapshot) { next.Sources.Bilibili = saved }, nil
 	})
 }
 
@@ -92,7 +92,7 @@ func (s *Service) UpdateSourceBahamut(ctx context.Context, p UpdateSourceBahamut
 		return err
 	}
 
-	return s.updateLocked(func(next *Snapshot) error {
+	return s.updateLocked(func() (func(*Snapshot), error) {
 		row, err := s.q.UpdateSourceBahamutSettings(ctx, dao.UpdateSourceBahamutSettingsParams{
 			RequestsPerSecond: p.RequestsPerSecond,
 			Burst:             int32(p.Burst),
@@ -101,15 +101,15 @@ func (s *Service) UpdateSourceBahamut(ctx context.Context, p UpdateSourceBahamut
 			UpdatedAt:         time.Now(),
 		})
 		if err != nil {
-			return fmt.Errorf("update source_bahamut_settings: %w", err)
+			return nil, fmt.Errorf("update source_bahamut_settings: %w", err)
 		}
-		next.Sources.Bahamut = config.Bahamut{
+		saved := config.Bahamut{
 			RequestsPerSecond: row.RequestsPerSecond,
 			Burst:             int(row.Burst),
 			RequestTimeout:    millisToDuration(row.RequestTimeoutMs),
 			Proxy:             row.Proxy,
 		}
-		return nil
+		return func(next *Snapshot) { next.Sources.Bahamut = saved }, nil
 	})
 }
 
@@ -128,7 +128,7 @@ func (s *Service) UpdateSourceAnimeko(ctx context.Context, p UpdateSourceAnimeko
 		return err
 	}
 
-	return s.updateLocked(func(next *Snapshot) error {
+	return s.updateLocked(func() (func(*Snapshot), error) {
 		row, err := s.q.UpdateSourceAnimekoSettings(ctx, dao.UpdateSourceAnimekoSettingsParams{
 			BaseUrl:     baseURL,
 			RateLimitMs: p.RateLimit.Milliseconds(),
@@ -136,14 +136,14 @@ func (s *Service) UpdateSourceAnimeko(ctx context.Context, p UpdateSourceAnimeko
 			UpdatedAt:   time.Now(),
 		})
 		if err != nil {
-			return fmt.Errorf("update source_animeko_settings: %w", err)
+			return nil, fmt.Errorf("update source_animeko_settings: %w", err)
 		}
-		next.Sources.Animeko = config.Animeko{
+		saved := config.Animeko{
 			BaseURL:   row.BaseUrl,
 			RateLimit: millisToDuration(row.RateLimitMs),
 			Proxy:     row.Proxy,
 		}
-		return nil
+		return func(next *Snapshot) { next.Sources.Animeko = saved }, nil
 	})
 }
 
@@ -175,7 +175,7 @@ func (s *Service) UpdateSourceDandanplay(ctx context.Context, p UpdateSourceDand
 		appSecret = &trimmed
 	}
 
-	return s.updateLocked(func(next *Snapshot) error {
+	return s.updateLocked(func() (func(*Snapshot), error) {
 		row, err := s.q.UpdateSourceDandanplaySettings(ctx, dao.UpdateSourceDandanplaySettingsParams{
 			AppID:       appID,
 			AppSecret:   appSecret,
@@ -186,9 +186,9 @@ func (s *Service) UpdateSourceDandanplay(ctx context.Context, p UpdateSourceDand
 			UpdatedAt:   time.Now(),
 		})
 		if err != nil {
-			return fmt.Errorf("update source_dandanplay_settings: %w", err)
+			return nil, fmt.Errorf("update source_dandanplay_settings: %w", err)
 		}
-		next.Sources.Dandanplay = config.DandanplaySource{
+		saved := config.DandanplaySource{
 			AppID:       row.AppID,
 			AppSecret:   row.AppSecret,
 			WithRelated: row.WithRelated,
@@ -196,7 +196,7 @@ func (s *Service) UpdateSourceDandanplay(ctx context.Context, p UpdateSourceDand
 			RateLimit:   millisToDuration(row.RateLimitMs),
 			Proxy:       row.Proxy,
 		}
-		return nil
+		return func(next *Snapshot) { next.Sources.Dandanplay = saved }, nil
 	})
 }
 

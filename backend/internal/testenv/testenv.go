@@ -27,6 +27,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
+	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -77,7 +78,7 @@ func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *
 		Settings:       settings,
 		Bindings:       bindings,
 		SeasonBindings: seasonBindings,
-		Catalog:        catalogsvc.NewService(pool, catalog.StaticSource(&FakeCatalog{}), bindings, seasonBindings),
+		Catalog:        catalogsvc.NewService(pool, testutil.Static[catalog.Source](&FakeCatalog{}), bindings, seasonBindings),
 		BlockedWords:   blockedWords,
 		Dandan:         dandansvc.NewService(pool, bindings, blockedWords, settings.ChConvert),
 		Export:         exportsvc.NewService(pool),

@@ -13,11 +13,35 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/viper"
 )
+
+var (
+	defaultConfig Config
+	knownLeaves   map[string]bool
+	knownPrefixes map[string]bool
+)
+
+func init() {
+	v := viper.New()
+	setDefaults(v)
+	if err := v.Unmarshal(&defaultConfig); err != nil {
+		panic(fmt.Sprintf("config: unmarshal defaults: %v", err))
+	}
+	knownLeaves = make(map[string]bool)
+	knownPrefixes = make(map[string]bool)
+	for _, key := range v.AllKeys() {
+		knownLeaves[key] = true
+		parts := strings.Split(key, ".")
+		for i := 1; i < len(parts); i++ {
+			knownPrefixes[strings.Join(parts[:i], ".")] = true
+		}
+	}
+}
 
 // envPrefix 环境变量前缀，例如 DANFUSE_DATABASE_DSN 覆盖 database.dsn。
 const envPrefix = "DANFUSE"
@@ -66,11 +90,11 @@ type Database struct {
 // Defaults 全部取默认值的配置：不读配置文件和环境变量，也不校验（database.dsn 为空）。
 // 测试和系统设置初始化用它取得默认值，不手抄默认值。
 func Defaults() Config {
-	v := viper.New()
-	setDefaults(v)
-	var cfg Config
-	if err := v.Unmarshal(&cfg); err != nil {
-		panic(fmt.Sprintf("config: unmarshal defaults: %v", err))
+	cfg := defaultConfig
+	if cfg.CatalogSource.Jellyfin.Libraries != nil {
+		cfg.CatalogSource.Jellyfin.Libraries = slices.Clone(cfg.CatalogSource.Jellyfin.Libraries)
+	} else {
+		cfg.CatalogSource.Jellyfin.Libraries = []string{}
 	}
 	return cfg
 }
@@ -98,9 +122,11 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
-	v, err := readConfig(path)
-	if err != nil {
-		return nil, err
+	v := newBaseViper()
+	if fileViper != nil {
+		if err := v.MergeConfigMap(fileViper.AllSettings()); err != nil {
+			return nil, fmt.Errorf("merge config %s: %w", path, err)
+		}
 	}
 
 	cfg := Defaults()
@@ -152,14 +178,18 @@ func LoadDatabase(path string) (Database, error) {
 	return cfg.Database, nil
 }
 
-func readConfig(path string) (*viper.Viper, error) {
+func newBaseViper() *viper.Viper {
 	v := viper.New()
 	setDefaults(v)
 
 	v.SetEnvPrefix(envPrefix)
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
+	return v
+}
 
+func readConfig(path string) (*viper.Viper, error) {
+	v := newBaseViper()
 	if path != "" {
 		v.SetConfigFile(path)
 		if err := v.ReadInConfig(); err != nil {

@@ -44,10 +44,7 @@ func (s *Service) Start() error {
 
 // WakeFollow 非阻塞唤醒追更调度循环，使其立即读取最新追更配置并重算下次扫描时机。
 func (s *Service) WakeFollow() {
-	select {
-	case s.followWake <- struct{}{}:
-	default:
-	}
+	s.followWaker.Wake()
 }
 
 func (s *Service) runFollow(ctx context.Context) {
@@ -56,9 +53,6 @@ func (s *Service) runFollow(ctx context.Context) {
 		hasPrev   bool
 		prevCheck time.Duration
 	)
-	timer := time.NewTimer(0)
-	timer.Stop()
-	defer timer.Stop()
 
 	for {
 		if ctx.Err() != nil {
@@ -77,28 +71,12 @@ func (s *Service) runFollow(ctx context.Context) {
 				return
 			}
 			lastScanAt = time.Now()
-			if !waitTimerOrWake(ctx, timer, cfg.ScanInterval, s.followWake) {
-				return
-			}
 			continue
 		}
 
-		if !waitTimerOrWake(ctx, timer, nextScanAt.Sub(now), s.followWake) {
+		if !s.followWaker.Wait(ctx, nextScanAt.Sub(now)) {
 			return
 		}
-	}
-}
-
-func waitTimerOrWake(ctx context.Context, timer *time.Timer, wait time.Duration, wake <-chan struct{}) bool {
-	timer.Reset(wait)
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return ctx.Err() == nil
-	case <-wake:
-		timer.Stop()
-		return ctx.Err() == nil
 	}
 }
 

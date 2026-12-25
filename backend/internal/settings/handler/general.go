@@ -18,14 +18,9 @@ func (*updateDandanplayRequest) Validate() error { return nil }
 
 // UpdateDandanplay PUT /api/settings/dandanplay
 func (h *Handler) UpdateDandanplay(w http.ResponseWriter, r *http.Request) error {
-	req, err := request.BindJSON[updateDandanplayRequest](r)
-	if err != nil {
-		return err
-	}
-	if err := h.svc.UpdateDandanplay(r.Context(), req.Token); err != nil {
-		return err
-	}
-	return h.respondCurrent(w)
+	return handleUpdate[updateDandanplayRequest](h, w, r, func(req *updateDandanplayRequest) error {
+		return h.svc.UpdateDandanplay(r.Context(), req.Token)
+	})
 }
 
 type updateChConvertRequest struct {
@@ -41,14 +36,9 @@ func (r *updateChConvertRequest) Validate() error {
 
 // UpdateChConvert PUT /api/settings/ch-convert
 func (h *Handler) UpdateChConvert(w http.ResponseWriter, r *http.Request) error {
-	req, err := request.BindJSON[updateChConvertRequest](r)
-	if err != nil {
-		return err
-	}
-	if err := h.svc.UpdateChConvert(r.Context(), *req.Mode); err != nil {
-		return err
-	}
-	return h.respondCurrent(w)
+	return handleUpdate[updateChConvertRequest](h, w, r, func(req *updateChConvertRequest) error {
+		return h.svc.UpdateChConvert(r.Context(), *req.Mode)
+	})
 }
 
 type updateSyncRequest struct {
@@ -81,14 +71,9 @@ func (r *updateSyncRequest) Validate() error {
 
 // UpdateSync PUT /api/settings/sync
 func (h *Handler) UpdateSync(w http.ResponseWriter, r *http.Request) error {
-	req, err := request.BindJSON[updateSyncRequest](r)
-	if err != nil {
-		return err
-	}
-	if err := h.svc.UpdateSync(r.Context(), req.cfg); err != nil {
-		return err
-	}
-	return h.respondCurrent(w)
+	return handleUpdate[updateSyncRequest](h, w, r, func(req *updateSyncRequest) error {
+		return h.svc.UpdateSync(r.Context(), req.cfg)
+	})
 }
 
 type updateFollowRequest struct {
@@ -122,14 +107,9 @@ func (r *updateFollowRequest) Validate() error {
 
 // UpdateFollow PUT /api/settings/follow
 func (h *Handler) UpdateFollow(w http.ResponseWriter, r *http.Request) error {
-	req, err := request.BindJSON[updateFollowRequest](r)
-	if err != nil {
-		return err
-	}
-	if err := h.svc.UpdateFollow(r.Context(), req.parsed); err != nil {
-		return err
-	}
-	return h.respondCurrent(w)
+	return handleUpdate[updateFollowRequest](h, w, r, func(req *updateFollowRequest) error {
+		return h.svc.UpdateFollow(r.Context(), req.parsed)
+	})
 }
 
 type updateScheduledFetchRequest struct {
@@ -163,14 +143,9 @@ func (r *updateScheduledFetchRequest) Validate() error {
 
 // UpdateScheduledFetch PUT /api/settings/scheduled-fetch
 func (h *Handler) UpdateScheduledFetch(w http.ResponseWriter, r *http.Request) error {
-	req, err := request.BindJSON[updateScheduledFetchRequest](r)
-	if err != nil {
-		return err
-	}
-	if err := h.svc.UpdateScheduledFetch(r.Context(), req.parsed); err != nil {
-		return err
-	}
-	return h.respondCurrent(w)
+	return handleUpdate[updateScheduledFetchRequest](h, w, r, func(req *updateScheduledFetchRequest) error {
+		return h.svc.UpdateScheduledFetch(r.Context(), req.parsed)
+	})
 }
 
 type updateDanmakuFileRequest struct {
@@ -200,12 +175,7 @@ func (r *updateDanmakuFileRequest) Validate() error {
 
 // UpdateDanmakuFile PUT /api/settings/danmaku-file
 func (h *Handler) UpdateDanmakuFile(w http.ResponseWriter, r *http.Request) error {
-	req, err := request.BindJSON[updateDanmakuFileRequest](r)
-	if err != nil {
-		return err
-	}
-	if err := h.svc.UpdateDanmakuFile(r.Context(), req.cfg); err != nil {
-		return err
-	}
-	return h.respondCurrent(w)
+	return handleUpdate[updateDanmakuFileRequest](h, w, r, func(req *updateDanmakuFileRequest) error {
+		return h.svc.UpdateDanmakuFile(r.Context(), req.cfg)
+	})
 }

@@ -748,58 +748,43 @@ func TestRegistryResolveLink(t *testing.T) {
 	})
 }
 
-type fakeProvider struct {
-	get func(id string) (Adapter, error)
-	all func() []Adapter
-}
-
-var _ Provider = (*fakeProvider)(nil)
-
-func (p *fakeProvider) Get(id string) (Adapter, error) {
-	return p.get(id)
-}
-
-func (p *fakeProvider) All() []Adapter {
-	return p.all()
-}
-
-func TestDynamicRegistryHotSwap(t *testing.T) {
+func TestRegistryReplace(t *testing.T) {
+	other := &fakeAdapter{id: "animeko", name: "Animeko"}
 	first := &fakeAuthAdapter{auth: &AuthStatus{Configured: false}}
 	first.id, first.name = "bilibili", "B 站"
 	second := &fakeAuthAdapter{auth: &AuthStatus{Configured: true}}
 	second.id, second.name = "bilibili", "B 站"
-	current := first
 
-	r := NewDynamicRegistry(&fakeProvider{
-		get: func(id string) (Adapter, error) {
-			if id == "bilibili" {
-				return current, nil
-			}
-			return nil, ErrAdapterNotFound
-		},
-		all: func() []Adapter {
-			return []Adapter{current}
-		},
-	})
+	r := NewRegistry(first, other)
 
 	got, err := r.Get("bilibili")
 	if err != nil || got != first {
 		t.Fatalf("Get = (%v, %v), want (first, nil)", got, err)
 	}
 	descs := r.Descriptors()
-	if len(descs) != 1 || descs[0].Auth == nil || descs[0].Auth.Configured {
+	if len(descs) != 2 || descs[0].ID != "bilibili" || descs[0].Auth == nil || descs[0].Auth.Configured {
 		t.Fatalf("Descriptors(first) = %+v", descs)
 	}
 
-	// 切换底层实例后，下一次读取立即看到新实例
-	current = second
+	// 替换已注册适配器：返回旧实例、保留原注册顺序且下一次读取立即看到新实例
+	if old := r.Replace(second); old != first {
+		t.Fatalf("Replace(second) = %v, want first", old)
+	}
 	got, err = r.Get("bilibili")
 	if err != nil || got != second {
 		t.Fatalf("Get(second) = (%v, %v), want second", got, err)
 	}
 	descs = r.Descriptors()
-	if len(descs) != 1 || descs[0].Auth == nil || !descs[0].Auth.Configured {
+	if len(descs) != 2 || descs[0].ID != "bilibili" || descs[1].ID != "animeko" || descs[0].Auth == nil || !descs[0].Auth.Configured {
 		t.Fatalf("Descriptors(second) = %+v", descs)
+	}
+
+	// 替换未注册 ID 或 nil：返回 nil 且不改动现有注册表
+	if old := r.Replace(&fakeAdapter{id: "missing"}); old != nil {
+		t.Errorf("Replace(missing) = %v, want nil", old)
+	}
+	if old := r.Replace(nil); old != nil {
+		t.Errorf("Replace(nil) = %v, want nil", old)
 	}
 	if _, err := r.Get("missing"); !errors.Is(err, ErrAdapterNotFound) {
 		t.Errorf("Get(missing) err = %v, want ErrAdapterNotFound", err)

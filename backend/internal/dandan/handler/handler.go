@@ -24,24 +24,15 @@ import (
 // Prefix 弹弹 API 的路径前缀，在 internal/app/routes.go 的 Handlers.Mounts 中登记。
 const Prefix = "/dandanplay"
 
-// TokenGetter 无锁同步读取当前弹弹 API 访问令牌（空串表示未启用令牌）。
-// 由装配层注入，避免 handler 跨领域导入其他领域的 service。
-type TokenGetter func() string
-
-// StaticToken 返回固定令牌读取函数，主要供测试使用。
-func StaticToken(token string) TokenGetter {
-	return func() string { return token }
-}
-
 // Handler 弹弹 API，接口在 match.go、search.go、bangumi.go、comment.go、related.go，中间件在 middleware.go。
 type Handler struct {
 	svc    *service.Service
-	token  TokenGetter
+	token  func() string // 无锁同步读取当前弹弹 API 访问令牌（空串表示未启用）
 	logger *slog.Logger
 }
 
 // NewHandler 只组装对象。token 与 logger 均必须非 nil。
-func NewHandler(svc *service.Service, token TokenGetter, logger *slog.Logger) *Handler {
+func NewHandler(svc *service.Service, token func() string, logger *slog.Logger) *Handler {
 	if token == nil {
 		panic("dandan: nil token getter")
 	}

@@ -29,7 +29,6 @@ import (
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/source"
 	sourcehandler "github.com/kzw200015/danfuse/backend/internal/source/handler"
 	"github.com/kzw200015/danfuse/backend/web"
 )
@@ -56,7 +55,7 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 	// 各远端源适配器与目录源均由初始快照构造，并订阅 settings 变更通知原地原子重建。
 	bg := background.NewManager()
 	settings := settingssvc.NewService(pool, bg, initialSettings, NewJellyfinTester(), log)
-	sources := source.NewDynamicRegistry(newSourceManager(settings, log, defaultSourceAdapterFactory()))
+	sources := newSourceRegistry(settings, log, defaultSourceAdapterFactory())
 	catalogSource := NewCatalogSourceProvider(settings)
 
 	bindings := bindingsvc.NewService(pool, sources, bg, log)

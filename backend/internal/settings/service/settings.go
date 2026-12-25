@@ -51,7 +51,7 @@ func (s *Service) Refresh(ctx context.Context) error {
 // 再以 writeGen 乐观校验将最新快照同步进本机内存缓存并在锁外对变化组触发通知。
 // 若读库期间正好有本机写完成（writeGen 递增），自动重读一次以确保不以旧快照覆盖新写入。
 func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
-	for attempt := range 2 {
+	for range 2 {
 		gen := s.writeGen.Load()
 		next, err := loadSnapshot(ctx, s.q)
 		if err != nil {
@@ -61,35 +61,16 @@ func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 		s.cacheMu.Lock()
 		if s.writeGen.Load() != gen {
 			s.cacheMu.Unlock()
-			if attempt == 0 {
-				continue
-			}
-			// 连续两次都遇到并发本机写入：保留更新后的内存缓存，直接返回当前已生效快照。
-			return s.Current(), nil
+			continue
 		}
 		changed := s.storeSnapshotLocked(next)
 		s.cacheMu.Unlock()
 
 		s.notifyGroups(changed)
-		return cloneSnapshot(next), nil
+		return next, nil
 	}
+	// 连续两次都遇到并发本机写入：保留更新后的内存缓存，直接返回当前已生效快照。
 	return s.Current(), nil
-}
-
-func loadCatalogSource(ctx context.Context, q *dao.Queries) (config.CatalogSource, error) {
-	row, err := q.GetCatalogSourceSettings(ctx)
-	if err != nil {
-		return config.CatalogSource{}, fmt.Errorf("get catalog_source_settings: %w", err)
-	}
-	return mapCatalogSource(
-		row.Kind,
-		row.JellyfinUrl,
-		row.JellyfinPublicUrl,
-		row.JellyfinApiKey,
-		row.JellyfinLibraries,
-		row.JellyfinListTimeoutMs,
-		row.JellyfinPosterTimeoutMs,
-	)
 }
 
 func loadSnapshot(ctx context.Context, q *dao.Queries) (Snapshot, error) {
@@ -101,15 +82,7 @@ func loadSnapshot(ctx context.Context, q *dao.Queries) (Snapshot, error) {
 	if !ok {
 		return Snapshot{}, fmt.Errorf("invalid stored ch_convert mode: %q", row.ChConvertMode)
 	}
-	catalogSource, err := mapCatalogSource(
-		row.CatalogSourceKind,
-		row.JellyfinUrl,
-		row.JellyfinPublicUrl,
-		row.JellyfinApiKey,
-		row.JellyfinLibraries,
-		row.JellyfinListTimeoutMs,
-		row.JellyfinPosterTimeoutMs,
-	)
+	catalogSource, err := mapCatalogSource(row)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -167,35 +140,30 @@ func loadSnapshot(ctx context.Context, q *dao.Queries) (Snapshot, error) {
 	}, nil
 }
 
-func mapCatalogSource(
-	kind string,
-	url, publicURL, apiKey *string,
-	libraries []string,
-	listTimeoutMs, posterTimeoutMs *int64,
-) (config.CatalogSource, error) {
-	switch kind {
+func mapCatalogSource(row dao.GetAllSettingsRow) (config.CatalogSource, error) {
+	switch row.CatalogSourceKind {
 	case "":
 		return config.CatalogSource{}, nil
 	case config.KindJellyfin:
-		if url == nil || publicURL == nil || apiKey == nil || listTimeoutMs == nil || posterTimeoutMs == nil {
-			return config.CatalogSource{}, fmt.Errorf("catalog_source_jellyfin_settings row missing for kind %q", kind)
+		if row.JellyfinUrl == nil || row.JellyfinPublicUrl == nil || row.JellyfinApiKey == nil || row.JellyfinListTimeoutMs == nil || row.JellyfinPosterTimeoutMs == nil {
+			return config.CatalogSource{}, fmt.Errorf("catalog_source_jellyfin_settings row missing for kind %q", row.CatalogSourceKind)
 		}
-		libs := slices.Clone(libraries)
+		libs := slices.Clone(row.JellyfinLibraries)
 		if libs == nil {
 			libs = []string{}
 		}
 		return config.CatalogSource{
-			Kind: kind,
+			Kind: row.CatalogSourceKind,
 			Jellyfin: config.Jellyfin{
-				URL:           *url,
-				PublicURL:     *publicURL,
-				APIKey:        *apiKey,
+				URL:           *row.JellyfinUrl,
+				PublicURL:     *row.JellyfinPublicUrl,
+				APIKey:        *row.JellyfinApiKey,
 				Libraries:     libs,
-				ListTimeout:   millisToDuration(*listTimeoutMs),
-				PosterTimeout: millisToDuration(*posterTimeoutMs),
+				ListTimeout:   millisToDuration(*row.JellyfinListTimeoutMs),
+				PosterTimeout: millisToDuration(*row.JellyfinPosterTimeoutMs),
 			},
 		}, nil
 	default:
-		return config.CatalogSource{}, fmt.Errorf("unsupported stored catalog_source kind: %q", kind)
+		return config.CatalogSource{}, fmt.Errorf("unsupported stored catalog_source kind: %q", row.CatalogSourceKind)
 	}
 }

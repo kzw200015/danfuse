@@ -94,8 +94,6 @@ func ValidateProxyURL(key, value string) error {
 }
 
 // Normalize 规整各组系统设置（去掉首尾空白、去掉 URL 末尾斜杠、去空并去重媒体库名）。
-func (d *Dandanplay) Normalize() {}
-
 func (cs *CatalogSource) Normalize() {
 	jf := &cs.Jellyfin
 	jf.URL = NormalizeURL(jf.URL)

@@ -138,17 +138,20 @@ func (s *Service) Current() Snapshot {
 	return cloneSnapshot(*s.cache.Load())
 }
 
-// updateLocked 串行执行写库操作，在微秒级 cacheMu 下更新快照并递增 writeGen，随后在锁外同步派发变化组通知。
-func (s *Service) updateLocked(fn func(next *Snapshot) error) error {
+// updateLocked 在 writeMu 下串行写库，成功后在微秒级 cacheMu 内基于最新内存快照应用增量变更并递增 writeGen，
+// 防止写库期间并发 Refresh/Snapshot 刷入的其他配置组新值被旧快照覆盖回退，随后在锁外同步派发变化组通知。
+func (s *Service) updateLocked(write func() (func(*Snapshot), error)) error {
 	var changed []Group
 
 	s.writeMu.Lock()
-	next := cloneSnapshot(*s.cache.Load())
-	if err := fn(&next); err != nil {
+	apply, err := write()
+	if err != nil {
 		s.writeMu.Unlock()
 		return err
 	}
 	s.cacheMu.Lock()
+	next := *s.cache.Load()
+	apply(&next)
 	s.writeGen.Add(1)
 	changed = s.storeSnapshotLocked(next)
 	s.cacheMu.Unlock()

@@ -78,7 +78,7 @@ func TestSyncSettingsKeepRunsHotEffectAPI(t *testing.T) {
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		env := testenv.NewWithPool(t, pool)
 		bg := background.NewManager()
-		syncSvc := catalogsvc.NewSyncService(pool, catalog.StaticSource(&testenv.FakeCatalog{}), env.Settings.Sync, bg, testenv.Logger(t))
+		syncSvc := catalogsvc.NewSyncService(pool, testutil.Static[catalog.Source](&testenv.FakeCatalog{}), env.Settings.Sync, bg, testenv.Logger(t))
 		env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { syncSvc.Wake() })
 		testenv.StartBackground(t, bg, syncSvc)
 

@@ -10,111 +10,60 @@ import (
 	"time"
 )
 
+const getSettingsExistence = `-- name: GetSettingsExistence :one
+SELECT
+    EXISTS (SELECT 1 FROM ch_convert_settings WHERE id = 1)        AS has_ch_convert,
+    EXISTS (SELECT 1 FROM dandanplay_settings WHERE id = 1)        AS has_dandanplay,
+    EXISTS (SELECT 1 FROM catalog_source_settings WHERE id = 1)    AS has_catalog_source,
+    EXISTS (SELECT 1 FROM sync_settings WHERE id = 1)              AS has_sync,
+    EXISTS (SELECT 1 FROM follow_settings WHERE id = 1)            AS has_follow,
+    EXISTS (SELECT 1 FROM scheduled_fetch_settings WHERE id = 1)   AS has_scheduled_fetch,
+    EXISTS (SELECT 1 FROM danmaku_file_settings WHERE id = 1)      AS has_danmaku_file,
+    EXISTS (SELECT 1 FROM source_bilibili_settings WHERE id = 1)   AS has_source_bilibili,
+    EXISTS (SELECT 1 FROM source_bahamut_settings WHERE id = 1)    AS has_source_bahamut,
+    EXISTS (SELECT 1 FROM source_animeko_settings WHERE id = 1)    AS has_source_animeko,
+    EXISTS (SELECT 1 FROM source_dandanplay_settings WHERE id = 1) AS has_source_dandanplay
+`
+
+type GetSettingsExistenceRow struct {
+	HasChConvert        bool
+	HasDandanplay       bool
+	HasCatalogSource    bool
+	HasSync             bool
+	HasFollow           bool
+	HasScheduledFetch   bool
+	HasDanmakuFile      bool
+	HasSourceBilibili   bool
+	HasSourceBahamut    bool
+	HasSourceAnimeko    bool
+	HasSourceDandanplay bool
+}
+
+func (q *Queries) GetSettingsExistence(ctx context.Context) (GetSettingsExistenceRow, error) {
+	row := q.db.QueryRow(ctx, getSettingsExistence)
+	var i GetSettingsExistenceRow
+	err := row.Scan(
+		&i.HasChConvert,
+		&i.HasDandanplay,
+		&i.HasCatalogSource,
+		&i.HasSync,
+		&i.HasFollow,
+		&i.HasScheduledFetch,
+		&i.HasDanmakuFile,
+		&i.HasSourceBilibili,
+		&i.HasSourceBahamut,
+		&i.HasSourceAnimeko,
+		&i.HasSourceDandanplay,
+	)
+	return i, err
+}
+
 const hasCatalogSourceSettings = `-- name: HasCatalogSourceSettings :one
 SELECT EXISTS (SELECT 1 FROM catalog_source_settings WHERE id = 1)
 `
 
 func (q *Queries) HasCatalogSourceSettings(ctx context.Context) (bool, error) {
 	row := q.db.QueryRow(ctx, hasCatalogSourceSettings)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const hasDandanplaySettings = `-- name: HasDandanplaySettings :one
-SELECT EXISTS (SELECT 1 FROM dandanplay_settings WHERE id = 1)
-`
-
-func (q *Queries) HasDandanplaySettings(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, hasDandanplaySettings)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const hasDanmakuFileSettings = `-- name: HasDanmakuFileSettings :one
-SELECT EXISTS (SELECT 1 FROM danmaku_file_settings WHERE id = 1)
-`
-
-func (q *Queries) HasDanmakuFileSettings(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, hasDanmakuFileSettings)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const hasFollowSettings = `-- name: HasFollowSettings :one
-SELECT EXISTS (SELECT 1 FROM follow_settings WHERE id = 1)
-`
-
-func (q *Queries) HasFollowSettings(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, hasFollowSettings)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const hasScheduledFetchSettings = `-- name: HasScheduledFetchSettings :one
-SELECT EXISTS (SELECT 1 FROM scheduled_fetch_settings WHERE id = 1)
-`
-
-func (q *Queries) HasScheduledFetchSettings(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, hasScheduledFetchSettings)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const hasSourceAnimekoSettings = `-- name: HasSourceAnimekoSettings :one
-SELECT EXISTS (SELECT 1 FROM source_animeko_settings WHERE id = 1)
-`
-
-func (q *Queries) HasSourceAnimekoSettings(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, hasSourceAnimekoSettings)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const hasSourceBahamutSettings = `-- name: HasSourceBahamutSettings :one
-SELECT EXISTS (SELECT 1 FROM source_bahamut_settings WHERE id = 1)
-`
-
-func (q *Queries) HasSourceBahamutSettings(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, hasSourceBahamutSettings)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const hasSourceBilibiliSettings = `-- name: HasSourceBilibiliSettings :one
-SELECT EXISTS (SELECT 1 FROM source_bilibili_settings WHERE id = 1)
-`
-
-func (q *Queries) HasSourceBilibiliSettings(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, hasSourceBilibiliSettings)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const hasSourceDandanplaySettings = `-- name: HasSourceDandanplaySettings :one
-SELECT EXISTS (SELECT 1 FROM source_dandanplay_settings WHERE id = 1)
-`
-
-func (q *Queries) HasSourceDandanplaySettings(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, hasSourceDandanplaySettings)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const hasSyncSettings = `-- name: HasSyncSettings :one
-SELECT EXISTS (SELECT 1 FROM sync_settings WHERE id = 1)
-`
-
-func (q *Queries) HasSyncSettings(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, hasSyncSettings)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

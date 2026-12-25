@@ -120,9 +120,9 @@ func TestBodyLimitAndUploadBypass(t *testing.T) {
 	discard := slog.New(slog.DiscardHandler)
 	h := Handlers{
 		BlockWord:     blockwordhandler.NewHandler(nil),
-		SeasonBinding: seasonbindinghandler.NewHandler(nil, seasonbindinghandler.StaticUploadLimits(config.Defaults().DanmakuFile)),
-		Binding:       bindinghandler.NewHandler(nil, bindinghandler.StaticUploadLimits(config.Defaults().DanmakuFile)),
-		Dandan:        dandanhandler.NewHandler(nil, dandanhandler.StaticToken(""), discard),
+		SeasonBinding: seasonbindinghandler.NewHandler(nil, testutil.Static(config.Defaults().DanmakuFile)),
+		Binding:       bindinghandler.NewHandler(nil, testutil.Static(config.Defaults().DanmakuFile)),
+		Dandan:        dandanhandler.NewHandler(nil, testutil.Static(""), discard),
 	}
 	srv := server.New(config.Server{}, discard, h.Mounts(16), server.Options{SkipLogPaths: SkipLogPaths()})
 
@@ -174,7 +174,7 @@ func TestBackendPrefixesAutoDetectedWithFrontend(t *testing.T) {
 	discard := slog.New(slog.DiscardHandler)
 	h := Handlers{
 		Health: healthhandler.NewHandler(nil, discard),
-		Dandan: dandanhandler.NewHandler(nil, dandanhandler.StaticToken(""), discard),
+		Dandan: dandanhandler.NewHandler(nil, testutil.Static(""), discard),
 	}
 	srv := server.New(config.Server{}, discard, h.Mounts(0), server.Options{
 		UI:           ui,
@@ -204,11 +204,11 @@ func TestDandanServerOptionsTokenAndRedaction(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(logger.NewContextHandler(slog.NewJSONHandler(&logs, nil)))
 	h := Handlers{
-		Dandan: dandanhandler.NewHandler(nil, dandanhandler.StaticToken(token), log),
+		Dandan: dandanhandler.NewHandler(nil, testutil.Static(token), log),
 	}
 	srv := server.New(config.Server{}, log, h.Mounts(0), server.Options{
 		SkipLogPaths: SkipLogPaths(),
-		PathRedactor: dandanhandler.NewPathRedactor(dandanhandler.StaticToken(token)).Redact,
+		PathRedactor: dandanhandler.NewPathRedactor(testutil.Static(token)).Redact,
 	})
 
 	// 正确 token 的 OPTIONS 预检返回 204 并带 CORS 头；请求日志脱敏 token
@@ -258,7 +258,7 @@ func TestDandanServerOptionsTokenAndRedaction(t *testing.T) {
 	}
 
 	// 字面量 token 为 "api" 时同样脱敏首段，防止 /dandanplay/api/api/v2/... 泄露 token
-	apiTokenRedactor := dandanhandler.NewPathRedactor(dandanhandler.StaticToken("api"))
+	apiTokenRedactor := dandanhandler.NewPathRedactor(testutil.Static("api"))
 	if got := apiTokenRedactor.Redact("/dandanplay/api/api/v2/match"); got != "/dandanplay/{token}/api/v2/match" {
 		t.Errorf("Redact(token=api) = %q, want /dandanplay/{token}/api/v2/match", got)
 	}

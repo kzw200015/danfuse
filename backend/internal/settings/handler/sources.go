@@ -41,20 +41,15 @@ func (r *updateSourceBilibiliRequest) Validate() error {
 
 // UpdateSourceBilibili PUT /api/settings/sources/bilibili
 func (h *Handler) UpdateSourceBilibili(w http.ResponseWriter, r *http.Request) error {
-	req, err := request.BindJSON[updateSourceBilibiliRequest](r)
-	if err != nil {
-		return err
-	}
-	if err := h.svc.UpdateSourceBilibili(r.Context(), service.UpdateSourceBilibiliParams{
-		Sessdata:          req.Sessdata,
-		RequestsPerSecond: *req.RequestsPerSecond,
-		Burst:             *req.Burst,
-		FetchConcurrency:  *req.FetchConcurrency,
-		RequestTimeout:    req.timeout,
-	}); err != nil {
-		return err
-	}
-	return h.respondCurrent(w)
+	return handleUpdate[updateSourceBilibiliRequest](h, w, r, func(req *updateSourceBilibiliRequest) error {
+		return h.svc.UpdateSourceBilibili(r.Context(), service.UpdateSourceBilibiliParams{
+			Sessdata:          req.Sessdata,
+			RequestsPerSecond: *req.RequestsPerSecond,
+			Burst:             *req.Burst,
+			FetchConcurrency:  *req.FetchConcurrency,
+			RequestTimeout:    req.timeout,
+		})
+	})
 }
 
 type updateSourceBahamutRequest struct {
@@ -86,19 +81,14 @@ func (r *updateSourceBahamutRequest) Validate() error {
 
 // UpdateSourceBahamut PUT /api/settings/sources/bahamut
 func (h *Handler) UpdateSourceBahamut(w http.ResponseWriter, r *http.Request) error {
-	req, err := request.BindJSON[updateSourceBahamutRequest](r)
-	if err != nil {
-		return err
-	}
-	if err := h.svc.UpdateSourceBahamut(r.Context(), service.UpdateSourceBahamutParams{
-		RequestsPerSecond: *req.RequestsPerSecond,
-		Burst:             *req.Burst,
-		RequestTimeout:    req.timeout,
-		Proxy:             req.Proxy,
-	}); err != nil {
-		return err
-	}
-	return h.respondCurrent(w)
+	return handleUpdate[updateSourceBahamutRequest](h, w, r, func(req *updateSourceBahamutRequest) error {
+		return h.svc.UpdateSourceBahamut(r.Context(), service.UpdateSourceBahamutParams{
+			RequestsPerSecond: *req.RequestsPerSecond,
+			Burst:             *req.Burst,
+			RequestTimeout:    req.timeout,
+			Proxy:             req.Proxy,
+		})
+	})
 }
 
 type updateSourceAnimekoRequest struct {
@@ -126,18 +116,13 @@ func (r *updateSourceAnimekoRequest) Validate() error {
 
 // UpdateSourceAnimeko PUT /api/settings/sources/animeko
 func (h *Handler) UpdateSourceAnimeko(w http.ResponseWriter, r *http.Request) error {
-	req, err := request.BindJSON[updateSourceAnimekoRequest](r)
-	if err != nil {
-		return err
-	}
-	if err := h.svc.UpdateSourceAnimeko(r.Context(), service.UpdateSourceAnimekoParams{
-		BaseURL:   *req.BaseURL,
-		RateLimit: req.rateLimit,
-		Proxy:     req.Proxy,
-	}); err != nil {
-		return err
-	}
-	return h.respondCurrent(w)
+	return handleUpdate[updateSourceAnimekoRequest](h, w, r, func(req *updateSourceAnimekoRequest) error {
+		return h.svc.UpdateSourceAnimeko(r.Context(), service.UpdateSourceAnimekoParams{
+			BaseURL:   *req.BaseURL,
+			RateLimit: req.rateLimit,
+			Proxy:     req.Proxy,
+		})
+	})
 }
 
 type updateSourceDandanplayRequest struct {
@@ -171,19 +156,14 @@ func (r *updateSourceDandanplayRequest) Validate() error {
 
 // UpdateSourceDandanplay PUT /api/settings/sources/dandanplay
 func (h *Handler) UpdateSourceDandanplay(w http.ResponseWriter, r *http.Request) error {
-	req, err := request.BindJSON[updateSourceDandanplayRequest](r)
-	if err != nil {
-		return err
-	}
-	if err := h.svc.UpdateSourceDandanplay(r.Context(), service.UpdateSourceDandanplayParams{
-		AppID:       req.AppID,
-		AppSecret:   req.AppSecret,
-		WithRelated: *req.WithRelated,
-		BaseURL:     *req.BaseURL,
-		RateLimit:   req.rateLimit,
-		Proxy:       req.Proxy,
-	}); err != nil {
-		return err
-	}
-	return h.respondCurrent(w)
+	return handleUpdate[updateSourceDandanplayRequest](h, w, r, func(req *updateSourceDandanplayRequest) error {
+		return h.svc.UpdateSourceDandanplay(r.Context(), service.UpdateSourceDandanplayParams{
+			AppID:       req.AppID,
+			AppSecret:   req.AppSecret,
+			WithRelated: *req.WithRelated,
+			BaseURL:     *req.BaseURL,
+			RateLimit:   req.rateLimit,
+			Proxy:       req.Proxy,
+		})
+	})
 }

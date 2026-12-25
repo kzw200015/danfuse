@@ -1,3 +1,12 @@
+-- name: GetCatalogSourceAPIKey :one
+SELECT
+    cs.kind,
+    jf.api_key AS jellyfin_api_key
+FROM catalog_source_settings cs
+LEFT JOIN catalog_source_jellyfin_settings jf
+       ON jf.catalog_source_id = cs.id
+WHERE cs.id = 1;
+
 -- name: UpdateCatalogSourceKind :exec
 UPDATE catalog_source_settings
 SET kind = $1, updated_at = $2

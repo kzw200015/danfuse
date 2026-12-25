@@ -32,11 +32,11 @@ func (r *updateCatalogSourceRequest) Validate() error {
 	case config.KindJellyfin:
 		listTimeout, ok := parseMillisDuration(r.ListTimeoutMs, false)
 		if !ok {
-			return request.InvalidParam("列表超时必须大于 0")
+			return request.InvalidParam(service.ErrInvalidCatalogListTimeoutMessage)
 		}
 		posterTimeout, ok := parseMillisDuration(r.PosterTimeoutMs, false)
 		if !ok {
-			return request.InvalidParam("海报超时必须大于 0")
+			return request.InvalidParam(service.ErrInvalidCatalogPosterTimeoutMessage)
 		}
 		r.input = service.UpdateCatalogSourceInput{
 			Kind: config.KindJellyfin,
@@ -51,7 +51,7 @@ func (r *updateCatalogSourceRequest) Validate() error {
 		}
 		return nil
 	default:
-		return request.InvalidParam("不支持的目录源种类")
+		return request.InvalidParam(service.ErrInvalidCatalogSourceKindMessage)
 	}
 }
 
@@ -65,20 +65,16 @@ type testCatalogSourceRequest struct {
 }
 
 func (r *testCatalogSourceRequest) Validate() error {
-	kind := strings.TrimSpace(r.Kind)
-	if kind != "" && kind != config.KindJellyfin {
-		return request.InvalidParam("不支持的目录源种类")
-	}
 	var listTimeout *time.Duration
 	if r.ListTimeoutMs != nil {
 		d, ok := parseMillisDuration(*r.ListTimeoutMs, false)
 		if !ok {
-			return request.InvalidParam("列表超时必须大于 0")
+			return request.InvalidParam(service.ErrInvalidCatalogListTimeoutMessage)
 		}
 		listTimeout = &d
 	}
 	r.input = service.TestCatalogSourceInput{
-		Kind:        kind,
+		Kind:        r.Kind,
 		URL:         r.URL,
 		APIKey:      r.APIKey,
 		ListTimeout: listTimeout,
@@ -88,14 +84,9 @@ func (r *testCatalogSourceRequest) Validate() error {
 
 // UpdateCatalogSource PUT /api/settings/catalog-source
 func (h *Handler) UpdateCatalogSource(w http.ResponseWriter, r *http.Request) error {
-	req, err := request.BindJSON[updateCatalogSourceRequest](r)
-	if err != nil {
-		return err
-	}
-	if err := h.svc.UpdateCatalogSource(r.Context(), req.input); err != nil {
-		return err
-	}
-	return h.respondCurrent(w)
+	return handleUpdate[updateCatalogSourceRequest](h, w, r, func(req *updateCatalogSourceRequest) error {
+		return h.svc.UpdateCatalogSource(r.Context(), req.input)
+	})
 }
 
 type catalogSourceLibraryItem struct {

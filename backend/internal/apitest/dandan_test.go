@@ -1069,9 +1069,9 @@ func TestDandanServerError(t *testing.T) {
 			log := newJSONLogger(&logs)
 			srv := newServerWithOptions(app.Handlers{
 				Health: healthhandler.NewHandler(healthsvc.NewService(pool), log),
-				Dandan: dandanhandler.NewHandler(env.Dandan, dandanhandler.StaticToken(token), log),
+				Dandan: dandanhandler.NewHandler(env.Dandan, testutil.Static(token), log),
 			}, log, server.Options{
-				PathRedactor: dandanhandler.NewPathRedactor(dandanhandler.StaticToken(token)).Redact,
+				PathRedactor: dandanhandler.NewPathRedactor(testutil.Static(token)).Redact,
 			})
 
 			target := "/dandanplay/" + token + "/api/v2" + tt.target

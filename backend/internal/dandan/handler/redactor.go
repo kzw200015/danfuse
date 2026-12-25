@@ -3,13 +3,13 @@ package handler
 import "strings"
 
 // PathRedactor 弹弹 API 请求日志路径脱敏器：
-// 通过无锁 TokenGetter 读取当前生效的访问令牌，对 /dandanplay/<token>/... 中的令牌段进行脱敏。
+// 通过无锁回调读取当前生效的访问令牌，对 /dandanplay/<token>/... 中的令牌段进行脱敏。
 type PathRedactor struct {
-	token TokenGetter
+	token func() string
 }
 
-// NewPathRedactor 构造基于实时 TokenGetter 的路径脱敏器。token 必须非 nil。
-func NewPathRedactor(token TokenGetter) *PathRedactor {
+// NewPathRedactor 构造基于实时令牌回调的路径脱敏器。token 必须非 nil。
+func NewPathRedactor(token func() string) *PathRedactor {
 	if token == nil {
 		panic("dandan: nil token getter")
 	}

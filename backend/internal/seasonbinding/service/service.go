@@ -73,15 +73,15 @@ type cachedPreview struct {
 }
 
 type Service struct {
-	pool       *pgxpool.Pool // 开事务，拿按季绑定的租约
-	q          *dao.Queries
-	sources    *source.Registry
-	bindings   *bindingsvc.Service  // 槽位里的绑定由它写入
-	bg         *background.Manager  // 中心后台任务管理器：追更扫描与手动补建子任务
-	loadFollow func() config.Follow // 无锁同步读取最新追更时间规则
-	followWake chan struct{}        // 非阻塞唤醒追更调度循环
-	logger     *slog.Logger
-	taskSeq    atomic.Uint64
+	pool        *pgxpool.Pool // 开事务，拿按季绑定的租约
+	q           *dao.Queries
+	sources     *source.Registry
+	bindings    *bindingsvc.Service  // 槽位里的绑定由它写入
+	bg          *background.Manager  // 中心后台任务管理器：追更扫描与手动补建子任务
+	loadFollow  func() config.Follow // 无锁同步读取最新追更时间规则
+	followWaker *background.Waker    // 非阻塞唤醒追更调度循环
+	logger      *slog.Logger
+	taskSeq     atomic.Uint64
 
 	previewMu    sync.Mutex
 	previewCache map[string]cachedPreview // 预览结果短时缓存（按链接），调整集号规则/集号对应时零远端请求
@@ -105,7 +105,7 @@ func NewService(
 		bindings:     bindings,
 		bg:           bg,
 		loadFollow:   loadFollow,
-		followWake:   make(chan struct{}, 1),
+		followWaker:  background.NewWaker(),
 		logger:       logger,
 		previewCache: make(map[string]cachedPreview),
 	}

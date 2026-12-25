@@ -20,6 +20,28 @@ func (q *Queries) DeleteCatalogSourceJellyfin(ctx context.Context) error {
 	return err
 }
 
+const getCatalogSourceAPIKey = `-- name: GetCatalogSourceAPIKey :one
+SELECT
+    cs.kind,
+    jf.api_key AS jellyfin_api_key
+FROM catalog_source_settings cs
+LEFT JOIN catalog_source_jellyfin_settings jf
+       ON jf.catalog_source_id = cs.id
+WHERE cs.id = 1
+`
+
+type GetCatalogSourceAPIKeyRow struct {
+	Kind           string
+	JellyfinApiKey *string
+}
+
+func (q *Queries) GetCatalogSourceAPIKey(ctx context.Context) (GetCatalogSourceAPIKeyRow, error) {
+	row := q.db.QueryRow(ctx, getCatalogSourceAPIKey)
+	var i GetCatalogSourceAPIKeyRow
+	err := row.Scan(&i.Kind, &i.JellyfinApiKey)
+	return i, err
+}
+
 const updateCatalogSourceKind = `-- name: UpdateCatalogSourceKind :exec
 UPDATE catalog_source_settings
 SET kind = $1, updated_at = $2

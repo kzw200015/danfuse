@@ -62,18 +62,3 @@ WHERE ch.id = 1
   AND ba.id = 1
   AND an.id = 1
   AND dd.id = 1;
-
--- name: GetCatalogSourceSettings :one
-SELECT
-    cs.kind,
-    cs.updated_at,
-    jf.url               AS jellyfin_url,
-    jf.public_url        AS jellyfin_public_url,
-    jf.api_key           AS jellyfin_api_key,
-    jf.libraries         AS jellyfin_libraries,
-    jf.list_timeout_ms   AS jellyfin_list_timeout_ms,
-    jf.poster_timeout_ms AS jellyfin_poster_timeout_ms
-FROM catalog_source_settings cs
-LEFT JOIN catalog_source_jellyfin_settings jf
-       ON jf.catalog_source_id = cs.id
-WHERE cs.id = 1;

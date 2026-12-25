@@ -16,10 +16,28 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 	"github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
+
+type validatable[T any] interface {
+	*T
+	Validate() error
+}
+
+// handleUpdate 收口各配置组 PUT 接口的公共骨架：解码校验请求体 → 调用 service 更新 → 返回当前最新内存快照。
+func handleUpdate[Req any, P validatable[Req]](h *Handler, w http.ResponseWriter, r *http.Request, update func(*Req) error) error {
+	req, err := request.BindJSON[Req, P](r)
+	if err != nil {
+		return err
+	}
+	if err := update(req); err != nil {
+		return err
+	}
+	return h.respondCurrent(w)
+}
 
 // Handler 系统设置管理 API。
 type Handler struct {

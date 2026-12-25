@@ -7,7 +7,6 @@ package dao
 
 import (
 	"context"
-	"time"
 )
 
 const getAllSettings = `-- name: GetAllSettings :one
@@ -159,49 +158,6 @@ func (q *Queries) GetAllSettings(ctx context.Context) (GetAllSettingsRow, error)
 		&i.DandanplaySourceBaseUrl,
 		&i.DandanplaySourceRateLimitMs,
 		&i.DandanplaySourceProxy,
-	)
-	return i, err
-}
-
-const getCatalogSourceSettings = `-- name: GetCatalogSourceSettings :one
-SELECT
-    cs.kind,
-    cs.updated_at,
-    jf.url               AS jellyfin_url,
-    jf.public_url        AS jellyfin_public_url,
-    jf.api_key           AS jellyfin_api_key,
-    jf.libraries         AS jellyfin_libraries,
-    jf.list_timeout_ms   AS jellyfin_list_timeout_ms,
-    jf.poster_timeout_ms AS jellyfin_poster_timeout_ms
-FROM catalog_source_settings cs
-LEFT JOIN catalog_source_jellyfin_settings jf
-       ON jf.catalog_source_id = cs.id
-WHERE cs.id = 1
-`
-
-type GetCatalogSourceSettingsRow struct {
-	Kind                    string
-	UpdatedAt               time.Time
-	JellyfinUrl             *string
-	JellyfinPublicUrl       *string
-	JellyfinApiKey          *string
-	JellyfinLibraries       []string
-	JellyfinListTimeoutMs   *int64
-	JellyfinPosterTimeoutMs *int64
-}
-
-func (q *Queries) GetCatalogSourceSettings(ctx context.Context) (GetCatalogSourceSettingsRow, error) {
-	row := q.db.QueryRow(ctx, getCatalogSourceSettings)
-	var i GetCatalogSourceSettingsRow
-	err := row.Scan(
-		&i.Kind,
-		&i.UpdatedAt,
-		&i.JellyfinUrl,
-		&i.JellyfinPublicUrl,
-		&i.JellyfinApiKey,
-		&i.JellyfinLibraries,
-		&i.JellyfinListTimeoutMs,
-		&i.JellyfinPosterTimeoutMs,
 	)
 	return i, err
 }

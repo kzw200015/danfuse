@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 var (
@@ -59,36 +61,13 @@ type Descriptor struct {
 	Auth         *AuthStatus
 }
 
-// Provider 同步无锁提供当前已装配的源适配器实例（供通知驱动热重载管理器注入）。
-type Provider interface {
-	Get(id string) (Adapter, error)
-	All() []Adapter
-}
-
-type staticProvider struct {
-	adapters []Adapter
-}
-
-var _ Provider = (*staticProvider)(nil)
-
-func (p *staticProvider) Get(id string) (Adapter, error) {
-	i := slices.IndexFunc(p.adapters, func(a Adapter) bool { return a.ID() == id })
-	if i < 0 {
-		return nil, fmt.Errorf("%w: %q", ErrAdapterNotFound, id)
-	}
-	return p.adapters[i], nil
-}
-
-func (p *staticProvider) All() []Adapter {
-	return p.adapters
-}
-
-// Registry 已注册的源适配器，收口所有能力查询与链接分发。
+// Registry 已注册的源适配器，收口所有能力查询、链接分发与无锁按源原地替换。
 type Registry struct {
-	provider Provider
+	mu       sync.Mutex
+	adapters atomic.Pointer[[]Adapter]
 }
 
-// NewRegistry 按给定顺序构造静态注册表，ParseEpisodeLink 与合集链接回退询问也按这个顺序进行。
+// NewRegistry 按给定顺序构造注册表，ParseEpisodeLink 与合集链接回退询问也按这个顺序进行。
 func NewRegistry(adapters ...Adapter) *Registry {
 	registered := make([]Adapter, 0, len(adapters))
 	for _, a := range adapters {
@@ -96,20 +75,48 @@ func NewRegistry(adapters ...Adapter) *Registry {
 			registered = append(registered, a)
 		}
 	}
-	return &Registry{provider: &staticProvider{adapters: registered}}
+	r := &Registry{}
+	r.adapters.Store(&registered)
+	return r
 }
 
-// NewDynamicRegistry 使用动态提供器构造注册表，每次读取时同步获取当前最新适配器实例。
-func NewDynamicRegistry(provider Provider) *Registry {
-	if provider == nil {
-		return NewRegistry()
+func (r *Registry) all() []Adapter {
+	p := r.adapters.Load()
+	if p == nil {
+		return nil
 	}
-	return &Registry{provider: provider}
+	return *p
+}
+
+// Replace 按 next.ID() 原地原子替换已注册的适配器并返回旧实例（写时复制，读路径全程无锁零分配）。
+// next 为 nil 或对应 ID 未注册时不做修改并返回 nil。
+func (r *Registry) Replace(next Adapter) Adapter {
+	if next == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	cur := r.all()
+	i := slices.IndexFunc(cur, func(a Adapter) bool { return a.ID() == next.ID() })
+	if i < 0 {
+		return nil
+	}
+	updated := slices.Clone(cur)
+	old := updated[i]
+	updated[i] = next
+	r.adapters.Store(&updated)
+	return old
 }
 
 // Get 按 binding_remotes.adapter 取适配器；没有注册这个 ID 时返回包装了 ErrAdapterNotFound 的错误。
 func (r *Registry) Get(id string) (Adapter, error) {
-	return r.provider.Get(id)
+	adapters := r.all()
+	i := slices.IndexFunc(adapters, func(a Adapter) bool { return a.ID() == id })
+	if i < 0 {
+		return nil, fmt.Errorf("%w: %q", ErrAdapterNotFound, id)
+	}
+	return adapters[i], nil
 }
 
 // AdapterOption 多源链接消歧时供用户选择的适配器项。
@@ -191,7 +198,7 @@ func (r *Registry) GetSearcher(id string) (Searcher, error) {
 // 原文都不认识时，尝试从分享文本提取首个 HTTP(S) URL 再询问一次。
 // 适配器返回 ErrUnrecognized 以外的错误时直接返回；都不认识时返回 Kind 为 InvalidLink 的 *Error（"无法识别的链接"）。
 func (r *Registry) ParseEpisodeLink(ctx context.Context, link string) (EpisodeLinker, Ref, error) {
-	adapters := r.provider.All()
+	adapters := r.all()
 	return firstRecognized(adapters, link, "", false, func(a EpisodeLinker, target string) (Ref, error) {
 		return a.ParseEpisodeLink(ctx, target)
 	})
@@ -225,7 +232,7 @@ func (r *Registry) ResolveCollectionLink(ctx context.Context, link, adapterID st
 		return CollectionLinkResult{Adapter: a, Candidates: cands}, nil
 	}
 
-	adapters := r.provider.All()
+	adapters := r.all()
 
 	if res, matched, err := resolveMatchedCollection(ctx, adapters, link); matched {
 		return res, err
@@ -470,7 +477,7 @@ func (r *Registry) CheckAuth(ctx context.Context, adapterID string) (*AuthStatus
 
 // Descriptors 按注册顺序返回全部已注册源适配器的能力与凭据状态。
 func (r *Registry) Descriptors() []Descriptor {
-	adapters := r.provider.All()
+	adapters := r.all()
 	out := make([]Descriptor, 0, len(adapters))
 	for _, a := range adapters {
 		_, canLink := a.(EpisodeLinker)

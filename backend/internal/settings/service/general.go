@@ -11,9 +11,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
 
-// MaxScheduledFetchInterval 定时拉取基础间隔上限（与 config.MaxScheduledFetchInterval 一致）。
-const MaxScheduledFetchInterval = config.MaxScheduledFetchInterval
-
 // 面向用户的常规与调度设置校验提示，供 handler 与 service 共用。
 const (
 	ErrInvalidDandanplayTokenMessage        = "访问令牌只能包含字母、数字和 - . _ ~，且不能为 . 或 .."
@@ -32,15 +29,14 @@ func (s *Service) UpdateDandanplay(ctx context.Context, token string) error {
 	if err := config.ValidateDandanplayToken(token); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidDandanplayTokenMessage)
 	}
-	return s.updateLocked(func(next *Snapshot) error {
+	return s.updateLocked(func() (func(*Snapshot), error) {
 		if err := s.q.UpdateDandanplaySettings(ctx, dao.UpdateDandanplaySettingsParams{
 			Token:     token,
 			UpdatedAt: time.Now(),
 		}); err != nil {
-			return fmt.Errorf("update dandanplay_settings: %w", err)
+			return nil, fmt.Errorf("update dandanplay_settings: %w", err)
 		}
-		next.Dandanplay.Token = token
-		return nil
+		return func(next *Snapshot) { next.Dandanplay.Token = token }, nil
 	})
 }
 
@@ -49,15 +45,14 @@ func (s *Service) UpdateChConvert(ctx context.Context, policy chconvert.Policy) 
 	if !policy.Valid() {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidChConvertModeMessage)
 	}
-	return s.updateLocked(func(next *Snapshot) error {
+	return s.updateLocked(func() (func(*Snapshot), error) {
 		if err := s.q.UpdateChConvertSettings(ctx, dao.UpdateChConvertSettingsParams{
 			Mode:      string(policy),
 			UpdatedAt: time.Now(),
 		}); err != nil {
-			return fmt.Errorf("update ch_convert_settings: %w", err)
+			return nil, fmt.Errorf("update ch_convert_settings: %w", err)
 		}
-		next.ChConvert = policy
-		return nil
+		return func(next *Snapshot) { next.ChConvert = policy }, nil
 	})
 }
 
@@ -69,16 +64,15 @@ func (s *Service) UpdateSync(ctx context.Context, cfg config.Sync) error {
 	if cfg.KeepRuns < 1 {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidSyncKeepRunsMessage)
 	}
-	return s.updateLocked(func(next *Snapshot) error {
+	return s.updateLocked(func() (func(*Snapshot), error) {
 		if err := s.q.UpdateSyncSettings(ctx, dao.UpdateSyncSettingsParams{
 			IntervalMs: cfg.Interval.Milliseconds(),
 			KeepRuns:   cfg.KeepRuns,
 			UpdatedAt:  time.Now(),
 		}); err != nil {
-			return fmt.Errorf("update sync_settings: %w", err)
+			return nil, fmt.Errorf("update sync_settings: %w", err)
 		}
-		next.Sync = cfg
-		return nil
+		return func(next *Snapshot) { next.Sync = cfg }, nil
 	})
 }
 
@@ -90,16 +84,15 @@ func (s *Service) UpdateFollow(ctx context.Context, cfg config.Follow) error {
 	if err := config.ValidatePositiveDuration("follow.check_interval", cfg.CheckInterval); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidFollowCheckIntervalMessage)
 	}
-	return s.updateLocked(func(next *Snapshot) error {
+	return s.updateLocked(func() (func(*Snapshot), error) {
 		if err := s.q.UpdateFollowSettings(ctx, dao.UpdateFollowSettingsParams{
 			ScanIntervalMs:  cfg.ScanInterval.Milliseconds(),
 			CheckIntervalMs: cfg.CheckInterval.Milliseconds(),
 			UpdatedAt:       time.Now(),
 		}); err != nil {
-			return fmt.Errorf("update follow_settings: %w", err)
+			return nil, fmt.Errorf("update follow_settings: %w", err)
 		}
-		next.Follow = cfg
-		return nil
+		return func(next *Snapshot) { next.Follow = cfg }, nil
 	})
 }
 
@@ -111,16 +104,15 @@ func (s *Service) UpdateScheduledFetch(ctx context.Context, cfg config.Scheduled
 	if err := config.ValidateNonNegativeDuration("scheduled_fetch.window", cfg.Window); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidScheduledFetchWindowMessage)
 	}
-	return s.updateLocked(func(next *Snapshot) error {
+	return s.updateLocked(func() (func(*Snapshot), error) {
 		if err := s.q.UpdateScheduledFetchSettings(ctx, dao.UpdateScheduledFetchSettingsParams{
 			IntervalMs: cfg.Interval.Milliseconds(),
 			WindowMs:   cfg.Window.Milliseconds(),
 			UpdatedAt:  time.Now(),
 		}); err != nil {
-			return fmt.Errorf("update scheduled_fetch_settings: %w", err)
+			return nil, fmt.Errorf("update scheduled_fetch_settings: %w", err)
 		}
-		next.ScheduledFetch = cfg
-		return nil
+		return func(next *Snapshot) { next.ScheduledFetch = cfg }, nil
 	})
 }
 
@@ -129,7 +121,7 @@ func (s *Service) UpdateDanmakuFile(ctx context.Context, cfg config.DanmakuFile)
 	if err := cfg.Validate(); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidDanmakuFileMessage)
 	}
-	return s.updateLocked(func(next *Snapshot) error {
+	return s.updateLocked(func() (func(*Snapshot), error) {
 		if err := s.q.UpdateDanmakuFileSettings(ctx, dao.UpdateDanmakuFileSettingsParams{
 			MaxFiles:          int32(cfg.MaxFiles),
 			MaxFileMb:         cfg.MaxFileMB,
@@ -138,9 +130,8 @@ func (s *Service) UpdateDanmakuFile(ctx context.Context, cfg config.DanmakuFile)
 			SeasonMaxUploadMb: cfg.SeasonMaxUploadMB,
 			UpdatedAt:         time.Now(),
 		}); err != nil {
-			return fmt.Errorf("update danmaku_file_settings: %w", err)
+			return nil, fmt.Errorf("update danmaku_file_settings: %w", err)
 		}
-		next.DanmakuFile = cfg
-		return nil
+		return func(next *Snapshot) { next.DanmakuFile = cfg }, nil
 	})
 }

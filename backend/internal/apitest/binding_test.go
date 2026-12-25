@@ -72,7 +72,7 @@ func TestCreateBindingNullableDurationAndSourceURL(t *testing.T) {
 		},
 	}
 	env := testenv.NewWithPool(t, pool, adapter)
-	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, bindinghandler.StaticUploadLimits(uploadLimits))}, nil)
+	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits))}, nil)
 
 	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": "nodur/x"}`, http.StatusCreated)
 	binding := decodeObject(t, data)
@@ -118,7 +118,7 @@ func TestCreateBindingFromTarget(t *testing.T) {
 		},
 	}
 	env := testenv.NewWithPool(t, pool, nonSearcher, searcher)
-	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, bindinghandler.StaticUploadLimits(uploadLimits))}, nil)
+	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits))}, nil)
 
 	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"dandanplay","target":"ep:ep1"}`, http.StatusCreated)
 	binding := decodeObject(t, data)
@@ -436,7 +436,7 @@ func TestRefetchSeasonAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 		srv := newServer(app.Handlers{
-			Binding: bindinghandler.NewHandler(env.Bindings, bindinghandler.StaticUploadLimits(uploadLimits)),
+			Binding: bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits)),
 		}, nil)
 
 		// 第 1 条限流后中止同平台剩余绑定，不拉 v2
@@ -495,7 +495,7 @@ func TestCreateAnimekoBindingAndDandanPrefix(t *testing.T) {
 	}
 	env := testenv.NewWithPool(t, pool, adapter)
 	srv := newServer(app.Handlers{
-		Binding: bindinghandler.NewHandler(env.Bindings, bindinghandler.StaticUploadLimits(uploadLimits)),
+		Binding: bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits)),
 		Dandan:  dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, slog.New(slog.DiscardHandler)),
 	}, nil)
 

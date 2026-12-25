@@ -138,8 +138,8 @@ func (s LegacyState) ResidualGroups() []LegacyGroup {
 	return groups
 }
 
-// DecodeErr 返回指定遗留配置组在加载期解码失败的错误（如有）。
-func (s LegacyState) DecodeErr(group LegacyGroup) error {
+// decodeErr 返回指定遗留配置组在加载期解码失败的错误（如有）。
+func (s LegacyState) decodeErr(group LegacyGroup) error {
 	return s.decodeErrs[group]
 }
 
@@ -162,12 +162,11 @@ func (s LegacyState) Equal(other LegacyState) bool {
 
 // ValidateLegacyGroup 规整并严格校验指定遗留配置组（包括加载期的类型解码错误），供首次自动迁库使用。
 func (c *Config) ValidateLegacyGroup(group LegacyGroup) error {
-	if err := c.Legacy.DecodeErr(group); err != nil {
+	if err := c.Legacy.decodeErr(group); err != nil {
 		return err
 	}
 	switch group {
 	case LegacyGroupDandanplay:
-		c.Dandanplay.Normalize()
 		return c.Dandanplay.Validate()
 	case LegacyGroupCatalogSource:
 		c.CatalogSource.Normalize()
@@ -197,132 +196,93 @@ func (c *Config) ValidateLegacyGroup(group LegacyGroup) error {
 	}
 }
 
+func decodeLegacyGroup[W any](v *viper.Viper, group LegacyGroup, errs *map[LegacyGroup]error, apply func(W)) {
+	var dst W
+	if err := v.Unmarshal(&dst); err != nil {
+		if *errs == nil {
+			*errs = make(map[LegacyGroup]error)
+		}
+		(*errs)[group] = fmt.Errorf("config: decode %s: %w", group, err)
+		return
+	}
+	apply(dst)
+}
+
 func (c *Config) decodeLegacyGroups(v *viper.Viper) map[LegacyGroup]error {
 	var errs map[LegacyGroup]error
-	recordErr := func(group LegacyGroup, err error) {
-		if err == nil {
-			return
-		}
-		if errs == nil {
-			errs = make(map[LegacyGroup]error)
-		}
-		errs[group] = fmt.Errorf("config: decode %s: %w", group, err)
-	}
-
-	{
-		var dst struct {
-			Dandanplay Dandanplay `mapstructure:"dandanplay"`
-		}
-		if err := v.Unmarshal(&dst); err != nil {
-			recordErr(LegacyGroupDandanplay, err)
-		} else {
-			c.Dandanplay = dst.Dandanplay
-			c.Dandanplay.Normalize()
-		}
-	}
-	{
-		var dst struct {
-			CatalogSource CatalogSource `mapstructure:"catalog_source"`
-		}
-		if err := v.Unmarshal(&dst); err != nil {
-			recordErr(LegacyGroupCatalogSource, err)
-		} else {
-			c.CatalogSource = dst.CatalogSource
-			c.CatalogSource.Normalize()
-		}
-	}
-	{
-		var dst struct {
-			Sync Sync `mapstructure:"sync"`
-		}
-		if err := v.Unmarshal(&dst); err != nil {
-			recordErr(LegacyGroupSync, err)
-		} else {
-			c.Sync = dst.Sync
-		}
-	}
-	{
-		var dst struct {
-			Follow Follow `mapstructure:"follow"`
-		}
-		if err := v.Unmarshal(&dst); err != nil {
-			recordErr(LegacyGroupFollow, err)
-		} else {
-			c.Follow = dst.Follow
-		}
-	}
-	{
-		var dst struct {
-			ScheduledFetch ScheduledFetch `mapstructure:"scheduled_fetch"`
-		}
-		if err := v.Unmarshal(&dst); err != nil {
-			recordErr(LegacyGroupScheduledFetch, err)
-		} else {
-			c.ScheduledFetch = dst.ScheduledFetch
-		}
-	}
-	{
-		var dst struct {
-			Sources struct {
-				Bilibili Bilibili `mapstructure:"bilibili"`
-			} `mapstructure:"sources"`
-		}
-		if err := v.Unmarshal(&dst); err != nil {
-			recordErr(LegacyGroupSourceBilibili, err)
-		} else {
-			c.Sources.Bilibili = dst.Sources.Bilibili
-			c.Sources.Bilibili.Normalize()
-		}
-	}
-	{
-		var dst struct {
-			Sources struct {
-				Bahamut Bahamut `mapstructure:"bahamut"`
-			} `mapstructure:"sources"`
-		}
-		if err := v.Unmarshal(&dst); err != nil {
-			recordErr(LegacyGroupSourceBahamut, err)
-		} else {
-			c.Sources.Bahamut = dst.Sources.Bahamut
-			c.Sources.Bahamut.Normalize()
-		}
-	}
-	{
-		var dst struct {
-			Sources struct {
-				Animeko Animeko `mapstructure:"animeko"`
-			} `mapstructure:"sources"`
-		}
-		if err := v.Unmarshal(&dst); err != nil {
-			recordErr(LegacyGroupSourceAnimeko, err)
-		} else {
-			c.Sources.Animeko = dst.Sources.Animeko
-			c.Sources.Animeko.Normalize()
-		}
-	}
-	{
-		var dst struct {
-			Sources struct {
-				Dandanplay DandanplaySource `mapstructure:"dandanplay"`
-			} `mapstructure:"sources"`
-		}
-		if err := v.Unmarshal(&dst); err != nil {
-			recordErr(LegacyGroupSourceDandanplay, err)
-		} else {
-			c.Sources.Dandanplay = dst.Sources.Dandanplay
-			c.Sources.Dandanplay.Normalize()
-		}
-	}
-	{
-		var dst struct {
-			DanmakuFile DanmakuFile `mapstructure:"danmaku_file"`
-		}
-		if err := v.Unmarshal(&dst); err != nil {
-			recordErr(LegacyGroupDanmakuFile, err)
-		} else {
-			c.DanmakuFile = dst.DanmakuFile
-		}
-	}
+	decodeLegacyGroup(v, LegacyGroupDandanplay, &errs, func(dst struct {
+		Dandanplay Dandanplay `mapstructure:"dandanplay"`
+	},
+	) {
+		c.Dandanplay = dst.Dandanplay
+	})
+	decodeLegacyGroup(v, LegacyGroupCatalogSource, &errs, func(dst struct {
+		CatalogSource CatalogSource `mapstructure:"catalog_source"`
+	},
+	) {
+		c.CatalogSource = dst.CatalogSource
+		c.CatalogSource.Normalize()
+	})
+	decodeLegacyGroup(v, LegacyGroupSync, &errs, func(dst struct {
+		Sync Sync `mapstructure:"sync"`
+	},
+	) {
+		c.Sync = dst.Sync
+	})
+	decodeLegacyGroup(v, LegacyGroupFollow, &errs, func(dst struct {
+		Follow Follow `mapstructure:"follow"`
+	},
+	) {
+		c.Follow = dst.Follow
+	})
+	decodeLegacyGroup(v, LegacyGroupScheduledFetch, &errs, func(dst struct {
+		ScheduledFetch ScheduledFetch `mapstructure:"scheduled_fetch"`
+	},
+	) {
+		c.ScheduledFetch = dst.ScheduledFetch
+	})
+	decodeLegacyGroup(v, LegacyGroupSourceBilibili, &errs, func(dst struct {
+		Sources struct {
+			Bilibili Bilibili `mapstructure:"bilibili"`
+		} `mapstructure:"sources"`
+	},
+	) {
+		c.Sources.Bilibili = dst.Sources.Bilibili
+		c.Sources.Bilibili.Normalize()
+	})
+	decodeLegacyGroup(v, LegacyGroupSourceBahamut, &errs, func(dst struct {
+		Sources struct {
+			Bahamut Bahamut `mapstructure:"bahamut"`
+		} `mapstructure:"sources"`
+	},
+	) {
+		c.Sources.Bahamut = dst.Sources.Bahamut
+		c.Sources.Bahamut.Normalize()
+	})
+	decodeLegacyGroup(v, LegacyGroupSourceAnimeko, &errs, func(dst struct {
+		Sources struct {
+			Animeko Animeko `mapstructure:"animeko"`
+		} `mapstructure:"sources"`
+	},
+	) {
+		c.Sources.Animeko = dst.Sources.Animeko
+		c.Sources.Animeko.Normalize()
+	})
+	decodeLegacyGroup(v, LegacyGroupSourceDandanplay, &errs, func(dst struct {
+		Sources struct {
+			Dandanplay DandanplaySource `mapstructure:"dandanplay"`
+		} `mapstructure:"sources"`
+	},
+	) {
+		c.Sources.Dandanplay = dst.Sources.Dandanplay
+		c.Sources.Dandanplay.Normalize()
+	})
+	decodeLegacyGroup(v, LegacyGroupDanmakuFile, &errs, func(dst struct {
+		DanmakuFile DanmakuFile `mapstructure:"danmaku_file"`
+	},
+	) {
+		c.DanmakuFile = dst.DanmakuFile
+	})
 	return errs
 }
 
@@ -387,17 +347,7 @@ func hasNonEmptyYAMLValue(v any) bool {
 }
 
 func validateKnownYAMLKeys(fileViper *viper.Viper) error {
-	defaults := viper.New()
-	setDefaults(defaults)
-	knownLeaves := make(map[string]bool)
-	knownPrefixes := make(map[string]bool)
-	for _, key := range defaults.AllKeys() {
-		knownLeaves[key] = true
-		parts := strings.Split(key, ".")
-		for i := 1; i < len(parts); i++ {
-			knownPrefixes[strings.Join(parts[:i], ".")] = true
-		}
-	}
+	// viper.AllSettings 会跳过值为 null 的键，而 AllKeys 会跳过空映射 {}，两者必须互补检查。
 	allKeys := fileViper.AllKeys()
 	slices.Sort(allKeys)
 	for _, key := range allKeys {
@@ -405,10 +355,10 @@ func validateKnownYAMLKeys(fileViper *viper.Viper) error {
 			return fmt.Errorf("unmarshal config: unknown config key %q", key)
 		}
 	}
-	return walkYAMLSettings("", fileViper.AllSettings(), knownLeaves, knownPrefixes)
+	return walkYAMLSettings("", fileViper.AllSettings())
 }
 
-func walkYAMLSettings(prefix string, m map[string]any, knownLeaves, knownPrefixes map[string]bool) error {
+func walkYAMLSettings(prefix string, m map[string]any) error {
 	keys := slices.Sorted(maps.Keys(m))
 	for _, k := range keys {
 		full := k
@@ -420,7 +370,7 @@ func walkYAMLSettings(prefix string, m map[string]any, knownLeaves, knownPrefixe
 			if !knownPrefixes[full] {
 				return fmt.Errorf("unmarshal config: unknown config key %q", full)
 			}
-			if err := walkYAMLSettings(full, sub, knownLeaves, knownPrefixes); err != nil {
+			if err := walkYAMLSettings(full, sub); err != nil {
 				return err
 			}
 			continue
