@@ -309,7 +309,7 @@ func TestCatalogSourceHotReloadOnSeriesLinkAndSync(t *testing.T) {
 	catSvc := catalogsvc.NewService(pool, provider, env.Bindings, env.SeasonBindings)
 	bg := background.NewManager()
 	t.Cleanup(bg.Shutdown)
-	syncSvc := catalogsvc.NewSyncService(pool, provider, bg, config.Defaults().Sync, testenv.Logger(t))
+	syncSvc := catalogsvc.NewSyncService(pool, provider, env.Settings.Sync, bg, testenv.Logger(t))
 	if err := syncSvc.Start(); err != nil {
 		t.Fatalf("syncSvc.Start: %v", err)
 	}

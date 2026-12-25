@@ -231,6 +231,21 @@ export function testCatalogSource(data: TestCatalogSourceRequest) {
   })
 }
 
+export interface UpdateSyncSettingsRequest {
+  /** 定时同步间隔，单位秒（0 表示关闭） */
+  interval: number
+  /** 同步记录保留次数，至少 1 */
+  keepRuns: number
+}
+
+export function updateSyncSettings(data: UpdateSyncSettingsRequest) {
+  return request<Settings>({
+    url: '/settings/sync',
+    method: 'PUT',
+    data,
+  })
+}
+
 /** 更新弹幕文件上传上限请求参数（五项均须 >= 1） */
 export type UpdateDanmakuFileInput = Omit<DanmakuFileSettings, 'extensions'>
 

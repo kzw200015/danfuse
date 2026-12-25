@@ -7,6 +7,7 @@
 //   - dandanplay.go：PUT /api/settings/dandanplay
 //   - ch_convert.go：PUT /api/settings/ch-convert
 //   - catalog_source.go：PUT /api/settings/catalog-source、POST /api/settings/catalog-source/test
+//   - sync.go：PUT /api/settings/sync
 //   - scheduled_fetch.go：PUT /api/settings/scheduled-fetch
 //   - follow.go：PUT /api/settings/follow
 //   - danmaku_file.go：PUT /api/settings/danmaku-file

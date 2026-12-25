@@ -65,7 +65,9 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, settings.Follow, log)
 	settings.OnFollowUpdated(seasonBindings.WakeFollow)
 	catalogs := catalogsvc.NewService(pool, catalogSource, bindings, seasonBindings)
-	syncs := catalogsvc.NewSyncService(pool, catalogSource, bg, cfg.Sync, log)
+	syncs := catalogsvc.NewSyncService(pool, catalogSource, settings.Sync, bg, log)
+	settings.OnCatalogSourceChanged(syncs.Wake)
+	settings.OnSyncChanged(syncs.Wake)
 	blockedWords := blockwordsvc.NewService(pool)
 	dandans := dandansvc.NewService(pool, bindings, blockedWords, settings)
 

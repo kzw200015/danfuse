@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
@@ -721,7 +723,7 @@ func TestTriggerRejected(t *testing.T) {
 		t.Parallel()
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			bg := background.NewManager()
-			svc := service.NewSyncService(pool, catalog.StaticSource(&testenv.FakeCatalog{}), bg, config.Defaults().Sync, testenv.Logger(t))
+			svc := service.NewSyncService(pool, catalog.StaticSource(&testenv.FakeCatalog{}), service.StaticSyncSettings(config.Defaults().Sync), bg, testenv.Logger(t))
 			stop := testenv.StartBackground(t, bg, svc)
 			stop() // 后台管理器已停止：不再接收触发
 
@@ -760,7 +762,7 @@ func TestScheduledSync(t *testing.T) {
 	// startScheduled 构造并启动定时同步间隔为 1 小时的 catalog.SyncService，返回服务和按时间先后列出同步记录的检查函数
 	startScheduled := func(t *testing.T, pool *pgxpool.Pool, src catalog.Source, logs io.Writer) (*service.SyncService, func(when string, want ...string)) {
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, catalog.StaticSource(src), bg, hourly(), testenv.SlogTo(logs))
+		svc := service.NewSyncService(pool, catalog.StaticSource(src), service.StaticSyncSettings(hourly()), bg, testenv.SlogTo(logs))
 		testenv.StartBackground(t, bg, svc)
 		check := func(when string, want ...string) {
 			t.Helper()
@@ -869,7 +871,7 @@ func TestNoScheduleWithoutSource(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, nil, bg, hourly(), testenv.Logger(t))
+		svc := service.NewSyncService(pool, nil, service.StaticSyncSettings(hourly()), bg, testenv.Logger(t))
 		testenv.StartBackground(t, bg, svc)
 
 		time.Sleep(3 * time.Hour)
@@ -891,7 +893,7 @@ func TestSyncInterruptedOnShutdown(t *testing.T) {
 			Gate: make(chan struct{}),
 		}
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, catalog.StaticSource(src), bg, config.Defaults().Sync, testenv.Logger(t))
+		svc := service.NewSyncService(pool, catalog.StaticSource(src), service.StaticSyncSettings(config.Defaults().Sync), bg, testenv.Logger(t))
 		stop := testenv.StartBackground(t, bg, svc)
 		id := testenv.TriggerSync(t, svc)
 		src.Gate <- struct{}{}
@@ -1031,4 +1033,296 @@ func insertRun(t *testing.T, pool *pgxpool.Pool, status string, startedAt time.T
 		t.Fatal(err)
 	}
 	return id
+}
+
+// dynamicFakeCatalogSource 根据数据库 catalog_source_settings 实时决定是否返回 fake 目录源。
+func dynamicFakeCatalogSource(settings *settingssvc.Service, fake catalog.Source) catalog.SourceProvider {
+	return func(ctx context.Context) (catalog.Source, error) {
+		cfg, err := settings.CatalogSource(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if cfg.Kind == "" {
+			return nil, nil
+		}
+		return fake, nil
+	}
+}
+
+func enableFakeJellyfin(t *testing.T, settings *settingssvc.Service) {
+	t.Helper()
+	apiKey := "test-key"
+	err := settings.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
+		Kind: config.KindJellyfin,
+		Jellyfin: &settingssvc.UpdateJellyfinInput{
+			URL:           "http://jellyfin:8096",
+			APIKey:        &apiKey,
+			Libraries:     []string{"番剧"},
+			ListTimeout:   time.Minute,
+			PosterTimeout: 30 * time.Second,
+		},
+	})
+	if err != nil {
+		t.Fatalf("enable catalog source: %v", err)
+	}
+}
+
+func disableFakeJellyfin(t *testing.T, settings *settingssvc.Service) {
+	t.Helper()
+	if err := settings.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{Kind: ""}); err != nil {
+		t.Fatalf("disable catalog source: %v", err)
+	}
+}
+
+func TestScheduledSyncHotReload(t *testing.T) {
+	t.Parallel()
+
+	newItemSrc := func() *testenv.FakeCatalog {
+		return &testenv.FakeCatalog{Items: []catalog.Item{
+			testenv.Item(testenv.TV("甲", nil, testenv.Season(1, "", testenv.Episode(1, "", 30)))),
+		}}
+	}
+
+	checkRuns := func(t *testing.T, svc *service.SyncService, when string, want ...string) {
+		t.Helper()
+		synctest.Wait()
+		runs, err := svc.ListRuns(t.Context())
+		if err != nil {
+			t.Fatalf("%s ListRuns: %v", when, err)
+		}
+		var got []string
+		for _, r := range slices.Backward(runs) {
+			got = append(got, r.Trigger+" "+r.Status)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s：同步记录 = %q, want %q", when, got, want)
+		}
+	}
+
+	t.Run("本机唤醒：定时同步启停与缩短间隔立即触发", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			env := testenv.NewWithPool(t, pool)
+			enableFakeJellyfin(t, env.Settings)
+
+			bg := background.NewManager()
+			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, bg, testenv.Logger(t))
+			env.Settings.OnSyncChanged(svc.Wake)
+			env.Settings.OnCatalogSourceChanged(svc.Wake)
+			testenv.StartBackground(t, bg, svc)
+
+			// 初始 interval=0 关闭：推进 2 小时不应触发
+			time.Sleep(2 * time.Hour)
+			checkRuns(t, svc, "初始关闭 2 小时后")
+
+			// 从关闭改为每 2 小时同步一次：本机 wake 立即生效并同步（从未同步过）
+			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 2 * time.Hour, KeepRuns: 20}); err != nil {
+				t.Fatal(err)
+			}
+			checkRuns(t, svc, "开启每 2 小时后立即触发", "schedule succeeded")
+
+			// 推进 30 分钟尚未到 2 小时
+			time.Sleep(30 * time.Minute)
+			checkRuns(t, svc, "30 分钟后尚未到期", "schedule succeeded")
+
+			// 缩短间隔为 20 分钟：距上次同步已满 30 分钟，wake 立即触发第二次同步
+			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 20 * time.Minute, KeepRuns: 20}); err != nil {
+				t.Fatal(err)
+			}
+			checkRuns(t, svc, "缩短间隔为 20 分钟后立即触发", "schedule succeeded", "schedule succeeded")
+
+			// 再次关闭定时同步：推进 2 小时不再触发
+			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 0, KeepRuns: 20}); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(2 * time.Hour)
+			checkRuns(t, svc, "重新关闭 2 小时后", "schedule succeeded", "schedule succeeded")
+		})
+	})
+
+	t.Run("无目录源安全休眠不报错，配好目录源后本机唤醒自动同步", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			env := testenv.NewWithPool(t, pool)
+			// 未配置目录源时允许先开启定时同步
+			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: time.Hour, KeepRuns: 20}); err != nil {
+				t.Fatal(err)
+			}
+
+			var logs testenv.LockedBuffer
+			bg := background.NewManager()
+			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, bg, testenv.SlogTo(&logs))
+			env.Settings.OnSyncChanged(svc.Wake)
+			env.Settings.OnCatalogSourceChanged(svc.Wake)
+			testenv.StartBackground(t, bg, svc)
+
+			time.Sleep(3 * time.Hour)
+			checkRuns(t, svc, "无目录源休眠 3 小时")
+			if strings.Contains(logs.String(), "level=ERROR") {
+				t.Errorf("无目录源休眠不应产生错误日志，实际日志：\n%s", logs.String())
+			}
+
+			// 启用目录源：OnCatalogSourceChanged -> Wake 立即自动触发同步
+			enableFakeJellyfin(t, env.Settings)
+			checkRuns(t, svc, "启用目录源后立即自动同步", "schedule succeeded")
+
+			// 停用目录源：安全休眠且不报错
+			disableFakeJellyfin(t, env.Settings)
+			time.Sleep(2 * time.Hour)
+			checkRuns(t, svc, "停用目录源 2 小时后", "schedule succeeded")
+			if strings.Contains(logs.String(), "level=ERROR") {
+				t.Errorf("停用目录源休眠不应产生错误日志，实际日志：\n%s", logs.String())
+			}
+		})
+	})
+
+	t.Run("重调度不打断正在进行的定时同步与手动同步", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			env := testenv.NewWithPool(t, pool)
+			enableFakeJellyfin(t, env.Settings)
+			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: time.Hour, KeepRuns: 20}); err != nil {
+				t.Fatal(err)
+			}
+
+			src := newItemSrc()
+			src.Gate = make(chan struct{})
+			bg := background.NewManager()
+			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, src), env.Settings.Sync, bg, testenv.Logger(t))
+			env.Settings.OnSyncChanged(svc.Wake)
+			env.Settings.OnCatalogSourceChanged(svc.Wake)
+			testenv.StartBackground(t, bg, svc)
+
+			// 定时同步 #1 正在进行中（停在 Gate 上）
+			checkRuns(t, svc, "定时同步进行中", "schedule running")
+
+			// 在途期间连续变更定时同步间隔、关闭定时同步并停用目录源
+			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 10 * time.Minute, KeepRuns: 20}); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 0, KeepRuns: 20}); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			disableFakeJellyfin(t, env.Settings)
+			synctest.Wait()
+
+			// 放行在途定时同步：必须完整结束为 succeeded，不被重调度打断
+			src.Gate <- struct{}{}
+			checkRuns(t, svc, "放行在途定时同步后", "schedule succeeded")
+
+			// 重新启用目录源后手动触发同步 #2，期间打开定时同步并再次停用目录源
+			enableFakeJellyfin(t, env.Settings)
+			manualID := testenv.TriggerSync(t, svc)
+			if got := testenv.GetRun(t, svc, manualID).Status; got != "running" {
+				t.Fatalf("手动同步状态 = %s, want running", got)
+			}
+
+			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 5 * time.Minute, KeepRuns: 20}); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			disableFakeJellyfin(t, env.Settings)
+			synctest.Wait()
+
+			src.Gate <- struct{}{}
+			synctest.Wait()
+			if got := testenv.GetRun(t, svc, manualID).Status; got != "succeeded" {
+				t.Errorf("重调度后在途手动同步状态 = %s, want succeeded", got)
+			}
+		})
+	})
+
+	t.Run("多实例路径：未发本机唤醒时经 1 分钟兜底收敛", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			env := testenv.NewWithPool(t, pool)
+			// 刻意不注册 OnSyncChanged / OnCatalogSourceChanged，模拟其他实例直接改库
+			bg := background.NewManager()
+			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, bg, testenv.Logger(t))
+			testenv.StartBackground(t, bg, svc)
+
+			// 1. 仅写入非零间隔但无目录源：推进 5 分钟安全休眠
+			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 2 * time.Hour, KeepRuns: 20}); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(5 * time.Minute)
+			checkRuns(t, svc, "无目录源且未唤醒推进 5 分钟")
+
+			// 2. 其他实例启用目录源（未触发本机 Wake）：最迟 1 分钟自动感知并同步
+			enableFakeJellyfin(t, env.Settings)
+			time.Sleep(time.Minute)
+			checkRuns(t, svc, "其他实例启用目录源 1 分钟后收敛", "schedule succeeded")
+
+			// 3. 推进 30 分钟后，其他实例将间隔从 2 小时缩短为 20 分钟（未触发本机 Wake）：最迟 1 分钟自动触发
+			time.Sleep(30 * time.Minute)
+			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 20 * time.Minute, KeepRuns: 20}); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Minute)
+			checkRuns(t, svc, "其他实例缩短间隔 1 分钟后收敛", "schedule succeeded", "schedule succeeded")
+		})
+	})
+}
+
+func TestSyncKeepRunsLiveUpdate(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		env := testenv.NewWithPool(t, pool)
+		bg := background.NewManager()
+		svc := service.NewSyncService(pool, catalog.StaticSource(&testenv.FakeCatalog{}), env.Settings.Sync, bg, testenv.Logger(t))
+		testenv.StartBackground(t, bg, svc)
+
+		for range 5 {
+			testenv.SyncOnce(t, svc)
+		}
+
+		// 在线调小 keep_runs 为 3：ListRuns 立刻只返回最新 3 条
+		if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 0, KeepRuns: 3}); err != nil {
+			t.Fatal(err)
+		}
+		runs, err := svc.ListRuns(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := runIDs(runs); !slices.Equal(got, []int64{5, 4, 3}) {
+			t.Fatalf("调小 keepRuns 后 ListRuns = %v, want [5 4 3]", got)
+		}
+
+		// 再执行一次同步（#6）：createRun 实时按 keep_runs=3 清理旧记录，只保留 #6 #5 #4
+		testenv.SyncOnce(t, svc)
+		runs, err = svc.ListRuns(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := runIDs(runs); !slices.Equal(got, []int64{6, 5, 4}) {
+			t.Fatalf("同步 #6 后 ListRuns = %v, want [6 5 4]", got)
+		}
+		if _, err := svc.GetRun(t.Context(), 3); !errors.Is(err, apierr.ErrNotFound) {
+			t.Errorf("旧记录 #3 应按最新 keep_runs=3 被清理，GetRun(3) err = %v", err)
+		}
+
+		// 在线调大 keep_runs 为 10 后再执行 2 次同步（#7、#8）：全部 5 条均保留
+		if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 0, KeepRuns: 10}); err != nil {
+			t.Fatal(err)
+		}
+		testenv.SyncOnce(t, svc)
+		testenv.SyncOnce(t, svc)
+		runs, err = svc.ListRuns(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := runIDs(runs); !slices.Equal(got, []int64{8, 7, 6, 5, 4}) {
+			t.Fatalf("调大 keepRuns 后 ListRuns = %v, want [8 7 6 5 4]", got)
+		}
+	})
+}
+
+func runIDs(runs []service.SyncRunSummary) []int64 {
+	ids := make([]int64, len(runs))
+	for i, r := range runs {
+		ids[i] = r.ID
+	}
+	return ids
 }
