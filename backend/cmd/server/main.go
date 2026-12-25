@@ -32,6 +32,23 @@ func run(configPath string, migrateOnly bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if migrateOnly {
+		dbCfg, err := config.LoadDatabase(configPath)
+		if err != nil {
+			return err
+		}
+		log := slog.Default()
+		pool, err := database.Connect(ctx, dbCfg, log)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+
+		migrateCtx, cancel := context.WithTimeout(ctx, dbCfg.MigrateTimeout)
+		defer cancel()
+		return database.Migrate(migrateCtx, pool, log)
+	}
+
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return err
@@ -46,16 +63,13 @@ func run(configPath string, migrateOnly bool) error {
 	// Run 返回时同步已写完最终状态、补建已停下，这之后才关闭连接池
 	defer pool.Close()
 
-	if migrateOnly || cfg.Database.AutoMigrate {
+	if cfg.Database.AutoMigrate {
 		migrateCtx, cancel := context.WithTimeout(ctx, cfg.Database.MigrateTimeout)
 		err := database.Migrate(migrateCtx, pool, log)
 		cancel()
 		if err != nil {
 			return err
 		}
-	}
-	if migrateOnly {
-		return nil
 	}
 
 	return app.New(cfg, log, logBuf, pool).Run(ctx)

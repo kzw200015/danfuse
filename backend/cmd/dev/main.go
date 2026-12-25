@@ -21,6 +21,7 @@ const usageText = `用法：go run ./cmd/dev <command> [args...]
 命令：
   run [config]         编译并启动服务（默认 CONFIG=configs/config.yaml，默认 :8080）
   build                编译二进制到 bin/server
+  migrate [config]     执行未应用的数据库迁移后退出（仅需数据库配置）
   generate             改了迁移之后：同步 sqlc 代码和 db/schema.sql（需要 Docker）
   sqlc                 重新生成 sqlc 代码
   schema               在临时 postgres 容器跑迁移并导出 db/schema.sql（需要 Docker）
@@ -66,6 +67,8 @@ func runMain(args []string) error {
 		return cmdBuild(ctx)
 	case "run":
 		return cmdRun(ctx, origWD, rest)
+	case "migrate":
+		return cmdMigrate(ctx, origWD, rest)
 	case "migration":
 		return cmdMigration(ctx, rest)
 	case "sqlc":
@@ -137,6 +140,10 @@ func cmdRun(ctx context.Context, origWD string, args []string) error {
 		return err
 	}
 	return execReplace(ctx, serverBinary(), []string{"-config", resolveConfig(origWD, args)})
+}
+
+func cmdMigrate(ctx context.Context, origWD string, args []string) error {
+	return runCmd(ctx, nil, "go", "run", "./cmd/server", "-migrate-only", "-config", resolveConfig(origWD, args))
 }
 
 func cmdMigration(ctx context.Context, args []string) error {

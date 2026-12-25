@@ -93,7 +93,7 @@ func requestLogger(log *slog.Logger, backendPrefixes, skipPaths []string, redact
 	}
 }
 
-// recoverMiddleware 捕获下游未处理的 panic 并交由 errorHandler 记日志与响应 500；
+// recoverMiddleware 捕获下游未处理的 panic 并交由 Error 记日志与响应 500；
 // http.ErrAbortHandler 用于主动中止已提交的流式响应，必须原样继续 panic 给 net/http。
 func (s *Server) recoverMiddleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -106,7 +106,7 @@ func (s *Server) recoverMiddleware() func(http.Handler) http.Handler {
 				if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 					panic(http.ErrAbortHandler)
 				}
-				s.errorHandler(w, r, fmt.Errorf("panic recovered: %v\n%s", rec, debug.Stack()))
+				s.Error(w, r, fmt.Errorf("panic recovered: %v\n%s", rec, debug.Stack()))
 			}()
 			next.ServeHTTP(w, r)
 		})
@@ -122,7 +122,7 @@ func (s *Server) BodyLimit(maxBytes int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.ContentLength > maxBytes {
-				s.errorHandler(w, r, apierr.ErrRequestEntityTooLarge)
+				s.Error(w, r, apierr.ErrRequestEntityTooLarge)
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxBytes)

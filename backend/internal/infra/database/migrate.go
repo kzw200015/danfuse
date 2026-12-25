@@ -51,7 +51,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error
 	// Provider.Close 会关闭传入的 sqlDB
 	defer func() {
 		if err := provider.Close(); err != nil {
-			logger.Warn("close migration provider failed", "error", err)
+			logger.WarnContext(ctx, "close migration provider failed", "error", err)
 		}
 	}()
 
@@ -60,13 +60,13 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error
 		return fmt.Errorf("run migrations: %w", err)
 	}
 	for _, r := range results {
-		logger.Info("migration applied", "version", r.Source.Version, "file", r.Source.Path, "duration", r.Duration)
+		logger.InfoContext(ctx, "migration applied", "version", r.Source.Version, "file", r.Source.Path, "duration", r.Duration)
 	}
 
 	version, err := provider.GetDBVersion(ctx)
 	if err != nil {
 		return fmt.Errorf("get database version: %w", err)
 	}
-	logger.Info("database migrated", "version", version, "applied", len(results))
+	logger.InfoContext(ctx, "database migrated", "version", version, "applied", len(results))
 	return nil
 }

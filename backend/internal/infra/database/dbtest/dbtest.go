@@ -311,3 +311,28 @@ func WaitLockWaiters(t testing.TB, pool *pgxpool.Pool, n int) {
 	}
 	t.Fatalf("dbtest: timed out waiting for %d lock waiter(s)", n)
 }
+
+// WaitForBlockedBy 等到被 holderPID 阻塞的等待连接出现并返回其 PID，避免依赖全局锁等待计数。
+func WaitForBlockedBy(t testing.TB, pool *pgxpool.Pool, holderPID uint32) uint32 {
+	t.Helper()
+	const maxAttempts = 1000 // ~5s
+	for range maxAttempts {
+		var waiter uint32
+		err := pool.QueryRow(t.Context(), `
+			SELECT coalesce(min(pid), 0)
+			FROM pg_stat_activity
+			WHERE datname = current_database()
+			  AND $1::int = ANY(pg_blocking_pids(pid))`, holderPID).Scan(&waiter)
+		if err != nil {
+			t.Fatalf("dbtest: query blocked by pid %d: %v", holderPID, err)
+		}
+		if waiter != 0 {
+			return waiter
+		}
+		if _, err := pool.Exec(t.Context(), `SELECT pg_sleep(0.005)`); err != nil {
+			t.Fatalf("dbtest: sleep while waiting blocker pid %d: %v", holderPID, err)
+		}
+	}
+	t.Fatalf("dbtest: timed out waiting for waiter blocked by pid %d", holderPID)
+	return 0
+}

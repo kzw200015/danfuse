@@ -104,10 +104,10 @@ func (s *Service) getBinding(ctx context.Context, id int64) (dao.GetBindingRow, 
 
 // lockBindingTx 按全局偏序依次获取结构共享锁与绑定排他咨询锁。
 func lockBindingTx(ctx context.Context, tx pgx.Tx, id int64) error {
-	if err := database.LockStructureShared(ctx, tx); err != nil {
+	if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
 		return err
 	}
-	return database.LockBinding(ctx, tx, id)
+	return database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockBinding, id))
 }
 
 // lockBinding 重新拉取、追加文件写入事务开头：

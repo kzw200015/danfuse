@@ -608,3 +608,31 @@ func TestLoadRejectsInvalidProxyWithoutLeakingCredentials(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadDatabase(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+	}{
+		{"ignores invalid unrelated config", map[string]string{"DATABASE_DSN": " " + dsn + " ", "SERVER_ADDR": " "}, ""},
+		{"missing DSN", map[string]string{"DATABASE_DSN": " "}, "database.dsn"},
+		{"negative max_conns", map[string]string{"DATABASE_DSN": dsn, "DATABASE_MAX_CONNS": "-1"}, "database.max_conns"},
+		{"zero connect_timeout", map[string]string{"DATABASE_DSN": dsn, "DATABASE_CONNECT_TIMEOUT": "0"}, "database.connect_timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setEnv(t, tc.env)
+			got, err := LoadDatabase("")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.DSN != dsn {
+					t.Errorf("DSN = %q, want %q", got.DSN, dsn)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("err = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}

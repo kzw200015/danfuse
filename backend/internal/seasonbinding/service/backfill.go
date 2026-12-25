@@ -36,7 +36,7 @@ const followTaskID = "season-binding:follow"
 
 // Start 向后台任务管理器注册追更定时扫描任务：每隔 follow.scan_interval 扫描一次，启动时不立即扫描。
 func (s *Service) Start() error {
-	return s.bg.Add(followTaskID, background.Periodic(s.follow.ScanInterval, s.scan))
+	return s.bg.Add(followTaskID, background.Periodic(s.follow.ScanInterval, s.follow.ScanInterval, s.scan))
 }
 
 // trigger 立即向后台任务管理器提交一次补建子任务。正在补建时返回 errBackfillRunning；
@@ -316,10 +316,10 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *
 
 	var plan Result
 	err = lease.InTx(ctx, func(tx pgx.Tx) error {
-		if err := database.LockStructureShared(ctx, tx); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
 			return err
 		}
-		if err := database.LockSeasonBinding(ctx, tx, r.id); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockSeasonBinding, r.id)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)
@@ -418,15 +418,15 @@ func (s *Service) saveSlot(lease *database.Lease, r *backfillRound, adapterID st
 	var saved bindingsvc.Saved
 	err := lease.InTx(ctx, func(tx pgx.Tx) error {
 		if it.Status == StatusReplace {
-			if err := database.LockStructureExclusive(ctx, tx); err != nil {
+			if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockStructure)); err != nil {
 				return err
 			}
 		} else {
-			if err := database.LockStructureShared(ctx, tx); err != nil {
+			if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
 				return err
 			}
 		}
-		if err := database.LockSeasonBinding(ctx, tx, r.id); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockSeasonBinding, r.id)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)

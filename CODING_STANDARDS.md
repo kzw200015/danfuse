@@ -25,8 +25,8 @@
 - 外部网络请求（取目录源、拉取弹幕）放在事务之外，拿到结果再开写入事务；事务统一用 `pgx.BeginFunc(ctx, s.pool, ...)`，回调里只用 `s.q.WithTx(tx)` 得到的 `q`（以及把 `tx` 传给别的领域）。
 - 写入事务开头按全局偏序获取 `internal/infra/database` 提供的语义化事务级咨询锁（`pg_advisory_xact_lock` / `pg_advisory_xact_lock_shared`，随事务提交/回滚自动释放，兼容 PgBouncer transaction pooling），再执行普通存在性或状态查询（查不到返回对应 404，不靠捕获外键错误）；业务 DAO 不写 `FOR UPDATE` / `FOR KEY SHARE` 行锁语句。
 - 全业务唯一加锁偏序为：`Structure (Shared / Exclusive)` → `SeasonBinding(id)` → `Binding(id)`：
-  - 日常写入与目录同步写入持 `LockStructureShared`（彼此完全并发），涉及目录级联删除、删季绑定、保存季绑定表单、补建替换槽位等可能级联删绑定或回收 `file_sets` 的写事务持 `LockStructureExclusive`；
-  - 同季绑定写事务追加 `LockSeasonBinding(id)`，同绑定写事务追加 `LockBinding(id)`；不跨领域维护多表行锁排序协议。
+  - 日常写入与目录同步写入经 `database.AdvisoryLock` 持 `LockStructure` 共享锁（彼此完全并发），涉及目录级联删除、删季绑定、保存季绑定表单、补建替换槽位等可能级联删绑定或回收 `file_sets` 的写事务持 `LockStructure` 排他锁；
+  - 同季绑定写事务追加 `LockSeasonBinding`（`NewLockKey(LockSeasonBinding, id)`）排他锁，同绑定写事务追加 `LockBinding`（`NewLockKey(LockBinding, id)`）排他锁；不跨领域维护多表行锁排序协议。
 - 拉取前的查重只为省一次请求，并发唯一性以数据库唯一约束为准（`database.IsUniqueViolation`）；查无记录比较 `pgx.ErrNoRows`。
 - 写回时只更新自己负责的列（例如拉取不覆盖 offset）。
 - 批量写/删使用数组参数（`ANY(@ids::bigint[])` 或 `unnest`）在单条 SQL 内完成，需要去重时用 `ON CONFLICT DO NOTHING`、`:execrows` 返回实际插入条数；`danmaku_count` 这类大表计数在同一个事务里按插入条数维护，读取时不 COUNT。

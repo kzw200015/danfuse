@@ -198,18 +198,11 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
-	v := viper.New()
-	setDefaults(v)
-
-	v.SetEnvPrefix(envPrefix)
-	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-	v.AutomaticEnv()
-
+	v, err := readConfig(path)
+	if err != nil {
+		return nil, err
+	}
 	if path != "" {
-		v.SetConfigFile(path)
-		if err := v.ReadInConfig(); err != nil {
-			return nil, fmt.Errorf("read config %s: %w", path, err)
-		}
 		// viper 的 UnmarshalExact 只校验叶子键，空映射（bilibili: {}）和空值（bilibili:）会悄悄跳过；
 		// 前者在 InConfig 为 true，后者会进入 AllKeys，两者合并拦截。
 		if v.InConfig("bilibili") || slices.Contains(v.AllKeys(), "bilibili") {
@@ -226,6 +219,42 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// LoadDatabase 仅读取并校验数据库配置，供 -migrate-only 或独立迁移命令使用，避免依赖其余业务配置项。
+func LoadDatabase(path string) (Database, error) {
+	v, err := readConfig(path)
+	if err != nil {
+		return Database{}, err
+	}
+	var cfg struct {
+		Database Database `mapstructure:"database"`
+	}
+	if err := v.Unmarshal(&cfg); err != nil {
+		return Database{}, fmt.Errorf("unmarshal database config: %w", err)
+	}
+	cfg.Database.DSN = strings.TrimSpace(cfg.Database.DSN)
+	if err := cfg.Database.validate(); err != nil {
+		return Database{}, err
+	}
+	return cfg.Database, nil
+}
+
+func readConfig(path string) (*viper.Viper, error) {
+	v := viper.New()
+	setDefaults(v)
+
+	v.SetEnvPrefix(envPrefix)
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	v.AutomaticEnv()
+
+	if path != "" {
+		v.SetConfigFile(path)
+		if err := v.ReadInConfig(); err != nil {
+			return nil, fmt.Errorf("read config %s: %w", path, err)
+		}
+	}
+	return v, nil
 }
 
 // setDefaults 为所有配置项设置默认值。默认值面向生产：不传 -config 时（镜像里就是这样运行的）只用默认值和环境变量。
@@ -392,28 +421,32 @@ func (c *Config) validateServerAndLog() error {
 }
 
 func (c *Config) validateDatabase() error {
-	if c.Database.DSN == "" {
+	return c.Database.validate()
+}
+
+func (d Database) validate() error {
+	if d.DSN == "" {
 		return errors.New("config: database.dsn is required")
 	}
-	if c.Database.MaxConns < 0 {
+	if d.MaxConns < 0 {
 		return errors.New("config: database.max_conns must not be negative (0 means the pgx default)")
 	}
-	if c.Database.MinConns < 0 {
+	if d.MinConns < 0 {
 		return errors.New("config: database.min_conns must not be negative")
 	}
-	if c.Database.MaxConns > 0 && c.Database.MinConns > c.Database.MaxConns {
+	if d.MaxConns > 0 && d.MinConns > d.MaxConns {
 		return errors.New("config: database.min_conns must not exceed database.max_conns")
 	}
-	if c.Database.MaxConnLifetime < 0 {
+	if d.MaxConnLifetime < 0 {
 		return errors.New("config: database.max_conn_lifetime must not be negative")
 	}
-	if c.Database.MaxConnIdleTime < 0 {
+	if d.MaxConnIdleTime < 0 {
 		return errors.New("config: database.max_conn_idle_time must not be negative")
 	}
-	if c.Database.ConnectTimeout <= 0 {
+	if d.ConnectTimeout <= 0 {
 		return errors.New("config: database.connect_timeout must be positive")
 	}
-	if c.Database.MigrateTimeout <= 0 {
+	if d.MigrateTimeout <= 0 {
 		return errors.New("config: database.migrate_timeout must be positive")
 	}
 	return nil

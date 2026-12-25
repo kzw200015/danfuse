@@ -227,7 +227,7 @@ func (s *Service) deleteWithFileSets(
 	deleteRow func(*dao.Queries) (int64, error),
 ) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.LockStructureExclusive(ctx, tx); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockStructure)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)

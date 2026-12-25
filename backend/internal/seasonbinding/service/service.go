@@ -192,7 +192,7 @@ func ensureTVSeason(ctx context.Context, q *dao.Queries, id int64, gone error) (
 // lockSeasonBindingShared 在事务内依次获取结构共享锁与季绑定排他咨询锁，再读取最新季绑定行。
 // 适用于不删除槽位、不回收 file_sets 的写入（如批量改偏移）。季绑定已被删除时返回 404"季绑定不存在"。
 func lockSeasonBindingShared(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.SeasonBinding, error) {
-	if err := database.LockStructureShared(ctx, tx); err != nil {
+	if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
 		return dao.SeasonBinding{}, err
 	}
 	return lockSeasonBindingAfterStructure(ctx, tx, q, id)
@@ -202,14 +202,14 @@ func lockSeasonBindingShared(ctx context.Context, tx pgx.Tx, q *dao.Queries, id 
 // 适用于可能删除槽位或级联删绑定/回收 file_sets 的写入（保存表单、删除季绑定、文件夹保存与补建）。
 // 季绑定已被删除时返回 404"季绑定不存在"。
 func lockSeasonBindingExclusive(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.SeasonBinding, error) {
-	if err := database.LockStructureExclusive(ctx, tx); err != nil {
+	if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockStructure)); err != nil {
 		return dao.SeasonBinding{}, err
 	}
 	return lockSeasonBindingAfterStructure(ctx, tx, q, id)
 }
 
 func lockSeasonBindingAfterStructure(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.SeasonBinding, error) {
-	if err := database.LockSeasonBinding(ctx, tx, id); err != nil {
+	if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockSeasonBinding, id)); err != nil {
 		return dao.SeasonBinding{}, err
 	}
 	sb, err := q.GetSeasonBindingRow(ctx, id)

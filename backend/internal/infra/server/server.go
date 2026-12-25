@@ -34,6 +34,11 @@ type Server struct {
 
 var _ http.Handler = (*Server)(nil)
 
+// Logger 返回装配到当前 Server 的日志器，供路由注册阶段传给需要显式 logger 的中间件。
+func (s *Server) Logger() *slog.Logger {
+	return s.logger
+}
+
 // ServeHTTP 经完整的中间件与路由处理请求。
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)

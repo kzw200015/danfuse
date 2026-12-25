@@ -125,7 +125,7 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 
 	var created createdCounts
 	err := lease.InTx(ctx, func(tx pgx.Tx) error {
-		if err := database.LockStructureShared(ctx, tx); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)

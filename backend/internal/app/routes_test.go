@@ -73,17 +73,13 @@ func TestRouteWithInnerGroupReturns404WithoutMiddleware(t *testing.T) {
 	srv := server.New(config.Server{}, slog.New(slog.DiscardHandler), []server.Mount{{
 		Prefix: "/api",
 		Register: func(api chi.Router, s *server.Server) {
-			authMW := func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.Header.Get("X-Auth") != "ok" {
-						s.Handle(func(http.ResponseWriter, *http.Request) error {
-							return apierr.ErrUnauthorized
-						})(w, r)
-						return
-					}
-					next.ServeHTTP(w, r)
-				})
-			}
+			authMW := s.Middleware(func(w http.ResponseWriter, r *http.Request, next http.Handler) error {
+				if r.Header.Get("X-Auth") != "ok" {
+					return apierr.ErrUnauthorized
+				}
+				next.ServeHTTP(w, r)
+				return nil
+			})
 			api.Route("/protected", func(r chi.Router) {
 				r.Group(func(g chi.Router) {
 					g.Use(authMW)

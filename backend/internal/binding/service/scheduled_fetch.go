@@ -54,7 +54,7 @@ func (s *ScheduledFetchService) Start() error {
 	if s.rule.Window == 0 {
 		return nil
 	}
-	return s.bg.Add(scheduledFetchTaskID, background.Periodic(scheduledFetchScanInterval, s.scan))
+	return s.bg.Add(scheduledFetchTaskID, background.Periodic(scheduledFetchScanInterval, scheduledFetchScanInterval, s.scan))
 }
 
 // scan 一轮定时拉取：列出到期的绑定（ListDueScheduledFetches），有到期的才拿租约（其他实例正在拉取时拿不到，跳过这次扫描），
