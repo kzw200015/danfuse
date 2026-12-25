@@ -1,7 +1,6 @@
 import { useId, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Loader2Icon, PlugZapIcon, PlusIcon, XIcon } from 'lucide-react'
-import { toast } from 'sonner'
 
 import {
   testCatalogSource,
@@ -21,11 +20,12 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { seriesKeys } from '@/hooks/use-series'
-import { settingsKeys } from '@/hooks/use-settings'
+import { MS_PER_SECOND } from '@/lib/time'
 
-import { formatDurationUnit, MS_PER_SECOND, parseDurationMs } from './form-utils'
-import { isSecretDirty, resolveSecretPayload, SecretField } from './SecretField'
-import { useSettingsDraft } from './use-settings-draft'
+import { formatDurationUnit, resolveDurationMs } from './form-utils'
+import { isSecretDirty, resolveSecretPayload, SecretField, type SecretDraft } from './SecretField'
+import { UnitField } from './UnitField'
+import { useSettingsForm } from './use-settings-form'
 
 const DEFAULT_LIST_TIMEOUT_SEC = '120'
 const DEFAULT_POSTER_TIMEOUT_SEC = '30'
@@ -44,8 +44,7 @@ interface CatalogSourceDraft {
   enabled: boolean
   url: string
   publicUrl: string
-  apiKeyInput: string
-  apiKeyCleared: boolean
+  apiKey: SecretDraft
   libraries: string[]
   listTimeout: string
   posterTimeout: string
@@ -57,8 +56,7 @@ function draftFromSettings(source: CatalogSourceSettings | null): CatalogSourceD
       enabled: false,
       url: '',
       publicUrl: '',
-      apiKeyInput: '',
-      apiKeyCleared: false,
+      apiKey: '',
       libraries: [],
       listTimeout: DEFAULT_LIST_TIMEOUT_SEC,
       posterTimeout: DEFAULT_POSTER_TIMEOUT_SEC,
@@ -68,32 +66,162 @@ function draftFromSettings(source: CatalogSourceSettings | null): CatalogSourceD
     enabled: true,
     url: source.url,
     publicUrl: source.publicUrl,
-    apiKeyInput: '',
-    apiKeyCleared: false,
+    apiKey: '',
     libraries: [...source.libraries],
     listTimeout: formatDurationUnit(source.listTimeoutMs, MS_PER_SECOND),
     posterTimeout: formatDurationUnit(source.posterTimeoutMs, MS_PER_SECOND),
   }
 }
 
-function sourceSnapshotKey(source: CatalogSourceSettings | null): string {
-  return JSON.stringify(source)
-}
-
 function sameList(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((item, i) => item === b[i])
 }
 
-function parsePositiveTimeoutMs(raw: string): number | null {
-  const ms = parseDurationMs(raw, MS_PER_SECOND)
-  if (ms === null || ms < 1) return null
-  return ms
+function libraryTypeLabel(lib: CatalogSourceLibrary): string {
+  return collectionTypeLabels[lib.collectionType] ?? lib.collectionType
 }
 
-function libraryTypeLabel(lib: CatalogSourceLibrary): string {
-  const mapped = collectionTypeLabels[lib.collectionType]
-  if (mapped) return mapped
-  return lib.collectionType || '混合'
+/** 独立承载 useElapsed 读秒定时器，避免连接测试期间每秒重渲染整张目录源卡片 */
+function TestConnectionButton({
+  pending,
+  disabled,
+  onClick,
+}: {
+  pending: boolean
+  disabled: boolean
+  onClick: () => void
+}) {
+  const elapsed = useElapsed(pending)
+  return (
+    <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={onClick}>
+      {pending ? (
+        <Loader2Icon className="size-3.5 animate-spin" />
+      ) : (
+        <PlugZapIcon className="size-3.5" />
+      )}
+      {pending ? (elapsed > 0 ? `测试中 ${elapsed}s` : '测试中…') : '测试连接'}
+    </Button>
+  )
+}
+
+/** 独立承载手动输入媒体库草稿状态，避免输入时重渲染目录源主表单 */
+function CatalogLibrariesField({
+  libraries,
+  discovered,
+  onToggle,
+  onAdd,
+}: {
+  libraries: string[]
+  discovered: CatalogSourceLibrary[] | null
+  onToggle: (name: string, checked: boolean) => void
+  onAdd: (name: string) => void
+}) {
+  const manualLibId = useId()
+  const [manualLibrary, setManualLibrary] = useState('')
+
+  function addManualLibrary() {
+    const name = manualLibrary.trim()
+    if (!name) return
+    setManualLibrary('')
+    onAdd(name)
+  }
+
+  function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      addManualLibrary()
+    }
+  }
+
+  return (
+    <>
+      {discovered !== null && (
+        <div className="grid gap-2 rounded-lg border bg-muted/30 p-3">
+          <div className="text-xs font-medium text-muted-foreground">
+            已发现的媒体库（勾选要同步的媒体库）
+          </div>
+          {discovered.length === 0 ? (
+            <p className="text-xs text-muted-foreground">连接成功，未发现任何媒体库。</p>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {discovered.map((lib) => {
+                const checked = libraries.includes(lib.name)
+                return (
+                  <label
+                    key={lib.name}
+                    className={`flex items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 text-sm ${
+                      lib.supported ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+                    }`}
+                  >
+                    <Checkbox
+                      checked={checked}
+                      disabled={!lib.supported}
+                      onCheckedChange={(next) => onToggle(lib.name, next === true)}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{lib.name}</span>
+                    <Badge variant="secondary" className="text-[11px]">
+                      {libraryTypeLabel(lib)}
+                    </Badge>
+                    {!lib.supported && (
+                      <span className="text-xs text-muted-foreground">不支持</span>
+                    )}
+                  </label>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="grid gap-2">
+        <span className="text-sm font-medium">同步媒体库</span>
+        {libraries.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            尚未选择媒体库，可点击「测试连接」勾选或在下方手动添加。
+          </p>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {libraries.map((name) => (
+              <Badge key={name} variant="secondary" className="gap-1 pr-1">
+                <span>{name}</span>
+                <button
+                  type="button"
+                  aria-label={`移除媒体库 ${name}`}
+                  className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  onClick={() => onToggle(name, false)}
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </Badge>
+            ))}
+          </div>
+        )}
+        <div className="flex items-center gap-2">
+          <label htmlFor={manualLibId} className="sr-only">
+            手动添加媒体库
+          </label>
+          <Input
+            id={manualLibId}
+            value={manualLibrary}
+            onChange={(e) => setManualLibrary(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="手动输入媒体库名称"
+            className="min-w-0 flex-1"
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={manualLibrary.trim() === ''}
+            onClick={addManualLibrary}
+          >
+            <PlusIcon className="size-3.5" />
+            添加
+          </Button>
+        </div>
+      </div>
+    </>
+  )
 }
 
 /** 目录源（Jellyfin）在线配置、连接测试与独立保存卡片 */
@@ -102,34 +230,32 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
   const enableId = useId()
   const urlId = useId()
   const publicUrlId = useId()
-  const apiKeyId = useId()
-  const manualLibId = useId()
-  const listTimeoutId = useId()
-  const posterTimeoutId = useId()
 
-  const saved = settings.catalogSource
-  const savedDraft = draftFromSettings(saved)
-  const [manualLibrary, setManualLibrary] = useState('')
+  const server = settings.catalogSource
   const [discovered, setDiscovered] = useState<CatalogSourceLibrary[] | null>(null)
-  const [validationError, setValidationError] = useState<string | null>(null)
 
-  const { draft, setDraft, patchDraft, syncFromServer } = useSettingsDraft(
-    saved,
-    draftFromSettings,
-    sourceSnapshotKey(saved),
-    () => setValidationError(null),
-  )
-
-  const save = useMutation({
-    mutationFn: (payload: UpdateCatalogSourceRequest) => updateCatalogSourceSettings(payload),
-    onSuccess: (next) => {
-      queryClient.setQueryData(settingsKeys.detail, next)
-      // 同步失效剧列表与已加载的剧详情，切回目录页立即刷新跳回 Jellyfin 的外链
-      void queryClient.invalidateQueries({ queryKey: seriesKeys.list })
-      syncFromServer(next.catalogSource, sourceSnapshotKey(next.catalogSource))
-      toast.success(next.catalogSource ? '目录源已保存' : '已停用目录源')
+  const {
+    draft,
+    saved: savedDraft,
+    setDraft,
+    updateDraft,
+    errorMessage: saveErrorMessage,
+    setValidationError,
+    clearErrors,
+    save,
+  } = useSettingsForm<CatalogSourceSettings | null, CatalogSourceDraft, UpdateCatalogSourceRequest>(
+    {
+      server,
+      toDraft: draftFromSettings,
+      mutationFn: updateCatalogSourceSettings,
+      selectServer: (next) => next.catalogSource,
+      successMessage: (next) => (next.catalogSource ? '目录源已保存' : '已停用目录源'),
+      onSaved: () => {
+        // 同步失效剧列表与已加载的剧详情，切回目录页立即刷新跳回 Jellyfin 的外链
+        void queryClient.invalidateQueries({ queryKey: seriesKeys.list })
+      },
     },
-  })
+  )
 
   const probe = useMutation({
     mutationFn: (payload: TestCatalogSourceRequest) => testCatalogSource(payload),
@@ -138,31 +264,19 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
     },
   })
 
-  const probeElapsed = useElapsed(probe.isPending)
-
-  const savedEnabled = saved !== null
-  const hasSavedApiKey = Boolean(saved?.apiKeyConfigured)
+  const savedEnabled = server !== null
+  const hasSavedApiKey = Boolean(server?.apiKeyConfigured)
 
   const dirty =
     draft.enabled !== savedEnabled ||
     (draft.enabled &&
-      (!saved ||
-        draft.url !== saved.url ||
-        draft.publicUrl !== saved.publicUrl ||
-        isSecretDirty(draft.apiKeyInput, draft.apiKeyCleared) ||
-        !sameList(draft.libraries, saved.libraries) ||
+      server !== null &&
+      (draft.url !== server.url ||
+        draft.publicUrl !== server.publicUrl ||
+        isSecretDirty(draft.apiKey) ||
+        !sameList(draft.libraries, server.libraries) ||
         draft.listTimeout !== savedDraft.listTimeout ||
         draft.posterTimeout !== savedDraft.posterTimeout))
-
-  function clearSaveErrors() {
-    if (validationError) setValidationError(null)
-    if (save.error) save.reset()
-  }
-
-  function updateDraft(patch: Partial<CatalogSourceDraft>) {
-    patchDraft(patch)
-    clearSaveErrors()
-  }
 
   function toggleLibrary(name: string, checked: boolean) {
     setDraft((prev) => {
@@ -175,22 +289,11 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
       }
       return prev
     })
-    clearSaveErrors()
   }
 
-  function addManualLibrary() {
-    const name = manualLibrary.trim()
-    if (!name) return
-    setManualLibrary('')
+  function addLibrary(name: string) {
     if (!draft.libraries.includes(name)) {
       updateDraft({ libraries: [...draft.libraries, name] })
-    }
-  }
-
-  function handleManualLibraryKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      addManualLibrary()
     }
   }
 
@@ -201,14 +304,16 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
       kind: 'jellyfin',
       url: draft.url.trim(),
     }
-    const apiKey = resolveSecretPayload(draft.apiKeyInput, draft.apiKeyCleared)
+    const apiKey = resolveSecretPayload(draft.apiKey)
     if (apiKey !== undefined) {
       payload.apiKey = apiKey
     }
-    const timeoutMs =
-      saved && draft.listTimeout === savedDraft.listTimeout
-        ? saved.listTimeoutMs
-        : parsePositiveTimeoutMs(draft.listTimeout)
+    const timeoutMs = resolveDurationMs(
+      draft.listTimeout,
+      server ? savedDraft.listTimeout : null,
+      server ? server.listTimeoutMs : null,
+      MS_PER_SECOND,
+    )
     if (timeoutMs !== null) {
       payload.listTimeoutMs = timeoutMs
     }
@@ -224,18 +329,22 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
       return
     }
 
-    const listTimeoutMs =
-      saved && draft.listTimeout === savedDraft.listTimeout
-        ? saved.listTimeoutMs
-        : parsePositiveTimeoutMs(draft.listTimeout)
+    const listTimeoutMs = resolveDurationMs(
+      draft.listTimeout,
+      server ? savedDraft.listTimeout : null,
+      server ? server.listTimeoutMs : null,
+      MS_PER_SECOND,
+    )
     if (listTimeoutMs === null) {
       setValidationError('列表超时必须为大于 0 的数字')
       return
     }
-    const posterTimeoutMs =
-      saved && draft.posterTimeout === savedDraft.posterTimeout
-        ? saved.posterTimeoutMs
-        : parsePositiveTimeoutMs(draft.posterTimeout)
+    const posterTimeoutMs = resolveDurationMs(
+      draft.posterTimeout,
+      server ? savedDraft.posterTimeout : null,
+      server ? server.posterTimeoutMs : null,
+      MS_PER_SECOND,
+    )
     if (posterTimeoutMs === null) {
       setValidationError('海报超时必须为大于 0 的数字')
       return
@@ -249,14 +358,12 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
       listTimeoutMs,
       posterTimeoutMs,
     }
-    const apiKey = resolveSecretPayload(draft.apiKeyInput, draft.apiKeyCleared)
+    const apiKey = resolveSecretPayload(draft.apiKey)
     if (apiKey !== undefined) {
       payload.apiKey = apiKey
     }
     save.mutate(payload)
   }
-
-  const saveErrorMessage = validationError ?? save.error?.message ?? null
 
   return (
     <Card size="sm" role="region" aria-label="目录源">
@@ -327,17 +434,15 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
               </div>
 
               <SecretField
-                id={apiKeyId}
                 label="API Key"
                 configured={hasSavedApiKey}
-                value={draft.apiKeyInput}
-                clearing={draft.apiKeyCleared}
+                value={draft.apiKey}
                 disabled={save.isPending}
                 clearingPlaceholder="已标记清除，请输入新的 API Key"
                 emptyPlaceholder="请输入 Jellyfin API Key"
                 headerRight={
                   hasSavedApiKey ? (
-                    draft.apiKeyCleared ? (
+                    draft.apiKey === null ? (
                       <Badge variant="outline">已标记清除</Badge>
                     ) : (
                       <Badge variant="secondary">已配置</Badge>
@@ -345,24 +450,11 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
                   ) : null
                 }
                 extraActions={
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
+                  <TestConnectionButton
+                    pending={probe.isPending}
                     disabled={probe.isPending || draft.url.trim() === ''}
                     onClick={handleTestConnection}
-                  >
-                    {probe.isPending ? (
-                      <Loader2Icon className="size-3.5 animate-spin" />
-                    ) : (
-                      <PlugZapIcon className="size-3.5" />
-                    )}
-                    {probe.isPending
-                      ? probeElapsed > 0
-                        ? `测试中 ${probeElapsed}s`
-                        : '测试中…'
-                      : '测试连接'}
-                  </Button>
+                  />
                 }
                 helperText={
                   <>
@@ -374,151 +466,42 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
                     )}
                   </>
                 }
-                onValueChange={(next) =>
-                  updateDraft({
-                    apiKeyInput: next,
-                    apiKeyCleared: next.trim() !== '' ? false : draft.apiKeyCleared,
-                  })
-                }
-                onClear={() => updateDraft({ apiKeyCleared: true, apiKeyInput: '' })}
-                onUndoClear={() => updateDraft({ apiKeyCleared: false })}
+                onChange={(next) => updateDraft({ apiKey: next })}
               />
 
-              {discovered !== null && (
-                <div className="grid gap-2 rounded-lg border bg-muted/30 p-3">
-                  <div className="text-xs font-medium text-muted-foreground">
-                    已发现的媒体库（勾选要同步的媒体库）
-                  </div>
-                  {discovered.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">连接成功，未发现任何媒体库。</p>
-                  ) : (
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {discovered.map((lib) => {
-                        const checked = draft.libraries.includes(lib.name)
-                        return (
-                          <label
-                            key={lib.name}
-                            className={`flex items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 text-sm ${
-                              lib.supported ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
-                            }`}
-                          >
-                            <Checkbox
-                              checked={checked}
-                              disabled={!lib.supported}
-                              onCheckedChange={(next) => toggleLibrary(lib.name, next === true)}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{lib.name}</span>
-                            <Badge variant="secondary" className="text-[11px]">
-                              {libraryTypeLabel(lib)}
-                            </Badge>
-                            {!lib.supported && (
-                              <span className="text-xs text-muted-foreground">不支持</span>
-                            )}
-                          </label>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="grid gap-2">
-                <span className="text-sm font-medium">同步媒体库</span>
-                {draft.libraries.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    尚未选择媒体库，可点击「测试连接」勾选或在下方手动添加。
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {draft.libraries.map((name) => (
-                      <Badge key={name} variant="secondary" className="gap-1 pr-1">
-                        <span>{name}</span>
-                        <button
-                          type="button"
-                          aria-label={`移除媒体库 ${name}`}
-                          className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                          onClick={() => toggleLibrary(name, false)}
-                        >
-                          <XIcon className="size-3" />
-                        </button>
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-                <div className="flex items-center gap-2">
-                  <label htmlFor={manualLibId} className="sr-only">
-                    手动添加媒体库
-                  </label>
-                  <Input
-                    id={manualLibId}
-                    value={manualLibrary}
-                    onChange={(e) => setManualLibrary(e.target.value)}
-                    onKeyDown={handleManualLibraryKeyDown}
-                    placeholder="手动输入媒体库名称"
-                    className="min-w-0 flex-1"
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={manualLibrary.trim() === ''}
-                    onClick={addManualLibrary}
-                  >
-                    <PlusIcon className="size-3.5" />
-                    添加
-                  </Button>
-                </div>
-              </div>
+              <CatalogLibrariesField
+                libraries={draft.libraries}
+                discovered={discovered}
+                onToggle={toggleLibrary}
+                onAdd={addLibrary}
+              />
 
               <div className="grid gap-3 sm:grid-cols-2">
-                <div className="grid gap-1.5">
-                  <label htmlFor={listTimeoutId} className="text-sm font-medium">
-                    列表超时（秒）
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      id={listTimeoutId}
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={draft.listTimeout}
-                      onChange={(e) => updateDraft({ listTimeout: e.target.value })}
-                      className="min-w-0 flex-1 font-mono"
-                    />
-                    <span className="text-xs text-muted-foreground">秒</span>
-                  </div>
-                </div>
-                <div className="grid gap-1.5">
-                  <label htmlFor={posterTimeoutId} className="text-sm font-medium">
-                    海报超时（秒）
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      id={posterTimeoutId}
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={draft.posterTimeout}
-                      onChange={(e) => updateDraft({ posterTimeout: e.target.value })}
-                      className="min-w-0 flex-1 font-mono"
-                    />
-                    <span className="text-xs text-muted-foreground">秒</span>
-                  </div>
-                </div>
+                <UnitField
+                  label="列表超时（秒）"
+                  unit="秒"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={draft.listTimeout}
+                  onValueChange={(value) => updateDraft({ listTimeout: value })}
+                  className="font-mono"
+                />
+                <UnitField
+                  label="海报超时（秒）"
+                  unit="秒"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={draft.posterTimeout}
+                  onValueChange={(value) => updateDraft({ posterTimeout: value })}
+                  className="font-mono"
+                />
               </div>
             </>
           )}
 
-          {saveErrorMessage && (
-            <ErrorNote
-              onClose={() => {
-                setValidationError(null)
-                save.reset()
-              }}
-            >
-              {saveErrorMessage}
-            </ErrorNote>
-          )}
+          {saveErrorMessage && <ErrorNote onClose={clearErrors}>{saveErrorMessage}</ErrorNote>}
 
           <div className="flex justify-end">
             <Button type="submit" size="sm" disabled={!dirty || save.isPending}>

@@ -87,6 +87,9 @@ export function SourceCard({ source }: { source: SourceSettings }) {
   })
   const checkElapsed = useElapsed(check.isPending)
 
+  const hasMeta = caps.length > 0 || source.auth !== null
+  const form = renderSourceForm(source)
+
   return (
     <Card size="sm" role="region" aria-label={source.name}>
       <CardHeader className="flex-row items-center justify-between gap-2 space-y-0">
@@ -108,7 +111,7 @@ export function SourceCard({ source }: { source: SourceSettings }) {
         )}
       </CardHeader>
       <CardContent className="grid gap-3">
-        {(caps.length > 0 || source.auth !== null) && (
+        {hasMeta && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
             {caps.length > 0 && (
               <>
@@ -137,16 +140,12 @@ export function SourceCard({ source }: { source: SourceSettings }) {
           </dl>
         )}
         {check.error && <ErrorNote onClose={check.reset}>{check.error.message}</ErrorNote>}
-        {(() => {
-          const form = renderSourceForm(source)
-          if (!form) return null
-          return (
-            <>
-              {(caps.length > 0 || source.auth !== null) && <Separator />}
-              {form}
-            </>
-          )
-        })()}
+        {form && (
+          <>
+            {hasMeta && <Separator />}
+            {form}
+          </>
+        )}
       </CardContent>
     </Card>
   )

@@ -1,7 +1,5 @@
 import { useId, type FormEvent } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CopyIcon, Loader2Icon } from 'lucide-react'
-import { toast } from 'sonner'
 
 import { updateDandanplaySettings, type Settings } from '@/api/settings'
 import { ErrorNote } from '@/components/ErrorNote'
@@ -10,19 +8,29 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { useCopyFeedback } from '@/hooks/use-copy'
-import { settingsKeys } from '@/hooks/use-settings'
 import { dandanUrl } from '@/lib/dandan-url'
 
-import { useSettingsDraft } from './use-settings-draft'
+import { useSettingsForm } from './use-settings-form'
 
-const identity = (s: string) => s
+function toTokenDraft(token: string | null): string {
+  return token ?? ''
+}
 
 /** 弹弹 API 访问令牌在线编辑、独立保存与完整地址一键复制卡片 */
 export function DandanApiCard({ settings }: { settings: Settings }) {
-  const queryClient = useQueryClient()
   const inputId = useId()
-  const savedToken = settings.dandanplayToken ?? ''
-  const { draft, setDraft, syncFromServer } = useSettingsDraft(savedToken, identity, savedToken)
+  const { draft, saved, setDraft, errorMessage, clearErrors, save } = useSettingsForm<
+    string | null,
+    string,
+    string
+  >({
+    server: settings.dandanplayToken,
+    toDraft: toTokenDraft,
+    mutationFn: updateDandanplaySettings,
+    selectServer: (next) => next.dandanplayToken,
+    successMessage: (next) =>
+      next.dandanplayToken ? '弹弹 API 令牌已保存' : '已清空弹弹 API 令牌',
+  })
 
   const url = dandanUrl(location.origin, settings.dandanplayToken)
   const {
@@ -31,17 +39,7 @@ export function DandanApiCard({ settings }: { settings: Settings }) {
     clearError: clearCopyError,
   } = useCopyFeedback('浏览器不允许这个页面写剪贴板，请点一下地址选中后手动复制')
 
-  const save = useMutation({
-    mutationFn: (token: string) => updateDandanplaySettings(token),
-    onSuccess: (next) => {
-      queryClient.setQueryData(settingsKeys.detail, next)
-      const nextToken = next.dandanplayToken ?? ''
-      syncFromServer(nextToken, nextToken)
-      toast.success(next.dandanplayToken ? '弹弹 API 令牌已保存' : '已清空弹弹 API 令牌')
-    },
-  })
-
-  const dirty = draft !== savedToken
+  const dirty = draft !== saved
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -88,10 +86,7 @@ export function DandanApiCard({ settings }: { settings: Settings }) {
             <Input
               id={inputId}
               value={draft}
-              onChange={(e) => {
-                setDraft(e.target.value)
-                if (save.error) save.reset()
-              }}
+              onChange={(e) => setDraft(e.target.value)}
               placeholder="留空表示不启用访问令牌"
               className="min-w-0 flex-1 font-mono"
             />
@@ -101,10 +96,7 @@ export function DandanApiCard({ settings }: { settings: Settings }) {
                 size="sm"
                 variant="outline"
                 disabled={save.isPending}
-                onClick={() => {
-                  setDraft('')
-                  if (save.error) save.reset()
-                }}
+                onClick={() => setDraft('')}
               >
                 清空
               </Button>
@@ -117,7 +109,7 @@ export function DandanApiCard({ settings }: { settings: Settings }) {
           <p className="text-xs text-muted-foreground">
             仅允许字母、数字和 - . _ ~，且不能为 . 或 ..；保存后新地址立即生效，旧地址立刻返回 404。
           </p>
-          {save.error && <ErrorNote onClose={save.reset}>{save.error.message}</ErrorNote>}
+          {errorMessage && <ErrorNote onClose={clearErrors}>{errorMessage}</ErrorNote>}
         </form>
       </CardContent>
     </Card>

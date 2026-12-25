@@ -1,7 +1,5 @@
 import type { FollowSettings, ScheduledFetchSettings } from '@/api/settings'
-import { formatMillis } from '@/lib/time'
-
-const MS_PER_DAY = 86_400_000
+import { formatMillis, MS_PER_DAY } from '@/lib/time'
 
 /** 追更开关的说明，例如"每 12 小时检查一次合集、目录同步进来新的集后 1 分钟内补建" */
 export function followRuleText(follow: FollowSettings) {

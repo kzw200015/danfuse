@@ -231,14 +231,7 @@ export function testCatalogSource(data: TestCatalogSourceRequest) {
   })
 }
 
-export interface UpdateSyncSettingsRequest {
-  /** 定时同步间隔，单位毫秒（0 表示关闭） */
-  intervalMs: number
-  /** 同步记录保留次数，至少 1 */
-  keepRuns: number
-}
-
-export function updateSyncSettings(data: UpdateSyncSettingsRequest) {
+export function updateSyncSettings(data: SyncSettings) {
   return request<Settings>({
     url: '/settings/sync',
     method: 'PUT',

@@ -1,7 +1,5 @@
-import { useId, useState, type FormEvent } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import type { FormEvent } from 'react'
 import { Loader2Icon } from 'lucide-react'
-import { toast } from 'sonner'
 
 import {
   updateScheduledFetchSettings,
@@ -10,14 +8,13 @@ import {
 } from '@/api/settings'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { settingsKeys } from '@/hooks/use-settings'
 import { scheduledFetchRuleText } from '@/lib/follow'
-import { formatMillis } from '@/lib/time'
+import { formatMillis, MS_PER_DAY, MS_PER_HOUR } from '@/lib/time'
 
 import { CollapsibleSettingsCard } from './CollapsibleSettingsCard'
-import { formatDurationUnit, MS_PER_DAY, MS_PER_HOUR, parseDurationMs } from './form-utils'
-import { useSettingsDraft } from './use-settings-draft'
+import { formatDurationUnit, resolveDurationMs } from './form-utils'
+import { UnitField } from './UnitField'
+import { useSettingsForm } from './use-settings-form'
 
 interface ScheduledFetchDraft {
   interval: string
@@ -31,68 +28,35 @@ function toDraft(sf: ScheduledFetchSettings): ScheduledFetchDraft {
   }
 }
 
-function sfSignature(sf: ScheduledFetchSettings): string {
-  return `${sf.intervalMs}|${sf.windowMs}`
-}
-
 /** 定时拉取调优卡片（默认折叠，支持小时/天数值编辑与独立保存，窗口设为 0 关闭） */
 export function ScheduledFetchCard({ settings }: { settings: Settings }) {
-  const queryClient = useQueryClient()
-  const intervalId = useId()
-  const windowId = useId()
   const sf = settings.scheduledFetch
-
-  const saved = toDraft(sf)
-  const [validationError, setValidationError] = useState<string | null>(null)
-  const { draft, patchDraft, syncFromServer } = useSettingsDraft(sf, toDraft, sfSignature(sf), () =>
-    setValidationError(null),
-  )
-
-  const save = useMutation({
-    mutationFn: (next: ScheduledFetchSettings) => updateScheduledFetchSettings(next),
-    onSuccess: (next) => {
-      queryClient.setQueryData(settingsKeys.detail, next)
-      syncFromServer(next.scheduledFetch, sfSignature(next.scheduledFetch))
-      toast.success('定时拉取设置已保存')
-    },
-  })
+  const { draft, saved, updateDraft, errorMessage, setValidationError, clearErrors, save } =
+    useSettingsForm<ScheduledFetchSettings, ScheduledFetchDraft, ScheduledFetchSettings>({
+      server: sf,
+      toDraft,
+      mutationFn: updateScheduledFetchSettings,
+      selectServer: (next) => next.scheduledFetch,
+      successMessage: '定时拉取设置已保存',
+    })
 
   const dirty = draft.interval !== saved.interval || draft.window !== saved.window
   const summary = sf.windowMs > 0 ? `有效窗口 ${formatMillis(sf.windowMs)}` : '关闭'
-  const errorMessage = validationError ?? save.error?.message ?? null
-
-  function clearError() {
-    if (validationError) setValidationError(null)
-    if (save.error) save.reset()
-  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (!dirty || save.isPending) return
 
-    // 未改动输入框时直接提交后端原始精确毫秒，避免展示位截断篡改未编辑字段
-    let intervalMs: number
-    if (draft.interval === saved.interval) {
-      intervalMs = sf.intervalMs
-    } else {
-      const parsed = parseDurationMs(draft.interval, MS_PER_HOUR)
-      if (parsed === null || parsed < 1) {
-        setValidationError('定时拉取间隔必须大于 0')
-        return
-      }
-      intervalMs = parsed
+    const intervalMs = resolveDurationMs(draft.interval, saved.interval, sf.intervalMs, MS_PER_HOUR)
+    if (intervalMs === null) {
+      setValidationError('定时拉取间隔必须大于 0')
+      return
     }
 
-    let windowMs: number
-    if (draft.window === saved.window) {
-      windowMs = sf.windowMs
-    } else {
-      const parsed = parseDurationMs(draft.window, MS_PER_DAY)
-      if (parsed === null || parsed < 0) {
-        setValidationError('定时拉取有效窗口不能为负数（设为 0 关闭）')
-        return
-      }
-      windowMs = parsed
+    const windowMs = resolveDurationMs(draft.window, saved.window, sf.windowMs, MS_PER_DAY, 0)
+    if (windowMs === null) {
+      setValidationError('定时拉取有效窗口不能为负数（设为 0 关闭）')
+      return
     }
 
     setValidationError(null)
@@ -103,57 +67,43 @@ export function ScheduledFetchCard({ settings }: { settings: Settings }) {
     <CollapsibleSettingsCard title="定时拉取" summary={summary}>
       <form className="grid gap-3" noValidate onSubmit={handleSubmit}>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="grid gap-1.5">
-            <label htmlFor={intervalId} className="text-sm font-medium">
-              基础间隔
-            </label>
-            <div className="flex items-center gap-2">
-              <Input
-                id={intervalId}
-                type="number"
-                min={0}
-                step="any"
-                inputMode="decimal"
-                value={draft.interval}
-                disabled={save.isPending}
-                onChange={(e) => {
-                  patchDraft({ interval: e.target.value })
-                  clearError()
-                }}
-                className="min-w-0 flex-1 tabular-nums"
-              />
-              <span className="shrink-0 text-sm text-muted-foreground">小时</span>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              绑定建出后按 1× / 2× / 4× / 8× 阶梯放宽的基础间隔
-            </p>
-          </div>
+          <UnitField
+            label="基础间隔"
+            unit="小时"
+            type="number"
+            min={0}
+            step="any"
+            inputMode="decimal"
+            value={draft.interval}
+            disabled={save.isPending}
+            onValueChange={(value) => updateDraft({ interval: value })}
+            className="tabular-nums"
+            unitClassName="text-sm"
+            helperText={
+              <p className="text-xs text-muted-foreground">
+                绑定建出后按 1× / 2× / 4× / 8× 阶梯放宽的基础间隔
+              </p>
+            }
+          />
 
-          <div className="grid gap-1.5">
-            <label htmlFor={windowId} className="text-sm font-medium">
-              有效窗口
-            </label>
-            <div className="flex items-center gap-2">
-              <Input
-                id={windowId}
-                type="number"
-                min={0}
-                step="any"
-                inputMode="decimal"
-                value={draft.window}
-                disabled={save.isPending}
-                onChange={(e) => {
-                  patchDraft({ window: e.target.value })
-                  clearError()
-                }}
-                className="min-w-0 flex-1 tabular-nums"
-              />
-              <span className="shrink-0 text-sm text-muted-foreground">天</span>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              绑定建出后多久内参与定时拉取，设为 0 关闭定时拉取
-            </p>
-          </div>
+          <UnitField
+            label="有效窗口"
+            unit="天"
+            type="number"
+            min={0}
+            step="any"
+            inputMode="decimal"
+            value={draft.window}
+            disabled={save.isPending}
+            onValueChange={(value) => updateDraft({ window: value })}
+            className="tabular-nums"
+            unitClassName="text-sm"
+            helperText={
+              <p className="text-xs text-muted-foreground">
+                绑定建出后多久内参与定时拉取，设为 0 关闭定时拉取
+              </p>
+            }
+          />
         </div>
 
         <p className="text-xs text-muted-foreground">当前规则：{scheduledFetchRuleText(sf)}</p>
@@ -165,7 +115,7 @@ export function ScheduledFetchCard({ settings }: { settings: Settings }) {
           </Button>
         </div>
 
-        {errorMessage && <ErrorNote onClose={clearError}>{errorMessage}</ErrorNote>}
+        {errorMessage && <ErrorNote onClose={clearErrors}>{errorMessage}</ErrorNote>}
       </form>
     </CollapsibleSettingsCard>
   )
