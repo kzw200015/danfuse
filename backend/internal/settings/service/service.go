@@ -5,17 +5,9 @@
 //   - service.go：Group 枚举、Snapshot、Service 骨架、内存缓存、按组 diff 与锁外通知、定时刷新入口
 //   - settings.go：无锁同步读取当前快照、单查询全量刷库同步（Snapshot / Refresh）与行映射
 //   - bootstrap.go：服务启动时逐组按行存在判定导入遗留配置或写入默认值，并返回初始完整快照
-//   - dandanplay.go：弹弹 API 访问令牌更新
-//   - ch_convert.go：简繁转换策略更新
+//   - general.go：常规与后台调度设置更新（弹弹 API 令牌、简繁转换、定时同步、追更、定时拉取、弹幕文件上限）
+//   - sources.go：四个远端弹幕源配置更新（B 站、动画疯、Animeko、弹弹play）
 //   - catalog_source.go：目录源（Jellyfin）保存与连接测试
-//   - sync.go：定时同步间隔与保留次数更新
-//   - scheduled_fetch.go：定时拉取设置更新
-//   - follow.go：季绑定追更设置更新
-//   - danmaku_file.go：弹幕文件上传上限更新
-//   - source_bilibili.go：B 站远端弹幕源配置更新
-//   - source_bahamut.go：动画疯远端弹幕源配置更新
-//   - source_animeko.go：Animeko 远端弹幕源配置更新
-//   - source_dandanplay.go：弹弹play 远端弹幕源配置更新
 package service
 
 import (

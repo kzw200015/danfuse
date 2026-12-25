@@ -172,7 +172,7 @@ func (s *Service) TestCatalogSource(ctx context.Context, input TestCatalogSource
 
 	listTimeout := config.Defaults().CatalogSource.Jellyfin.ListTimeout
 	if input.ListTimeout != nil {
-		if *input.ListTimeout < time.Millisecond {
+		if err := config.ValidatePositiveDuration("catalog_source.jellyfin.list_timeout", *input.ListTimeout); err != nil {
 			return nil, apierr.ErrBadRequest.WithMessage("列表超时必须大于 0")
 		}
 		listTimeout = *input.ListTimeout
@@ -247,10 +247,10 @@ func normalizeAndValidateJellyfinInput(in UpdateJellyfinInput) (config.Jellyfin,
 	if len(libraries) == 0 {
 		return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("请至少配置一个媒体库")
 	}
-	if in.ListTimeout < time.Millisecond {
+	if err := config.ValidatePositiveDuration("catalog_source.jellyfin.list_timeout", in.ListTimeout); err != nil {
 		return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("列表超时必须大于 0")
 	}
-	if in.PosterTimeout < time.Millisecond {
+	if err := config.ValidatePositiveDuration("catalog_source.jellyfin.poster_timeout", in.PosterTimeout); err != nil {
 		return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("海报超时必须大于 0")
 	}
 

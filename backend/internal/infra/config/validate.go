@@ -147,10 +147,10 @@ func (cs CatalogSource) Validate() error {
 		if len(jf.Libraries) == 0 {
 			return errors.New("config: catalog_source.jellyfin.libraries is required")
 		}
-		if err := validatePositiveDuration("catalog_source.jellyfin.list_timeout", jf.ListTimeout); err != nil {
+		if err := ValidatePositiveDuration("catalog_source.jellyfin.list_timeout", jf.ListTimeout); err != nil {
 			return err
 		}
-		if err := validatePositiveDuration("catalog_source.jellyfin.poster_timeout", jf.PosterTimeout); err != nil {
+		if err := ValidatePositiveDuration("catalog_source.jellyfin.poster_timeout", jf.PosterTimeout); err != nil {
 			return err
 		}
 		return nil
@@ -160,7 +160,7 @@ func (cs CatalogSource) Validate() error {
 }
 
 func (s Sync) Validate() error {
-	if err := validateNonNegativeDuration("sync.interval", s.Interval); err != nil {
+	if err := ValidateNonNegativeDuration("sync.interval", s.Interval); err != nil {
 		return err
 	}
 	if s.KeepRuns < 1 {
@@ -170,26 +170,17 @@ func (s Sync) Validate() error {
 }
 
 func (f Follow) Validate() error {
-	if err := validatePositiveDuration("follow.scan_interval", f.ScanInterval); err != nil {
+	if err := ValidatePositiveDuration("follow.scan_interval", f.ScanInterval); err != nil {
 		return err
 	}
-	return validatePositiveDuration("follow.check_interval", f.CheckInterval)
+	return ValidatePositiveDuration("follow.check_interval", f.CheckInterval)
 }
 
 func (sf ScheduledFetch) Validate() error {
-	if err := validatePositiveDuration("scheduled_fetch.interval", sf.Interval); err != nil {
+	if err := ValidateScheduledFetchInterval(sf.Interval); err != nil {
 		return err
 	}
-	if sf.Interval > MaxScheduledFetchInterval {
-		return errors.New("config: scheduled_fetch.interval exceeds safe maximum")
-	}
-	if sf.Window < 0 {
-		return errors.New("config: scheduled_fetch.window must not be negative (0 disables scheduled fetching)")
-	}
-	if sf.Window > 0 && sf.Window < time.Millisecond {
-		return errors.New("config: scheduled_fetch.window must be 0 or at least 1ms")
-	}
-	return nil
+	return ValidateNonNegativeDuration("scheduled_fetch.window", sf.Window)
 }
 
 func (b Bilibili) Validate() error {
@@ -199,10 +190,7 @@ func (b Bilibili) Validate() error {
 	if err := validateSourceRateLimit("sources.bilibili", b.RequestsPerSecond, b.Burst, b.RequestTimeout); err != nil {
 		return err
 	}
-	if b.FetchConcurrency < 1 || b.FetchConcurrency > math.MaxInt32 {
-		return errors.New("config: sources.bilibili.fetch_concurrency must be between 1 and MaxInt32")
-	}
-	return nil
+	return ValidatePositiveInt32("sources.bilibili.fetch_concurrency", b.FetchConcurrency)
 }
 
 func (b Bahamut) Validate() error {
@@ -297,7 +285,8 @@ func (d Database) validate() error {
 	return nil
 }
 
-func validatePositiveDuration(key string, d time.Duration) error {
+// ValidatePositiveDuration 校验正时长参数（必须 >= 1ms）。
+func ValidatePositiveDuration(key string, d time.Duration) error {
 	if d <= 0 {
 		return fmt.Errorf("config: %s must be positive", key)
 	}
@@ -307,7 +296,8 @@ func validatePositiveDuration(key string, d time.Duration) error {
 	return nil
 }
 
-func validateNonNegativeDuration(key string, d time.Duration) error {
+// ValidateNonNegativeDuration 校验非负时长参数（0 表示关闭，否则必须 >= 1ms）。
+func ValidateNonNegativeDuration(key string, d time.Duration) error {
 	if d < 0 {
 		return fmt.Errorf("config: %s must not be negative", key)
 	}
@@ -317,25 +307,52 @@ func validateNonNegativeDuration(key string, d time.Duration) error {
 	return nil
 }
 
+// ValidateScheduledFetchInterval 校验定时拉取基础间隔（>= 1ms 且不超过阶梯退避安全上限）。
+func ValidateScheduledFetchInterval(d time.Duration) error {
+	if err := ValidatePositiveDuration("scheduled_fetch.interval", d); err != nil {
+		return err
+	}
+	if d > MaxScheduledFetchInterval {
+		return errors.New("config: scheduled_fetch.interval exceeds safe maximum")
+	}
+	return nil
+}
+
+// ValidateRequestsPerSecond 校验平均请求速率（必须为大于 0 的有限浮点数）。
+func ValidateRequestsPerSecond(key string, rps float64) error {
+	// !(rps > 0) 同时拦截 NaN 和非正数，IsInf 拦截 +Inf，避免穿透后破坏 rate.Limiter。
+	if !(rps > 0) || math.IsInf(rps, 0) {
+		return fmt.Errorf("config: %s must be positive", key)
+	}
+	return nil
+}
+
+// ValidatePositiveInt32 校验正 int32 整数参数（1 <= v <= math.MaxInt32）。
+func ValidatePositiveInt32(key string, v int) error {
+	if v < 1 || v > math.MaxInt32 {
+		return fmt.Errorf("config: %s must be between 1 and MaxInt32", key)
+	}
+	return nil
+}
+
 func validateSourceEndpoint(prefix, baseURL string, rateLimit time.Duration, proxy string) error {
 	if err := ValidateHTTPURL(prefix+".base_url", baseURL); err != nil {
 		return err
 	}
-	if err := validatePositiveDuration(prefix+".rate_limit", rateLimit); err != nil {
+	if err := ValidatePositiveDuration(prefix+".rate_limit", rateLimit); err != nil {
 		return err
 	}
 	return ValidateProxyURL(prefix+".proxy", proxy)
 }
 
 func validateSourceRateLimit(prefix string, rps float64, burst int, timeout time.Duration) error {
-	// !(rps > 0) 同时拦截 NaN 和非正数，IsInf 拦截 +Inf，避免穿透后破坏 rate.Limiter。
-	if !(rps > 0) || math.IsInf(rps, 0) {
-		return fmt.Errorf("config: %s.requests_per_second must be positive", prefix)
+	if err := ValidateRequestsPerSecond(prefix+".requests_per_second", rps); err != nil {
+		return err
 	}
-	if burst < 1 || burst > math.MaxInt32 {
-		return fmt.Errorf("config: %s.burst must be between 1 and MaxInt32", prefix)
+	if err := ValidatePositiveInt32(prefix+".burst", burst); err != nil {
+		return err
 	}
-	return validatePositiveDuration(prefix+".request_timeout", timeout)
+	return ValidatePositiveDuration(prefix+".request_timeout", timeout)
 }
 
 // isCookieOctet RFC 6265 允许出现在 Cookie 值里的字符：可见的 ASCII 字符，除去 " , ; \。
