@@ -34,6 +34,8 @@ const (
 	LockSeasonBinding LockNamespace = 2
 	// LockBinding 身份为 (bindingID)，串行化同一绑定的弹幕写入、文件集增删、改标题与删除操作。
 	LockBinding LockNamespace = 3
+	// LockCatalogSource 目录源设置锁（无身份 ID），串行化 catalog_source_settings 与种类子表的启停和保存事务。
+	LockCatalogSource LockNamespace = 4
 )
 
 // LockKey 表示事务级咨询锁的目标身份：命名空间 + 整数身份列表或动态字符串键。

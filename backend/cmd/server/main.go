@@ -12,6 +12,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
 func main() {
@@ -70,6 +71,10 @@ func run(configPath string, migrateOnly bool) error {
 		if err != nil {
 			return err
 		}
+	}
+
+	if err := settingssvc.NewService(pool, log).Bootstrap(ctx, cfg); err != nil {
+		return err
 	}
 
 	return app.New(cfg, log, logBuf, pool).Run(ctx)

@@ -1,9 +1,14 @@
 // Package config 基于 viper 加载应用配置：配置文件 + 环境变量覆盖。
+// 配置分为两层：
+//   - 启动配置（server、log、database）：加载期强制 fail-fast 校验，变更需重启；
+//   - 遗留业务配置（7 组业务段）：兼容解析并探测外部显式传入的非空残留，供首次启动自动迁入数据库；
+//     加载期不因遗留配置残缺或非法阻断启动，仅在目标设置表尚未初始化时按组规整与严格校验。
 package config
 
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"os"
@@ -18,6 +23,155 @@ import (
 // envPrefix 环境变量前缀，例如 DANFUSE_DATABASE_DSN 覆盖 database.dsn。
 const envPrefix = "DANFUSE"
 
+// LegacyGroup 标识一组可自动迁入数据库的遗留业务配置。
+type LegacyGroup string
+
+const (
+	LegacyGroupDandanplay       LegacyGroup = "dandanplay"
+	LegacyGroupCatalogSource    LegacyGroup = "catalog_source"
+	LegacyGroupSync             LegacyGroup = "sync"
+	LegacyGroupFollow           LegacyGroup = "follow"
+	LegacyGroupScheduledFetch   LegacyGroup = "scheduled_fetch"
+	LegacyGroupSourceBilibili   LegacyGroup = "sources.bilibili"
+	LegacyGroupSourceBahamut    LegacyGroup = "sources.bahamut"
+	LegacyGroupSourceAnimeko    LegacyGroup = "sources.animeko"
+	LegacyGroupSourceDandanplay LegacyGroup = "sources.dandanplay"
+	LegacyGroupDanmakuFile      LegacyGroup = "danmaku_file"
+)
+
+type legacyGroupSpec struct {
+	group LegacyGroup
+	keys  []string
+}
+
+// legacyGroupSpecs 按确定性顺序列出全部 10 组遗留业务配置及其键名清单。
+var legacyGroupSpecs = []legacyGroupSpec{
+	{
+		group: LegacyGroupDandanplay,
+		keys:  []string{"dandanplay.token"},
+	},
+	{
+		group: LegacyGroupCatalogSource,
+		keys: []string{
+			"catalog_source.kind",
+			"catalog_source.jellyfin.url",
+			"catalog_source.jellyfin.public_url",
+			"catalog_source.jellyfin.api_key",
+			"catalog_source.jellyfin.libraries",
+			"catalog_source.jellyfin.list_timeout",
+			"catalog_source.jellyfin.poster_timeout",
+		},
+	},
+	{
+		group: LegacyGroupSync,
+		keys:  []string{"sync.interval", "sync.keep_runs"},
+	},
+	{
+		group: LegacyGroupFollow,
+		keys:  []string{"follow.scan_interval", "follow.check_interval"},
+	},
+	{
+		group: LegacyGroupScheduledFetch,
+		keys:  []string{"scheduled_fetch.interval", "scheduled_fetch.window"},
+	},
+	{
+		group: LegacyGroupSourceBilibili,
+		keys: []string{
+			"sources.bilibili.sessdata",
+			"sources.bilibili.requests_per_second",
+			"sources.bilibili.burst",
+			"sources.bilibili.fetch_concurrency",
+			"sources.bilibili.request_timeout",
+		},
+	},
+	{
+		group: LegacyGroupSourceBahamut,
+		keys: []string{
+			"sources.bahamut.requests_per_second",
+			"sources.bahamut.burst",
+			"sources.bahamut.request_timeout",
+			"sources.bahamut.proxy",
+		},
+	},
+	{
+		group: LegacyGroupSourceAnimeko,
+		keys: []string{
+			"sources.animeko.base_url",
+			"sources.animeko.rate_limit",
+			"sources.animeko.proxy",
+		},
+	},
+	{
+		group: LegacyGroupSourceDandanplay,
+		keys: []string{
+			"sources.dandanplay.app_id",
+			"sources.dandanplay.app_secret",
+			"sources.dandanplay.with_related",
+			"sources.dandanplay.base_url",
+			"sources.dandanplay.rate_limit",
+			"sources.dandanplay.proxy",
+		},
+	},
+	{
+		group: LegacyGroupDanmakuFile,
+		keys: []string{
+			"danmaku_file.max_files",
+			"danmaku_file.max_file_mb",
+			"danmaku_file.max_upload_mb",
+			"danmaku_file.season_max_files",
+			"danmaku_file.season_max_upload_mb",
+		},
+	},
+}
+
+// LegacyState 记录兼容解析遗留业务配置时的探测结果与按组解码错误。
+// 仅在目标设置表尚未写入行（首次迁库）时校验对应组；已有行时跳过导入，若存在非空残留则汇总记录 WARN。
+type LegacyState struct {
+	residuals  map[LegacyGroup]bool
+	decodeErrs map[LegacyGroup]error
+}
+
+// HasResidual 返回指定遗留配置组是否探测到外部显式传入的非空值。
+func (s LegacyState) HasResidual(group LegacyGroup) bool {
+	return s.residuals[group]
+}
+
+// ResidualGroups 按固定顺序返回所有探测到非空外部残留的遗留配置组。
+func (s LegacyState) ResidualGroups() []LegacyGroup {
+	if len(s.residuals) == 0 {
+		return nil
+	}
+	groups := make([]LegacyGroup, 0, len(s.residuals))
+	for _, spec := range legacyGroupSpecs {
+		if s.residuals[spec.group] {
+			groups = append(groups, spec.group)
+		}
+	}
+	return groups
+}
+
+// DecodeErr 返回指定遗留配置组在加载期解码失败的错误（如有）。
+func (s LegacyState) DecodeErr(group LegacyGroup) error {
+	return s.decodeErrs[group]
+}
+
+// Equal 供 go-cmp 比较 LegacyState。
+func (s LegacyState) Equal(other LegacyState) bool {
+	if !maps.Equal(s.residuals, other.residuals) {
+		return false
+	}
+	if len(s.decodeErrs) != len(other.decodeErrs) {
+		return false
+	}
+	for k, err := range s.decodeErrs {
+		otherErr, ok := other.decodeErrs[k]
+		if !ok || err.Error() != otherErr.Error() {
+			return false
+		}
+	}
+	return true
+}
+
 type Config struct {
 	Server         Server         `mapstructure:"server"`
 	Log            Log            `mapstructure:"log"`
@@ -29,6 +183,7 @@ type Config struct {
 	ScheduledFetch ScheduledFetch `mapstructure:"scheduled_fetch"`
 	Sources        Sources        `mapstructure:"sources"`
 	DanmakuFile    DanmakuFile    `mapstructure:"danmaku_file"`
+	Legacy         LegacyState    `mapstructure:"-"`
 }
 
 // Sources 远端弹幕源适配器的配置。
@@ -116,7 +271,7 @@ type ScheduledFetch struct {
 
 // Bilibili B 站源适配器。
 type Bilibili struct {
-	// Sessdata 可选的 B 站登录凭据（浏览器 Cookie 里 SESSDATA 的值），只作为 Cookie 发给 B 站，不写日志、不入库。
+	// Sessdata 可选的 B 站登录凭据（浏览器 Cookie 里 SESSDATA 的值），只作为 Cookie 发给 B 站，不写日志。
 	// 未配置时以未登录的身份拉取，弹幕可能不全。
 	Sessdata string `mapstructure:"sessdata"`
 	// RequestsPerSecond 请求 B 站的平均速率上限（全局令牌桶，所有绑定共用，空闲之后允许连发几个请求），可以是小数。被 B 站限流时调小
@@ -153,9 +308,9 @@ type Animeko struct {
 
 // DandanplaySource 弹弹play 远端弹幕源适配器（区别于对外提供弹弹 API 的顶层 Dandanplay 配置）。
 type DandanplaySource struct {
-	// AppID 弹弹play 开放平台 AppId，仅用于请求头鉴权，不写日志、不入库。
+	// AppID 弹弹play 开放平台 AppId，仅用于请求头鉴权，不写日志。
 	AppID string `mapstructure:"app_id"`
-	// AppSecret 弹弹play 开放平台 AppSecret，仅用于签名鉴权，不写日志、不入库。
+	// AppSecret 弹弹play 开放平台 AppSecret，仅用于签名鉴权，不写日志。
 	AppSecret string `mapstructure:"app_secret"`
 	// WithRelated 拉取弹幕时是否同时拉取关联的第三方平台弹幕（默认开启）。
 	WithRelated bool `mapstructure:"with_related"`
@@ -181,7 +336,7 @@ type DanmakuFile struct {
 var tokenPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]*$`)
 
 // Defaults 全部取默认值的配置：不读配置文件和环境变量，也不校验（database.dsn 为空）。
-// 测试用它构造适配器和 service，只改关心的字段，不手抄默认值。
+// 测试和系统设置初始化用它取得默认值，不手抄默认值。
 func Defaults() Config {
 	v := viper.New()
 	setDefaults(v)
@@ -193,31 +348,61 @@ func Defaults() Config {
 }
 
 // Load 读取配置。path 为空时仅使用默认值和环境变量。
+// 加载期仅对启动配置（server、log、database）、未知 YAML 键与历史顶层 bilibili 键/旧环境变量做 fail-fast 校验；
+// 7 组遗留业务配置按组兼容解码并探测外部非空残留，不阻断已迁库实例启动。
 func Load(path string) (*Config, error) {
 	if err := checkLegacyEnv(); err != nil {
 		return nil, err
+	}
+
+	var fileViper *viper.Viper
+	if path != "" {
+		fileViper = viper.New()
+		fileViper.SetConfigFile(path)
+		if err := fileViper.ReadInConfig(); err != nil {
+			return nil, fmt.Errorf("read config %s: %w", path, err)
+		}
+		// viper 的 AllKeys 会跳过空映射（bilibili: {}），InConfig 与 AllKeys 合并拦截。
+		if fileViper.InConfig("bilibili") || slices.Contains(fileViper.AllKeys(), "bilibili") {
+			return nil, errors.New(`config: legacy top-level key "bilibili" is no longer supported; use "sources.bilibili" instead`)
+		}
+		if err := validateKnownYAMLKeys(fileViper); err != nil {
+			return nil, err
+		}
 	}
 
 	v, err := readConfig(path)
 	if err != nil {
 		return nil, err
 	}
-	if path != "" {
-		// viper 的 UnmarshalExact 只校验叶子键，空映射（bilibili: {}）和空值（bilibili:）会悄悄跳过；
-		// 前者在 InConfig 为 true，后者会进入 AllKeys，两者合并拦截。
-		if v.InConfig("bilibili") || slices.Contains(v.AllKeys(), "bilibili") {
-			return nil, errors.New(`config: legacy top-level key "bilibili" is no longer supported; use "sources.bilibili" instead`)
+
+	cfg := Defaults()
+
+	var startup struct {
+		Server   Server   `mapstructure:"server"`
+		Log      Log      `mapstructure:"log"`
+		Database Database `mapstructure:"database"`
+	}
+	if err := v.Unmarshal(&startup); err != nil {
+		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+	cfg.Server = startup.Server
+	cfg.Log = startup.Log
+	cfg.Database = startup.Database
+	cfg.normalizeStartup()
+	if err := cfg.validateStartup(); err != nil {
+		return nil, err
+	}
+
+	decodeErrs := cfg.decodeLegacyGroups(v)
+	residuals := detectLegacyResiduals(fileViper)
+	if len(residuals) > 0 || len(decodeErrs) > 0 {
+		cfg.Legacy = LegacyState{
+			residuals:  residuals,
+			decodeErrs: decodeErrs,
 		}
 	}
 
-	var cfg Config
-	if err := v.UnmarshalExact(&cfg); err != nil {
-		return nil, fmt.Errorf("unmarshal config: %w", err)
-	}
-	cfg.normalize()
-	if err := cfg.validate(); err != nil {
-		return nil, err
-	}
 	return &cfg, nil
 }
 
@@ -257,10 +442,9 @@ func readConfig(path string) (*viper.Viper, error) {
 	return v, nil
 }
 
-// setDefaults 为所有配置项设置默认值。默认值面向生产：不传 -config 时（镜像里就是这样运行的）只用默认值和环境变量。
-// configs/config.example.yaml 列出全部配置项，取值与这里一致（config_test 检查两者同步）。
-// 注意：viper 的 AutomaticEnv 只对已知 key 生效，新增配置项时务必在这里登记默认值，环境变量才能覆盖。
-func setDefaults(v *viper.Viper) {
+// setStartupDefaults 为启动配置（server、log、database）设置默认值。
+// configs/config.example.yaml 只列出启动配置项，取值与这里一致（config_test 检查两者同步）。
+func setStartupDefaults(v *viper.Viper) {
 	v.SetDefault("server.addr", ":8080")
 	v.SetDefault("server.graceful_timeout", 10*time.Second)
 	// 上传整季弹幕文件（默认上限 200 MB）和当场拉取、导出弹幕都可能耗时较长，默认不限制整次请求的读、写超时（0 表示不限）；
@@ -283,7 +467,10 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("database.connect_timeout", 10*time.Second)
 	v.SetDefault("database.auto_migrate", true)
 	v.SetDefault("database.migrate_timeout", 5*time.Minute)
+}
 
+// setLegacyDefaults 为 7 组遗留业务配置设置默认值，确保 viper AutomaticEnv 仍能兼容覆盖并供首次迁库使用。
+func setLegacyDefaults(v *viper.Viper) {
 	v.SetDefault("dandanplay.token", "")
 
 	v.SetDefault("catalog_source.kind", "")
@@ -332,22 +519,265 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("danmaku_file.season_max_upload_mb", 200)
 }
 
-// normalize 在校验之前规整配置值：去掉首尾空白、统一大小写；url 去掉末尾的 /；媒体库名丢弃空项（例如环境变量末尾多了逗号）。
-func (c *Config) normalize() {
+func setDefaults(v *viper.Viper) {
+	setStartupDefaults(v)
+	setLegacyDefaults(v)
+}
+
+func validateKnownYAMLKeys(fileViper *viper.Viper) error {
+	defaults := viper.New()
+	setDefaults(defaults)
+	knownLeaves := make(map[string]bool)
+	knownPrefixes := make(map[string]bool)
+	for _, key := range defaults.AllKeys() {
+		knownLeaves[key] = true
+		parts := strings.Split(key, ".")
+		for i := 1; i < len(parts); i++ {
+			knownPrefixes[strings.Join(parts[:i], ".")] = true
+		}
+	}
+	allKeys := fileViper.AllKeys()
+	slices.Sort(allKeys)
+	for _, key := range allKeys {
+		if !knownLeaves[key] && !knownPrefixes[key] {
+			return fmt.Errorf("unmarshal config: unknown config key %q", key)
+		}
+	}
+	return walkYAMLSettings("", fileViper.AllSettings(), knownLeaves, knownPrefixes)
+}
+
+func walkYAMLSettings(prefix string, m map[string]any, knownLeaves, knownPrefixes map[string]bool) error {
+	keys := slices.Sorted(maps.Keys(m))
+	for _, k := range keys {
+		full := k
+		if prefix != "" {
+			full = prefix + "." + k
+		}
+		val := m[k]
+		if sub, ok := val.(map[string]any); ok {
+			if !knownPrefixes[full] {
+				return fmt.Errorf("unmarshal config: unknown config key %q", full)
+			}
+			if err := walkYAMLSettings(full, sub, knownLeaves, knownPrefixes); err != nil {
+				return err
+			}
+			continue
+		}
+		if !knownLeaves[full] && !knownPrefixes[full] {
+			return fmt.Errorf("unmarshal config: unknown config key %q", full)
+		}
+	}
+	return nil
+}
+
+func (c *Config) decodeLegacyGroups(v *viper.Viper) map[LegacyGroup]error {
+	var errs map[LegacyGroup]error
+	recordErr := func(group LegacyGroup, err error) {
+		if err == nil {
+			return
+		}
+		if errs == nil {
+			errs = make(map[LegacyGroup]error)
+		}
+		errs[group] = fmt.Errorf("config: decode %s: %w", group, err)
+	}
+
+	{
+		var dst struct {
+			Dandanplay Dandanplay `mapstructure:"dandanplay"`
+		}
+		if err := v.Unmarshal(&dst); err != nil {
+			recordErr(LegacyGroupDandanplay, err)
+		} else {
+			c.Dandanplay = dst.Dandanplay
+			c.Dandanplay.Normalize()
+		}
+	}
+	{
+		var dst struct {
+			CatalogSource CatalogSource `mapstructure:"catalog_source"`
+		}
+		if err := v.Unmarshal(&dst); err != nil {
+			recordErr(LegacyGroupCatalogSource, err)
+		} else {
+			c.CatalogSource = dst.CatalogSource
+			c.CatalogSource.Normalize()
+		}
+	}
+	{
+		var dst struct {
+			Sync Sync `mapstructure:"sync"`
+		}
+		if err := v.Unmarshal(&dst); err != nil {
+			recordErr(LegacyGroupSync, err)
+		} else {
+			c.Sync = dst.Sync
+		}
+	}
+	{
+		var dst struct {
+			Follow Follow `mapstructure:"follow"`
+		}
+		if err := v.Unmarshal(&dst); err != nil {
+			recordErr(LegacyGroupFollow, err)
+		} else {
+			c.Follow = dst.Follow
+		}
+	}
+	{
+		var dst struct {
+			ScheduledFetch ScheduledFetch `mapstructure:"scheduled_fetch"`
+		}
+		if err := v.Unmarshal(&dst); err != nil {
+			recordErr(LegacyGroupScheduledFetch, err)
+		} else {
+			c.ScheduledFetch = dst.ScheduledFetch
+		}
+	}
+	{
+		var dst struct {
+			Sources struct {
+				Bilibili Bilibili `mapstructure:"bilibili"`
+			} `mapstructure:"sources"`
+		}
+		if err := v.Unmarshal(&dst); err != nil {
+			recordErr(LegacyGroupSourceBilibili, err)
+		} else {
+			c.Sources.Bilibili = dst.Sources.Bilibili
+			c.Sources.Bilibili.Normalize()
+		}
+	}
+	{
+		var dst struct {
+			Sources struct {
+				Bahamut Bahamut `mapstructure:"bahamut"`
+			} `mapstructure:"sources"`
+		}
+		if err := v.Unmarshal(&dst); err != nil {
+			recordErr(LegacyGroupSourceBahamut, err)
+		} else {
+			c.Sources.Bahamut = dst.Sources.Bahamut
+			c.Sources.Bahamut.Normalize()
+		}
+	}
+	{
+		var dst struct {
+			Sources struct {
+				Animeko Animeko `mapstructure:"animeko"`
+			} `mapstructure:"sources"`
+		}
+		if err := v.Unmarshal(&dst); err != nil {
+			recordErr(LegacyGroupSourceAnimeko, err)
+		} else {
+			c.Sources.Animeko = dst.Sources.Animeko
+			c.Sources.Animeko.Normalize()
+		}
+	}
+	{
+		var dst struct {
+			Sources struct {
+				Dandanplay DandanplaySource `mapstructure:"dandanplay"`
+			} `mapstructure:"sources"`
+		}
+		if err := v.Unmarshal(&dst); err != nil {
+			recordErr(LegacyGroupSourceDandanplay, err)
+		} else {
+			c.Sources.Dandanplay = dst.Sources.Dandanplay
+			c.Sources.Dandanplay.Normalize()
+		}
+	}
+	{
+		var dst struct {
+			DanmakuFile DanmakuFile `mapstructure:"danmaku_file"`
+		}
+		if err := v.Unmarshal(&dst); err != nil {
+			recordErr(LegacyGroupDanmakuFile, err)
+		} else {
+			c.DanmakuFile = dst.DanmakuFile
+		}
+	}
+	return errs
+}
+
+func detectLegacyResiduals(fileViper *viper.Viper) map[LegacyGroup]bool {
+	var residuals map[LegacyGroup]bool
+	mark := func(g LegacyGroup) {
+		if residuals == nil {
+			residuals = make(map[LegacyGroup]bool)
+		}
+		residuals[g] = true
+	}
+
+	for _, spec := range legacyGroupSpecs {
+		found := false
+		for _, key := range spec.keys {
+			envKey := envPrefix + "_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
+			if val, ok := os.LookupEnv(envKey); ok && strings.TrimSpace(val) != "" {
+				found = true
+				break
+			}
+			if fileViper != nil && fileViper.InConfig(key) && hasNonEmptyYAMLValue(fileViper.Get(key)) {
+				found = true
+				break
+			}
+		}
+		// 兼容将整个配置段写成非映射标量的异常残留（如 sync: "bad"）
+		if !found && fileViper != nil && fileViper.InConfig(string(spec.group)) {
+			val := fileViper.Get(string(spec.group))
+			if _, isMap := val.(map[string]any); !isMap && hasNonEmptyYAMLValue(val) {
+				found = true
+			}
+		}
+		if found {
+			mark(spec.group)
+		}
+	}
+	return residuals
+}
+
+func hasNonEmptyYAMLValue(v any) bool {
+	switch val := v.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(val) != ""
+	case []string:
+		return slices.ContainsFunc(val, func(elem string) bool {
+			return strings.TrimSpace(elem) != ""
+		})
+	case []any:
+		return slices.ContainsFunc(val, hasNonEmptyYAMLValue)
+	case map[string]any:
+		for _, elem := range val {
+			if hasNonEmptyYAMLValue(elem) {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
+}
+
+func (c *Config) normalizeStartup() {
 	c.Server.Addr = strings.TrimSpace(c.Server.Addr)
 	c.Log.Level = strings.ToLower(strings.TrimSpace(c.Log.Level))
 	c.Log.Format = strings.ToLower(strings.TrimSpace(c.Log.Format))
 	c.Database.DSN = strings.TrimSpace(c.Database.DSN)
+}
 
-	c.Sources.Bilibili.Sessdata = strings.TrimSpace(c.Sources.Bilibili.Sessdata)
-	c.Sources.Bahamut.Proxy = strings.TrimSpace(c.Sources.Bahamut.Proxy)
-	c.Sources.Animeko.BaseURL = strings.TrimRight(strings.TrimSpace(c.Sources.Animeko.BaseURL), "/")
-	c.Sources.Animeko.Proxy = strings.TrimSpace(c.Sources.Animeko.Proxy)
-	c.Sources.Dandanplay.AppID = strings.TrimSpace(c.Sources.Dandanplay.AppID)
-	c.Sources.Dandanplay.AppSecret = strings.TrimSpace(c.Sources.Dandanplay.AppSecret)
-	c.Sources.Dandanplay.BaseURL = strings.TrimRight(strings.TrimSpace(c.Sources.Dandanplay.BaseURL), "/")
-	c.Sources.Dandanplay.Proxy = strings.TrimSpace(c.Sources.Dandanplay.Proxy)
-	jf := &c.CatalogSource.Jellyfin
+func (c *Config) validateStartup() error {
+	if err := c.validateServerAndLog(); err != nil {
+		return err
+	}
+	return c.Database.validate()
+}
+
+// Normalize 规整各组遗留业务配置（去掉首尾空白、去掉 URL 末尾斜杠、丢弃空白媒体库名）。
+func (d *Dandanplay) Normalize() {}
+
+func (cs *CatalogSource) Normalize() {
+	jf := &cs.Jellyfin
 	jf.URL = strings.TrimRight(strings.TrimSpace(jf.URL), "/")
 	jf.PublicURL = strings.TrimRight(strings.TrimSpace(jf.PublicURL), "/")
 	libraries := make([]string, 0, len(jf.Libraries))
@@ -359,24 +789,165 @@ func (c *Config) normalize() {
 	jf.Libraries = libraries
 }
 
-func (c *Config) validate() error {
-	if err := c.validateServerAndLog(); err != nil {
+func (b *Bilibili) Normalize() {
+	b.Sessdata = strings.TrimSpace(b.Sessdata)
+}
+
+func (b *Bahamut) Normalize() {
+	b.Proxy = strings.TrimSpace(b.Proxy)
+}
+
+func (a *Animeko) Normalize() {
+	a.BaseURL = strings.TrimRight(strings.TrimSpace(a.BaseURL), "/")
+	a.Proxy = strings.TrimSpace(a.Proxy)
+}
+
+func (d *DandanplaySource) Normalize() {
+	d.AppID = strings.TrimSpace(d.AppID)
+	d.AppSecret = strings.TrimSpace(d.AppSecret)
+	d.BaseURL = strings.TrimRight(strings.TrimSpace(d.BaseURL), "/")
+	d.Proxy = strings.TrimSpace(d.Proxy)
+}
+
+// ValidateLegacyGroup 规整并严格校验指定遗留配置组（包括加载期的类型解码错误），供首次自动迁库使用。
+func (c *Config) ValidateLegacyGroup(group LegacyGroup) error {
+	if err := c.Legacy.DecodeErr(group); err != nil {
 		return err
 	}
-	if err := c.validateDatabase(); err != nil {
-		return err
+	switch group {
+	case LegacyGroupDandanplay:
+		c.Dandanplay.Normalize()
+		return c.Dandanplay.Validate()
+	case LegacyGroupCatalogSource:
+		c.CatalogSource.Normalize()
+		return c.CatalogSource.Validate()
+	case LegacyGroupSync:
+		return c.Sync.Validate()
+	case LegacyGroupFollow:
+		return c.Follow.Validate()
+	case LegacyGroupScheduledFetch:
+		return c.ScheduledFetch.Validate()
+	case LegacyGroupSourceBilibili:
+		c.Sources.Bilibili.Normalize()
+		return c.Sources.Bilibili.Validate()
+	case LegacyGroupSourceBahamut:
+		c.Sources.Bahamut.Normalize()
+		return c.Sources.Bahamut.Validate()
+	case LegacyGroupSourceAnimeko:
+		c.Sources.Animeko.Normalize()
+		return c.Sources.Animeko.Validate()
+	case LegacyGroupSourceDandanplay:
+		c.Sources.Dandanplay.Normalize()
+		return c.Sources.Dandanplay.Validate()
+	case LegacyGroupDanmakuFile:
+		return c.DanmakuFile.Validate()
+	default:
+		return fmt.Errorf("config: unknown legacy group %q", group)
 	}
+}
+
+func (d Dandanplay) Validate() error {
 	// "." 和 ".." 在路径里表示当前目录、上级目录，会被浏览器和反向代理改写
-	if t := c.Dandanplay.Token; !tokenPattern.MatchString(t) || t == "." || t == ".." {
+	if !tokenPattern.MatchString(d.Token) || d.Token == "." || d.Token == ".." {
 		return errors.New("config: dandanplay.token may only contain letters, digits, '-', '.', '_' and '~', and must not be '.' or '..'")
 	}
-	if err := c.validateCatalogAndJobs(); err != nil {
+	return nil
+}
+
+func (cs CatalogSource) Validate() error {
+	switch cs.Kind {
+	case "":
+		return nil
+	case KindJellyfin:
+		jf := cs.Jellyfin
+		if err := validateHTTPURL("catalog_source.jellyfin.url", jf.URL); err != nil {
+			return err
+		}
+		if jf.PublicURL != "" {
+			if err := validateHTTPURL("catalog_source.jellyfin.public_url", jf.PublicURL); err != nil {
+				return err
+			}
+		}
+		if jf.APIKey == "" {
+			return errors.New("config: catalog_source.jellyfin.api_key is required")
+		}
+		if len(jf.Libraries) == 0 {
+			return errors.New("config: catalog_source.jellyfin.libraries is required")
+		}
+		if err := validatePositiveDuration("catalog_source.jellyfin.list_timeout", jf.ListTimeout); err != nil {
+			return err
+		}
+		if err := validatePositiveDuration("catalog_source.jellyfin.poster_timeout", jf.PosterTimeout); err != nil {
+			return err
+		}
+		return nil
+	default:
+		return fmt.Errorf("config: catalog_source.kind must be empty or %q", KindJellyfin)
+	}
+}
+
+func (s Sync) Validate() error {
+	if err := validateNonNegativeDuration("sync.interval", s.Interval); err != nil {
 		return err
 	}
-	if err := c.validateSources(); err != nil {
+	if s.KeepRuns < 1 {
+		return errors.New("config: sync.keep_runs must be at least 1")
+	}
+	return nil
+}
+
+func (f Follow) Validate() error {
+	if err := validatePositiveDuration("follow.scan_interval", f.ScanInterval); err != nil {
 		return err
 	}
-	if df := c.DanmakuFile; df.MaxFiles < 1 || df.MaxFileMB < 1 || df.MaxUploadMB < 1 || df.SeasonMaxFiles < 1 || df.SeasonMaxUploadMB < 1 {
+	return validatePositiveDuration("follow.check_interval", f.CheckInterval)
+}
+
+func (sf ScheduledFetch) Validate() error {
+	if err := validatePositiveDuration("scheduled_fetch.interval", sf.Interval); err != nil {
+		return err
+	}
+	if sf.Window < 0 {
+		return errors.New("config: scheduled_fetch.window must not be negative (0 disables scheduled fetching)")
+	}
+	if sf.Window > 0 && sf.Window < time.Millisecond {
+		return errors.New("config: scheduled_fetch.window must be 0 or at least 1ms")
+	}
+	return nil
+}
+
+func (b Bilibili) Validate() error {
+	// 原样作为 Cookie 的值发送：只能是浏览器里看到的那一串（逗号编码成了 %2C）。
+	// 含有 Cookie 值不允许的字符时 net/http 会加引号或丢掉这些字符，登录态悄悄失效，不如校验时直接报错
+	if strings.ContainsFunc(b.Sessdata, func(r rune) bool { return !isCookieOctet(r) }) {
+		return errors.New("config: sources.bilibili.sessdata must be the cookie value as shown in the browser (no spaces, commas, semicolons, quotes or backslashes)")
+	}
+	if err := validateSourceRateLimit("sources.bilibili", b.RequestsPerSecond, b.Burst, b.RequestTimeout); err != nil {
+		return err
+	}
+	if b.FetchConcurrency < 1 {
+		return errors.New("config: sources.bilibili.fetch_concurrency must be at least 1")
+	}
+	return nil
+}
+
+func (b Bahamut) Validate() error {
+	if err := validateSourceRateLimit("sources.bahamut", b.RequestsPerSecond, b.Burst, b.RequestTimeout); err != nil {
+		return err
+	}
+	return validateProxyURL("sources.bahamut.proxy", b.Proxy)
+}
+
+func (a Animeko) Validate() error {
+	return validateSourceEndpoint("sources.animeko", a.BaseURL, a.RateLimit, a.Proxy)
+}
+
+func (d DandanplaySource) Validate() error {
+	return validateSourceEndpoint("sources.dandanplay", d.BaseURL, d.RateLimit, d.Proxy)
+}
+
+func (df DanmakuFile) Validate() error {
+	if df.MaxFiles < 1 || df.MaxFileMB < 1 || df.MaxUploadMB < 1 || df.SeasonMaxFiles < 1 || df.SeasonMaxUploadMB < 1 {
 		return errors.New("config: danmaku_file.max_files, max_file_mb, max_upload_mb, season_max_files and season_max_upload_mb must be at least 1")
 	}
 	return nil
@@ -420,10 +991,6 @@ func (c *Config) validateServerAndLog() error {
 	return nil
 }
 
-func (c *Config) validateDatabase() error {
-	return c.Database.validate()
-}
-
 func (d Database) validate() error {
 	if d.DSN == "" {
 		return errors.New("config: database.dsn is required")
@@ -452,81 +1019,22 @@ func (d Database) validate() error {
 	return nil
 }
 
-func (c *Config) validateCatalogAndJobs() error {
-	switch c.CatalogSource.Kind {
-	case "":
-	case KindJellyfin:
-		jf := c.CatalogSource.Jellyfin
-		if err := validateHTTPURL("catalog_source.jellyfin.url", jf.URL); err != nil {
-			return err
-		}
-		if jf.PublicURL != "" {
-			if err := validateHTTPURL("catalog_source.jellyfin.public_url", jf.PublicURL); err != nil {
-				return err
-			}
-		}
-		if jf.APIKey == "" {
-			return errors.New("config: catalog_source.jellyfin.api_key is required")
-		}
-		if len(jf.Libraries) == 0 {
-			return errors.New("config: catalog_source.jellyfin.libraries is required")
-		}
-		if jf.ListTimeout <= 0 {
-			return errors.New("config: catalog_source.jellyfin.list_timeout must be positive")
-		}
-		if jf.PosterTimeout <= 0 {
-			return errors.New("config: catalog_source.jellyfin.poster_timeout must be positive")
-		}
-	default:
-		return fmt.Errorf("config: catalog_source.kind must be empty or %q", KindJellyfin)
+func validatePositiveDuration(key string, d time.Duration) error {
+	if d <= 0 {
+		return fmt.Errorf("config: %s must be positive", key)
 	}
-	if c.Sync.Interval < 0 {
-		return errors.New("config: sync.interval must not be negative")
-	}
-	if c.Sync.Interval > 0 && c.CatalogSource.Kind == "" {
-		return errors.New("config: sync.interval requires catalog_source.kind")
-	}
-	if c.Sync.KeepRuns < 1 {
-		return errors.New("config: sync.keep_runs must be at least 1")
-	}
-	if c.Follow.ScanInterval <= 0 {
-		return errors.New("config: follow.scan_interval must be positive")
-	}
-	if c.Follow.CheckInterval <= 0 {
-		return errors.New("config: follow.check_interval must be positive")
-	}
-	if c.ScheduledFetch.Interval <= 0 {
-		return errors.New("config: scheduled_fetch.interval must be positive")
-	}
-	if c.ScheduledFetch.Window < 0 {
-		return errors.New("config: scheduled_fetch.window must not be negative (0 disables scheduled fetching)")
+	if d < time.Millisecond {
+		return fmt.Errorf("config: %s must be at least 1ms", key)
 	}
 	return nil
 }
 
-func (c *Config) validateSources() error {
-	// 原样作为 Cookie 的值发送：只能是浏览器里看到的那一串（逗号编码成了 %2C）。
-	// 含有 Cookie 值不允许的字符时 net/http 会加引号或丢掉这些字符，登录态悄悄失效，不如启动时就报错
-	if strings.ContainsFunc(c.Sources.Bilibili.Sessdata, func(r rune) bool { return !isCookieOctet(r) }) {
-		return errors.New("config: sources.bilibili.sessdata must be the cookie value as shown in the browser (no spaces, commas, semicolons, quotes or backslashes)")
+func validateNonNegativeDuration(key string, d time.Duration) error {
+	if d < 0 {
+		return fmt.Errorf("config: %s must not be negative", key)
 	}
-	if err := validateSourceRateLimit("sources.bilibili", c.Sources.Bilibili.RequestsPerSecond, c.Sources.Bilibili.Burst, c.Sources.Bilibili.RequestTimeout); err != nil {
-		return err
-	}
-	if c.Sources.Bilibili.FetchConcurrency < 1 {
-		return errors.New("config: sources.bilibili.fetch_concurrency must be at least 1")
-	}
-	if err := validateSourceRateLimit("sources.bahamut", c.Sources.Bahamut.RequestsPerSecond, c.Sources.Bahamut.Burst, c.Sources.Bahamut.RequestTimeout); err != nil {
-		return err
-	}
-	if err := validateProxyURL("sources.bahamut.proxy", c.Sources.Bahamut.Proxy); err != nil {
-		return err
-	}
-	if err := validateSourceEndpoint("sources.animeko", c.Sources.Animeko.BaseURL, c.Sources.Animeko.RateLimit, c.Sources.Animeko.Proxy); err != nil {
-		return err
-	}
-	if err := validateSourceEndpoint("sources.dandanplay", c.Sources.Dandanplay.BaseURL, c.Sources.Dandanplay.RateLimit, c.Sources.Dandanplay.Proxy); err != nil {
-		return err
+	if d > 0 && d < time.Millisecond {
+		return fmt.Errorf("config: %s must be 0 or at least 1ms", key)
 	}
 	return nil
 }
@@ -535,8 +1043,8 @@ func validateSourceEndpoint(prefix, baseURL string, rateLimit time.Duration, pro
 	if err := validateHTTPURL(prefix+".base_url", baseURL); err != nil {
 		return err
 	}
-	if rateLimit <= 0 {
-		return fmt.Errorf("config: %s.rate_limit must be positive", prefix)
+	if err := validatePositiveDuration(prefix+".rate_limit", rateLimit); err != nil {
+		return err
 	}
 	return validateProxyURL(prefix+".proxy", proxy)
 }
@@ -549,10 +1057,7 @@ func validateSourceRateLimit(prefix string, rps float64, burst int, timeout time
 	if burst < 1 {
 		return fmt.Errorf("config: %s.burst must be at least 1", prefix)
 	}
-	if timeout <= 0 {
-		return fmt.Errorf("config: %s.request_timeout must be positive", prefix)
-	}
-	return nil
+	return validatePositiveDuration(prefix+".request_timeout", timeout)
 }
 
 func validateProxyURL(key, value string) error {

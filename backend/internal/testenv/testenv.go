@@ -99,6 +99,7 @@ func SyncTest(t *testing.T, f func(t *testing.T, pool *pgxpool.Pool)) {
 //  6. 每个 file_set 至少包含 1 份 file_set_files
 //  7. 无孤立 file_sets（每条均被 binding_file_sources 或 season_binding_folder_entries 引用）
 //  8. 独立文件绑定的 file_set 不与文件夹条目或其他独立绑定共享
+//  9. 目录源主子表形态 1:1（kind = 'jellyfin' 必有且仅有 1 行子表，kind = ” 必无子表行）
 func AssertInvariants(t testing.TB, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background() // 在 t.Cleanup 里调用时 t.Context() 已经取消
@@ -205,6 +206,12 @@ func AssertInvariants(t testing.TB, pool *pgxpool.Pool) {
 			      EXISTS (SELECT 1 FROM season_binding_folder_entries fe WHERE fe.file_set_id = bfs.file_set_id)
 			      OR EXISTS (SELECT 1 FROM binding_file_sources o WHERE o.file_set_id = bfs.file_set_id AND o.binding_id <> bfs.binding_id)
 			  )`},
+		{"目录源设置 %v 的主子表形态不满足 1:1（kind = 'jellyfin' 必须对应唯一子表行，kind = '' 不得存在子表行）", `
+			SELECT cs.id
+			FROM catalog_source_settings cs
+			LEFT JOIN catalog_source_jellyfin_settings jf ON jf.catalog_source_id = cs.id
+			WHERE (cs.kind = 'jellyfin' AND jf.catalog_source_id IS NULL)
+			   OR (cs.kind = '' AND jf.catalog_source_id IS NOT NULL)`},
 	} {
 		var ids []int64
 		if err := pool.QueryRow(ctx, `SELECT coalesce(array_agg(id ORDER BY id), '{}') FROM (`+check.sql+`) AS v (id)`).Scan(&ids); err != nil {
