@@ -827,3 +827,96 @@ func TestResolveSourceLink(t *testing.T) {
 		})
 	})
 }
+
+func TestSettingsSourceBilibiliAPI(t *testing.T) {
+	t.Parallel()
+	const secretCookie = "9f8e7d6c%2C1799999999%2C12345*b2"
+	env := testenv.New(t)
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry(
+			fakeAuthAdapter{id: "bilibili", name: "B 站", auth: &source.AuthStatus{Configured: false}},
+		)),
+	}, nil)
+
+	// 1. 设置新 SESSDATA 与参数：返回完整最新系统设置且绝不回传明文
+	_, _, data := call(t, srv, http.MethodPut, "/api/settings/sources/bilibili",
+		`{"sessdata":"`+secretCookie+`","requestsPerSecond":1.5,"burst":4,"fetchConcurrency":6,"requestTimeout":12.5}`,
+		http.StatusOK)
+	if strings.Contains(string(data), secretCookie) {
+		t.Fatalf("PUT /api/settings/sources/bilibili 响应泄露了 SESSDATA：%s", string(data))
+	}
+	wantBili := `[{
+		"id": "bilibili",
+		"name": "B 站",
+		"capabilities": {"link": false, "collectionLink": false, "search": false},
+		"auth": {"configured": false, "checkable": true},
+		"bilibili": {
+			"sessdataConfigured": true,
+			"requestsPerSecond": 1.5,
+			"burst": 4,
+			"fetchConcurrency": 6,
+			"requestTimeout": 12.5
+		}
+	}]`
+	testutil.AssertJSON(t, decodeObject(t, data)["sources"], wantBili)
+
+	// 2. 省略 sessdata 与传 sessdata: null 均保持已保存的 SESSDATA 不变
+	for _, body := range []string{
+		`{"requestsPerSecond":2,"burst":5,"fetchConcurrency":8,"requestTimeout":15}`,
+		`{"sessdata":null,"requestsPerSecond":2.5,"burst":6,"fetchConcurrency":9,"requestTimeout":20}`,
+	} {
+		_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bilibili", body, http.StatusOK)
+		if !strings.Contains(string(decodeObject(t, data)["sources"]), `"sessdataConfigured":true`) {
+			t.Fatalf("保持原值更新后 sessdataConfigured 不为 true：%s", data)
+		}
+	}
+	stored, err := env.Settings.SourceBilibili(t.Context())
+	if err != nil {
+		t.Fatalf("SourceBilibili: %v", err)
+	}
+	if stored.Sessdata != secretCookie {
+		t.Fatalf("省略/null 更新不应改动库内 sessdata，got %q", stored.Sessdata)
+	}
+
+	// 3. 传空串显式清空 SESSDATA
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bilibili",
+		`{"sessdata":"","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`,
+		http.StatusOK)
+	if !strings.Contains(string(decodeObject(t, data)["sources"]), `"sessdataConfigured":false`) {
+		t.Fatalf("清空后 sessdataConfigured 不为 false：%s", data)
+	}
+	stored, err = env.Settings.SourceBilibili(t.Context())
+	if err != nil {
+		t.Fatalf("SourceBilibili: %v", err)
+	}
+	if stored.Sessdata != "" {
+		t.Fatalf("清空后库内 sessdata 应为空，got %q", stored.Sessdata)
+	}
+
+	// 4. 参数边界校验返回 400 且错误消息绝不回显非法 SESSDATA 值
+	const badSecret = "bad-secret;value=1"
+	badRec := serve(t, srv, http.MethodPut, "/api/settings/sources/bilibili",
+		`{"sessdata":"`+badSecret+`","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("bad sessdata status = %d, want 400, body = %s", badRec.Code, badRec.Body)
+	}
+	if strings.Contains(badRec.Body.String(), badSecret) {
+		t.Errorf("错误响应泄露了非法 SESSDATA：%s", badRec.Body.String())
+	}
+
+	assertAPIErrors(t, srv, []apiError{
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"sessdata":"a b","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidBilibiliSessdataMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, "缺少 requestsPerSecond 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":0,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":-1,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, "缺少 burst 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":0,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidBurstMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"requestTimeout":10}`, http.StatusBadRequest, "缺少 fetchConcurrency 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":0,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidFetchConcurrencyMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10}`, http.StatusBadRequest, "缺少 requestTimeout 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":-5}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":0.0001}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":"fast"}`, http.StatusBadRequest, "请求参数错误"},
+	})
+}
