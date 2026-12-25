@@ -19,7 +19,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -57,7 +57,7 @@ var (
 )
 
 // New 构造 Animeko 适配器，不做网络 IO；同一进程只应有一个实例以共用全局限流器。
-func New(cfg config.Animeko, logger *slog.Logger) *Adapter {
+func New(cfg settings.Animeko, logger *slog.Logger) *Adapter {
 	return &Adapter{client: newClient(cfg, logger)}
 }
 
@@ -66,6 +66,11 @@ func (a *Adapter) ID() string { return "animeko" }
 
 // Name 展示给用户的平台名称。
 func (a *Adapter) Name() string { return "Animeko" }
+
+// CloseIdleConnections 释放底层 HTTP 连接池中的空闲连接（不影响在途请求）。
+func (a *Adapter) CloseIdleConnections() {
+	a.client.http.CloseIdleConnections()
+}
 
 // Describe 生成 Animeko 单集的展示标签；Animeko 无独立播放网页，不附带外链（见 ADR 0016）。
 func (a *Adapter) Describe(r source.Ref) (source.Display, error) {

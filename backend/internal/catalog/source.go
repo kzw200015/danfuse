@@ -26,10 +26,23 @@ type Source interface {
 	Link(sourceID string) Link
 }
 
+// SourceProvider 同步无锁返回当前启用的目录源；未启用目录源时返回 nil。
+type SourceProvider func() Source
+
+// ErrUnauthorized 标记目录源上游拒绝鉴权（如 HTTP 401/403），供调用方区分凭据错误（400）与连通性/上游故障（502）。
+var ErrUnauthorized = errors.New("catalog source unauthorized")
+
 // Link 目录源里一部剧的页面，管理界面上的链接。
 type Link struct {
 	URL   string // 例如 http://192.168.1.10:8096/web/#/details?id=…
 	Label string // 目录源的名称，例如 Jellyfin
+}
+
+// Library 探测目录源返回的一个媒体库及其同步适用性。
+type Library struct {
+	Name           string
+	CollectionType string
+	Supported      bool
 }
 
 // Error 目录源适配返回的错误（List、Items 产出的错误和 Series.PosterErr）。Message 是同步页上显示的提示，

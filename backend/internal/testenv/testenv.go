@@ -20,14 +20,16 @@ import (
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	blockwordsvc "github.com/kzw200015/danfuse/backend/internal/blockword/service"
+	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
-	chconvertsvc "github.com/kzw200015/danfuse/backend/internal/chconvert/service"
 	dandansvc "github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	exportsvc "github.com/kzw200015/danfuse/backend/internal/export/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
+	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -36,11 +38,11 @@ import (
 type Env struct {
 	Pool           *pgxpool.Pool
 	Background     *background.Manager
+	Settings       *settingssvc.Service
 	Bindings       *bindingsvc.Service
 	SeasonBindings *seasonbindingsvc.Service // 追更的时间规则取配置项的默认值
 	Catalog        *catalogsvc.Service
 	BlockedWords   *blockwordsvc.Service
-	ChConvert      *chconvertsvc.Service
 	Dandan         *dandansvc.Service
 	Export         *exportsvc.Service
 }
@@ -53,25 +55,32 @@ func New(t testing.TB, adapters ...source.Adapter) *Env {
 }
 
 // NewWithPool 用给定的连接池组装，例如在 testing/synctest 的气泡里新建的连接池。
+// 构造时以默认配置执行一次幂等的 Settings.Bootstrap，确保系统设置表已就绪。
 func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *Env {
 	t.Helper()
 	logger := Logger(t)
+	defaults := settings.Defaults()
+	initialSettings, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, logger)
+	if err != nil {
+		t.Fatalf("bootstrap default settings: %v", err)
+	}
 	sources := source.NewRegistry(adapters...)
 	bg := background.NewManager()
 	t.Cleanup(bg.Shutdown) // 在关闭连接池之前停掉在途后台任务
+	settingsSvc := settingssvc.NewService(pool, bg, initialSettings, nil, logger)
 	bindings := bindingsvc.NewService(pool, sources, bg, logger)
-	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, config.Defaults().Follow, logger)
+	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, settingsSvc.Follow, logger)
+	settingsSvc.Subscribe(settingssvc.GroupFollow, func(settingssvc.Snapshot) { seasonBindings.WakeFollow() })
 	blockedWords := blockwordsvc.NewService(pool)
-	chConverts := chconvertsvc.NewService(pool)
 	return &Env{
 		Pool:           pool,
 		Background:     bg,
+		Settings:       settingsSvc,
 		Bindings:       bindings,
 		SeasonBindings: seasonBindings,
-		Catalog:        catalogsvc.NewService(pool, &FakeCatalog{}, bindings, seasonBindings),
+		Catalog:        catalogsvc.NewService(pool, testutil.Static[catalog.Source](&FakeCatalog{}), bindings, seasonBindings),
 		BlockedWords:   blockedWords,
-		ChConvert:      chConverts,
-		Dandan:         dandansvc.NewService(pool, bindings, blockedWords, chConverts),
+		Dandan:         dandansvc.NewService(pool, bindings, blockedWords, settingsSvc.ChConvert),
 		Export:         exportsvc.NewService(pool),
 	}
 }
@@ -99,6 +108,7 @@ func SyncTest(t *testing.T, f func(t *testing.T, pool *pgxpool.Pool)) {
 //  6. 每个 file_set 至少包含 1 份 file_set_files
 //  7. 无孤立 file_sets（每条均被 binding_file_sources 或 season_binding_folder_entries 引用）
 //  8. 独立文件绑定的 file_set 不与文件夹条目或其他独立绑定共享
+//  9. 目录源主子表形态 1:1（kind = 'jellyfin' 必有且仅有 1 行子表，kind = ” 必无子表行）
 func AssertInvariants(t testing.TB, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background() // 在 t.Cleanup 里调用时 t.Context() 已经取消
@@ -205,6 +215,12 @@ func AssertInvariants(t testing.TB, pool *pgxpool.Pool) {
 			      EXISTS (SELECT 1 FROM season_binding_folder_entries fe WHERE fe.file_set_id = bfs.file_set_id)
 			      OR EXISTS (SELECT 1 FROM binding_file_sources o WHERE o.file_set_id = bfs.file_set_id AND o.binding_id <> bfs.binding_id)
 			  )`},
+		{"目录源设置 %v 的主子表形态不满足 1:1（kind = 'jellyfin' 必须对应唯一子表行，kind = '' 不得存在子表行）", `
+			SELECT cs.id
+			FROM catalog_source_settings cs
+			LEFT JOIN catalog_source_jellyfin_settings jf ON jf.catalog_source_id = cs.id
+			WHERE (cs.kind = 'jellyfin' AND jf.catalog_source_id IS NULL)
+			   OR (cs.kind = '' AND jf.catalog_source_id IS NOT NULL)`},
 	} {
 		var ids []int64
 		if err := pool.QueryRow(ctx, `SELECT coalesce(array_agg(id ORDER BY id), '{}') FROM (`+check.sql+`) AS v (id)`).Scan(&ids); err != nil {

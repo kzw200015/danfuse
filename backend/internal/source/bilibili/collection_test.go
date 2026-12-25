@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -419,7 +419,7 @@ func TestListCollectionErrors(t *testing.T) {
 }
 
 func TestDescribeCollection(t *testing.T) {
-	a := New(config.Bilibili{}, discardLogger)
+	a := New(settings.Bilibili{}, discardLogger)
 	tests := []struct {
 		ref  string
 		want source.Display

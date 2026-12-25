@@ -26,7 +26,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
 	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
@@ -86,18 +85,22 @@ func pluginCatalog() []catalog.Item {
 	return items
 }
 
-// dandanServer 起完整的 HTTP 服务，弹弹 API 连到 pool；日志写进 logs（为 nil 时丢弃）。
-func dandanServer(t *testing.T, pool *pgxpool.Pool, token string, logs io.Writer) *server.Server {
+// dandanServer 起完整的 HTTP 服务，弹弹 API 连到 pool。
+func dandanServer(t *testing.T, pool *pgxpool.Pool, token string) *server.Server {
 	t.Helper()
-	var log *slog.Logger
-	if logs != nil {
-		log = newJSONLogger(logs)
-	}
+	log := slog.New(slog.DiscardHandler)
 	env := testenv.NewWithPool(t, pool, fakeAdapter{})
-	return newServer(app.Handlers{
-		Health: healthhandler.NewHandler(healthsvc.NewService(pool)),
-		Dandan: dandanhandler.NewHandler(env.Dandan, config.Dandanplay{Token: token}),
-	}, log)
+	if token != "" {
+		if err := env.Settings.UpdateDandanplay(t.Context(), token); err != nil {
+			t.Fatalf("UpdateDandanplay(%q): %v", token, err)
+		}
+	}
+	return newServerWithOptions(app.Handlers{
+		Health: healthhandler.NewHandler(healthsvc.NewService(pool), log),
+		Dandan: dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
+	}, log, server.Options{
+		PathRedactor: dandanhandler.NewPathRedactor(env.Settings.DandanplayToken).Redact,
+	})
 }
 
 // newDandanServer 新建一个库，用同步写入 items，再起弹弹 API。要在同步之外补写数据（例如绑定和弹幕）时，
@@ -106,7 +109,7 @@ func newDandanServer(t *testing.T, token string, items ...catalog.Item) *server.
 	t.Helper()
 	cfg := dbtest.Config(t)
 	syncCatalog(t, cfg, items...)
-	return dandanServer(t, dbtest.Open(t, cfg), token, nil)
+	return dandanServer(t, dbtest.Open(t, cfg), token)
 }
 
 // browserURL 插件直接把关键词拼进地址，不做 URL 编码（ede.js 的 getEpisodeInfo），由浏览器按 URL 标准处理：
@@ -368,7 +371,7 @@ func TestSearchEpisodesTMDBAndBoundPriority(t *testing.T) {
 		t.Fatalf("CreateFromFiles: %v", err)
 	}
 
-	srv := dandanServer(t, env.Pool, "", nil)
+	srv := dandanServer(t, env.Pool, "")
 
 	// 简体关键词命中繁体剧名，且有绑定的季排在同名无绑定季前面
 	animes := searchEpisodes(t, srv, "/dandanplay", "进击")
@@ -587,7 +590,7 @@ func newCommentServer(t *testing.T) *server.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dandanServer(t, pool, "", nil)
+	return dandanServer(t, pool, "")
 }
 
 // pluginComment 插件从 comment 的响应里读出的一条弹幕。
@@ -732,7 +735,7 @@ func TestCommentSingleBindingMultiPlatform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := dandanServer(t, pool, "", nil)
+	srv := dandanServer(t, pool, "")
 
 	rec, body := pluginGet(t, srv, "/dandanplay/api/v2/comment/2?withRelated=true", nil)
 	if rec.Code != http.StatusOK {
@@ -1032,6 +1035,7 @@ func TestDandanServerError(t *testing.T) {
 	t.Parallel()
 	const token = "s3cret"
 	pool := dbtest.Pool(t)
+	env := testenv.NewWithPool(t, pool, fakeAdapter{})
 	pool.Close() // 数据库不可用
 
 	tests := []struct {
@@ -1062,7 +1066,13 @@ func TestDandanServerError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.wantRoute, func(t *testing.T) {
 			var logs bytes.Buffer
-			srv := dandanServer(t, pool, token, &logs)
+			log := newJSONLogger(&logs)
+			srv := newServerWithOptions(app.Handlers{
+				Health: healthhandler.NewHandler(healthsvc.NewService(pool), log),
+				Dandan: dandanhandler.NewHandler(env.Dandan, testutil.Static(token), log),
+			}, log, server.Options{
+				PathRedactor: dandanhandler.NewPathRedactor(testutil.Static(token)).Redact,
+			})
 
 			target := "/dandanplay/" + token + "/api/v2" + tt.target
 			method := http.MethodGet

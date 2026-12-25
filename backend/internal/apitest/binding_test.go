@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"testing"
@@ -17,7 +18,6 @@ import (
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -72,7 +72,7 @@ func TestCreateBindingNullableDurationAndSourceURL(t *testing.T) {
 		},
 	}
 	env := testenv.NewWithPool(t, pool, adapter)
-	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits)}, nil)
+	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits))}, nil)
 
 	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": "nodur/x"}`, http.StatusCreated)
 	binding := decodeObject(t, data)
@@ -118,7 +118,7 @@ func TestCreateBindingFromTarget(t *testing.T) {
 		},
 	}
 	env := testenv.NewWithPool(t, pool, nonSearcher, searcher)
-	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits)}, nil)
+	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits))}, nil)
 
 	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"dandanplay","target":"ep:ep1"}`, http.StatusCreated)
 	binding := decodeObject(t, data)
@@ -436,7 +436,7 @@ func TestRefetchSeasonAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 		srv := newServer(app.Handlers{
-			Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits),
+			Binding: bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits)),
 		}, nil)
 
 		// 第 1 条限流后中止同平台剩余绑定，不拉 v2
@@ -495,8 +495,8 @@ func TestCreateAnimekoBindingAndDandanPrefix(t *testing.T) {
 	}
 	env := testenv.NewWithPool(t, pool, adapter)
 	srv := newServer(app.Handlers{
-		Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits),
-		Dandan:  dandanhandler.NewHandler(env.Dandan, config.Dandanplay{}),
+		Binding: bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits)),
+		Dandan:  dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, slog.New(slog.DiscardHandler)),
 	}, nil)
 
 	call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": "https://bgm.tv/ep/1227087"}`, http.StatusCreated)

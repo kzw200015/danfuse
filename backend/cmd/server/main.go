@@ -12,6 +12,8 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
 func main() {
@@ -32,7 +34,28 @@ func run(configPath string, migrateOnly bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cfg, err := config.Load(configPath)
+	if migrateOnly {
+		dbCfg, err := config.LoadDatabase(configPath)
+		if err != nil {
+			return err
+		}
+		log := slog.Default()
+		pool, err := database.Connect(ctx, dbCfg, log)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+
+		migrateCtx, cancel := context.WithTimeout(ctx, dbCfg.MigrateTimeout)
+		defer cancel()
+		return database.Migrate(migrateCtx, pool, log)
+	}
+
+	legacySettings, err := settings.LoadLegacy(configPath)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(configPath, settings.LegacyKeys()...)
 	if err != nil {
 		return err
 	}
@@ -46,7 +69,7 @@ func run(configPath string, migrateOnly bool) error {
 	// Run 返回时同步已写完最终状态、补建已停下，这之后才关闭连接池
 	defer pool.Close()
 
-	if migrateOnly || cfg.Database.AutoMigrate {
+	if cfg.Database.AutoMigrate {
 		migrateCtx, cancel := context.WithTimeout(ctx, cfg.Database.MigrateTimeout)
 		err := database.Migrate(migrateCtx, pool, log)
 		cancel()
@@ -54,9 +77,11 @@ func run(configPath string, migrateOnly bool) error {
 			return err
 		}
 	}
-	if migrateOnly {
-		return nil
+
+	initialSettings, err := settingssvc.Bootstrap(ctx, pool, legacySettings, log)
+	if err != nil {
+		return err
 	}
 
-	return app.New(cfg, log, logBuf, pool).Run(ctx)
+	return app.New(cfg, log, logBuf, pool, initialSettings).Run(ctx)
 }

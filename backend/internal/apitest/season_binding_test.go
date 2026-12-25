@@ -41,8 +41,8 @@ func seasonBindingServer(t *testing.T, pool *pgxpool.Pool, adapter source.Adapte
 
 	return newServer(app.Handlers{
 		Catalog:       cataloghandler.NewHandler(env.Catalog),
-		Binding:       bindinghandler.NewHandler(env.Bindings, uploadLimits),
-		SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, uploadLimits),
+		Binding:       bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits)),
+		SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, testutil.Static(uploadLimits)),
 	}, nil)
 }
 
@@ -637,7 +637,7 @@ func TestSeasonBindingOffsetAPI(t *testing.T) {
 		testenv.StartBackground(t, env.Background, env.SeasonBindings)
 
 		srv := newServer(app.Handlers{
-			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, uploadLimits),
+			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, testutil.Static(uploadLimits)),
 		}, nil)
 
 		_, _, createdData := call(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/collection",
@@ -842,7 +842,7 @@ func TestSeasonBindingSearchAndDisambiguationAPI(t *testing.T) {
 		env := testenv.NewWithPool(t, pool, animeko, dandan)
 		testenv.StartBackground(t, env.Background, env.SeasonBindings)
 		srv := newServer(app.Handlers{
-			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, uploadLimits),
+			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, testutil.Static(uploadLimits)),
 		}, nil)
 
 		// 1. 共享链接未指定 adapter：预览返回 200 + adapters 列表 + candidates: []

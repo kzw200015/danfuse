@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -69,10 +69,11 @@ type client struct {
 }
 
 // newClient 按 cfg 建出 HTTP 客户端与全局令牌桶；整次拉取的总时限由调用方的 ctx 决定。
-func newClient(cfg config.Bilibili, logger *slog.Logger, auth *source.AuthTracker) *client {
+func newClient(cfg settings.Bilibili, logger *slog.Logger, auth *source.AuthTracker) *client {
 	return &client{
 		http: &http.Client{
-			Timeout: cfg.RequestTimeout,
+			Timeout:   cfg.RequestTimeout,
+			Transport: source.NewTransport(""),
 			// 不自动跟随跳转：短链只读 Location 再自己解析，其他接口本来就不跳转
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},

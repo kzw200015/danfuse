@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
 // versions 样本覆盖的 Jellyfin 版本（对应 testdata/ 下的子目录名）。
@@ -183,7 +183,7 @@ func checkRequest(t *testing.T, r *http.Request) {
 
 // source 连到这个假 Jellyfin 的目录源。
 func (f *fakeJellyfin) source(libraries ...string) *Source {
-	return New(config.Jellyfin{URL: f.url, APIKey: testAPIKey, Libraries: libraries, ListTimeout: time.Minute, PosterTimeout: time.Minute})
+	return New(settings.Jellyfin{URL: f.url, APIKey: testAPIKey, Libraries: libraries, ListTimeout: time.Minute, PosterTimeout: time.Minute})
 }
 
 func (f *fakeJellyfin) requested() []string {

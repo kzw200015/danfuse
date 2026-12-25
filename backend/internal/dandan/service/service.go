@@ -8,7 +8,7 @@ import (
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	blockwordsvc "github.com/kzw200015/danfuse/backend/internal/blockword/service"
-	chconvertsvc "github.com/kzw200015/danfuse/backend/internal/chconvert/service"
+	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/dandan/dao"
 )
 
@@ -16,12 +16,15 @@ import (
 // 返回的是系统内部的结构，不是弹弹play 的 JSON：协议参数的转换与格式化归 handler。
 type Service struct {
 	q            *dao.Queries
-	bindings     *bindingsvc.Service   // 一集各绑定的弹幕
-	blockedWords *blockwordsvc.Service // 取弹幕时要去掉的屏蔽词
-	chConvert    *chconvertsvc.Service // 简繁转换策略
+	bindings     *bindingsvc.Service     // 一集各绑定的弹幕
+	blockedWords *blockwordsvc.Service   // 取弹幕时要去掉的屏蔽词
+	chConvert    func() chconvert.Policy // 简繁转换默认策略
 }
 
-func NewService(pool *pgxpool.Pool, bindings *bindingsvc.Service, blockedWords *blockwordsvc.Service, chConvert *chconvertsvc.Service) *Service {
+func NewService(pool *pgxpool.Pool, bindings *bindingsvc.Service, blockedWords *blockwordsvc.Service, chConvert func() chconvert.Policy) *Service {
+	if chConvert == nil {
+		panic("dandan: nil chConvert policy getter")
+	}
 	return &Service{q: dao.New(pool), bindings: bindings, blockedWords: blockedWords, chConvert: chConvert}
 }
 

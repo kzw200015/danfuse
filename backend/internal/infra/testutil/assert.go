@@ -48,3 +48,8 @@ func AssertJSON(t testing.TB, got any, want string) {
 		t.Errorf("JSON 不一致 (-want +got):\n%s", diff)
 	}
 }
+
+// Static 返回始终产出固定值 v 的无锁读取回调，供测试替代动态系统设置或目录源。
+func Static[T any](v T) func() T {
+	return func() T { return v }
+}

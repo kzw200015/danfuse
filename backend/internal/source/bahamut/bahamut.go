@@ -19,7 +19,7 @@ import (
 	"log/slog"
 	"strconv"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -57,7 +57,7 @@ var (
 )
 
 // New 构造动画疯适配器，不做网络 IO；同一进程只应有一个实例以共用令牌桶。
-func New(cfg config.Bahamut, logger *slog.Logger) *Adapter {
+func New(cfg settings.Bahamut, logger *slog.Logger) *Adapter {
 	return &Adapter{client: newClient(cfg, logger)}
 }
 
@@ -66,6 +66,11 @@ func (a *Adapter) ID() string { return "bahamut" }
 
 // Name 展示给用户的平台名称。
 func (a *Adapter) Name() string { return "动画疯" }
+
+// CloseIdleConnections 释放底层 HTTP 连接池中的空闲连接（不影响在途请求）。
+func (a *Adapter) CloseIdleConnections() {
+	a.client.http.CloseIdleConnections()
+}
 
 // Describe 生成动画疯单集的展示链接和标签。
 func (a *Adapter) Describe(r source.Ref) (source.Display, error) {

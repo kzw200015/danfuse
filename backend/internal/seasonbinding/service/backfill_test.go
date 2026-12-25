@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -648,5 +650,192 @@ func TestBackfillStaleSlotRejectedAfterTakeover(t *testing.T) {
 		synctest.Wait()
 
 		assertStrings(t, "最终绑定", env.bindings(), []string{"1 new-ep1 1"})
+	})
+}
+
+// TestFollowHotReloadScanAndCheckInterval 验证追更的 scan_interval 与 check_interval 免重启热生效：
+//  1. 本机 wake 路径：缩短/拉长 scan_interval 立即按新节拍重调度；缩短 check_interval 立即触发到期检查；
+//  2. 多实例 1 分钟兜底路径：另一实例直接改库（无本机 wake），最迟 1 分钟感知新 scan_interval 与 check_interval。
+func TestFollowHotReloadScanAndCheckInterval(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{
+				"s": {Items: []source.CollectionItem{entry("a", 1), entry("b", 2), entry("c", 3), entry("d", 4), entry("e", 5)}},
+			},
+			Videos: testenv.FakeVideos("a", "b", "c", "d", "e"),
+		}
+		env := newSeasonEnvWithFollow(t, pool, settings.Follow{
+			ScanInterval:  10 * time.Minute,
+			CheckInterval: 12 * time.Hour,
+		}, []source.Adapter{src}, 1)
+		env.create()
+		assertStrings(t, "初始绑定", env.bindings(), []string{"1 a 1"})
+
+		// 1. 本机 wake 缩短 scan_interval（10m -> 30s）：t=20s 新增第 2 集，t=40s 改配置后立刻补建，无需等满 10m
+		time.Sleep(20 * time.Second)
+		env.addEpisode(2)
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		assertStrings(t, "10m 扫描未到时未补建第 2 集", env.bindings(), []string{"1 a 1"})
+
+		if err := env.settings.UpdateFollow(t.Context(), settings.Follow{
+			ScanInterval:  30 * time.Second,
+			CheckInterval: 12 * time.Hour,
+		}); err != nil {
+			t.Fatalf("shorten scan_interval: %v", err)
+		}
+		synctest.Wait()
+		assertStrings(t, "缩短 scan_interval 后经 wake 立即补建第 2 集", env.bindings(), []string{"1 a 1", "2 b 1"})
+
+		// 后续按新的 30s 扫描间隔发现第 3 集（推进 1s 使新集创建时间严格晚于上次检查，再推进 29s 凑满 30s 扫描间隔）
+		time.Sleep(time.Second)
+		env.addEpisode(3)
+		time.Sleep(29 * time.Second)
+		synctest.Wait()
+		assertStrings(t, "按新 30s 间隔补建第 3 集", env.bindings(), []string{"1 a 1", "2 b 1", "3 c 1"})
+
+		// 2. 拉长 scan_interval（30s -> 5m）：2m 时不扫描，满 5m 才补建第 4 集
+		if err := env.settings.UpdateFollow(t.Context(), settings.Follow{
+			ScanInterval:  5 * time.Minute,
+			CheckInterval: 12 * time.Hour,
+		}); err != nil {
+			t.Fatalf("lengthen scan_interval: %v", err)
+		}
+		synctest.Wait()
+		time.Sleep(time.Second)
+		env.addEpisode(4)
+		time.Sleep(2*time.Minute - time.Second)
+		synctest.Wait()
+		assertStrings(t, "拉长到 5m 后 2m 内不扫描第 4 集", env.bindings(), []string{"1 a 1", "2 b 1", "3 c 1"})
+		time.Sleep(3 * time.Minute)
+		synctest.Wait()
+		assertStrings(t, "满 5m 后补建第 4 集", env.bindings(), []string{"1 a 1", "2 b 1", "3 c 1", "4 d 1"})
+
+		// 3. 本机 wake 缩短 check_interval（12h -> 2h）：推进 3h 后仍未到期，改短后立刻检查合集
+		listsBefore := src.ListCount()
+		time.Sleep(3 * time.Hour)
+		synctest.Wait()
+		if got := src.ListCount(); got != listsBefore {
+			t.Fatalf("3h < 12h 不应检查合集：got %d, want %d", got, listsBefore)
+		}
+		if err := env.settings.UpdateFollow(t.Context(), settings.Follow{
+			ScanInterval:  5 * time.Minute,
+			CheckInterval: 2 * time.Hour,
+		}); err != nil {
+			t.Fatalf("shorten check_interval: %v", err)
+		}
+		synctest.Wait()
+		if got := src.ListCount(); got != listsBefore+1 {
+			t.Fatalf("本机 wake 缩短 check_interval 后应立刻检查合集：got %d, want %d", got, listsBefore+1)
+		}
+
+		// 4. 多实例 1 分钟兜底：先设为较长周期，推进 2h，由另一实例改库（无本机 wake）缩短为 scan=30s/check=1h
+		if err := env.settings.UpdateFollow(t.Context(), settings.Follow{
+			ScanInterval:  10 * time.Minute,
+			CheckInterval: 12 * time.Hour,
+		}); err != nil {
+			t.Fatalf("reset to long follow intervals: %v", err)
+		}
+		synctest.Wait()
+		listsBeforePeer := src.ListCount()
+		time.Sleep(2 * time.Hour)
+		synctest.Wait()
+		if got := src.ListCount(); got != listsBeforePeer {
+			t.Fatalf("2h < 12h 不应检查合集：got %d, want %d", got, listsBeforePeer)
+		}
+
+		if _, err := pool.Exec(t.Context(), `
+			UPDATE follow_settings
+			SET scan_interval_ms = $1, check_interval_ms = $2, updated_at = now()
+			WHERE id = 1`,
+			(30 * time.Second).Milliseconds(), time.Hour.Milliseconds(),
+		); err != nil {
+			t.Fatalf("peer sql update follow: %v", err)
+		}
+		// 经 settings:refresh 最迟 1 分钟自动感知新配置并检查合集
+		time.Sleep(settingssvc.RefreshInterval)
+		synctest.Wait()
+		if got := src.ListCount(); got != listsBeforePeer+1 {
+			t.Fatalf("多实例改库后 1 分钟收敛应触发检查：got %d, want %d", got, listsBeforePeer+1)
+		}
+
+		// 兜底切换为 30s 扫描间隔后，新集在 30s 内补建
+		time.Sleep(time.Second)
+		env.addEpisode(5)
+		time.Sleep(29 * time.Second)
+		synctest.Wait()
+		assertStrings(t, "多实例收敛后按新 30s 间隔补建第 5 集", env.bindings(), []string{"1 a 1", "2 b 1", "3 c 1", "4 d 1", "5 e 1"})
+	})
+}
+
+// TestFollowHotReloadDoesNotInterruptInFlightBackfill 验证更新追更配置并重调度时，
+// 已投递的追更扫描（follow-scan）与手动补建执行体均不受影响、平稳完成。
+func TestFollowHotReloadDoesNotInterruptInFlightBackfill(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{
+				"s": {Items: []source.CollectionItem{entry("s1", 1), entry("s2", 2)}},
+				"t": {Items: []source.CollectionItem{entry("t1", 1), entry("t3", 3)}},
+			},
+			Videos: testenv.FakeVideos("s1", "s2", "t1", "t3"),
+		}
+		src.Gate()
+		env := newSeasonEnv(t, pool, src, 1)
+
+		// 创建两个季绑定，放行各自第 1 集初始化补建
+		env.createAsync("list/s")
+		if name := <-src.Started; name != "s1" {
+			t.Fatalf("initial s = %q, want s1", name)
+		}
+		src.Release <- struct{}{}
+		synctest.Wait()
+
+		second := env.createAsync("list/t")
+		if name := <-src.Started; name != "t1" {
+			t.Fatalf("initial t = %q, want t1", name)
+		}
+		src.Release <- struct{}{}
+		synctest.Wait()
+		// 关掉 t 的追更，只让 s 走追更扫描、t 走手动补建
+		env.setFollow(second.ID, false)
+
+		// 新增第 2 集，触发追更扫描（follow-scan），停在拉取 s2 上
+		env.addEpisode(2)
+		time.Sleep(testFollow.ScanInterval)
+		if name := <-src.Started; name != "s2" {
+			t.Fatalf("follow-scan fetch = %q, want s2", name)
+		}
+
+		// 同时新增第 3 集并手动触发 t 的补建，停在拉取 t3 上
+		env.addEpisode(3)
+		if _, err := env.svc.Backfill(t.Context(), second.ID); err != nil {
+			t.Fatalf("manual Backfill: %v", err)
+		}
+		if name := <-src.Started; name != "t3" {
+			t.Fatalf("manual backfill fetch = %q, want t3", name)
+		}
+
+		// 两者均在途时多次修改追更配置触发重调度，不应打断任何在途执行体
+		for _, next := range []settings.Follow{
+			{ScanInterval: 30 * time.Second, CheckInterval: 2 * time.Hour},
+			{ScanInterval: 5 * time.Minute, CheckInterval: 6 * time.Hour},
+		} {
+			if err := env.settings.UpdateFollow(t.Context(), next); err != nil {
+				t.Fatalf("UpdateFollow(%+v): %v", next, err)
+			}
+		}
+		synctest.Wait()
+
+		// 放行在途的追更扫描与手动补建，两者均平稳落库
+		src.Release <- struct{}{}
+		src.Release <- struct{}{}
+		synctest.Wait()
+
+		assertStrings(t, "最终绑定", env.bindings(), []string{"1 s1 1", "1 t1 2", "2 s2 1", "3 t3 2"})
+		if logs := env.logs.String(); strings.Contains(logs, "interrupted") || strings.Contains(logs, "level=ERROR") {
+			t.Errorf("重调度不应中断在途补建或报错：\n%s", logs)
+		}
 	})
 }

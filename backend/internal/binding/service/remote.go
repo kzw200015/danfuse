@@ -85,7 +85,7 @@ func (s *Service) createRemote(ctx, netCtx context.Context, episodeID int64, ada
 
 	var saved Saved
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.LockStructureShared(ctx, tx); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
 			return err
 		}
 		var err error

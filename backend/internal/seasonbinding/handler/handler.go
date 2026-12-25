@@ -2,17 +2,20 @@
 package handler
 
 import (
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
 // Handler 季绑定的管理 API。接口按功能分文件，与 service 里的同名：season_binding.go（不分种类的详情、开关追更、立即补建、删除、
 // 默认的集号规则，以及两种表单共有的集号规则部分）、collection.go（合集）、folder.go（文件夹）。
 type Handler struct {
-	svc    *service.Service
-	upload config.DanmakuFile // 一次上传弹幕文件的上限，上传文件夹用其中按季的那组
+	svc          *service.Service
+	uploadLimits func() settings.DanmakuFile // 每次上传文件夹无锁同步读取弹幕文件上限
 }
 
-func NewHandler(svc *service.Service, upload config.DanmakuFile) *Handler {
-	return &Handler{svc: svc, upload: upload}
+func NewHandler(svc *service.Service, uploadLimits func() settings.DanmakuFile) *Handler {
+	if uploadLimits == nil {
+		panic("seasonbinding: nil upload limits getter")
+	}
+	return &Handler{svc: svc, uploadLimits: uploadLimits}
 }

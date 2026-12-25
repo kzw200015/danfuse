@@ -78,12 +78,46 @@ ALTER TABLE public.blocked_words ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTIT
     CACHE 1
 );
 
+CREATE TABLE public.catalog_source_jellyfin_settings (
+    catalog_source_id bigint NOT NULL,
+    kind text DEFAULT 'jellyfin'::text NOT NULL,
+    url text NOT NULL,
+    public_url text DEFAULT ''::text NOT NULL,
+    api_key text NOT NULL,
+    libraries text[] NOT NULL,
+    list_timeout_ms bigint NOT NULL,
+    poster_timeout_ms bigint NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT catalog_source_jellyfin_settings_api_key_check CHECK ((api_key <> ''::text)),
+    CONSTRAINT catalog_source_jellyfin_settings_kind_check CHECK ((kind = 'jellyfin'::text)),
+    CONSTRAINT catalog_source_jellyfin_settings_libraries_check CHECK ((cardinality(libraries) >= 1)),
+    CONSTRAINT catalog_source_jellyfin_settings_libraries_check1 CHECK (((array_ndims(libraries) = 1) AND (array_position(libraries, NULL::text) IS NULL) AND (array_position(libraries, ''::text) IS NULL))),
+    CONSTRAINT catalog_source_jellyfin_settings_list_timeout_ms_check CHECK ((list_timeout_ms > 0)),
+    CONSTRAINT catalog_source_jellyfin_settings_poster_timeout_ms_check CHECK ((poster_timeout_ms > 0)),
+    CONSTRAINT catalog_source_jellyfin_settings_url_check CHECK ((url <> ''::text))
+);
+
+CREATE TABLE public.catalog_source_settings (
+    id bigint NOT NULL,
+    kind text NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT catalog_source_settings_id_check CHECK ((id = 1)),
+    CONSTRAINT catalog_source_settings_kind_check CHECK ((kind = ANY (ARRAY[''::text, 'jellyfin'::text])))
+);
+
 CREATE TABLE public.ch_convert_settings (
     id smallint NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     mode text DEFAULT 'follow'::text NOT NULL,
     CONSTRAINT ch_convert_settings_id_check CHECK ((id = 1)),
     CONSTRAINT ch_convert_settings_mode_check CHECK ((mode = ANY (ARRAY['follow'::text, 'none'::text, 'simplified'::text, 'traditional'::text])))
+);
+
+CREATE TABLE public.dandanplay_settings (
+    id smallint NOT NULL,
+    token text DEFAULT ''::text NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT dandanplay_settings_id_check CHECK ((id = 1))
 );
 
 CREATE TABLE public.danmaku (
@@ -97,6 +131,22 @@ CREATE TABLE public.danmaku (
     CONSTRAINT danmaku_color_check CHECK (((color >= 0) AND (color <= 16777215))),
     CONSTRAINT danmaku_mode_check CHECK ((mode = ANY (ARRAY[1, 4, 5, 6]))),
     CONSTRAINT danmaku_source_id_check CHECK ((source_id <> ''::text))
+);
+
+CREATE TABLE public.danmaku_file_settings (
+    id smallint NOT NULL,
+    max_files integer NOT NULL,
+    max_file_mb bigint NOT NULL,
+    max_upload_mb bigint NOT NULL,
+    season_max_files integer NOT NULL,
+    season_max_upload_mb bigint NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT danmaku_file_settings_id_check CHECK ((id = 1)),
+    CONSTRAINT danmaku_file_settings_max_file_mb_check CHECK ((max_file_mb >= 1)),
+    CONSTRAINT danmaku_file_settings_max_files_check CHECK ((max_files >= 1)),
+    CONSTRAINT danmaku_file_settings_max_upload_mb_check CHECK ((max_upload_mb >= 1)),
+    CONSTRAINT danmaku_file_settings_season_max_files_check CHECK ((season_max_files >= 1)),
+    CONSTRAINT danmaku_file_settings_season_max_upload_mb_check CHECK ((season_max_upload_mb >= 1))
 );
 
 CREATE TABLE public.episodes (
@@ -157,6 +207,16 @@ ALTER TABLE public.file_sets ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     CACHE 1
 );
 
+CREATE TABLE public.follow_settings (
+    id smallint NOT NULL,
+    scan_interval_ms bigint NOT NULL,
+    check_interval_ms bigint NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT follow_settings_check_interval_ms_check CHECK ((check_interval_ms > 0)),
+    CONSTRAINT follow_settings_id_check CHECK ((id = 1)),
+    CONSTRAINT follow_settings_scan_interval_ms_check CHECK ((scan_interval_ms > 0))
+);
+
 CREATE SEQUENCE public.lease_tokens
     START WITH 1
     INCREMENT BY 1
@@ -168,6 +228,16 @@ CREATE TABLE public.leases (
     key text NOT NULL,
     token bigint NOT NULL,
     expires_at timestamp with time zone NOT NULL
+);
+
+CREATE TABLE public.scheduled_fetch_settings (
+    id smallint NOT NULL,
+    interval_ms bigint NOT NULL,
+    window_ms bigint NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT scheduled_fetch_settings_id_check CHECK ((id = 1)),
+    CONSTRAINT scheduled_fetch_settings_interval_ms_check CHECK ((interval_ms > 0)),
+    CONSTRAINT scheduled_fetch_settings_window_ms_check CHECK ((window_ms >= 0))
 );
 
 CREATE TABLE public.season_binding_collection_items (
@@ -314,6 +384,59 @@ ALTER TABLE public.series ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     CACHE 1
 );
 
+CREATE TABLE public.source_animeko_settings (
+    id smallint NOT NULL,
+    base_url text NOT NULL,
+    rate_limit_ms bigint NOT NULL,
+    proxy text DEFAULT ''::text NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT source_animeko_settings_base_url_check CHECK ((base_url <> ''::text)),
+    CONSTRAINT source_animeko_settings_id_check CHECK ((id = 1)),
+    CONSTRAINT source_animeko_settings_rate_limit_ms_check CHECK ((rate_limit_ms > 0))
+);
+
+CREATE TABLE public.source_bahamut_settings (
+    id smallint NOT NULL,
+    requests_per_second double precision NOT NULL,
+    burst integer NOT NULL,
+    request_timeout_ms bigint NOT NULL,
+    proxy text DEFAULT ''::text NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT source_bahamut_settings_burst_check CHECK ((burst >= 1)),
+    CONSTRAINT source_bahamut_settings_id_check CHECK ((id = 1)),
+    CONSTRAINT source_bahamut_settings_request_timeout_ms_check CHECK ((request_timeout_ms > 0)),
+    CONSTRAINT source_bahamut_settings_requests_per_second_check CHECK (((requests_per_second > (0)::double precision) AND (requests_per_second < 'Infinity'::double precision)))
+);
+
+CREATE TABLE public.source_bilibili_settings (
+    id smallint NOT NULL,
+    sessdata text DEFAULT ''::text NOT NULL,
+    requests_per_second double precision NOT NULL,
+    burst integer NOT NULL,
+    fetch_concurrency integer NOT NULL,
+    request_timeout_ms bigint NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT source_bilibili_settings_burst_check CHECK ((burst >= 1)),
+    CONSTRAINT source_bilibili_settings_fetch_concurrency_check CHECK ((fetch_concurrency >= 1)),
+    CONSTRAINT source_bilibili_settings_id_check CHECK ((id = 1)),
+    CONSTRAINT source_bilibili_settings_request_timeout_ms_check CHECK ((request_timeout_ms > 0)),
+    CONSTRAINT source_bilibili_settings_requests_per_second_check CHECK (((requests_per_second > (0)::double precision) AND (requests_per_second < 'Infinity'::double precision)))
+);
+
+CREATE TABLE public.source_dandanplay_settings (
+    id smallint NOT NULL,
+    app_id text DEFAULT ''::text NOT NULL,
+    app_secret text DEFAULT ''::text NOT NULL,
+    with_related boolean DEFAULT true NOT NULL,
+    base_url text NOT NULL,
+    rate_limit_ms bigint NOT NULL,
+    proxy text DEFAULT ''::text NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT source_dandanplay_settings_base_url_check CHECK ((base_url <> ''::text)),
+    CONSTRAINT source_dandanplay_settings_id_check CHECK ((id = 1)),
+    CONSTRAINT source_dandanplay_settings_rate_limit_ms_check CHECK ((rate_limit_ms > 0))
+);
+
 CREATE TABLE public.sync_runs (
     id bigint NOT NULL,
     trigger text NOT NULL,
@@ -344,6 +467,16 @@ ALTER TABLE public.sync_runs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     CACHE 1
 );
 
+CREATE TABLE public.sync_settings (
+    id smallint NOT NULL,
+    interval_ms bigint NOT NULL,
+    keep_runs integer NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT sync_settings_id_check CHECK ((id = 1)),
+    CONSTRAINT sync_settings_interval_ms_check CHECK ((interval_ms >= 0)),
+    CONSTRAINT sync_settings_keep_runs_check CHECK ((keep_runs >= 1))
+);
+
 ALTER TABLE ONLY public.binding_file_sources
     ADD CONSTRAINT binding_file_sources_pkey PRIMARY KEY (binding_id);
 
@@ -368,8 +501,23 @@ ALTER TABLE ONLY public.blocked_words
 ALTER TABLE ONLY public.blocked_words
     ADD CONSTRAINT blocked_words_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.catalog_source_jellyfin_settings
+    ADD CONSTRAINT catalog_source_jellyfin_settings_pkey PRIMARY KEY (catalog_source_id);
+
+ALTER TABLE ONLY public.catalog_source_settings
+    ADD CONSTRAINT catalog_source_settings_id_kind_key UNIQUE (id, kind);
+
+ALTER TABLE ONLY public.catalog_source_settings
+    ADD CONSTRAINT catalog_source_settings_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.ch_convert_settings
     ADD CONSTRAINT ch_convert_settings_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.dandanplay_settings
+    ADD CONSTRAINT dandanplay_settings_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.danmaku_file_settings
+    ADD CONSTRAINT danmaku_file_settings_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.danmaku
     ADD CONSTRAINT danmaku_pkey PRIMARY KEY (binding_id, platform, source_id);
@@ -389,8 +537,14 @@ ALTER TABLE ONLY public.file_set_files
 ALTER TABLE ONLY public.file_sets
     ADD CONSTRAINT file_sets_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.follow_settings
+    ADD CONSTRAINT follow_settings_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.leases
     ADD CONSTRAINT leases_pkey PRIMARY KEY (key);
+
+ALTER TABLE ONLY public.scheduled_fetch_settings
+    ADD CONSTRAINT scheduled_fetch_settings_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.season_binding_collection_items
     ADD CONSTRAINT season_binding_collection_items_pkey PRIMARY KEY (season_binding_id, ref);
@@ -425,8 +579,23 @@ ALTER TABLE ONLY public.seasons
 ALTER TABLE ONLY public.series
     ADD CONSTRAINT series_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.source_animeko_settings
+    ADD CONSTRAINT source_animeko_settings_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.source_bahamut_settings
+    ADD CONSTRAINT source_bahamut_settings_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.source_bilibili_settings
+    ADD CONSTRAINT source_bilibili_settings_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.source_dandanplay_settings
+    ADD CONSTRAINT source_dandanplay_settings_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.sync_runs
     ADD CONSTRAINT sync_runs_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.sync_settings
+    ADD CONSTRAINT sync_settings_pkey PRIMARY KEY (id);
 
 CREATE INDEX binding_file_sources_file_set_id_idx ON public.binding_file_sources USING btree (file_set_id);
 
@@ -472,6 +641,9 @@ ALTER TABLE ONLY public.bindings
 
 ALTER TABLE ONLY public.bindings
     ADD CONSTRAINT bindings_season_binding_id_fkey FOREIGN KEY (season_binding_id) REFERENCES public.season_bindings(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.catalog_source_jellyfin_settings
+    ADD CONSTRAINT catalog_source_jellyfin_settings_catalog_source_id_kind_fkey FOREIGN KEY (catalog_source_id, kind) REFERENCES public.catalog_source_settings(id, kind) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.danmaku
     ADD CONSTRAINT danmaku_binding_id_fkey FOREIGN KEY (binding_id) REFERENCES public.bindings(id) ON DELETE CASCADE;

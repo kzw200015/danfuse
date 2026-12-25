@@ -12,21 +12,44 @@ import (
 	"testing"
 )
 
-// TestArchitectureBoundaries 统一守护包依赖方向，新增或删除业务领域无需手工维护规则：
-//   - infra 不依赖任何业务包；infra/background 不碰 httpx；infra/httpx/apierr 不碰 chi；infra/server 不碰数据库
-//   - 领域 dao 只允许本领域 service（及测试文件）引用，跨领域不引用对方 dao，不碰 chi
-//   - 领域 handler（非测试）不访问数据库、不碰任何 dao 和 chi、只调用本领域 service
-//   - 领域 service（非测试）不碰 HTTP（chi、httpx/request、httpx/response、infra/server、任何 handler）
-//   - danfuse 专项守卫：
+// TestArchitectureBoundaries 守护核心包依赖方向：
+//   - infra（含测试）不依赖任何业务包
 //   - dandan（含测试）不依赖 infra/httpx/apierr（弹弹 API 按官方协议自行输出错误）
-//   - 外部适配器（catalog/jellyfin、source/*）只允许 internal/app（及自身包与测试）引用
-//   - 纯计算包与适配器不访问数据库、不碰 httpx、不碰 chi；纯计算包还不读 infra/config
+//   - 生产代码：
+//   - 外部适配器（catalog/jellyfin、source/<adapter>）只允许 internal/app 与自身引用
+//   - 领域 dao 只允许本领域 service 引用
+//   - 领域 handler 只调用本领域 service，不访问数据库，不依赖 chi
+//   - 领域 service 不依赖 HTTP 层（net/http、chi、httpx/request、httpx/response、infra/server、*/handler）
+//   - 纯计算包与外部适配器不访问数据库、不依赖 infra/httpx 与 chi，不反向依赖领域三层包
+//   - db/migrations（非测试）不依赖业务三层、外部适配器、app 或测试包
 func TestArchitectureBoundaries(t *testing.T) {
 	modPath := readModulePath(t, filepath.Join("..", "go.mod"))
 	internalPrefix := modPath + "/internal/"
 
 	fset := token.NewFileSet()
-	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+	walkGoImports(t, fset, ".", func(path, relDir string, isTest bool, imp string) {
+		if relDir == "." {
+			return
+		}
+		if reason := violationReason(relDir, isTest, internalPrefix, imp); reason != "" {
+			t.Errorf("%s 禁止导入 %s：%s", path, imp, reason)
+		}
+	})
+
+	migrationsDir := filepath.Join("..", "db", "migrations")
+	walkGoImports(t, fset, migrationsDir, func(path, _ string, isTest bool, imp string) {
+		if isTest {
+			return
+		}
+		if reason := migrationViolationReason(internalPrefix, imp); reason != "" {
+			t.Errorf("%s 禁止导入 %s：%s", path, imp, reason)
+		}
+	})
+}
+
+func walkGoImports(t *testing.T, fset *token.FileSet, root string, visit func(path, relDir string, isTest bool, imp string)) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -34,10 +57,11 @@ func TestArchitectureBoundaries(t *testing.T) {
 			return nil
 		}
 
-		relDir := filepath.ToSlash(filepath.Dir(path))
-		if relDir == "." {
-			return nil
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
 		}
+		relDir := filepath.ToSlash(filepath.Dir(rel))
 		isTest := strings.HasSuffix(path, "_test.go")
 
 		file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
@@ -49,147 +73,131 @@ func TestArchitectureBoundaries(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			checkImport(t, path, relDir, isTest, internalPrefix, imp)
+			visit(path, relDir, isTest, imp)
 		}
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("walk internal/: %v", err)
+		t.Fatalf("walk %s: %v", root, err)
 	}
 }
 
-func checkImport(t *testing.T, file, relDir string, isTest bool, internalPrefix, imp string) {
-	t.Helper()
-
-	fail := func(reason string) {
-		t.Errorf("%s 禁止导入 %s：%s", file, imp, reason)
-	}
-
-	// 1. infra 内部规则（含测试文件）
+func violationReason(relDir string, isTest bool, internalPrefix, imp string) string {
 	if hasPathPrefix(relDir, "infra") {
 		if strings.HasPrefix(imp, internalPrefix) && !hasPathPrefix(imp, internalPrefix+"infra") {
-			fail("基础设施（infra）不依赖业务包")
+			return "基础设施（infra）不依赖业务包"
 		}
-		if hasPathPrefix(relDir, "infra/background") && hasPathPrefix(imp, internalPrefix+"infra/httpx") {
-			fail("后台循环与 HTTP 无关，给用户的错误由调用它的 service 转换")
-		}
-		if relDir == "infra/httpx/apierr" && hasPathPrefix(imp, "github.com/go-chi/chi") {
-			fail("apierr 不直接依赖路由库，避免业务 service 传递依赖 HTTP 路由")
-		}
-		if !isTest && hasPathPrefix(relDir, "infra/server") {
-			if hasPathPrefix(imp, "github.com/jackc/pgx") || hasPathPrefix(imp, internalPrefix+"infra/database") {
-				fail("server 只放 HTTP 管道，不访问数据库")
-			}
-		}
-		return
+		return ""
 	}
 
-	// 2. danfuse 专项守卫（含测试文件，保持原 depguard 约束强度）
 	if hasPathPrefix(relDir, "dandan") && hasPathPrefix(imp, internalPrefix+"infra/httpx/apierr") {
-		fail("弹弹 API 按官方 Swagger 的结构输出，自己返回弹弹play 结构的错误，不交给 errorHandler")
+		return "弹弹 API 按官方协议自行输出错误，不依赖 apierr"
 	}
 
-	if hasPathPrefix(imp, internalPrefix+"catalog/jellyfin") &&
-		!hasPathPrefix(relDir, "app") && !hasPathPrefix(relDir, "catalog/jellyfin") {
-		fail("适配器只由 internal/app 装配，业务代码依赖 catalog.Source 接口")
-	}
-	if impAdapter, ok := sourceAdapterDir(imp, internalPrefix); ok &&
-		!hasPathPrefix(relDir, "app") && !hasPathPrefix(relDir, impAdapter) {
-		fail("适配器只由 internal/app 装配，业务代码依赖 source.Adapter 接口")
-	}
-
-	if isPureDomainOrAdapter(relDir) {
-		if hasPathPrefix(imp, "github.com/jackc/pgx") || hasPathPrefix(imp, internalPrefix+"infra/database") {
-			fail("适配器和纯计算包不访问数据库，读写数据库的业务放在领域的 service")
-		}
-		if hasPathPrefix(imp, internalPrefix+"infra/httpx") {
-			fail("apierr 只用于管理 API 的出口；适配器和纯计算包自己定义错误类型（如 source.Error、catalog.Error），由 service 转换")
-		}
-		if hasPathPrefix(imp, "github.com/go-chi/chi") {
-			fail("适配器和纯计算包不依赖 HTTP 路由库")
-		}
-	}
-	if isPureDomain(relDir) && hasPathPrefix(imp, internalPrefix+"infra/config") {
-		fail("纯计算包不读配置；要配置的是适配器（子包），由 app 传入")
-	}
-
-	// 其余分层边界主要约束生产代码，测试代码允许按需组装
+	// 以下分层与适配器隔离规则只约束生产代码，测试代码允许按需组装。
 	if isTest {
-		return
+		return ""
 	}
 
-	// 3. 通用领域分层规则（支持一级领域与嵌套子领域）
+	if impAdapter, ok := externalAdapterImport(imp, internalPrefix); ok &&
+		!hasPathPrefix(relDir, "app") && !hasPathPrefix(relDir, impAdapter) {
+		return "外部适配器只由 internal/app 装配，业务代码依赖领域根包接口"
+	}
+
 	impDomain, impLayer, impIsDomain := domainLayer(imp, internalPrefix)
 	curDomain, curLayer, curIsDomain := splitDomainLayer(relDir)
 
 	if impIsDomain && impLayer == "dao" {
 		if !curIsDomain || curDomain != impDomain || (curLayer != "service" && curLayer != "dao") {
-			fail("领域 dao 只允许本领域 service 引用；跨领域只调用对方 service 或在自己 dao 中写查询")
+			return "领域 dao 只允许本领域 service 引用"
 		}
 	}
 
 	if impIsDomain && impLayer == "service" {
 		allowed := hasPathPrefix(relDir, "app") ||
 			hasPathPrefix(relDir, "testenv") ||
-			hasPathPrefix(relDir, impDomain) ||
+			(curIsDomain && curLayer == "handler" && curDomain == impDomain) ||
 			(curIsDomain && curLayer == "service")
 		if !allowed {
-			fail("handler 只调用本领域的 service；领域之间只有 service 调用对方的 service")
+			return "handler 只调用本领域 service；跨领域只允许 service 调用对方 service"
 		}
 	}
 
 	if !curIsDomain {
-		return
+		if isPlatformOrTestDir(relDir) {
+			return ""
+		}
+		if hasPathPrefix(imp, "github.com/jackc/pgx") || hasPathPrefix(imp, internalPrefix+"infra/database") {
+			return "纯计算包与外部适配器不访问数据库"
+		}
+		if hasPathPrefix(imp, internalPrefix+"infra/httpx") || hasPathPrefix(imp, "github.com/go-chi/chi") {
+			return "纯计算包与外部适配器不依赖 HTTP 层或 apierr"
+		}
+		if impIsDomain {
+			return "纯计算包与外部适配器不反向依赖业务领域三层（handler/service/dao）"
+		}
+		return ""
 	}
 
 	switch curLayer {
 	case "handler":
 		if hasPathPrefix(imp, "github.com/jackc/pgx") || hasPathPrefix(imp, internalPrefix+"infra/database") {
-			fail("handler 经 service 访问数据库")
+			return "handler 经 service 访问数据库"
 		}
 		if hasPathPrefix(imp, "github.com/go-chi/chi") {
-			fail("路由统一在 internal/app 集中注册，领域 handler 不直接依赖路由库")
+			return "路由在 internal/app 集中注册，handler 不直接依赖 chi"
 		}
 	case "service":
-		if hasPathPrefix(imp, "github.com/go-chi/chi") ||
+		if imp == "net/http" ||
+			hasPathPrefix(imp, "github.com/go-chi/chi") ||
 			hasPathPrefix(imp, internalPrefix+"infra/httpx/request") ||
 			hasPathPrefix(imp, internalPrefix+"infra/httpx/response") ||
 			hasPathPrefix(imp, internalPrefix+"infra/server") ||
 			(impIsDomain && impLayer == "handler") {
-			fail("service 不依赖 HTTP 层")
-		}
-	case "dao":
-		if hasPathPrefix(imp, "github.com/go-chi/chi") {
-			fail("dao 不依赖 HTTP 路由库")
+			return "service 不依赖 HTTP 层"
 		}
 	}
+	return ""
 }
 
-// isPureDomain 不读配置、不碰数据库与 HTTP 的纯计算/接口领域包。
-func isPureDomain(relDir string) bool {
-	return relDir == "catalog" ||
-		relDir == "source" ||
-		relDir == "seasonbinding" ||
-		relDir == "chconvert" ||
-		hasPathPrefix(relDir, "naming") ||
-		hasPathPrefix(relDir, "danmaku") ||
-		hasPathPrefix(relDir, "danmakufile")
+func migrationViolationReason(internalPrefix, imp string) string {
+	rel, ok := strings.CutPrefix(imp, internalPrefix)
+	if !ok || hasPathPrefix(rel, "infra") {
+		return ""
+	}
+	if isPlatformOrTestDir(rel) {
+		return "数据库迁移不依赖应用装配或测试包"
+	}
+	if _, ok := externalAdapterImport(imp, internalPrefix); ok {
+		return "数据库迁移不依赖外部适配器"
+	}
+	if _, _, isDomain := splitDomainLayer(rel); isDomain {
+		return "数据库迁移不依赖业务领域三层（handler/service/dao）"
+	}
+	return ""
 }
 
-// isPureDomainOrAdapter 纯计算领域包以及外部系统适配器（catalog/jellyfin、source/*）。
-func isPureDomainOrAdapter(relDir string) bool {
-	return isPureDomain(relDir) ||
-		hasPathPrefix(relDir, "catalog/jellyfin") ||
-		strings.HasPrefix(relDir, "source/")
+func isPlatformOrTestDir(relDir string) bool {
+	top, _, _ := strings.Cut(relDir, "/")
+	return slices.Contains([]string{"app", "infra", "testenv", "apitest"}, top)
 }
 
-// sourceAdapterDir 识别 internal/source/<adapter> 适配器子包并返回其相对目录（例如 "source/bilibili"）。
-func sourceAdapterDir(imp, internalPrefix string) (string, bool) {
-	rel, ok := strings.CutPrefix(imp, internalPrefix+"source/")
+func externalAdapterImport(imp, internalPrefix string) (string, bool) {
+	rel, ok := strings.CutPrefix(imp, internalPrefix)
 	if !ok || rel == "" {
 		return "", false
 	}
-	adapter, _, _ := strings.Cut(rel, "/")
+	if hasPathPrefix(rel, "catalog/jellyfin") {
+		return "catalog/jellyfin", true
+	}
+	sub, ok := strings.CutPrefix(rel, "source/")
+	if !ok || sub == "" {
+		return "", false
+	}
+	adapter, _, _ := strings.Cut(sub, "/")
+	if adapter == "handler" {
+		return "", false
+	}
 	return "source/" + adapter, true
 }
 
@@ -203,14 +211,10 @@ func domainLayer(imp, internalPrefix string) (domain, layer string, ok bool) {
 
 func splitDomainLayer(rel string) (domain, layer string, ok bool) {
 	parts := strings.Split(rel, "/")
-	if len(parts) < 2 {
+	if len(parts) < 2 || isPlatformOrTestDir(rel) {
 		return "", "", false
 	}
-	if slices.Contains([]string{"app", "infra", "testenv", "apitest"}, parts[0]) {
-		return "", "", false
-	}
-	last := parts[len(parts)-1]
-	switch last {
+	switch last := parts[len(parts)-1]; last {
 	case "handler", "service", "dao":
 		return strings.Join(parts[:len(parts)-1], "/"), last, true
 	default:

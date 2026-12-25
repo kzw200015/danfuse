@@ -22,9 +22,9 @@ var (
 // Task 后台执行的工作，使用该子任务独立的 ctx；任务被删除或管理器关闭时应响应取消并收尾。
 type Task func(context.Context)
 
-// Periodic 将单轮工作包装成内部自带循环的普通后台任务：首轮及每轮结束后均等待 interval；
-// ctx 取消后停止调度并等待当前轮次收尾。
-func Periodic(interval time.Duration, fn Task) Task {
+// Periodic 将单轮工作包装成内部自带循环的普通后台任务：首轮等待 initial（<= 0 时立即执行），
+// 之后每轮结束再等待 interval；ctx 取消后停止调度并等待当前轮次收尾。
+func Periodic(initial, interval time.Duration, fn Task) Task {
 	if interval <= 0 {
 		panic("background: non-positive periodic interval")
 	}
@@ -32,7 +32,7 @@ func Periodic(interval time.Duration, fn Task) Task {
 		panic("background: nil periodic task")
 	}
 	return func(ctx context.Context) {
-		timer := time.NewTimer(interval)
+		timer := time.NewTimer(initial)
 		defer timer.Stop()
 		for {
 			select {

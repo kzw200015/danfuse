@@ -9,14 +9,15 @@ import (
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
-	chconverthandler "github.com/kzw200015/danfuse/backend/internal/chconvert/handler"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	logshandler "github.com/kzw200015/danfuse/backend/internal/logs/handler"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
+	sourcehandler "github.com/kzw200015/danfuse/backend/internal/source/handler"
 )
 
 const (
@@ -31,11 +32,11 @@ const (
 type Handlers struct {
 	Health        *healthhandler.Handler
 	Settings      *settingshandler.Handler
+	Sources       *sourcehandler.Handler
 	Logs          *logshandler.Handler
 	Catalog       *cataloghandler.Handler
 	Sync          *cataloghandler.SyncHandler
 	BlockWord     *blockwordhandler.Handler
-	ChConvert     *chconverthandler.Handler
 	SeasonBinding *seasonbindinghandler.Handler
 	Binding       *bindinghandler.Handler
 	Export        *exporthandler.Handler
@@ -60,145 +61,156 @@ func (h Handlers) Mounts(maxBodyBytes int64) []server.Mount {
 // 健康探针与 4 个自带流式限额的 multipart 上传接口不挂 BodyLimit；其余管理接口挂在内层 r.Group 上统一应用 BodyLimit，
 // 避免与上传接口路径前缀冲突，且未命中子路径直接 404 不经过中间件。
 func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
-	return func(api chi.Router) {
+	return func(api chi.Router, s *server.Server) {
 		if h.Health != nil {
-			api.Get(livezPath, server.Handle(h.Health.Livez))
-			api.Get(readyzPath, server.Handle(h.Health.Readyz))
+			api.Get(livezPath, s.Handle(h.Health.Livez))
+			api.Get(readyzPath, s.Handle(h.Health.Readyz))
 		}
 
 		// 4 个自带流式限额的 multipart 上传接口放在 BodyLimit 分组外，避免被全局 1 MiB 上限拦截。
 		if h.SeasonBinding != nil {
-			api.Post("/seasons/{id}/season-bindings/folder", server.Handle(h.SeasonBinding.CreateFolder))
-			api.Put("/season-bindings/{id}/folder", server.Handle(h.SeasonBinding.SaveFolder))
+			api.Post("/seasons/{id}/season-bindings/folder", s.Handle(h.SeasonBinding.CreateFolder))
+			api.Put("/season-bindings/{id}/folder", s.Handle(h.SeasonBinding.SaveFolder))
 		}
 		if h.Binding != nil {
-			api.Post("/episodes/{id}/file-bindings", server.Handle(h.Binding.CreateFromFiles))
-			api.Post("/bindings/{id}/files", server.Handle(h.Binding.AppendFiles))
+			api.Post("/episodes/{id}/file-bindings", s.Handle(h.Binding.CreateFromFiles))
+			api.Post("/bindings/{id}/files", s.Handle(h.Binding.AppendFiles))
 		}
 
 		api.Group(func(g chi.Router) {
-			g.Use(server.BodyLimit(maxBodyBytes))
+			g.Use(s.BodyLimit(maxBodyBytes))
 
 			if h.Settings != nil {
-				g.Get("/settings", server.Handle(h.Settings.Get))
-				g.Post("/sources/resolve-link", server.Handle(h.Settings.ResolveSourceLink))
-				g.Post("/sources/{id}/auth-check", server.Handle(h.Settings.CheckSourceAuth))
-				g.Get("/sources/{id}/search", server.Handle(h.Settings.SearchSources))
-				g.Get("/sources/{id}/search/{workId}/episodes", server.Handle(h.Settings.ListSourceWorkEpisodes))
+				g.Get("/settings", s.Handle(h.Settings.Get))
+				g.Put("/settings/dandanplay", s.Handle(h.Settings.UpdateDandanplay))
+				g.Put("/settings/ch-convert", s.Handle(h.Settings.UpdateChConvert))
+				g.Put("/settings/catalog-source", s.Handle(h.Settings.UpdateCatalogSource))
+				g.Post("/settings/catalog-source/test", s.Handle(h.Settings.TestCatalogSource))
+				g.Put("/settings/sync", s.Handle(h.Settings.UpdateSync))
+				g.Put("/settings/scheduled-fetch", s.Handle(h.Settings.UpdateScheduledFetch))
+				g.Put("/settings/follow", s.Handle(h.Settings.UpdateFollow))
+				g.Put("/settings/danmaku-file", s.Handle(h.Settings.UpdateDanmakuFile))
+				g.Put("/settings/sources/bilibili", s.Handle(h.Settings.UpdateSourceBilibili))
+				g.Put("/settings/sources/bahamut", s.Handle(h.Settings.UpdateSourceBahamut))
+				g.Put("/settings/sources/animeko", s.Handle(h.Settings.UpdateSourceAnimeko))
+				g.Put("/settings/sources/dandanplay", s.Handle(h.Settings.UpdateSourceDandanplay))
+			}
+
+			if h.Sources != nil {
+				g.Post("/sources/resolve-link", s.Handle(h.Sources.ResolveLink))
+				g.Post("/sources/{id}/auth-check", s.Handle(h.Sources.CheckAuth))
+				g.Get("/sources/{id}/search", s.Handle(h.Sources.Search))
+				g.Get("/sources/{id}/search/{workId}/episodes", s.Handle(h.Sources.ListWorkEpisodes))
 			}
 
 			if h.Logs != nil {
-				g.Get(logsPath, server.Handle(h.Logs.List))
-				g.Delete(logsPath, server.Handle(h.Logs.Clear))
+				g.Get(logsPath, s.Handle(h.Logs.List))
+				g.Delete(logsPath, s.Handle(h.Logs.Clear))
 			}
 
 			if h.Catalog != nil {
-				g.Get("/series", server.Handle(h.Catalog.ListSeries))
-				g.Get("/series/{id}", server.Handle(h.Catalog.GetSeries))
-				g.Get("/series/{id}/poster", server.Handle(h.Catalog.GetSeriesPoster))
-				g.Delete("/series/{id}", server.Handle(h.Catalog.DeleteSeries))
-				g.Delete("/seasons/{id}", server.Handle(h.Catalog.DeleteSeason))
-				g.Delete("/episodes/{id}", server.Handle(h.Catalog.DeleteEpisode))
+				g.Get("/series", s.Handle(h.Catalog.ListSeries))
+				g.Get("/series/{id}", s.Handle(h.Catalog.GetSeries))
+				g.Get("/series/{id}/poster", s.Handle(h.Catalog.GetSeriesPoster))
+				g.Delete("/series/{id}", s.Handle(h.Catalog.DeleteSeries))
+				g.Delete("/seasons/{id}", s.Handle(h.Catalog.DeleteSeason))
+				g.Delete("/episodes/{id}", s.Handle(h.Catalog.DeleteEpisode))
 			}
 
 			if h.Sync != nil {
-				g.Post("/sync-runs", server.Handle(h.Sync.Trigger))
-				g.Get("/sync-runs", server.Handle(h.Sync.List))
-				g.Get(syncLatestPath, server.Handle(h.Sync.Latest))
-				g.Get("/sync-runs/{id}", server.Handle(h.Sync.Get))
+				g.Post("/sync-runs", s.Handle(h.Sync.Trigger))
+				g.Get("/sync-runs", s.Handle(h.Sync.List))
+				g.Get(syncLatestPath, s.Handle(h.Sync.Latest))
+				g.Get("/sync-runs/{id}", s.Handle(h.Sync.Get))
 			}
 
 			if h.BlockWord != nil {
-				g.Get("/blocked-words", server.Handle(h.BlockWord.List))
-				g.Post("/blocked-words", server.Handle(h.BlockWord.Create))
-				g.Post("/blocked-words/batch", server.Handle(h.BlockWord.BatchCreate))
-				g.Post("/blocked-words/test", server.Handle(h.BlockWord.Test))
-				g.Delete("/blocked-words/{id}", server.Handle(h.BlockWord.Delete))
-			}
-
-			if h.ChConvert != nil {
-				g.Get("/ch-convert", server.Handle(h.ChConvert.Get))
-				g.Put("/ch-convert", server.Handle(h.ChConvert.Update))
+				g.Get("/blocked-words", s.Handle(h.BlockWord.List))
+				g.Post("/blocked-words", s.Handle(h.BlockWord.Create))
+				g.Post("/blocked-words/batch", s.Handle(h.BlockWord.BatchCreate))
+				g.Post("/blocked-words/test", s.Handle(h.BlockWord.Test))
+				g.Delete("/blocked-words/{id}", s.Handle(h.BlockWord.Delete))
 			}
 
 			if h.SeasonBinding != nil {
-				g.Post("/seasons/{id}/season-bindings/collection/preview", server.Handle(h.SeasonBinding.PreviewNewCollection))
-				g.Post("/seasons/{id}/season-bindings/collection", server.Handle(h.SeasonBinding.CreateCollection))
-				g.Post("/seasons/{id}/season-bindings/folder/preview", server.Handle(h.SeasonBinding.PreviewNewFolder))
-				g.Get("/season-bindings/{id}", server.Handle(h.SeasonBinding.Get))
-				g.Patch("/season-bindings/{id}", server.Handle(h.SeasonBinding.Update))
-				g.Patch("/season-bindings/{id}/offset", server.Handle(h.SeasonBinding.UpdateOffset))
-				g.Delete("/season-bindings/{id}", server.Handle(h.SeasonBinding.Delete))
-				g.Post("/season-bindings/{id}/backfill", server.Handle(h.SeasonBinding.Backfill))
-				g.Post("/season-bindings/{id}/collection/preview", server.Handle(h.SeasonBinding.PreviewCollectionEdit))
-				g.Put("/season-bindings/{id}/collection", server.Handle(h.SeasonBinding.SaveCollection))
-				g.Post("/season-bindings/{id}/folder/preview", server.Handle(h.SeasonBinding.PreviewFolderEdit))
-				g.Get("/episode-rules/default", server.Handle(h.SeasonBinding.DefaultEpisodeRule))
+				g.Post("/seasons/{id}/season-bindings/collection/preview", s.Handle(h.SeasonBinding.PreviewNewCollection))
+				g.Post("/seasons/{id}/season-bindings/collection", s.Handle(h.SeasonBinding.CreateCollection))
+				g.Post("/seasons/{id}/season-bindings/folder/preview", s.Handle(h.SeasonBinding.PreviewNewFolder))
+				g.Get("/season-bindings/{id}", s.Handle(h.SeasonBinding.Get))
+				g.Patch("/season-bindings/{id}", s.Handle(h.SeasonBinding.Update))
+				g.Patch("/season-bindings/{id}/offset", s.Handle(h.SeasonBinding.UpdateOffset))
+				g.Delete("/season-bindings/{id}", s.Handle(h.SeasonBinding.Delete))
+				g.Post("/season-bindings/{id}/backfill", s.Handle(h.SeasonBinding.Backfill))
+				g.Post("/season-bindings/{id}/collection/preview", s.Handle(h.SeasonBinding.PreviewCollectionEdit))
+				g.Put("/season-bindings/{id}/collection", s.Handle(h.SeasonBinding.SaveCollection))
+				g.Post("/season-bindings/{id}/folder/preview", s.Handle(h.SeasonBinding.PreviewFolderEdit))
+				g.Get("/episode-rules/default", s.Handle(h.SeasonBinding.DefaultEpisodeRule))
 			}
 
 			if h.Binding != nil {
-				g.Post("/episodes/{id}/bindings", server.Handle(h.Binding.Create))
-				g.Post("/seasons/{id}/refetch", server.Handle(h.Binding.RefetchSeason))
-				g.Patch("/bindings/{id}", server.Handle(h.Binding.Update))
-				g.Delete("/bindings/{id}", server.Handle(h.Binding.Delete))
-				g.Post("/bindings/{id}/refetch", server.Handle(h.Binding.Refetch))
-				g.Get("/bindings/{id}/danmaku", server.Handle(h.Binding.ListDanmaku))
-				g.Get("/bindings/{id}/files", server.Handle(h.Binding.ListFiles))
-				g.Delete("/bindings/{id}/files/{fileId}", server.Handle(h.Binding.DeleteFile))
-				g.Post("/bindings/{id}/reparse", server.Handle(h.Binding.Reparse))
+				g.Post("/episodes/{id}/bindings", s.Handle(h.Binding.Create))
+				g.Post("/seasons/{id}/refetch", s.Handle(h.Binding.RefetchSeason))
+				g.Patch("/bindings/{id}", s.Handle(h.Binding.Update))
+				g.Delete("/bindings/{id}", s.Handle(h.Binding.Delete))
+				g.Post("/bindings/{id}/refetch", s.Handle(h.Binding.Refetch))
+				g.Get("/bindings/{id}/danmaku", s.Handle(h.Binding.ListDanmaku))
+				g.Get("/bindings/{id}/files", s.Handle(h.Binding.ListFiles))
+				g.Delete("/bindings/{id}/files/{fileId}", s.Handle(h.Binding.DeleteFile))
+				g.Post("/bindings/{id}/reparse", s.Handle(h.Binding.Reparse))
 			}
 
 			if h.Export != nil {
-				g.Get("/bindings/{id}/export", server.Handle(h.Export.ExportBinding))
-				g.Get("/episodes/{id}/export", server.Handle(h.Export.ExportEpisode))
-				g.Get("/seasons/{id}/export", server.Handle(h.Export.ExportSeason))
+				g.Get("/bindings/{id}/export", s.Handle(h.Export.ExportBinding))
+				g.Get("/episodes/{id}/export", s.Handle(h.Export.ExportEpisode))
+				g.Get("/seasons/{id}/export", s.Handle(h.Export.ExportSeason))
 			}
 		})
 	}
 }
 
-// ServerOptions 返回传给 server.New 的日志过滤与路径脱敏选项：
-// 跳过健康探针与高频轮询接口（日志查询、最新同步状态）的请求日志，避免冲空内存日志缓冲；
-// 在弹弹 API 配置了 token 时对请求日志里的路径脱敏。
-func (h Handlers) ServerOptions() server.Options {
-	opts := server.Options{
-		SkipLogPaths: []string{
-			apiPrefix + livezPath,
-			apiPrefix + readyzPath,
-			apiPrefix + logsPath,
-			apiPrefix + syncLatestPath,
-		},
+// SkipLogPaths 返回不记请求日志的探针与高频轮询路径，避免冲空内存日志缓冲。
+func SkipLogPaths() []string {
+	return []string{
+		apiPrefix + livezPath,
+		apiPrefix + readyzPath,
+		apiPrefix + logsPath,
+		apiPrefix + syncLatestPath,
 	}
-	if h.Dandan != nil && h.Dandan.HasToken() {
-		opts.PathRedactor = h.Dandan.RedactPath
-	}
-	return opts
 }
 
-// registerDandan 挂载 /dandanplay[/<token>]/api/v2 下的弹弹 API，独立配置 BodyLimit、token 校验、CORS 与 Gzip 压缩。
+// registerDandan 挂载 /dandanplay[/<token>]/api/v2 下的弹弹 API，独立配置 BodyLimit、CORS、实时 token 校验与 Gzip 压缩。
+// 同时承接无令牌与带令牌两条路径，每次请求按数据库最新令牌放行或返回 404，并确保不匹配路径的 404 响应均携带 CORS 头。
 func (h Handlers) registerDandan(maxBodyBytes int64) server.RegisterFunc {
-	return func(r chi.Router) {
-		r.Use(server.BodyLimit(maxBodyBytes))
+	return func(r chi.Router, s *server.Server) {
+		r.Use(
+			s.BodyLimit(maxBodyBytes),
+			h.Dandan.CORS,
+		)
 
-		prefix := "/api/v2"
-		if h.Dandan.HasToken() {
-			prefix = "/{token}/api/v2"
+		notFound := http.HandlerFunc(s.NotFound)
+		methodNotAllowed := s.Handle(func(http.ResponseWriter, *http.Request) error {
+			return apierr.ErrMethodNotAllowed
+		})
+		mountV2 := func(sub chi.Router, tokenMW func(http.Handler) http.Handler) {
+			// 错误令牌（或未启用/已启用令牌状态不匹配）的非法方法请求同样返回 404，避免通过 405 探测路径；
+			// 令牌校验通过后的非法方法请求仍正常返回 405。
+			sub.MethodNotAllowed(tokenMW(methodNotAllowed).ServeHTTP)
+			sub.Group(func(g chi.Router) {
+				g.Use(tokenMW, chimiddleware.Compress(5))
+				g.Post("/match", s.Handle(h.Dandan.Match))
+				g.Get("/search/episodes", s.Handle(h.Dandan.SearchEpisodes))
+				g.Get("/search/anime", s.Handle(h.Dandan.SearchAnime))
+				g.Get("/bangumi/{bangumiId}", s.Handle(h.Dandan.Bangumi))
+				g.Get("/comment/{episodeId}", s.Handle(h.Dandan.Comment))
+				g.Get("/related/{episodeId}", s.Handle(h.Dandan.Related))
+			})
 		}
-		r.Route(prefix, func(r chi.Router) {
-			if h.Dandan.HasToken() {
-				r.Use(h.Dandan.CheckToken(http.HandlerFunc(server.NotFound)))
-			}
-			// CheckToken 未通过返回 404；CORS 故意挂在 r.Route 上而非内层 r.Group，确保未命中子路径的 404 响应同样携带 CORS 头。
-			r.Use(
-				h.Dandan.CORS,
-				chimiddleware.Compress(5),
-			)
-			r.Post("/match", server.Handle(h.Dandan.Match))
-			r.Get("/search/episodes", server.Handle(h.Dandan.SearchEpisodes))
-			r.Get("/search/anime", server.Handle(h.Dandan.SearchAnime))
-			r.Get("/bangumi/{bangumiId}", server.Handle(h.Dandan.Bangumi))
-			r.Get("/comment/{episodeId}", server.Handle(h.Dandan.Comment))
-			r.Get("/related/{episodeId}", server.Handle(h.Dandan.Related))
+
+		r.Route("/api/v2", func(sub chi.Router) {
+			mountV2(sub, h.Dandan.RequireNoToken(notFound))
+		})
+		r.Route("/{token}/api/v2", func(sub chi.Router) {
+			mountV2(sub, h.Dandan.RequireToken(notFound))
 		})
 	}
 }

@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 func testAdapter(t *testing.T, proxy string) *Adapter {
 	t.Helper()
-	cfg := config.Defaults().Sources.Bahamut
+	cfg := settings.Defaults().Sources.Bahamut
 	cfg.Proxy = proxy
 	a := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	a.client.retryDelay = 0

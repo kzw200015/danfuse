@@ -24,7 +24,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -79,7 +79,7 @@ var (
 )
 
 // New 不连 B 站。同一个进程里只应有一个 Adapter：令牌桶在它里面，所有绑定共用。
-func New(cfg config.Bilibili, logger *slog.Logger) *Adapter {
+func New(cfg settings.Bilibili, logger *slog.Logger) *Adapter {
 	auth := &source.AuthTracker{}
 	return &Adapter{
 		client:           newClient(cfg, logger, auth),
@@ -93,6 +93,11 @@ func (a *Adapter) ID() string { return "bilibili" }
 
 // Name 展示给用户的来源名称。
 func (a *Adapter) Name() string { return "B 站" }
+
+// CloseIdleConnections 释放底层 HTTP 连接池中的空闲连接（不影响在途请求）。
+func (a *Adapter) CloseIdleConnections() {
+	a.client.http.CloseIdleConnections()
+}
 
 // AuthStatus 上报 SESSDATA 凭据是否配置及内存态健康状态；未配置时适配器仍正常工作，只是弹幕可能不全。
 func (a *Adapter) AuthStatus() *source.AuthStatus {

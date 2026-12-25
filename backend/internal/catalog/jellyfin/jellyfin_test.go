@@ -21,8 +21,8 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
 // 离线样本里媒体库与剧的 Jellyfin Id，两个版本相同。
@@ -354,7 +354,7 @@ func TestListUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
 
-	_, err := New(config.Jellyfin{URL: srv.URL, APIKey: testAPIKey, Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context(), nil)
+	_, err := New(settings.Jellyfin{URL: srv.URL, APIKey: testAPIKey, Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context(), nil)
 
 	if got, want := message(t, err), "列出媒体库失败：无法连接 Jellyfin"; got != want {
 		t.Errorf("List() 的提示 = %q, want %q", got, want)
@@ -372,7 +372,7 @@ func TestListRejected(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := New(config.Jellyfin{URL: srv.URL, APIKey: "wrong", Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context(), nil)
+	_, err := New(settings.Jellyfin{URL: srv.URL, APIKey: "wrong", Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context(), nil)
 
 	if got, want := message(t, err), "列出媒体库失败：Jellyfin 拒绝了请求，请检查 API Key（HTTP 401）"; got != want {
 		t.Errorf("List() 的提示 = %q, want %q", got, want)
@@ -822,7 +822,7 @@ func TestURLWithSubpath(t *testing.T) {
 	}))
 	t.Cleanup(public.Close)
 
-	src := New(config.Jellyfin{
+	src := New(settings.Jellyfin{
 		URL: proxy.URL + "/jellyfin", PublicURL: public.URL + "/public",
 		APIKey: testAPIKey, Libraries: []string{"电影"}, ListTimeout: time.Minute, PosterTimeout: time.Minute,
 	})
@@ -864,7 +864,7 @@ func TestLink(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			src := New(config.Jellyfin{URL: tt.apiURL, PublicURL: tt.publicURL})
+			src := New(settings.Jellyfin{URL: tt.apiURL, PublicURL: tt.publicURL})
 			got := src.Link(tt.sourceID)
 			want := catalog.Link{URL: tt.wantURL, Label: "Jellyfin"}
 			if got != want {
@@ -1096,4 +1096,56 @@ func TestSkipUnchangedPosterByTag(t *testing.T) {
 	if !slices.Contains(fake.requested(), "image-s2") {
 		t.Errorf("海报变化的 s2 应发起图片下载请求：%q", fake.requested())
 	}
+}
+
+func TestListLibraries(t *testing.T) {
+	t.Run("返回排序后的全部媒体库并标注类型适用性", func(t *testing.T) {
+		fake := newFake(t, map[string]string{
+			"virtual-folders.json": `[
+				{"Name":"音乐","ItemId":"lib4","CollectionType":"music"},
+				{"Name":"番剧","ItemId":"lib1","CollectionType":"tvshows"},
+				{"Name":"电影","ItemId":"lib2","CollectionType":"movies"},
+				{"Name":"混合","ItemId":"lib3","CollectionType":""}
+			]`,
+		})
+		libs, err := ListLibraries(t.Context(), settings.Jellyfin{
+			URL:         fake.url,
+			APIKey:      testAPIKey,
+			ListTimeout: time.Minute,
+		})
+		if err != nil {
+			t.Fatalf("ListLibraries: %v", err)
+		}
+		want := []catalog.Library{
+			{Name: "混合", CollectionType: "", Supported: true},
+			{Name: "电影", CollectionType: "movies", Supported: true},
+			{Name: "番剧", CollectionType: "tvshows", Supported: true},
+			{Name: "音乐", CollectionType: "music", Supported: false},
+		}
+		if diff := gocmp.Diff(want, libs); diff != "" {
+			t.Errorf("ListLibraries (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("401/403 包装 catalog.ErrUnauthorized 且提示检查 API Key", func(t *testing.T) {
+		for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(srv.Close)
+
+			_, err := ListLibraries(t.Context(), settings.Jellyfin{
+				URL:         srv.URL,
+				APIKey:      "bad-key",
+				ListTimeout: time.Minute,
+			})
+			if !errors.Is(err, catalog.ErrUnauthorized) {
+				t.Errorf("status %d err = %v, want errors.Is(err, catalog.ErrUnauthorized)", status, err)
+			}
+			wantMsg := fmt.Sprintf("连接 Jellyfin 失败：Jellyfin 拒绝了请求，请检查 API Key（HTTP %d）", status)
+			if got := message(t, err); got != wantMsg {
+				t.Errorf("status %d message = %q, want %q", status, got, wantMsg)
+			}
+		}
+	})
 }

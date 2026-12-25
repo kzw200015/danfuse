@@ -186,9 +186,10 @@ func (h *Handler) SaveFolder(w http.ResponseWriter, r *http.Request) error {
 	return response.OK(w, detail)
 }
 
-// folderLimits 上传文件夹的上限：份数与合计大小用按季的那组，单份大小与单集上传的相同。
+// folderLimits 同步读取上传文件夹的上限：份数与合计大小用按季的那组，单份大小与单集上传的相同。
 func (h *Handler) folderLimits() request.FileLimits {
-	return request.FileLimits{MaxFiles: h.upload.SeasonMaxFiles, MaxFileMB: h.upload.MaxFileMB, MaxUploadMB: h.upload.SeasonMaxUploadMB}
+	upload := h.uploadLimits()
+	return request.FileLimits{MaxFiles: upload.SeasonMaxFiles, MaxFileMB: upload.MaxFileMB, MaxUploadMB: upload.SeasonMaxUploadMB}
 }
 
 // uploadedFiles 上传的文件，文件名保留相对路径。

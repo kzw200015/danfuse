@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -16,9 +16,9 @@ const (
 	testAppSecret = "test-app-secret"
 )
 
-func testAdapter(t *testing.T, mutate func(*config.DandanplaySource)) *Adapter {
+func testAdapter(t *testing.T, mutate func(*settings.DandanplaySource)) *Adapter {
 	t.Helper()
-	cfg := config.Defaults().Sources.Dandanplay
+	cfg := settings.Defaults().Sources.Dandanplay
 	cfg.AppID = testAppID
 	cfg.AppSecret = testAppSecret
 	cfg.RateLimit = time.Nanosecond

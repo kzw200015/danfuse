@@ -3,17 +3,29 @@ package handler
 import (
 	"crypto/subtle"
 	"net/http"
-	"strings"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 )
 
-// CheckToken 弹弹 API 路径里的 token 不对时按路由不存在处理（交由 notFound 写出 404）。
-// 常数时间比较，不从响应时间泄露 token。
-func (h *Handler) CheckToken(notFound http.Handler) func(http.Handler) http.Handler {
+// RequireNoToken 挂载在 /dandanplay/api/v2：仅当实时令牌为空时放行，否则按路由不存在返回 404。
+func (h *Handler) RequireNoToken(notFound http.Handler) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if subtle.ConstantTimeCompare([]byte(request.PathParam(r, "token")), []byte(h.cfg.Token)) != 1 {
+			if h.token() != "" {
+				notFound.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// RequireToken 挂载在 /dandanplay/{token}/api/v2：仅当实时令牌非空且与路径段常数时间比对一致时放行，否则返回 404。
+func (h *Handler) RequireToken(notFound http.Handler) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			token := h.token()
+			if token == "" || subtle.ConstantTimeCompare([]byte(request.PathParam(r, "token")), []byte(token)) != 1 {
 				notFound.ServeHTTP(w, r)
 				return
 			}
@@ -47,23 +59,4 @@ func (h *Handler) CORS(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// RedactPath 在配置了 token 时脱敏 /dandanplay/<token>/... 中的 token 段，防止访问令牌写入请求日志。
-func (h *Handler) RedactPath(p string) string {
-	if h.cfg.Token == "" {
-		return p
-	}
-	rest, ok := strings.CutPrefix(p, Prefix+"/")
-	if !ok {
-		return p
-	}
-	seg, after, hasSlash := strings.Cut(rest, "/")
-	if seg == "" || (seg == "api" && h.cfg.Token != "api") {
-		return p
-	}
-	if hasSlash {
-		return Prefix + "/{token}/" + after
-	}
-	return Prefix + "/{token}"
 }

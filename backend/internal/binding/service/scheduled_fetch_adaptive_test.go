@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"math"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	"github.com/kzw200015/danfuse/backend/internal/infra/background"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -137,6 +140,35 @@ func TestScheduledFetchTieredAndConvergenceAndRateLimitBackoff(t *testing.T) {
 			if lastErr != nil {
 				t.Errorf("恢复后 last_error = %q, want nil", *lastErr)
 			}
+		})
+	})
+
+	t.Run("超大 interval 在 2x/4x/8x 阶梯计算中饱和不溢出，不误判近期绑定为到期", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			testenv.SeedEpisodes(t, pool)
+			src := &testenv.FakeCollector{Videos: testenv.FakeVideos("tier2", "tier3", "tier4")}
+			logger := testenv.Logger(t)
+			bg := background.NewManager()
+			bindings := service.NewService(pool, source.NewRegistry(src), bg, logger)
+			hugeRule := settings.ScheduledFetch{
+				// 乘以 2/4/8 均会超出 int64 上限；若未做饱和钳位会回绕为负，导致 Due2/Due3/Due4 落到未来并立刻误触发拉取
+				Interval: time.Duration(math.MaxInt64 / 2),
+				Window:   60 * 24 * time.Hour,
+			}
+			sf := service.NewScheduledFetchService(pool, bindings, bg, func() settings.ScheduledFetch { return hugeRule }, logger)
+			testenv.StartBackground(t, bg, sf)
+
+			now := time.Now()
+			env := &fetchEnv{t: t, pool: pool}
+			env.bind("tier2", now.Add(-4*24*time.Hour), now.Add(-time.Minute))
+			env.bind("tier3", now.Add(-10*24*time.Hour), now.Add(-time.Minute))
+			env.bind("tier4", now.Add(-20*24*time.Hour), now.Add(-time.Minute))
+
+			time.Sleep(service.ScheduledFetchScanInterval)
+			synctest.Wait()
+
+			assertFetched(t, "超大 interval 下近期绑定不应被误判为到期", src)
 		})
 	})
 }

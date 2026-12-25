@@ -64,7 +64,7 @@ func (s *Service) CreateFromFiles(ctx context.Context, episodeID int64, files []
 		added     int64
 	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.LockStructureShared(ctx, tx); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)

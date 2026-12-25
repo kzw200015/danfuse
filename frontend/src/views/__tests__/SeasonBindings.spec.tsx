@@ -1722,7 +1722,9 @@ describe('上传弹幕文件夹', () => {
 
   it('按 settings.danmakuFile.extensions 过滤文件夹中的弹幕文件', async () => {
     vi.mocked(getSettings).mockResolvedValue(
-      settings({ danmakuFile: { extensions: ['.xml', '.ass'] } }),
+      settings({
+        danmakuFile: { ...settings().danmakuFile, extensions: ['.xml', '.ass'] },
+      }),
     )
     vi.mocked(previewNewFolder).mockResolvedValue(archivePreview)
     const form = await openFolderForm()

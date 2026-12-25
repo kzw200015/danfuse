@@ -21,7 +21,7 @@ import (
 	"golang.org/x/time/rate"
 	"google.golang.org/protobuf/encoding/protowire"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
 // discardLogger 测试里构造 Adapter 用的 logger，日志都丢掉。
@@ -157,7 +157,7 @@ var sampleTypes = map[string]func(t *testing.T, body []byte) response{
 
 // adapter 连到这个假 B 站的适配器。令牌桶不限速、重试不等待，测试不因时间参数变慢。
 func (f *fakeBilibili) adapter() *Adapter {
-	cfg := config.Defaults().Sources.Bilibili
+	cfg := settings.Defaults().Sources.Bilibili
 	cfg.Sessdata = f.sessdata
 	a := New(cfg, discardLogger)
 	a.client.http.Transport = f.transport()

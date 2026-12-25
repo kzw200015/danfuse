@@ -747,3 +747,104 @@ func TestRegistryResolveLink(t *testing.T) {
 		}
 	})
 }
+
+func TestRegistryReplace(t *testing.T) {
+	other := &fakeAdapter{id: "animeko", name: "Animeko"}
+	first := &fakeAuthAdapter{auth: &AuthStatus{Configured: false}}
+	first.id, first.name = "bilibili", "B 站"
+	second := &fakeAuthAdapter{auth: &AuthStatus{Configured: true}}
+	second.id, second.name = "bilibili", "B 站"
+
+	r := NewRegistry(first, other)
+
+	got, err := r.Get("bilibili")
+	if err != nil || got != first {
+		t.Fatalf("Get = (%v, %v), want (first, nil)", got, err)
+	}
+	descs := r.Descriptors()
+	if len(descs) != 2 || descs[0].ID != "bilibili" || descs[0].Auth == nil || descs[0].Auth.Configured {
+		t.Fatalf("Descriptors(first) = %+v", descs)
+	}
+
+	// 替换已注册适配器：返回旧实例、保留原注册顺序且下一次读取立即看到新实例
+	if old := r.Replace(second); old != first {
+		t.Fatalf("Replace(second) = %v, want first", old)
+	}
+	got, err = r.Get("bilibili")
+	if err != nil || got != second {
+		t.Fatalf("Get(second) = (%v, %v), want second", got, err)
+	}
+	descs = r.Descriptors()
+	if len(descs) != 2 || descs[0].ID != "bilibili" || descs[1].ID != "animeko" || descs[0].Auth == nil || !descs[0].Auth.Configured {
+		t.Fatalf("Descriptors(second) = %+v", descs)
+	}
+
+	// 替换未注册 ID 或 nil：返回 nil 且不改动现有注册表
+	if old := r.Replace(&fakeAdapter{id: "missing"}); old != nil {
+		t.Errorf("Replace(missing) = %v, want nil", old)
+	}
+	if old := r.Replace(nil); old != nil {
+		t.Errorf("Replace(nil) = %v, want nil", old)
+	}
+	if _, err := r.Get("missing"); !errors.Is(err, ErrAdapterNotFound) {
+		t.Errorf("Get(missing) err = %v, want ErrAdapterNotFound", err)
+	}
+}
+
+type blockingFetchAdapter struct {
+	fakeAdapter
+	fetchFn func(ctx context.Context) (Fetched, error)
+}
+
+func (a *blockingFetchAdapter) Fetch(ctx context.Context, _ Ref) (Fetched, error) {
+	return a.fetchFn(ctx)
+}
+
+func TestRegistryReplaceInflightAndConcurrentSafety(t *testing.T) {
+	entered := make(chan struct{})
+	resume := make(chan struct{})
+
+	gen1 := &blockingFetchAdapter{
+		fetchFn: func(context.Context) (Fetched, error) {
+			close(entered)
+			<-resume
+			return Fetched{Title: "gen-1"}, nil
+		},
+	}
+	gen1.id, gen1.name = "bilibili", "B 站"
+	gen2 := &blockingFetchAdapter{
+		fetchFn: func(context.Context) (Fetched, error) {
+			return Fetched{Title: "gen-2"}, nil
+		},
+	}
+	gen2.id, gen2.name = "bilibili", "B 站"
+	r := NewRegistry(gen1, &fakeAdapter{id: "animeko", name: "Animeko"})
+
+	oldRef, err := r.Get("bilibili")
+	if err != nil {
+		t.Fatalf("Get(gen1): %v", err)
+	}
+	inflight := make(chan Fetched, 1)
+	go func() {
+		f, _ := oldRef.Fetch(t.Context(), Ref(`"1"`))
+		inflight <- f
+	}()
+	<-entered
+
+	// 在途请求阻塞期间替换适配器：新请求立即切到 gen2，在途请求持旧引用平稳完成
+	if replaced := r.Replace(gen2); replaced != gen1 {
+		t.Fatalf("Replace = %v, want gen1", replaced)
+	}
+	newRef, err := r.Get("bilibili")
+	if err != nil {
+		t.Fatalf("Get(gen2): %v", err)
+	}
+	if f, err := newRef.Fetch(t.Context(), Ref(`"2"`)); err != nil || f.Title != "gen-2" {
+		t.Fatalf("new Fetch = (%+v, %v), want gen-2", f, err)
+	}
+
+	close(resume)
+	if f := <-inflight; f.Title != "gen-1" {
+		t.Fatalf("inflight Fetch = %+v, want gen-1", f)
+	}
+}

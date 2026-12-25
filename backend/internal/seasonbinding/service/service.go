@@ -16,11 +16,11 @@ import (
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -73,27 +73,39 @@ type cachedPreview struct {
 }
 
 type Service struct {
-	pool     *pgxpool.Pool // 开事务，拿按季绑定的租约
-	q        *dao.Queries
-	sources  *source.Registry
-	bindings *bindingsvc.Service // 槽位里的绑定由它写入
-	bg       *background.Manager // 中心后台任务管理器：追更扫描与手动补建子任务
-	follow   config.Follow       // 追更的时间规则
-	logger   *slog.Logger
-	taskSeq  atomic.Uint64
+	pool        *pgxpool.Pool // 开事务，拿按季绑定的租约
+	q           *dao.Queries
+	sources     *source.Registry
+	bindings    *bindingsvc.Service    // 槽位里的绑定由它写入
+	bg          *background.Manager    // 中心后台任务管理器：追更扫描与手动补建子任务
+	loadFollow  func() settings.Follow // 无锁同步读取最新追更时间规则
+	followWaker *background.Waker      // 非阻塞唤醒追更调度循环
+	logger      *slog.Logger
+	taskSeq     atomic.Uint64
 
 	previewMu    sync.Mutex
 	previewCache map[string]cachedPreview // 预览结果短时缓存（按链接），调整集号规则/集号对应时零远端请求
 }
 
-func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindingsvc.Service, bg *background.Manager, follow config.Follow, logger *slog.Logger) *Service {
+func NewService(
+	pool *pgxpool.Pool,
+	sources *source.Registry,
+	bindings *bindingsvc.Service,
+	bg *background.Manager,
+	loadFollow func() settings.Follow,
+	logger *slog.Logger,
+) *Service {
+	if loadFollow == nil {
+		panic("seasonbinding: nil follow config loader")
+	}
 	return &Service{
 		pool:         pool,
 		q:            dao.New(pool),
 		sources:      sources,
 		bindings:     bindings,
 		bg:           bg,
-		follow:       follow,
+		loadFollow:   loadFollow,
+		followWaker:  background.NewWaker(),
 		logger:       logger,
 		previewCache: make(map[string]cachedPreview),
 	}
@@ -192,7 +204,7 @@ func ensureTVSeason(ctx context.Context, q *dao.Queries, id int64, gone error) (
 // lockSeasonBindingShared 在事务内依次获取结构共享锁与季绑定排他咨询锁，再读取最新季绑定行。
 // 适用于不删除槽位、不回收 file_sets 的写入（如批量改偏移）。季绑定已被删除时返回 404"季绑定不存在"。
 func lockSeasonBindingShared(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.SeasonBinding, error) {
-	if err := database.LockStructureShared(ctx, tx); err != nil {
+	if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
 		return dao.SeasonBinding{}, err
 	}
 	return lockSeasonBindingAfterStructure(ctx, tx, q, id)
@@ -202,14 +214,14 @@ func lockSeasonBindingShared(ctx context.Context, tx pgx.Tx, q *dao.Queries, id 
 // 适用于可能删除槽位或级联删绑定/回收 file_sets 的写入（保存表单、删除季绑定、文件夹保存与补建）。
 // 季绑定已被删除时返回 404"季绑定不存在"。
 func lockSeasonBindingExclusive(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.SeasonBinding, error) {
-	if err := database.LockStructureExclusive(ctx, tx); err != nil {
+	if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockStructure)); err != nil {
 		return dao.SeasonBinding{}, err
 	}
 	return lockSeasonBindingAfterStructure(ctx, tx, q, id)
 }
 
 func lockSeasonBindingAfterStructure(ctx context.Context, tx pgx.Tx, q *dao.Queries, id int64) (dao.SeasonBinding, error) {
-	if err := database.LockSeasonBinding(ctx, tx, id); err != nil {
+	if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockSeasonBinding, id)); err != nil {
 		return dao.SeasonBinding{}, err
 	}
 	sb, err := q.GetSeasonBindingRow(ctx, id)

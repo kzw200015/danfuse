@@ -42,23 +42,7 @@ func newLogger(cfg config.Log, buf *Buffer) *slog.Logger {
 	return l
 }
 
-type (
-	attrsKey  struct{}
-	loggerKey struct{}
-)
-
-// WithLogger 把当前请求对应的 logger 放进 context，供下游（如 response.LogServerError）按请求获取。
-func WithLogger(ctx context.Context, l *slog.Logger) context.Context {
-	return context.WithValue(ctx, loggerKey{}, l)
-}
-
-// FromContext 从 context 取出 logger；未注入时回退到 slog.Default()。
-func FromContext(ctx context.Context) *slog.Logger {
-	if l, ok := ctx.Value(loggerKey{}).(*slog.Logger); ok && l != nil {
-		return l
-	}
-	return slog.Default()
-}
+type attrsKey struct{}
 
 // WithAttrs 把日志字段放进 context，经 NewContextHandler 输出的带 context 日志都会带上它们。
 func WithAttrs(ctx context.Context, attrs ...slog.Attr) context.Context {

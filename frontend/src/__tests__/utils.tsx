@@ -82,8 +82,9 @@ export const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms)
 export function settings(patch: Partial<Settings> = {}): Settings {
   return {
     dandanplayToken: null,
+    chConvert: 'follow',
     catalogSource: null,
-    syncInterval: 0,
+    sync: { intervalMs: 0, keepRuns: 20 },
     sources: [
       {
         id: 'bilibili',
@@ -94,11 +95,25 @@ export function settings(patch: Partial<Settings> = {}): Settings {
           detail: '以未登录的身份拉取，弹幕可能不全',
           checkable: true,
         },
+        bilibili: {
+          sessdataConfigured: false,
+          requestsPerSecond: 3,
+          burst: 10,
+          fetchConcurrency: 10,
+          requestTimeoutMs: 10_000,
+        },
       },
     ],
-    danmakuFile: { extensions: ['.xml', '.json'] },
-    follow: { scanInterval: 60, checkInterval: 43200 },
-    scheduledFetch: { interval: 43200, window: 5184000 },
+    danmakuFile: {
+      extensions: ['.xml', '.json'],
+      maxFiles: 50,
+      maxFileMb: 10,
+      maxUploadMb: 50,
+      seasonMaxFiles: 500,
+      seasonMaxUploadMb: 200,
+    },
+    follow: { scanIntervalMs: 60_000, checkIntervalMs: 43_200_000 },
+    scheduledFetch: { intervalMs: 43_200_000, windowMs: 5_184_000_000 },
     ...patch,
   }
 }

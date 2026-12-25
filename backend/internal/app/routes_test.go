@@ -22,19 +22,21 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 )
 
 func TestRoutesRegistration(t *testing.T) {
 	t.Parallel()
 
+	discard := slog.New(slog.DiscardHandler)
 	h := Handlers{
-		Health:    healthhandler.NewHandler(nil),
-		Settings:  settingshandler.NewHandler(&config.Config{}, nil),
+		Health:    healthhandler.NewHandler(nil, discard),
+		Settings:  settingshandler.NewHandler(nil, nil),
 		Catalog:   cataloghandler.NewHandler(nil),
 		BlockWord: blockwordhandler.NewHandler(nil),
 	}
-	srv := server.New(config.Server{}, slog.New(slog.DiscardHandler), h.Mounts(0), nil, h.ServerOptions())
+	srv := server.New(config.Server{}, discard, h.Mounts(0), server.Options{SkipLogPaths: SkipLogPaths()})
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/livez", nil))
@@ -52,9 +54,9 @@ func TestRoutesRegistration(t *testing.T) {
 
 	// 部分装配时未提供的 handler 对应路由跳过注册，返回 404
 	partialHandlers := Handlers{
-		Health: healthhandler.NewHandler(nil),
+		Health: healthhandler.NewHandler(nil, discard),
 	}
-	partial := server.New(config.Server{}, slog.New(slog.DiscardHandler), partialHandlers.Mounts(0), nil, partialHandlers.ServerOptions())
+	partial := server.New(config.Server{}, discard, partialHandlers.Mounts(0), server.Options{SkipLogPaths: SkipLogPaths()})
 	for _, path := range []string{"/api/series", "/api/settings", "/api/logs", "/api/blocked-words", "/dandanplay/api/v2/related/1"} {
 		rec = httptest.NewRecorder()
 		partial.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
@@ -69,21 +71,16 @@ func TestRoutesRegistration(t *testing.T) {
 func TestRouteWithInnerGroupReturns404WithoutMiddleware(t *testing.T) {
 	t.Parallel()
 
-	authMW := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("X-Auth") != "ok" {
-				server.Handle(func(http.ResponseWriter, *http.Request) error {
-					return apierr.ErrUnauthorized
-				})(w, r)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-
 	srv := server.New(config.Server{}, slog.New(slog.DiscardHandler), []server.Mount{{
 		Prefix: "/api",
-		Register: func(api chi.Router) {
+		Register: func(api chi.Router, s *server.Server) {
+			authMW := s.Middleware(func(w http.ResponseWriter, r *http.Request, next http.Handler) error {
+				if r.Header.Get("X-Auth") != "ok" {
+					return apierr.ErrUnauthorized
+				}
+				next.ServeHTTP(w, r)
+				return nil
+			})
 			api.Route("/protected", func(r chi.Router) {
 				r.Group(func(g chi.Router) {
 					g.Use(authMW)
@@ -93,7 +90,7 @@ func TestRouteWithInnerGroupReturns404WithoutMiddleware(t *testing.T) {
 				})
 			})
 		},
-	}}, nil, server.Options{})
+	}}, server.Options{})
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/protected/nonexistent", nil))
@@ -121,13 +118,14 @@ func TestRouteWithInnerGroupReturns404WithoutMiddleware(t *testing.T) {
 func TestBodyLimitAndUploadBypass(t *testing.T) {
 	t.Parallel()
 
+	discard := slog.New(slog.DiscardHandler)
 	h := Handlers{
 		BlockWord:     blockwordhandler.NewHandler(nil),
-		SeasonBinding: seasonbindinghandler.NewHandler(nil, config.Defaults().DanmakuFile),
-		Binding:       bindinghandler.NewHandler(nil, config.Defaults().DanmakuFile),
-		Dandan:        dandanhandler.NewHandler(nil, config.Dandanplay{}),
+		SeasonBinding: seasonbindinghandler.NewHandler(nil, testutil.Static(settings.Defaults().DanmakuFile)),
+		Binding:       bindinghandler.NewHandler(nil, testutil.Static(settings.Defaults().DanmakuFile)),
+		Dandan:        dandanhandler.NewHandler(nil, testutil.Static(""), discard),
 	}
-	srv := server.New(config.Server{}, slog.New(slog.DiscardHandler), h.Mounts(16), nil, h.ServerOptions())
+	srv := server.New(config.Server{}, discard, h.Mounts(16), server.Options{SkipLogPaths: SkipLogPaths()})
 
 	oversized := `{"text":"this payload exceeds 16 bytes"}`
 
@@ -174,11 +172,15 @@ func TestBackendPrefixesAutoDetectedWithFrontend(t *testing.T) {
 
 	const indexHTML = `<!doctype html><title>Danfuse</title>`
 	ui := fstest.MapFS{"index.html": {Data: []byte(indexHTML)}}
+	discard := slog.New(slog.DiscardHandler)
 	h := Handlers{
-		Health: healthhandler.NewHandler(nil),
-		Dandan: dandanhandler.NewHandler(nil, config.Dandanplay{}),
+		Health: healthhandler.NewHandler(nil, discard),
+		Dandan: dandanhandler.NewHandler(nil, testutil.Static(""), discard),
 	}
-	srv := server.New(config.Server{}, slog.New(slog.DiscardHandler), h.Mounts(0), ui, h.ServerOptions())
+	srv := server.New(config.Server{}, discard, h.Mounts(0), server.Options{
+		UI:           ui,
+		SkipLogPaths: SkipLogPaths(),
+	})
 
 	for _, path := range []string{"/api", "/api/missing", "/dandanplay", "/dandanplay/api/v2/missing"} {
 		rec := httptest.NewRecorder()
@@ -203,9 +205,12 @@ func TestDandanServerOptionsTokenAndRedaction(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(logger.NewContextHandler(slog.NewJSONHandler(&logs, nil)))
 	h := Handlers{
-		Dandan: dandanhandler.NewHandler(nil, config.Dandanplay{Token: token}),
+		Dandan: dandanhandler.NewHandler(nil, testutil.Static(token), log),
 	}
-	srv := server.New(config.Server{}, log, h.Mounts(0), nil, h.ServerOptions())
+	srv := server.New(config.Server{}, log, h.Mounts(0), server.Options{
+		SkipLogPaths: SkipLogPaths(),
+		PathRedactor: dandanhandler.NewPathRedactor(testutil.Static(token)).Redact,
+	})
 
 	// 正确 token 的 OPTIONS 预检返回 204 并带 CORS 头；请求日志脱敏 token
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/dandanplay/"+token+"/api/v2/match", nil)
@@ -221,13 +226,24 @@ func TestDandanServerOptionsTokenAndRedaction(t *testing.T) {
 		t.Errorf("Access-Control-Allow-Origin = %q, want *", got)
 	}
 
-	// 错误 token 返回 404 统一 JSON；HEAD 仅写状态码不写响应体
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/dandanplay/wrong/api/v2/related/1", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("wrong token status = %d, want 404", rec.Code)
+	// 错误 token 与未命中子路径均返回 404 统一 JSON 且携带 CORS 头；HEAD 仅写状态码不写响应体
+	for _, path := range []string{
+		"/dandanplay/wrong/api/v2/related/1",
+		"/dandanplay/" + token + "/api/v2/nonexistent",
+		"/dandanplay/api/v2/nonexistent",
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		req.Header.Set("Origin", "https://jellyfin.example.com")
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s status = %d, want 404", path, rec.Code)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+			t.Errorf("GET %s Access-Control-Allow-Origin = %q, want *", path, got)
+		}
+		testutil.AssertJSON(t, rec.Body.Bytes(), `{"code":1,"message":"资源不存在","data":null}`)
 	}
-	testutil.AssertJSON(t, rec.Body.Bytes(), `{"code":1,"message":"资源不存在","data":null}`)
 
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodHead, "/dandanplay/wrong/api/v2/related/1", nil))
@@ -243,11 +259,11 @@ func TestDandanServerOptionsTokenAndRedaction(t *testing.T) {
 	}
 
 	// 字面量 token 为 "api" 时同样脱敏首段，防止 /dandanplay/api/api/v2/... 泄露 token
-	apiTokenHandler := dandanhandler.NewHandler(nil, config.Dandanplay{Token: "api"})
-	if got := apiTokenHandler.RedactPath("/dandanplay/api/api/v2/match"); got != "/dandanplay/{token}/api/v2/match" {
-		t.Errorf("RedactPath(token=api) = %q, want /dandanplay/{token}/api/v2/match", got)
+	apiTokenRedactor := dandanhandler.NewPathRedactor(testutil.Static("api"))
+	if got := apiTokenRedactor.Redact("/dandanplay/api/api/v2/match"); got != "/dandanplay/{token}/api/v2/match" {
+		t.Errorf("Redact(token=api) = %q, want /dandanplay/{token}/api/v2/match", got)
 	}
-	if got := apiTokenHandler.RedactPath("/dandanplay/api"); got != "/dandanplay/{token}" {
-		t.Errorf("RedactPath(token=api, bare) = %q, want /dandanplay/{token}", got)
+	if got := apiTokenRedactor.Redact("/dandanplay/api"); got != "/dandanplay/{token}" {
+		t.Errorf("Redact(token=api, bare) = %q, want /dandanplay/{token}", got)
 	}
 }

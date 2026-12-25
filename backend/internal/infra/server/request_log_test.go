@@ -51,24 +51,23 @@ func TestRequestLog(t *testing.T) {
 		[]Mount{
 			{
 				Prefix: "/api",
-				Register: func(api chi.Router) {
-					registerAuthAndProbe(api)
+				Register: func(api chi.Router, s *Server) {
+					registerAuthAndProbe(api, s)
 					api.Get("/panic", func(http.ResponseWriter, *http.Request) { panic("boom") })
 				},
 			},
 			{
 				Prefix: "/dandanplay",
-				Register: func(r chi.Router) {
+				Register: func(r chi.Router, _ *Server) {
 					r.Get("/api/v2/ping", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 				},
 			},
 			{
-				Register: func(r chi.Router) {
+				Register: func(r chi.Router, _ *Server) {
 					r.Get("/leaf", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 				},
 			},
 		},
-		nil,
 		Options{SkipLogPaths: []string{"/api/livez", "/api/readyz"}},
 	)
 
@@ -121,11 +120,12 @@ func TestRequestLogPathRedactor(t *testing.T) {
 		newJSONLogger(&logs),
 		[]Mount{{
 			Prefix: "/secret",
-			Register: func(r chi.Router) {
-				r.Get("/{token}/ping", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+			Register: func(r chi.Router, _ *Server) {
+				r.Get("/{token}/ping", func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusOK)
+				})
 			},
 		}},
-		nil,
 		Options{
 			PathRedactor: func(p string) string {
 				if rest, ok := strings.CutPrefix(p, "/secret/"); ok {
@@ -170,8 +170,8 @@ func TestRequestIDCleansMultipartFiles(t *testing.T) {
 	original.Header.Set("Content-Type", writer.FormDataContentType())
 
 	srv := New(config.Server{}, slog.New(slog.DiscardHandler), []Mount{{
-		Register: func(r chi.Router) {
-			r.Post("/api/upload", Handle(func(_ http.ResponseWriter, r *http.Request) error {
+		Register: func(r chi.Router, s *Server) {
+			r.Post("/api/upload", s.Handle(func(_ http.ResponseWriter, r *http.Request) error {
 				// 内存阈值为零，让这份小文件也走临时文件路径。
 				if err := r.ParseMultipartForm(0); err != nil {
 					return err
@@ -179,7 +179,9 @@ func TestRequestIDCleansMultipartFiles(t *testing.T) {
 				return apierr.ErrBadRequest
 			}))
 		},
-	}}, nil, Options{})
+	}}, Options{
+		PathRedactor: func(p string) string { return p },
+	})
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, original)
 	if rec.Code != http.StatusBadRequest {

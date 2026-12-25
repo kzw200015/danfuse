@@ -242,7 +242,7 @@ func TestPeriodicRunsAndStopsCleanly(t *testing.T) {
 		m := newManager(t)
 
 		var ticks atomic.Int32
-		task := background.Periodic(30*time.Second, func(context.Context) {
+		task := background.Periodic(10*time.Second, 30*time.Second, func(context.Context) {
 			ticks.Add(1)
 			// 模拟每轮耗时 5 秒：下一轮应在此之后再等 30 秒
 			time.Sleep(5 * time.Second)
@@ -251,25 +251,25 @@ func TestPeriodicRunsAndStopsCleanly(t *testing.T) {
 			t.Fatalf("Add periodic: %v", err)
 		}
 
-		time.Sleep(29 * time.Second)
+		time.Sleep(9 * time.Second)
 		synctest.Wait()
 		if got := ticks.Load(); got != 0 {
-			t.Fatalf("before first interval: ticks = %d, want 0", got)
+			t.Fatalf("before initial: ticks = %d, want 0", got)
 		}
 
-		time.Sleep(1 * time.Second) // t=30s：第 1 轮开始（持续到 t=35s）
+		time.Sleep(1 * time.Second) // t=10s：第 1 轮开始（持续到 t=15s）
 		synctest.Wait()
 		if got := ticks.Load(); got != 1 {
-			t.Fatalf("at first interval: ticks = %d, want 1", got)
+			t.Fatalf("at initial: ticks = %d, want 1", got)
 		}
 
-		time.Sleep(34 * time.Second) // t=64s：距第 1 轮结束 29s，不应开始第 2 轮
+		time.Sleep(34 * time.Second) // t=44s：距第 1 轮结束 29s，不应开始第 2 轮
 		synctest.Wait()
 		if got := ticks.Load(); got != 1 {
 			t.Fatalf("before interval after first run: ticks = %d, want 1", got)
 		}
 
-		time.Sleep(1 * time.Second) // t=65s：第 2 轮开始
+		time.Sleep(1 * time.Second) // t=45s：第 2 轮开始
 		synctest.Wait()
 		if got := ticks.Load(); got != 2 {
 			t.Fatalf("at second run: ticks = %d, want 2", got)
@@ -282,6 +282,30 @@ func TestPeriodicRunsAndStopsCleanly(t *testing.T) {
 		synctest.Wait()
 		if got := ticks.Load(); got != 2 {
 			t.Fatalf("after Remove: ticks = %d, want 2", got)
+		}
+	})
+}
+
+func TestPeriodicRunsImmediatelyWhenInitialZero(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newManager(t)
+
+		var ticks atomic.Int32
+		if err := m.Add("immediate", background.Periodic(0, 30*time.Second, func(context.Context) {
+			ticks.Add(1)
+		})); err != nil {
+			t.Fatalf("Add periodic: %v", err)
+		}
+
+		synctest.Wait()
+		if got := ticks.Load(); got != 1 {
+			t.Fatalf("at t=0: ticks = %d, want 1", got)
+		}
+
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		if got := ticks.Load(); got != 2 {
+			t.Fatalf("at t=30s: ticks = %d, want 2", got)
 		}
 	})
 }

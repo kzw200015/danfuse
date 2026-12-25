@@ -142,8 +142,10 @@ func (s *Service) GetSeries(ctx context.Context, id int64) (SeriesDetail, error)
 		Seasons:       make([]SeasonDetail, len(seasons)),
 	}
 	if s.catalogSource != nil && series.CatalogSourceID != nil {
-		link := s.catalogSource.Link(*series.CatalogSourceID)
-		detail.SourceLink = &SourceLink{URL: link.URL, Label: link.Label}
+		if src := s.catalogSource(); src != nil {
+			link := src.Link(*series.CatalogSourceID)
+			detail.SourceLink = &SourceLink{URL: link.URL, Label: link.Label}
+		}
 	}
 	if len(seasons) == 0 {
 		return detail, nil
@@ -227,7 +229,7 @@ func (s *Service) deleteWithFileSets(
 	deleteRow func(*dao.Queries) (int64, error),
 ) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.LockStructureExclusive(ctx, tx); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockStructure)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)

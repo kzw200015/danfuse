@@ -8,12 +8,13 @@
 
 - 数据库测试用真实的 PostgreSQL，基座是 `internal/infra/database/dbtest`：测试包的 `TestMain` 里调用 `dbtest.Main(m)`；推荐用 `go run ./cmd/dev test -race ./...` 起一个共享的 `postgres:18` 容器（经 `DANFUSE_TEST_PG_DSN` 传给测试进程并预先迁好模板库），单独跑 `go test` 时则由 `dbtest` 首次用到数据库才懒启动容器。测试里 `pool := dbtest.Pool(t)` 拿到从模板复制出的独立库，测试之间互不干扰，可以 `t.Parallel()`。
 - `-short` 时 `dbtest.Pool` 跳过当前测试。要在别处创建连接池时（例如 synctest 的气泡里），先在外面用 `dbtest.Config(t)` 建好库、登记删库，拿到连接配置，再用 `dbtest.Open(t, cfg)` 新建连接池。
-- `internal/testenv` 是各领域的测试共用的环境：`testenv.New(t, adapters...)`（自动取 `dbtest.Pool(t)`）与 `testenv.NewWithPool(t, pool, adapters...)`（用于 synctest 气泡等自定义连接池）按 `app.New` 的依赖关系组装各领域的 service（常驻后台任务默认未注册，测试结束时自动 `Shutdown` 后台管理器；目录源是一个空的 `FakeCatalog`，剧详情的链接是 `https://catalog.test/<目录源 ID>`），另有准备数据的辅助函数（`SeedEpisodes`、`QueryInt`、`InTx`、`InsertCollectionSeasonBinding`、`InsertFolderSeasonBinding` 等，弹幕文件的 `XMLFile`、两份快照 `Snapshot1`/`Snapshot2` 和 `FileNames`）、假目录源 `FakeCatalog`（连同 `StartSync`、`SyncOnce`）和多种能力组合的假源适配器（`source.go`：`FakeCollector` 实现 `Collector`，`FakeLinkAdapter` 仅实现 `EpisodeLinker` 并支持配置多平台、空时长、空 `URL` 与非整数 `SourceID`，`FakeSearcher` 实现 `Collector` + `SharedLinkMatcher` + `Searcher` + `Authenticator`）。
+- `internal/testenv` 是各领域的测试共用的环境：`testenv.New(t, adapters...)`（自动取 `dbtest.Pool(t)`）与 `testenv.NewWithPool(t, pool, adapters...)`（用于 synctest 气泡等自定义连接池）按 `app.New` 的依赖关系组装各领域的 service（构造时以默认配置执行一次幂等的 `settingssvc.Bootstrap` 并用返回的初始快照零 IO 构造 `settings.Service`；常驻后台任务默认未注册，测试结束时自动 `Shutdown` 后台管理器；目录源默认由 `testutil.Static[catalog.Source](&FakeCatalog{})` 提供，剧详情的链接是 `https://catalog.test/<目录源 ID>`），另有准备数据的辅助函数（`SeedEpisodes`、`QueryInt`、`InTx`、`InsertCollectionSeasonBinding`、`InsertFolderSeasonBinding` 等，弹幕文件的 `XMLFile`、两份快照 `Snapshot1`/`Snapshot2` 和 `FileNames`）、假目录源 `FakeCatalog`（连同 `StartSync`、`SyncOnce`）和多种能力组合的假源适配器（`source.go`：`FakeCollector` 实现 `Collector`，`FakeLinkAdapter` 仅实现 `EpisodeLinker` 并支持配置多平台、空时长、空 `URL` 与非整数 `SourceID`，`FakeSearcher` 实现 `Collector` + `SharedLinkMatcher` + `Searcher` + `Authenticator`）。
+- 远端弹幕源适配器的通知驱动热重载由 `internal/app/source_manager_test.go` 通过 `app.SourceAdapterFactory` 注入带构造计数的假适配器工厂确定性验证（启动用初始快照构造，配置未变复用原实例与 `AuthTracker`，单源变更通知同步重建该源并调用旧实例 `CloseIdleConnections()`，在途请求持旧引用平稳完成，数据库刷新失败保留原实例继续服务）。
 - 与业务无关的断言在 `internal/infra/testutil`（基于 `go-cmp` 的 `AssertJSON`、`AssertAppError`），结构体、切片和 map 比较直接使用 `cmp.Diff`（不引入 `testify`）。
 
 ### HTTP
 
-- 业务 HTTP 契约测试放在 `internal/apitest/`，通过 `helpers_test.go` 的 `newServer(app.Handlers{...}, log)` 经 `internal/infra/server.New` 装配完整的 HTTP 管道（`h.Mounts(cfg.MaxBodyBytes)` 与 `h.ServerOptions()`），再经 `httptest.NewRequestWithContext` + `srv.ServeHTTP` 发请求；`Handlers` 中未提供的字段为 nil 时自动跳过对应路由，每个测试只需组装自己要请求的 handler。HTTP 管道自身与前端托管测试留在 `internal/infra/server/*_test.go`（替换前端文件直接传 `fstest.MapFS{...}`），不依赖业务包。
+- 业务 HTTP 契约测试放在 `internal/apitest/`，通过 `helpers_test.go` 的 `newServer(app.Handlers{...}, log)` / `newServerWithOptions` 经 `internal/infra/server.New` 装配完整的 HTTP 管道（`h.Mounts(cfg.MaxBodyBytes)` 与 `server.Options{SkipLogPaths: app.SkipLogPaths(), ...}`），再经 `httptest.NewRequestWithContext` + `srv.ServeHTTP` 发请求；`Handlers` 中未提供的字段为 nil 时自动跳过对应路由，每个测试只需组装自己要请求的 handler。HTTP 管道自身与前端托管测试留在 `internal/infra/server/*_test.go`（替换前端文件传 `Options{UI: fstest.MapFS{...}}`），不依赖业务包。
 - `internal/apitest/helpers_test.go` 提供共用辅助函数：`serve`、`call` 发请求并解出统一响应，`assertAPIErrors` 逐条检查失败请求的状态码和提示，`popTime` 取走取决于当前时间的字段，`newJSONLogger` 与 `decodeLogEntry` 检查 5xx 日志；handler 连的 service 用 `testenv.New(t, ...)` 组装，按语义比较 JSON 用 `testutil.AssertJSON`。
 - HTTP 测试只管路由、参数绑定与校验、状态码、响应结构和错误映射；业务规则（级联删除、计数、状态变化、进度）由 service 的测试覆盖，不在这里重复。
 
@@ -30,13 +31,14 @@
   5. 带 `season_binding_id` 的槽位绑定：所属集属于对应季绑定的季，`(b.kind = 'remote') = (sb.kind = 'collection')`，且文件槽位在 `binding_file_sources` 中引用的 `file_set_id` 必须属于同一个 `season_binding_id` 的某个文件夹条目；
   6. 每个 `file_set` 至少包含 1 行 `file_set_files`；
   7. 不存在孤立的 `file_sets`（每条均被 `binding_file_sources` 或 `season_binding_folder_entries` 引用）；
-  8. 独立文件绑定（`season_binding_id IS NULL`）的 `file_set` 不与文件夹条目或其他独立绑定共享。
+  8. 独立文件绑定（`season_binding_id IS NULL`）的 `file_set` 不与文件夹条目或其他独立绑定共享；
+  9. 目录源设置主子表形态 1:1（`catalog_source_settings.kind = 'jellyfin'` 必有且仅有 1 行 `catalog_source_jellyfin_settings`，`kind = ''` 必无子表行）。
 
   绑定测试由 `newBindingService` 在每个用例结束时检查，气泡里的测试由 `testenv.SyncTest` 检查。
 
 ### 后台 goroutine 与定时器（synctest）
 
-- 涉及后台 goroutine、定时器的测试（`catalog.SyncService.Start`、季绑定、定时拉取）放在 `testing/synctest` 的气泡里，用 `synctest.Wait` 等后台停下、用假时间推进定时器，不靠 sleep。
+- 涉及后台 goroutine、定时器的测试（`settings.Service.Start`、`catalog.SyncService.Start`、季绑定、定时拉取）放在 `testing/synctest` 的气泡里，用 `synctest.Wait` 等后台停下、用假时间推进定时器，不靠 sleep；验证多实例配置收敛时将 `settings.Service` 一并传给 `testenv.StartBackground`，直接 SQL 改库后推进 `1m` 验证 `settings:refresh` 驱动通知收敛。
 - 连接池要在气泡里用 `dbtest.Open` 新建、在气泡里关闭（pgx 连接内部的 channel 不能跨气泡使用），写法见 `testenv.SyncTest`；常驻后台任务用 `testenv.StartBackground` 注册并在测试结束时关闭后台管理器。
 - 气泡里的定时器和 `context.WithTimeout` 都用假时间，阻塞在数据库 I/O 上时假时间不前进、超时不会触发：数据库卡住时测试会一直挂到 `go test -timeout`。
 
@@ -50,7 +52,7 @@
 - 组件测试用 `vi.mock('@/api/<资源>')` 自动 mock 请求函数，并为每个用例新建 `QueryClient`（`src/__tests__/utils.tsx` 的 `newQueryClient()`）；`request` 的测试通过替换 `http.defaults.adapter` 模拟响应。
 - `vitest.setup.ts` 在每个用例结束后卸载组件、关掉还在显示的 toast、执行 `localStorage.clear()` 并调用 `initLayout()` 重置布局偏好状态、换回真实时间、`vi.resetAllMocks()`，测试文件不用再写这些 `afterEach`；mock 的返回值在 `beforeEach` 或用例里设置。
 - 涉及路由的测试用 `src/__tests__/utils.tsx` 的 `renderRoutes(path)`（`createMemoryRouter(routes)` 加新的 `QueryClient`）。根布局会取最近一次同步和设置，所以要 mock `@/api/sync`、`@/api/settings`，再调用同一文件的 `mockRootLayout()`。
-- 同一文件里还有共用的 fixture 与 mock（`settings`（含 `sources` 与 `danmakuFile`）、`binding`（`RemoteBinding`）、`fileBinding`、`seasonBinding`、`folderSeasonBinding`、`defaultPatterns`、`lighthouse`、`mockCatalog`、`syncRun`、`mockSyncRuns`、`seedSeries`、`card`，以及目录选择选出的文件 `picked`），新用例先找这里。
+- 同一文件里还有共用的 fixture 与 mock（`settings`（含 `chConvert`、`sync`、`catalogSource`、`follow`、`scheduledFetch`、`sources` 与 `danmakuFile`）、`binding`（`RemoteBinding`）、`fileBinding`、`seasonBinding`、`folderSeasonBinding`、`defaultPatterns`、`lighthouse`、`mockCatalog`、`syncRun`、`mockSyncRuns`、`seedSeries`、`card`，以及目录选择选出的文件 `picked`），新用例先找这里。
 - 涉及轮询的用例用 `vi.useFakeTimers({ shouldAdvanceTime: true })`，`vi.advanceTimersByTimeAsync` 推进轮询；点按钮前先等依赖的查询取到（按钮渲染出来时查询可能还没发出）。
 - jsdom 缺少的 `matchMedia`、`scrollIntoView` 在 `vitest.setup.ts` 里补上，其中 `matchMedia` 默认按宽屏桌面（1440px）求值宽度媒体查询，避免未显式模拟视口的用例退化为窄屏；需要覆盖断点分支或动态切换视口时，使用 `src/__tests__/utils.tsx` 的 `mockViewport`（支持 `mobile`/`tablet`/`laptop`/`desktop` 语义档位或像素宽度，与 `vitest.setup.ts` 共用 `src/__tests__/media-query.ts` 的宽度查询求值，用例结束时自动还原）。`vitest.setup.ts` 还将 `findBy`/`waitFor` 的超时放宽到 3 秒（每个文件的第一个用例要现加载懒加载的页面）。
 - 纯函数（`lib/`、`views/catalog/catalog.ts` 等）的分支用表格用例在单元测试里覆盖，组件测试只验证用户能看到的流程，不再逐个分支重复。

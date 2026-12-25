@@ -17,7 +17,7 @@ import (
 )
 
 // syncCatalog 列出目录源的清单，再一部剧一部剧地写入目录。每处理完一部剧（包括跳过的）写入一次进度。
-func (s *SyncService) syncCatalog(lease *database.Lease, run *syncRun) error {
+func (s *SyncService) syncCatalog(lease *database.Lease, run *syncRun, src catalog.Source) error {
 	ctx := lease.Context()
 	knownRows, err := s.q.ListKnownPosterTags(ctx)
 	if err != nil {
@@ -29,7 +29,7 @@ func (s *SyncService) syncCatalog(lease *database.Lease, run *syncRun) error {
 			knownPosterTags[*r.CatalogSourceID] = r.PosterTag
 		}
 	}
-	listing, err := s.catalogSource.List(ctx, knownPosterTags)
+	listing, err := src.List(ctx, knownPosterTags)
 	if err != nil {
 		return err
 	}
@@ -125,7 +125,7 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 
 	var created createdCounts
 	err := lease.InTx(ctx, func(tx pgx.Tx) error {
-		if err := database.LockStructureShared(ctx, tx); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)

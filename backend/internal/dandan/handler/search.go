@@ -50,7 +50,7 @@ func (h *Handler) SearchEpisodes(w http.ResponseWriter, r *http.Request) error {
 	}
 	keyword, tmdbID, ok := parseSearchParams(query, "anime")
 	if !ok {
-		logSearch(r, start, "search/episodes", keyword, episode, 0, false)
+		h.logSearch(r, start, "search/episodes", keyword, episode, 0, false)
 		return response.JSON(w, http.StatusOK, resp)
 	}
 
@@ -61,14 +61,14 @@ func (h *Handler) SearchEpisodes(w http.ResponseWriter, r *http.Request) error {
 		TMDBID:     tmdbID,
 	})
 	if err != nil {
-		return serverError(w, r, err, searchEpisodesResponse{responseBase: failed, Animes: []anime{}})
+		return h.serverError(w, r, err, searchEpisodesResponse{responseBase: failed, Animes: []anime{}})
 	}
 	resp.HasMore = result.HasMore
 	resp.Animes = make([]anime, 0, len(result.Seasons))
 	for _, s := range result.Seasons {
 		resp.Animes = append(resp.Animes, toAnime(s))
 	}
-	logSearch(r, start, "search/episodes", keyword, episode, len(result.Seasons), result.HasMore)
+	h.logSearch(r, start, "search/episodes", keyword, episode, len(result.Seasons), result.HasMore)
 	return response.JSON(w, http.StatusOK, resp)
 }
 
@@ -103,7 +103,7 @@ func (h *Handler) SearchAnime(w http.ResponseWriter, r *http.Request) error {
 	query := formQuery(r)
 	keyword, tmdbID, ok := parseSearchParams(query, "keyword")
 	if !ok {
-		logSearch(r, start, "search/anime", keyword, nil, 0, false)
+		h.logSearch(r, start, "search/anime", keyword, nil, 0, false)
 		return response.JSON(w, http.StatusOK, resp)
 	}
 	kind := parseAnimeType(query.Get("type"))
@@ -115,13 +115,13 @@ func (h *Handler) SearchAnime(w http.ResponseWriter, r *http.Request) error {
 		Kind:       kind,
 	})
 	if err != nil {
-		return serverError(w, r, err, searchAnimeResponse{responseBase: failed, Animes: []searchAnime{}})
+		return h.serverError(w, r, err, searchAnimeResponse{responseBase: failed, Animes: []searchAnime{}})
 	}
 	resp.Animes = make([]searchAnime, 0, len(result.Seasons))
 	for _, s := range result.Seasons {
 		resp.Animes = append(resp.Animes, toSearchAnime(s))
 	}
-	logSearch(r, start, "search/anime", keyword, nil, len(result.Seasons), result.HasMore)
+	h.logSearch(r, start, "search/anime", keyword, nil, len(result.Seasons), result.HasMore)
 	return response.JSON(w, http.StatusOK, resp)
 }
 
@@ -166,8 +166,8 @@ func formQuery(r *http.Request) url.Values {
 
 // logSearch 搜索的日志：关键词原文、episode 参数，返回的季数和后面还有没有（search/anime 截掉的部分也算）。
 // 关键词不足 2 个字符时照样记，季数为 0。
-func logSearch(r *http.Request, start time.Time, api, keyword string, episode *int, seasons int, hasMore bool) {
-	logRequest(r, start, "dandanplay search",
+func (h *Handler) logSearch(r *http.Request, start time.Time, api, keyword string, episode *int, seasons int, hasMore bool) {
+	h.logRequest(r, start, "dandanplay search",
 		slog.String("api", api), slog.String("keyword", keyword), optionalInt("episode", episode),
 		slog.Int("seasons", seasons), slog.Bool("has_more", hasMore))
 }

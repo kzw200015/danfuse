@@ -3,8 +3,8 @@ package dandanplay
 import (
 	"testing"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
 type fakeResponse = testutil.FakeResponse
@@ -25,7 +25,7 @@ func (f *fakeTransport) lastRequest() testutil.RecordedRequest { return f.LastRe
 
 func (f *fakeTransport) adapter() *Adapter { return f.adapterWith(nil) }
 
-func (f *fakeTransport) adapterWith(mutate func(*config.DandanplaySource)) *Adapter {
+func (f *fakeTransport) adapterWith(mutate func(*settings.DandanplaySource)) *Adapter {
 	a := testAdapter(f.t, mutate)
 	a.client.http.Transport = f
 	return a

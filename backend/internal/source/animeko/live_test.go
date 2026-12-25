@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -31,7 +31,7 @@ func TestLive(t *testing.T) {
 		t.Skip("pass -live to run against real Animeko API")
 	}
 
-	cfg := config.Defaults().Sources.Animeko
+	cfg := settings.Defaults().Sources.Animeko
 	a := New(cfg, slog.New(slog.DiscardHandler))
 
 	if *update {

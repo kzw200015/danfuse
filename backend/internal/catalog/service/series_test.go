@@ -442,7 +442,7 @@ func TestDeleteFileSetReclamation(t *testing.T) {
 func runConcurrentWithStructureLock(t *testing.T, pool *pgxpool.Pool, op1, op2 func() error) (error, error) {
 	t.Helper()
 	tx := dbtest.BeginTx(t, pool)
-	if err := database.LockStructureExclusive(t.Context(), tx); err != nil {
+	if err := database.AdvisoryLock(t.Context(), tx, database.LockExclusive, database.NewLockKey(database.LockStructure)); err != nil {
 		t.Fatalf("LockStructureExclusive: %v", err)
 	}
 	ch1, ch2 := make(chan error, 1), make(chan error, 1)

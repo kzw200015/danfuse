@@ -169,7 +169,11 @@ func (c *client) get(ctx context.Context, path string, query url.Values, accept 
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, &catalog.Error{Message: statusMessage(resp.StatusCode), Err: fmt.Errorf("GET %s: %s", path, resp.Status)}
+		cause := fmt.Errorf("GET %s: %s", path, resp.Status)
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			cause = fmt.Errorf("%w: %w", catalog.ErrUnauthorized, cause)
+		}
+		return nil, &catalog.Error{Message: statusMessage(resp.StatusCode), Err: cause}
 	}
 	return resp, nil
 }
