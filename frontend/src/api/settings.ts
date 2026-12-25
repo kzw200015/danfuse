@@ -166,6 +166,17 @@ export function updateChConvertSettings(mode: ChConvertMode) {
   })
 }
 
+/** 更新弹幕文件上传上限请求参数（五项均须 >= 1） */
+export type UpdateDanmakuFileInput = Omit<DanmakuFileSettings, 'extensions'>
+
+export function updateDanmakuFileSettings(input: UpdateDanmakuFileInput) {
+  return request<Settings>({
+    url: '/settings/danmaku-file',
+    method: 'PUT',
+    data: input,
+  })
+}
+
 /** 更新 B 站远端弹幕源参数；sessdata 省略或为 null 保持原值，空串显式清空，非空覆盖 */
 export interface UpdateBilibiliSourceParams {
   sessdata?: string | null

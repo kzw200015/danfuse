@@ -6,6 +6,7 @@
 //   - handler.go：Handler 骨架、GET /api/settings、全量设置视图构造与代理脱敏、凭据检测
 //   - dandanplay.go：PUT /api/settings/dandanplay
 //   - ch_convert.go：PUT /api/settings/ch-convert
+//   - danmaku_file.go：PUT /api/settings/danmaku-file
 //   - source_bilibili.go：PUT /api/settings/sources/bilibili
 //   - sources.go：远端弹幕源链接解析与作品搜索辅助接口
 package handler

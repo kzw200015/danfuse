@@ -81,6 +81,7 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 				g.Get("/settings", s.Handle(h.Settings.Get))
 				g.Put("/settings/dandanplay", s.Handle(h.Settings.UpdateDandanplay))
 				g.Put("/settings/ch-convert", s.Handle(h.Settings.UpdateChConvert))
+				g.Put("/settings/danmaku-file", s.Handle(h.Settings.UpdateDanmakuFile))
 				g.Put("/settings/sources/bilibili", s.Handle(h.Settings.UpdateSourceBilibili))
 				g.Post("/sources/resolve-link", s.Handle(h.Settings.ResolveSourceLink))
 				g.Post("/sources/{id}/auth-check", s.Handle(h.Settings.CheckSourceAuth))
