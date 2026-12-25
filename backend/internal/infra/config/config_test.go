@@ -278,19 +278,7 @@ func TestLoadAccepts(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsInvalidConfig(t *testing.T) {
-	jellyfin := map[string]string{
-		"CATALOG_SOURCE_KIND":               "jellyfin",
-		"CATALOG_SOURCE_JELLYFIN_URL":       "http://jellyfin:8096",
-		"CATALOG_SOURCE_JELLYFIN_API_KEY":   "secret",
-		"CATALOG_SOURCE_JELLYFIN_LIBRARIES": "番剧",
-	}
-	with := func(base map[string]string, k, v string) map[string]string {
-		env := maps.Clone(base)
-		env[k] = v
-		return env
-	}
-
+func TestLoadRejectsInvalidStartupConfig(t *testing.T) {
 	tests := []struct {
 		name    string
 		env     map[string]string
@@ -315,80 +303,6 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 		{"max_conn_idle_time 为负", map[string]string{"DATABASE_MAX_CONN_IDLE_TIME": "-1s"}, "database.max_conn_idle_time"},
 		{"connect_timeout 为 0", map[string]string{"DATABASE_CONNECT_TIMEOUT": "0"}, "database.connect_timeout"},
 		{"migrate_timeout 为 0", map[string]string{"DATABASE_MIGRATE_TIMEOUT": "0"}, "database.migrate_timeout"},
-		{"缺 url", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", ""), "jellyfin.url"},
-		{"url 不是 http(s)", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "ftp://jellyfin"), "jellyfin.url"},
-		{"url 没有主机", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "http://"), "jellyfin.url"},
-		{"url 带查询串", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "http://jellyfin:8096/?api_key=secret"), "query or fragment"},
-		{"url 带空查询串", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "http://jellyfin:8096?"), "query or fragment"},
-		{"url 带片段", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "http://jellyfin:8096/#web"), "query or fragment"},
-		{"public_url 不是 http(s)", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "ftp://media.example.com"), "jellyfin.public_url must be an http(s) URL"},
-		{"public_url 是脚本", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "javascript:alert(1)"), "jellyfin.public_url must be an http(s) URL"},
-		{"public_url 没有协议", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "//media.example.com"), "jellyfin.public_url must be an http(s) URL"},
-		{"public_url 没有主机", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "https://"), "jellyfin.public_url must be an http(s) URL"},
-		{"public_url 带查询串", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "https://media.example.com/?api_key=secret"), "jellyfin.public_url must not contain a query or fragment"},
-		{"public_url 带空查询串", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "https://media.example.com?"), "jellyfin.public_url must not contain a query or fragment"},
-		{"public_url 带片段", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "https://media.example.com/#web"), "jellyfin.public_url must not contain a query or fragment"},
-		{"缺 api_key", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_API_KEY", ""), "jellyfin.api_key"},
-		{"缺 libraries", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_LIBRARIES", ""), "jellyfin.libraries"},
-		{"libraries 只有空白", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_LIBRARIES", " , "), "jellyfin.libraries"},
-		{"interval 为负", with(jellyfin, "SYNC_INTERVAL", "-1h"), "sync.interval"},
-		{"interval > 0 但没有目录源", map[string]string{"SYNC_INTERVAL": "1h"}, "sync.interval"},
-		{"token 含斜杠", map[string]string{"DANDANPLAY_TOKEN": "a/b"}, "dandanplay.token"},
-		{"token 含空格", map[string]string{"DANDANPLAY_TOKEN": "a b"}, "dandanplay.token"},
-		{"token 含百分号编码", map[string]string{"DANDANPLAY_TOKEN": "a%20b"}, "dandanplay.token"},
-		{"token 含问号", map[string]string{"DANDANPLAY_TOKEN": "a?b"}, "dandanplay.token"},
-		{"token 含中文", map[string]string{"DANDANPLAY_TOKEN": "令牌"}, "dandanplay.token"},
-		{"token 为 .", map[string]string{"DANDANPLAY_TOKEN": "."}, "dandanplay.token"},
-		{"token 为 ..", map[string]string{"DANDANPLAY_TOKEN": ".."}, "dandanplay.token"},
-		{"list_timeout 为 0", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_LIST_TIMEOUT", "0"), "jellyfin.list_timeout"},
-		{"poster_timeout 为 0", with(jellyfin, "CATALOG_SOURCE_JELLYFIN_POSTER_TIMEOUT", "0"), "jellyfin.poster_timeout"},
-		{"keep_runs 为 0", map[string]string{"SYNC_KEEP_RUNS": "0"}, "sync.keep_runs"},
-		{"scan_interval 为 0", map[string]string{"FOLLOW_SCAN_INTERVAL": "0"}, "follow.scan_interval"},
-		{"check_interval 为 0", map[string]string{"FOLLOW_CHECK_INTERVAL": "0"}, "follow.check_interval"},
-		{"scheduled_fetch.interval 为 0", map[string]string{"SCHEDULED_FETCH_INTERVAL": "0"}, "scheduled_fetch.interval"},
-		{"scheduled_fetch.window 为负", map[string]string{"SCHEDULED_FETCH_WINDOW": "-1h"}, "scheduled_fetch.window"},
-		{"requests_per_second 为 0", map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "0"}, "sources.bilibili.requests_per_second"},
-		{"requests_per_second 为负", map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "-1"}, "sources.bilibili.requests_per_second"},
-		{"requests_per_second 为 NaN", map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "NaN"}, "sources.bilibili.requests_per_second"},
-		{"requests_per_second 为 +Inf", map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "+Inf"}, "sources.bilibili.requests_per_second"},
-		{"burst 为 0", map[string]string{"SOURCES_BILIBILI_BURST": "0"}, "sources.bilibili.burst"},
-		{"fetch_concurrency 为 0", map[string]string{"SOURCES_BILIBILI_FETCH_CONCURRENCY": "0"}, "sources.bilibili.fetch_concurrency"},
-		{"request_timeout 为 0", map[string]string{"SOURCES_BILIBILI_REQUEST_TIMEOUT": "0"}, "sources.bilibili.request_timeout"},
-		{"bahamut requests_per_second 为 0", map[string]string{"SOURCES_BAHAMUT_REQUESTS_PER_SECOND": "0"}, "sources.bahamut.requests_per_second"},
-		{"bahamut requests_per_second 为负", map[string]string{"SOURCES_BAHAMUT_REQUESTS_PER_SECOND": "-1"}, "sources.bahamut.requests_per_second"},
-		{"bahamut requests_per_second 为 NaN", map[string]string{"SOURCES_BAHAMUT_REQUESTS_PER_SECOND": "NaN"}, "sources.bahamut.requests_per_second"},
-		{"bahamut requests_per_second 为 +Inf", map[string]string{"SOURCES_BAHAMUT_REQUESTS_PER_SECOND": "+Inf"}, "sources.bahamut.requests_per_second"},
-		{"bahamut burst 为 0", map[string]string{"SOURCES_BAHAMUT_BURST": "0"}, "sources.bahamut.burst"},
-		{"bahamut request_timeout 为 0", map[string]string{"SOURCES_BAHAMUT_REQUEST_TIMEOUT": "0"}, "sources.bahamut.request_timeout"},
-		{"bahamut proxy 协议不支持", map[string]string{"SOURCES_BAHAMUT_PROXY": "ftp://127.0.0.1:21"}, "sources.bahamut.proxy"},
-		{"bahamut proxy 无主机", map[string]string{"SOURCES_BAHAMUT_PROXY": "http://"}, "sources.bahamut.proxy"},
-		{"bahamut proxy 无协议", map[string]string{"SOURCES_BAHAMUT_PROXY": "127.0.0.1:7890"}, "sources.bahamut.proxy"},
-		{"animeko base_url 为空", map[string]string{"SOURCES_ANIMEKO_BASE_URL": " "}, "sources.animeko.base_url"},
-		{"animeko base_url 不是 http(s)", map[string]string{"SOURCES_ANIMEKO_BASE_URL": "ftp://api.animeko.org"}, "sources.animeko.base_url"},
-		{"animeko base_url 无主机", map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://"}, "sources.animeko.base_url"},
-		{"animeko base_url 带查询串", map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://api.animeko.org/?a=1"}, "query or fragment"},
-		{"animeko base_url 带空查询串", map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://api.animeko.org?"}, "query or fragment"},
-		{"animeko base_url 带片段", map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://api.animeko.org/#top"}, "query or fragment"},
-		{"animeko rate_limit 为 0", map[string]string{"SOURCES_ANIMEKO_RATE_LIMIT": "0"}, "sources.animeko.rate_limit"},
-		{"animeko rate_limit 为负", map[string]string{"SOURCES_ANIMEKO_RATE_LIMIT": "-100ms"}, "sources.animeko.rate_limit"},
-		{"animeko proxy 协议不支持", map[string]string{"SOURCES_ANIMEKO_PROXY": "ftp://127.0.0.1:21"}, "sources.animeko.proxy"},
-		{"animeko proxy 无主机", map[string]string{"SOURCES_ANIMEKO_PROXY": "http://"}, "sources.animeko.proxy"},
-		{"animeko proxy 无协议", map[string]string{"SOURCES_ANIMEKO_PROXY": "127.0.0.1:7890"}, "sources.animeko.proxy"},
-		{"dandanplay base_url 为空", map[string]string{"SOURCES_DANDANPLAY_BASE_URL": " "}, "sources.dandanplay.base_url"},
-		{"dandanplay base_url 不是 http(s)", map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "ftp://api.dandanplay.net"}, "sources.dandanplay.base_url"},
-		{"dandanplay base_url 无主机", map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "https://"}, "sources.dandanplay.base_url"},
-		{"dandanplay base_url 带查询串", map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "https://api.dandanplay.net/?a=1"}, "query or fragment"},
-		{"dandanplay base_url 带片段", map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "https://api.dandanplay.net/#top"}, "query or fragment"},
-		{"dandanplay rate_limit 为 0", map[string]string{"SOURCES_DANDANPLAY_RATE_LIMIT": "0"}, "sources.dandanplay.rate_limit"},
-		{"dandanplay rate_limit 为负", map[string]string{"SOURCES_DANDANPLAY_RATE_LIMIT": "-100ms"}, "sources.dandanplay.rate_limit"},
-		{"dandanplay proxy 协议不支持", map[string]string{"SOURCES_DANDANPLAY_PROXY": "ftp://127.0.0.1:21"}, "sources.dandanplay.proxy"},
-		{"dandanplay proxy 无主机", map[string]string{"SOURCES_DANDANPLAY_PROXY": "http://"}, "sources.dandanplay.proxy"},
-		{"dandanplay proxy 无协议", map[string]string{"SOURCES_DANDANPLAY_PROXY": "127.0.0.1:7890"}, "sources.dandanplay.proxy"},
-		{"max_files 为 0", map[string]string{"DANMAKU_FILE_MAX_FILES": "0"}, "danmaku_file"},
-		{"max_file_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_FILE_MB": "0"}, "danmaku_file"},
-		{"max_upload_mb 为 0", map[string]string{"DANMAKU_FILE_MAX_UPLOAD_MB": "0"}, "danmaku_file"},
-		{"season_max_files 为 0", map[string]string{"DANMAKU_FILE_SEASON_MAX_FILES": "0"}, "danmaku_file"},
-		{"season_max_upload_mb 为 0", map[string]string{"DANMAKU_FILE_SEASON_MAX_UPLOAD_MB": "0"}, "danmaku_file"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -404,19 +318,252 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 	}
 }
 
-// TestLoadRejectsUnknownKey 配置文件里拼错键名时立刻报错，不静默忽略。
-func TestLoadRejectsUnknownKey(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	content := "server:\n  unknown_option: 5s\ndatabase:\n  dsn: " + dsn + "\n"
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
+// TestLoadDefersLegacyValidation 遗留业务配置即便残缺或非法，也不在 Load 阶段阻断启动，
+// 改为延迟到按组校验（Bootstrap 首次迁库）时拦截。
+func TestLoadDefersLegacyValidation(t *testing.T) {
+	jellyfin := map[string]string{
+		"CATALOG_SOURCE_KIND":               "jellyfin",
+		"CATALOG_SOURCE_JELLYFIN_URL":       "http://jellyfin:8096",
+		"CATALOG_SOURCE_JELLYFIN_API_KEY":   "secret",
+		"CATALOG_SOURCE_JELLYFIN_LIBRARIES": "番剧",
 	}
-	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "unknown_option") {
-		t.Errorf("err = %v, want containing unknown_option", err)
+	with := func(base map[string]string, k, v string) map[string]string {
+		env := maps.Clone(base)
+		env[k] = v
+		return env
+	}
+
+	tests := []struct {
+		name    string
+		group   LegacyGroup
+		env     map[string]string
+		wantErr string
+	}{
+		{"缺 url", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", ""), "jellyfin.url"},
+		{"url 不是 http(s)", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "ftp://jellyfin"), "jellyfin.url"},
+		{"url 没有主机", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "http://"), "jellyfin.url"},
+		{"url 带查询串", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "http://jellyfin:8096/?api_key=secret"), "query or fragment"},
+		{"url 带空查询串", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "http://jellyfin:8096?"), "query or fragment"},
+		{"url 带片段", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_URL", "http://jellyfin:8096/#web"), "query or fragment"},
+		{"public_url 不是 http(s)", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "ftp://media.example.com"), "jellyfin.public_url must be an http(s) URL"},
+		{"public_url 是脚本", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "javascript:alert(1)"), "jellyfin.public_url must be an http(s) URL"},
+		{"public_url 没有协议", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "//media.example.com"), "jellyfin.public_url must be an http(s) URL"},
+		{"public_url 没有主机", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "https://"), "jellyfin.public_url must be an http(s) URL"},
+		{"public_url 带查询串", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "https://media.example.com/?api_key=secret"), "jellyfin.public_url must not contain a query or fragment"},
+		{"public_url 带空查询串", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "https://media.example.com?"), "jellyfin.public_url must not contain a query or fragment"},
+		{"public_url 带片段", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_PUBLIC_URL", "https://media.example.com/#web"), "jellyfin.public_url must not contain a query or fragment"},
+		{"缺 api_key", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_API_KEY", ""), "jellyfin.api_key"},
+		{"缺 libraries", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_LIBRARIES", ""), "jellyfin.libraries"},
+		{"libraries 只有空白", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_LIBRARIES", " , "), "jellyfin.libraries"},
+		{"list_timeout 为 0", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_LIST_TIMEOUT", "0"), "jellyfin.list_timeout"},
+		{"poster_timeout 为 0", LegacyGroupCatalogSource, with(jellyfin, "CATALOG_SOURCE_JELLYFIN_POSTER_TIMEOUT", "0"), "jellyfin.poster_timeout"},
+		{"interval 为负", LegacyGroupSync, map[string]string{"SYNC_INTERVAL": "-1h"}, "sync.interval"},
+		{"interval 语法错误", LegacyGroupSync, map[string]string{"SYNC_INTERVAL": "not-a-duration"}, "sync"},
+		{"keep_runs 为 0", LegacyGroupSync, map[string]string{"SYNC_KEEP_RUNS": "0"}, "sync.keep_runs"},
+		{"token 含斜杠", LegacyGroupDandanplay, map[string]string{"DANDANPLAY_TOKEN": "a/b"}, "dandanplay.token"},
+		{"token 含空格", LegacyGroupDandanplay, map[string]string{"DANDANPLAY_TOKEN": "a b"}, "dandanplay.token"},
+		{"token 含百分号编码", LegacyGroupDandanplay, map[string]string{"DANDANPLAY_TOKEN": "a%20b"}, "dandanplay.token"},
+		{"token 含问号", LegacyGroupDandanplay, map[string]string{"DANDANPLAY_TOKEN": "a?b"}, "dandanplay.token"},
+		{"token 含中文", LegacyGroupDandanplay, map[string]string{"DANDANPLAY_TOKEN": "令牌"}, "dandanplay.token"},
+		{"token 为 .", LegacyGroupDandanplay, map[string]string{"DANDANPLAY_TOKEN": "."}, "dandanplay.token"},
+		{"token 为 ..", LegacyGroupDandanplay, map[string]string{"DANDANPLAY_TOKEN": ".."}, "dandanplay.token"},
+		{"scan_interval 为 0", LegacyGroupFollow, map[string]string{"FOLLOW_SCAN_INTERVAL": "0"}, "follow.scan_interval"},
+		{"check_interval 为 0", LegacyGroupFollow, map[string]string{"FOLLOW_CHECK_INTERVAL": "0"}, "follow.check_interval"},
+		{"scheduled_fetch.interval 为 0", LegacyGroupScheduledFetch, map[string]string{"SCHEDULED_FETCH_INTERVAL": "0"}, "scheduled_fetch.interval"},
+		{"scheduled_fetch.window 为负", LegacyGroupScheduledFetch, map[string]string{"SCHEDULED_FETCH_WINDOW": "-1h"}, "scheduled_fetch.window"},
+		{"requests_per_second 为 0", LegacyGroupSourceBilibili, map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "0"}, "sources.bilibili.requests_per_second"},
+		{"requests_per_second 为负", LegacyGroupSourceBilibili, map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "-1"}, "sources.bilibili.requests_per_second"},
+		{"requests_per_second 为 NaN", LegacyGroupSourceBilibili, map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "NaN"}, "sources.bilibili.requests_per_second"},
+		{"requests_per_second 为 +Inf", LegacyGroupSourceBilibili, map[string]string{"SOURCES_BILIBILI_REQUESTS_PER_SECOND": "+Inf"}, "sources.bilibili.requests_per_second"},
+		{"burst 为 0", LegacyGroupSourceBilibili, map[string]string{"SOURCES_BILIBILI_BURST": "0"}, "sources.bilibili.burst"},
+		{"fetch_concurrency 为 0", LegacyGroupSourceBilibili, map[string]string{"SOURCES_BILIBILI_FETCH_CONCURRENCY": "0"}, "sources.bilibili.fetch_concurrency"},
+		{"request_timeout 为 0", LegacyGroupSourceBilibili, map[string]string{"SOURCES_BILIBILI_REQUEST_TIMEOUT": "0"}, "sources.bilibili.request_timeout"},
+		{"bahamut requests_per_second 为 0", LegacyGroupSourceBahamut, map[string]string{"SOURCES_BAHAMUT_REQUESTS_PER_SECOND": "0"}, "sources.bahamut.requests_per_second"},
+		{"bahamut requests_per_second 为负", LegacyGroupSourceBahamut, map[string]string{"SOURCES_BAHAMUT_REQUESTS_PER_SECOND": "-1"}, "sources.bahamut.requests_per_second"},
+		{"bahamut requests_per_second 为 NaN", LegacyGroupSourceBahamut, map[string]string{"SOURCES_BAHAMUT_REQUESTS_PER_SECOND": "NaN"}, "sources.bahamut.requests_per_second"},
+		{"bahamut requests_per_second 为 +Inf", LegacyGroupSourceBahamut, map[string]string{"SOURCES_BAHAMUT_REQUESTS_PER_SECOND": "+Inf"}, "sources.bahamut.requests_per_second"},
+		{"bahamut burst 为 0", LegacyGroupSourceBahamut, map[string]string{"SOURCES_BAHAMUT_BURST": "0"}, "sources.bahamut.burst"},
+		{"bahamut request_timeout 为 0", LegacyGroupSourceBahamut, map[string]string{"SOURCES_BAHAMUT_REQUEST_TIMEOUT": "0"}, "sources.bahamut.request_timeout"},
+		{"bahamut proxy 协议不支持", LegacyGroupSourceBahamut, map[string]string{"SOURCES_BAHAMUT_PROXY": "ftp://127.0.0.1:21"}, "sources.bahamut.proxy"},
+		{"bahamut proxy 无主机", LegacyGroupSourceBahamut, map[string]string{"SOURCES_BAHAMUT_PROXY": "http://"}, "sources.bahamut.proxy"},
+		{"bahamut proxy 无协议", LegacyGroupSourceBahamut, map[string]string{"SOURCES_BAHAMUT_PROXY": "127.0.0.1:7890"}, "sources.bahamut.proxy"},
+		{"animeko base_url 为空", LegacyGroupSourceAnimeko, map[string]string{"SOURCES_ANIMEKO_BASE_URL": " "}, "sources.animeko.base_url"},
+		{"animeko base_url 不是 http(s)", LegacyGroupSourceAnimeko, map[string]string{"SOURCES_ANIMEKO_BASE_URL": "ftp://api.animeko.org"}, "sources.animeko.base_url"},
+		{"animeko base_url 无主机", LegacyGroupSourceAnimeko, map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://"}, "sources.animeko.base_url"},
+		{"animeko base_url 带查询串", LegacyGroupSourceAnimeko, map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://api.animeko.org/?a=1"}, "query or fragment"},
+		{"animeko base_url 带空查询串", LegacyGroupSourceAnimeko, map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://api.animeko.org?"}, "query or fragment"},
+		{"animeko base_url 带片段", LegacyGroupSourceAnimeko, map[string]string{"SOURCES_ANIMEKO_BASE_URL": "https://api.animeko.org/#top"}, "query or fragment"},
+		{"animeko rate_limit 为 0", LegacyGroupSourceAnimeko, map[string]string{"SOURCES_ANIMEKO_RATE_LIMIT": "0"}, "sources.animeko.rate_limit"},
+		{"animeko rate_limit 为负", LegacyGroupSourceAnimeko, map[string]string{"SOURCES_ANIMEKO_RATE_LIMIT": "-100ms"}, "sources.animeko.rate_limit"},
+		{"animeko proxy 协议不支持", LegacyGroupSourceAnimeko, map[string]string{"SOURCES_ANIMEKO_PROXY": "ftp://127.0.0.1:21"}, "sources.animeko.proxy"},
+		{"animeko proxy 无主机", LegacyGroupSourceAnimeko, map[string]string{"SOURCES_ANIMEKO_PROXY": "http://"}, "sources.animeko.proxy"},
+		{"animeko proxy 无协议", LegacyGroupSourceAnimeko, map[string]string{"SOURCES_ANIMEKO_PROXY": "127.0.0.1:7890"}, "sources.animeko.proxy"},
+		{"dandanplay base_url 为空", LegacyGroupSourceDandanplay, map[string]string{"SOURCES_DANDANPLAY_BASE_URL": " "}, "sources.dandanplay.base_url"},
+		{"dandanplay base_url 不是 http(s)", LegacyGroupSourceDandanplay, map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "ftp://api.dandanplay.net"}, "sources.dandanplay.base_url"},
+		{"dandanplay base_url 无主机", LegacyGroupSourceDandanplay, map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "https://"}, "sources.dandanplay.base_url"},
+		{"dandanplay base_url 带查询串", LegacyGroupSourceDandanplay, map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "https://api.dandanplay.net/?a=1"}, "query or fragment"},
+		{"dandanplay base_url 带片段", LegacyGroupSourceDandanplay, map[string]string{"SOURCES_DANDANPLAY_BASE_URL": "https://api.dandanplay.net/#top"}, "query or fragment"},
+		{"dandanplay rate_limit 为 0", LegacyGroupSourceDandanplay, map[string]string{"SOURCES_DANDANPLAY_RATE_LIMIT": "0"}, "sources.dandanplay.rate_limit"},
+		{"dandanplay rate_limit 为负", LegacyGroupSourceDandanplay, map[string]string{"SOURCES_DANDANPLAY_RATE_LIMIT": "-100ms"}, "sources.dandanplay.rate_limit"},
+		{"dandanplay proxy 协议不支持", LegacyGroupSourceDandanplay, map[string]string{"SOURCES_DANDANPLAY_PROXY": "ftp://127.0.0.1:21"}, "sources.dandanplay.proxy"},
+		{"dandanplay proxy 无主机", LegacyGroupSourceDandanplay, map[string]string{"SOURCES_DANDANPLAY_PROXY": "http://"}, "sources.dandanplay.proxy"},
+		{"dandanplay proxy 无协议", LegacyGroupSourceDandanplay, map[string]string{"SOURCES_DANDANPLAY_PROXY": "127.0.0.1:7890"}, "sources.dandanplay.proxy"},
+		{"max_files 为 0", LegacyGroupDanmakuFile, map[string]string{"DANMAKU_FILE_MAX_FILES": "0"}, "danmaku_file"},
+		{"max_file_mb 为 0", LegacyGroupDanmakuFile, map[string]string{"DANMAKU_FILE_MAX_FILE_MB": "0"}, "danmaku_file"},
+		{"max_upload_mb 为 0", LegacyGroupDanmakuFile, map[string]string{"DANMAKU_FILE_MAX_UPLOAD_MB": "0"}, "danmaku_file"},
+		{"season_max_files 为 0", LegacyGroupDanmakuFile, map[string]string{"DANMAKU_FILE_SEASON_MAX_FILES": "0"}, "danmaku_file"},
+		{"season_max_upload_mb 为 0", LegacyGroupDanmakuFile, map[string]string{"DANMAKU_FILE_SEASON_MAX_UPLOAD_MB": "0"}, "danmaku_file"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{"DATABASE_DSN": dsn}
+			maps.Copy(env, tt.env)
+			setEnv(t, env)
+
+			cfg, err := Load("")
+			if err != nil {
+				t.Fatalf("Load() unexpected error = %v (legacy errors must not block Load)", err)
+			}
+			err = cfg.ValidateLegacyGroup(tt.group)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("ValidateLegacyGroup(%s) = %v, want containing %q", tt.group, err, tt.wantErr)
+			}
+		})
 	}
 }
 
-// TestExampleMatchesDefaults configs/config.example.yaml 列出全部配置项，取值与代码里的默认值一致。
+func TestSyncIntervalAllowedWithoutCatalogSource(t *testing.T) {
+	setEnv(t, map[string]string{
+		"DATABASE_DSN":  dsn,
+		"SYNC_INTERVAL": "24h",
+	})
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.ValidateLegacyGroup(LegacyGroupSync); err != nil {
+		t.Errorf("sync.interval > 0 without catalog_source.kind should be valid, got %v", err)
+	}
+	if err := cfg.ValidateLegacyGroup(LegacyGroupCatalogSource); err != nil {
+		t.Errorf("empty catalog_source should be valid, got %v", err)
+	}
+}
+
+func TestLoadDetectsLegacyResiduals(t *testing.T) {
+	t.Run("仅启动配置无残留", func(t *testing.T) {
+		setEnv(t, map[string]string{"DATABASE_DSN": dsn})
+		cfg, err := Load("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Legacy.ResidualGroups(); len(got) != 0 {
+			t.Errorf("ResidualGroups() = %v, want empty", got)
+		}
+	})
+
+	t.Run("空字符串环境变量占位不算残留", func(t *testing.T) {
+		setEnv(t, map[string]string{
+			"DATABASE_DSN":                       dsn,
+			"DANDANPLAY_TOKEN":                   "",
+			"CATALOG_SOURCE_KIND":                "",
+			"CATALOG_SOURCE_JELLYFIN_PUBLIC_URL": "",
+			"SOURCES_BILIBILI_SESSDATA":          "",
+			"SOURCES_BAHAMUT_PROXY":              "",
+		})
+		cfg, err := Load("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Legacy.ResidualGroups(); len(got) != 0 {
+			t.Errorf("ResidualGroups() = %v, want empty", got)
+		}
+	})
+
+	t.Run("环境变量显式传入非空旧配置精确按组探测", func(t *testing.T) {
+		setEnv(t, map[string]string{
+			"DATABASE_DSN":                    dsn,
+			"CATALOG_SOURCE_KIND":             "jellyfin", // 残缺目录源也应探测到
+			"SYNC_INTERVAL":                   "0",        // 显式写 "0" 仍算非空残留
+			"SOURCES_DANDANPLAY_WITH_RELATED": "false",
+		})
+		cfg, err := Load("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []LegacyGroup{
+			LegacyGroupCatalogSource,
+			LegacyGroupSync,
+			LegacyGroupSourceDandanplay,
+		}
+		if diff := cmp.Diff(want, cfg.Legacy.ResidualGroups()); diff != "" {
+			t.Errorf("ResidualGroups (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("YAML 空占位不算残留，非空字段算残留", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		content := `
+database:
+  dsn: ` + dsn + `
+dandanplay:
+  token: ""
+catalog_source:
+  kind: ""
+  jellyfin:
+    url: ""
+    libraries: []
+sync:
+  interval: 24h
+sources:
+  bilibili:
+    sessdata: ""
+    burst: 10
+  bahamut:
+    proxy: ""
+`
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []LegacyGroup{
+			LegacyGroupSync,
+			LegacyGroupSourceBilibili,
+		}
+		if diff := cmp.Diff(want, cfg.Legacy.ResidualGroups()); diff != "" {
+			t.Errorf("ResidualGroups (-want +got):\n%s", diff)
+		}
+	})
+}
+
+// TestLoadRejectsUnknownKey 配置文件里拼错键名时立刻报错，不静默忽略。
+func TestLoadRejectsUnknownKey(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		wantErr string
+	}{
+		{"启动配置未知键", "server:\n  unknown_option: 5s\ndatabase:\n  dsn: " + dsn + "\n", "unknown_option"},
+		{"遗留配置段未知键", "sync:\n  unknown_sync: 1h\ndatabase:\n  dsn: " + dsn + "\n", "unknown_sync"},
+		{"顶层未知空值", "unknown_section:\ndatabase:\n  dsn: " + dsn + "\n", "unknown_section"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tt.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(path); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("err = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestExampleMatchesDefaults configs/config.example.yaml 只列出启动配置项（server、log、database），
+// 取值与代码里的启动配置默认值一致，且不含任何遗留业务配置残留。
 func TestExampleMatchesDefaults(t *testing.T) {
 	const path = "../../../configs/config.example.yaml"
 	// 模板里的 dsn 为空（没有默认值，是必填项），不设置的话 Load 校验失败
@@ -431,6 +578,9 @@ func TestExampleMatchesDefaults(t *testing.T) {
 	if diff := cmp.Diff(want, *cfg); diff != "" {
 		t.Errorf("模板的取值与默认值不一致 (-默认值 +模板):\n%s", diff)
 	}
+	if got := cfg.Legacy.ResidualGroups(); len(got) != 0 {
+		t.Errorf("模板不应包含遗留业务配置残留，实际 %v", got)
+	}
 
 	file := viper.New()
 	file.SetConfigFile(path)
@@ -438,18 +588,22 @@ func TestExampleMatchesDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	defaults := viper.New()
-	setDefaults(defaults)
+	setStartupDefaults(defaults)
 	if diff := cmp.Diff(defaults.AllKeys(), file.AllKeys(), cmpopts.SortSlices(strings.Compare)); diff != "" {
-		t.Errorf("模板没有列全配置项 (-默认值 +模板):\n%s", diff)
+		t.Errorf("模板与启动配置项不一致 (-启动默认值 +模板):\n%s", diff)
 	}
 }
 
-// TestLoadRejectsUnsupportedKind kind 不支持时拒绝启动，错误信息列出允许的取值，不带配置的值。
+// TestLoadRejectsUnsupportedKind kind 不支持时按组校验拒绝，错误信息列出允许的取值，不带配置的值。
 func TestLoadRejectsUnsupportedKind(t *testing.T) {
 	for _, kind := range []string{"plex", "Jellyfin"} {
 		t.Run(kind, func(t *testing.T) {
 			setEnv(t, map[string]string{"DATABASE_DSN": dsn, "CATALOG_SOURCE_KIND": kind})
-			_, err := Load("")
+			cfg, err := Load("")
+			if err != nil {
+				t.Fatalf("Load() unexpected error = %v", err)
+			}
+			err = cfg.ValidateLegacyGroup(LegacyGroupCatalogSource)
 			if err == nil || !strings.Contains(err.Error(), `catalog_source.kind must be empty or "jellyfin"`) || strings.Contains(err.Error(), kind) {
 				t.Errorf("err = %v, want 列出允许的取值且不含配置的值", err)
 			}
@@ -457,12 +611,16 @@ func TestLoadRejectsUnsupportedKind(t *testing.T) {
 	}
 }
 
-// TestLoadRejectsInvalidSessdata 含有 Cookie 值不允许的字符时拒绝启动，错误信息里不带 SESSDATA 的值。
+// TestLoadRejectsInvalidSessdata 含有 Cookie 值不允许的字符时按组校验拒绝，错误信息里不带 SESSDATA 的值。
 func TestLoadRejectsInvalidSessdata(t *testing.T) {
 	for _, sessdata := range []string{"abc,1790000000", "abc def", "abc;def", `"abc"`, `abc\def`, "令牌"} {
 		t.Run(sessdata, func(t *testing.T) {
 			setEnv(t, map[string]string{"DATABASE_DSN": dsn, "SOURCES_BILIBILI_SESSDATA": sessdata})
-			_, err := Load("")
+			cfg, err := Load("")
+			if err != nil {
+				t.Fatalf("Load() unexpected error = %v", err)
+			}
+			err = cfg.ValidateLegacyGroup(LegacyGroupSourceBilibili)
 			if err == nil || !strings.Contains(err.Error(), "sources.bilibili.sessdata") || strings.Contains(err.Error(), sessdata) {
 				t.Errorf("err = %v, want 提到 sources.bilibili.sessdata 且不含它的值", err)
 			}
@@ -586,19 +744,24 @@ func TestLoadLegacyBilibiliEnvGuard(t *testing.T) {
 func TestLoadRejectsInvalidProxyWithoutLeakingCredentials(t *testing.T) {
 	const secret = "s3cr3t_proxy_pass"
 	for _, tt := range []struct {
+		group   LegacyGroup
 		envKey  string
 		wantKey string
 	}{
-		{"SOURCES_BAHAMUT_PROXY", "sources.bahamut.proxy"},
-		{"SOURCES_ANIMEKO_PROXY", "sources.animeko.proxy"},
-		{"SOURCES_DANDANPLAY_PROXY", "sources.dandanplay.proxy"},
+		{LegacyGroupSourceBahamut, "SOURCES_BAHAMUT_PROXY", "sources.bahamut.proxy"},
+		{LegacyGroupSourceAnimeko, "SOURCES_ANIMEKO_PROXY", "sources.animeko.proxy"},
+		{LegacyGroupSourceDandanplay, "SOURCES_DANDANPLAY_PROXY", "sources.dandanplay.proxy"},
 	} {
 		t.Run(tt.wantKey, func(t *testing.T) {
 			setEnv(t, map[string]string{
 				"DATABASE_DSN": dsn,
 				tt.envKey:      "ftp://user:" + secret + "@proxy.example.com:21",
 			})
-			_, err := Load("")
+			cfg, err := Load("")
+			if err != nil {
+				t.Fatalf("Load() unexpected error = %v", err)
+			}
+			err = cfg.ValidateLegacyGroup(tt.group)
 			if err == nil || !strings.Contains(err.Error(), tt.wantKey) {
 				t.Fatalf("err = %v, want mentioning %s", err, tt.wantKey)
 			}

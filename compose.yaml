@@ -1,14 +1,10 @@
 # danfuse 部署示例：danfuse + PostgreSQL 18。
 #
-# 1. 按实际情况修改下面 danfuse 的 environment（Jellyfin 地址、媒体库名等）。
-# 2. 在本文件旁边新建 .env，写入敏感值（.env 不要提交进仓库）：
-#      JELLYFIN_API_KEY=<Jellyfin 控制台 → API 密钥 里生成的 key>
-#      BILIBILI_SESSDATA=<可选，B 站登录 Cookie 里的 SESSDATA>
-#      BAHAMUT_PROXY=<可选，动画疯独立代理，例如 socks5://host:1080>
-#      DANDANPLAY_TOKEN=<可选，设置后弹弹 API 挂在 /dandanplay/<token>/api/v2>
-# 3. docker compose up -d，管理界面在 http://<本机地址>:8080
+# 1. 启动仅需配置数据库连接（DANFUSE_DATABASE_DSN）；其余启动配置（server、log、database）均有默认值。
+# 2. 执行 docker compose up -d，在管理界面 http://<本机地址>:8080/settings 在线配置
+#    Jellyfin 目录源、弹弹 API 令牌、远端弹幕源凭据/代理与后台任务规则，免重启生效。
 #
-# 配置项都是 DANFUSE_ 前缀的环境变量，完整列表与说明见 README 的"配置"一节。
+# 启动配置项均可通过 DANFUSE_ 前缀的环境变量覆盖，完整说明见 README 的"配置"一节。
 name: danfuse
 
 services:
@@ -21,15 +17,6 @@ services:
       - "8080:8080"
     environment:
       DANFUSE_DATABASE_DSN: postgres://danfuse:danfuse@postgres:5432/danfuse?sslmode=disable
-      DANFUSE_CATALOG_SOURCE_KIND: jellyfin
-      DANFUSE_CATALOG_SOURCE_JELLYFIN_URL: http://192.168.1.10:8096
-      DANFUSE_CATALOG_SOURCE_JELLYFIN_PUBLIC_URL: "" # 可选，浏览器访问的地址，例如 https://jellyfin.example.com；为空时沿用上面的地址
-      DANFUSE_CATALOG_SOURCE_JELLYFIN_API_KEY: ${JELLYFIN_API_KEY}
-      DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES: 番剧,电影 # 要同步的媒体库名，逗号分隔
-      DANFUSE_SYNC_INTERVAL: 24h # 定时同步的间隔，0 表示只手动同步
-      DANFUSE_SOURCES_BILIBILI_SESSDATA: ${BILIBILI_SESSDATA:-}
-      DANFUSE_SOURCES_BAHAMUT_PROXY: ${BAHAMUT_PROXY:-}
-      DANFUSE_DANDANPLAY_TOKEN: ${DANDANPLAY_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy

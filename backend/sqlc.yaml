@@ -76,3 +76,11 @@ sql:
         <<: *go
         package: dao
         out: internal/export/dao
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/settings/dao
+    gen:
+      go:
+        <<: *go
+        package: dao
+        out: internal/settings/dao
