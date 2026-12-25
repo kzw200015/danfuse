@@ -73,27 +73,39 @@ type cachedPreview struct {
 }
 
 type Service struct {
-	pool     *pgxpool.Pool // 开事务，拿按季绑定的租约
-	q        *dao.Queries
-	sources  *source.Registry
-	bindings *bindingsvc.Service // 槽位里的绑定由它写入
-	bg       *background.Manager // 中心后台任务管理器：追更扫描与手动补建子任务
-	follow   config.Follow       // 追更的时间规则
-	logger   *slog.Logger
-	taskSeq  atomic.Uint64
+	pool       *pgxpool.Pool // 开事务，拿按季绑定的租约
+	q          *dao.Queries
+	sources    *source.Registry
+	bindings   *bindingsvc.Service                          // 槽位里的绑定由它写入
+	bg         *background.Manager                          // 中心后台任务管理器：追更扫描与手动补建子任务
+	loadFollow func(context.Context) (config.Follow, error) // 实时读取最新追更时间规则
+	followWake chan struct{}                                // 非阻塞唤醒追更调度循环
+	logger     *slog.Logger
+	taskSeq    atomic.Uint64
 
 	previewMu    sync.Mutex
 	previewCache map[string]cachedPreview // 预览结果短时缓存（按链接），调整集号规则/集号对应时零远端请求
 }
 
-func NewService(pool *pgxpool.Pool, sources *source.Registry, bindings *bindingsvc.Service, bg *background.Manager, follow config.Follow, logger *slog.Logger) *Service {
+func NewService(
+	pool *pgxpool.Pool,
+	sources *source.Registry,
+	bindings *bindingsvc.Service,
+	bg *background.Manager,
+	loadFollow func(context.Context) (config.Follow, error),
+	logger *slog.Logger,
+) *Service {
+	if loadFollow == nil {
+		panic("seasonbinding: nil follow config loader")
+	}
 	return &Service{
 		pool:         pool,
 		q:            dao.New(pool),
 		sources:      sources,
 		bindings:     bindings,
 		bg:           bg,
-		follow:       follow,
+		loadFollow:   loadFollow,
+		followWake:   make(chan struct{}, 1),
 		logger:       logger,
 		previewCache: make(map[string]cachedPreview),
 	}

@@ -166,6 +166,22 @@ export function updateChConvertSettings(mode: ChConvertMode) {
   })
 }
 
+export function updateScheduledFetchSettings(data: ScheduledFetchSettings) {
+  return request<Settings>({
+    url: '/settings/scheduled-fetch',
+    method: 'PUT',
+    data,
+  })
+}
+
+export function updateFollowSettings(data: FollowSettings) {
+  return request<Settings>({
+    url: '/settings/follow',
+    method: 'PUT',
+    data,
+  })
+}
+
 export interface UpdateCatalogSourceRequest {
   kind: '' | 'jellyfin'
   url?: string
@@ -254,6 +270,58 @@ export interface UpdateBilibiliSourceParams {
 export function updateBilibiliSourceSettings(params: UpdateBilibiliSourceParams) {
   return request<Settings>({
     url: '/settings/sources/bilibili',
+    method: 'PUT',
+    data: params,
+  })
+}
+
+/** 更新动画疯远端弹幕源参数；proxy 省略或为 null 保持原值，空串显式清空，非空覆盖 */
+export interface UpdateBahamutSourceParams {
+  requestsPerSecond: number
+  burst: number
+  /** 单次请求超时，单位秒 */
+  requestTimeout: number
+  proxy?: string | null
+}
+
+export function updateBahamutSourceSettings(params: UpdateBahamutSourceParams) {
+  return request<Settings>({
+    url: '/settings/sources/bahamut',
+    method: 'PUT',
+    data: params,
+  })
+}
+
+/** 更新 Animeko 远端弹幕源参数；proxy 省略或为 null 保持原值，空串显式清空，非空覆盖 */
+export interface UpdateAnimekoSourceParams {
+  baseUrl: string
+  /** 全局最小请求间隔，单位毫秒 */
+  rateLimitMs: number
+  proxy?: string | null
+}
+
+export function updateAnimekoSourceSettings(params: UpdateAnimekoSourceParams) {
+  return request<Settings>({
+    url: '/settings/sources/animeko',
+    method: 'PUT',
+    data: params,
+  })
+}
+
+/** 更新弹弹play 远端弹幕源参数；appId/appSecret/proxy 省略或为 null 保持原值，空串显式清空，非空覆盖 */
+export interface UpdateDandanplaySourceParams {
+  appId?: string | null
+  appSecret?: string | null
+  withRelated: boolean
+  baseUrl: string
+  /** 全局最小请求间隔，单位毫秒 */
+  rateLimitMs: number
+  proxy?: string | null
+}
+
+export function updateDandanplaySourceSettings(params: UpdateDandanplaySourceParams) {
+  return request<Settings>({
+    url: '/settings/sources/dandanplay',
     method: 'PUT',
     data: params,
   })
