@@ -14,9 +14,9 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/dao"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
 const (
@@ -63,14 +63,14 @@ type SyncService struct {
 	pool          *pgxpool.Pool // 开事务，拿同步的租约
 	q             *dao.Queries
 	catalogSource catalog.SourceProvider // nil 或返回 nil 表示未配置目录源
-	syncSettings  func() config.Sync
+	syncSettings  func() settings.Sync
 	bg            *background.Manager
 	logger        *slog.Logger
 	waker         *background.Waker
 	taskSeq       atomic.Uint64
 }
 
-func NewSyncService(pool *pgxpool.Pool, catalogSource catalog.SourceProvider, syncSettings func() config.Sync, bg *background.Manager, logger *slog.Logger) *SyncService {
+func NewSyncService(pool *pgxpool.Pool, catalogSource catalog.SourceProvider, syncSettings func() settings.Sync, bg *background.Manager, logger *slog.Logger) *SyncService {
 	if syncSettings == nil {
 		panic("catalog: syncSettings provider is required")
 	}

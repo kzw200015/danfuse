@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
@@ -29,7 +29,7 @@ func (r *updateCatalogSourceRequest) Validate() error {
 	case "":
 		r.input = service.UpdateCatalogSourceInput{Kind: ""}
 		return nil
-	case config.KindJellyfin:
+	case settings.KindJellyfin:
 		listTimeout, ok := parseMillisDuration(r.ListTimeoutMs, false)
 		if !ok {
 			return request.InvalidParam(service.ErrInvalidCatalogListTimeoutMessage)
@@ -39,7 +39,7 @@ func (r *updateCatalogSourceRequest) Validate() error {
 			return request.InvalidParam(service.ErrInvalidCatalogPosterTimeoutMessage)
 		}
 		r.input = service.UpdateCatalogSourceInput{
-			Kind: config.KindJellyfin,
+			Kind: settings.KindJellyfin,
 			Jellyfin: &service.UpdateJellyfinInput{
 				URL:           r.URL,
 				PublicURL:     r.PublicURL,

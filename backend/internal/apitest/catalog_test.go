@@ -13,17 +13,17 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 // uploadLimits 上传弹幕文件的上限：单集上传的与默认值一致（TestFileBindingUploadErrors 断言这几个数）；
 // 按季上传的比默认值小（上传文件夹的用例断言），免得测试发出几百 MB 的请求，又与单集上传的不同，能看出用的是哪组。
-var uploadLimits = config.DanmakuFile{MaxFiles: 50, MaxFileMB: 10, MaxUploadMB: 50, SeasonMaxFiles: 60, SeasonMaxUploadMB: 60}
+var uploadLimits = settings.DanmakuFile{MaxFiles: 50, MaxFileMB: 10, MaxUploadMB: 50, SeasonMaxFiles: 60, SeasonMaxUploadMB: 60}
 
 // catalogServer 起完整的 HTTP 服务，目录、绑定与季绑定接口连到 pool，源适配器只注册了 fakeAdapter；季绑定的后台循环不运行。
 func catalogServer(t *testing.T, pool *pgxpool.Pool) *server.Server {

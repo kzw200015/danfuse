@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -49,7 +49,7 @@ type client struct {
 	auth       *source.AuthTracker
 }
 
-func newClient(cfg config.DandanplaySource, logger *slog.Logger, auth *source.AuthTracker) *client {
+func newClient(cfg settings.DandanplaySource, logger *slog.Logger, auth *source.AuthTracker) *client {
 	return &client{
 		baseURL:   strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"),
 		appID:     strings.TrimSpace(cfg.AppID),

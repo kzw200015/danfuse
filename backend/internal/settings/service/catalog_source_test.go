@@ -12,10 +12,10 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -30,7 +30,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 
 	// 1. 首次启用 Jellyfin：省略 apiKey 必须返回 400，且不触发变更回调
 	err := svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
-		Kind: config.KindJellyfin,
+		Kind: settings.KindJellyfin,
 		Jellyfin: &settingssvc.UpdateJellyfinInput{
 			URL:           "http://jellyfin:8096/",
 			Libraries:     []string{"番剧"},
@@ -48,7 +48,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 	// 2. 首次启用 Jellyfin：规范化地址末尾斜杠、媒体库去空白与去重
 	apiKey1 := "  jf-secret-key-1  "
 	if err := svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
-		Kind: config.KindJellyfin,
+		Kind: settings.KindJellyfin,
 		Jellyfin: &settingssvc.UpdateJellyfinInput{
 			URL:           " http://jellyfin:8096/// ",
 			PublicURL:     " https://media.example.com/jf/ ",
@@ -65,9 +65,9 @@ func TestUpdateCatalogSource(t *testing.T) {
 	}
 
 	got := svc.Current().CatalogSource
-	want := config.CatalogSource{
-		Kind: config.KindJellyfin,
-		Jellyfin: config.Jellyfin{
+	want := settings.CatalogSource{
+		Kind: settings.KindJellyfin,
+		Jellyfin: settings.Jellyfin{
 			URL:           "http://jellyfin:8096",
 			PublicURL:     "https://media.example.com/jf",
 			APIKey:        "jf-secret-key-1",
@@ -83,7 +83,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 
 	// 3. 更新非凭据字段并省略 apiKey（nil）：保持数据库原值不变
 	if err := svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
-		Kind: config.KindJellyfin,
+		Kind: settings.KindJellyfin,
 		Jellyfin: &settingssvc.UpdateJellyfinInput{
 			URL:           "http://jellyfin-new:8096",
 			PublicURL:     "",
@@ -106,7 +106,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 	// 4. 启用状态传空串 apiKey：校验返回 400 且不破坏已有数据
 	emptyKey := "   "
 	err = svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
-		Kind: config.KindJellyfin,
+		Kind: settings.KindJellyfin,
 		Jellyfin: &settingssvc.UpdateJellyfinInput{
 			URL:           "http://jellyfin-new:8096",
 			APIKey:        &emptyKey,
@@ -122,7 +122,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 	// 5. 非空 apiKey 覆盖原值
 	apiKey2 := "jf-secret-key-2"
 	if err := svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
-		Kind: config.KindJellyfin,
+		Kind: settings.KindJellyfin,
 		Jellyfin: &settingssvc.UpdateJellyfinInput{
 			URL:           "http://jellyfin-new:8096",
 			APIKey:        &apiKey2,
@@ -152,7 +152,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 	testenv.AssertInvariants(t, pool)
 
 	err = svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
-		Kind: config.KindJellyfin,
+		Kind: settings.KindJellyfin,
 		Jellyfin: &settingssvc.UpdateJellyfinInput{
 			URL:           "http://jellyfin:8096",
 			APIKey:        nil,
@@ -192,14 +192,14 @@ func TestUpdateCatalogSourceValidationErrors(t *testing.T) {
 		},
 		{
 			name:  "启用 Jellyfin 但缺少配置块",
-			input: settingssvc.UpdateCatalogSourceInput{Kind: config.KindJellyfin},
+			input: settingssvc.UpdateCatalogSourceInput{Kind: settings.KindJellyfin},
 		},
 		{
 			name: "接口地址非法",
 			input: func() settingssvc.UpdateCatalogSourceInput {
 				jf := valid()
 				jf.URL = "ftp://jellyfin:8096"
-				return settingssvc.UpdateCatalogSourceInput{Kind: config.KindJellyfin, Jellyfin: &jf}
+				return settingssvc.UpdateCatalogSourceInput{Kind: settings.KindJellyfin, Jellyfin: &jf}
 			}(),
 		},
 		{
@@ -207,7 +207,7 @@ func TestUpdateCatalogSourceValidationErrors(t *testing.T) {
 			input: func() settingssvc.UpdateCatalogSourceInput {
 				jf := valid()
 				jf.URL = "http://jellyfin:8096?a=1"
-				return settingssvc.UpdateCatalogSourceInput{Kind: config.KindJellyfin, Jellyfin: &jf}
+				return settingssvc.UpdateCatalogSourceInput{Kind: settings.KindJellyfin, Jellyfin: &jf}
 			}(),
 		},
 		{
@@ -215,7 +215,7 @@ func TestUpdateCatalogSourceValidationErrors(t *testing.T) {
 			input: func() settingssvc.UpdateCatalogSourceInput {
 				jf := valid()
 				jf.PublicURL = "not-a-url"
-				return settingssvc.UpdateCatalogSourceInput{Kind: config.KindJellyfin, Jellyfin: &jf}
+				return settingssvc.UpdateCatalogSourceInput{Kind: settings.KindJellyfin, Jellyfin: &jf}
 			}(),
 		},
 		{
@@ -223,7 +223,7 @@ func TestUpdateCatalogSourceValidationErrors(t *testing.T) {
 			input: func() settingssvc.UpdateCatalogSourceInput {
 				jf := valid()
 				jf.Libraries = []string{" ", ""}
-				return settingssvc.UpdateCatalogSourceInput{Kind: config.KindJellyfin, Jellyfin: &jf}
+				return settingssvc.UpdateCatalogSourceInput{Kind: settings.KindJellyfin, Jellyfin: &jf}
 			}(),
 		},
 		{
@@ -231,7 +231,7 @@ func TestUpdateCatalogSourceValidationErrors(t *testing.T) {
 			input: func() settingssvc.UpdateCatalogSourceInput {
 				jf := valid()
 				jf.ListTimeout = 0
-				return settingssvc.UpdateCatalogSourceInput{Kind: config.KindJellyfin, Jellyfin: &jf}
+				return settingssvc.UpdateCatalogSourceInput{Kind: settings.KindJellyfin, Jellyfin: &jf}
 			}(),
 		},
 		{
@@ -239,7 +239,7 @@ func TestUpdateCatalogSourceValidationErrors(t *testing.T) {
 			input: func() settingssvc.UpdateCatalogSourceInput {
 				jf := valid()
 				jf.PosterTimeout = 500 * time.Microsecond
-				return settingssvc.UpdateCatalogSourceInput{Kind: config.KindJellyfin, Jellyfin: &jf}
+				return settingssvc.UpdateCatalogSourceInput{Kind: settings.KindJellyfin, Jellyfin: &jf}
 			}(),
 		},
 	}
@@ -265,7 +265,7 @@ func TestUpdateCatalogSourceConcurrentToggle(t *testing.T) {
 
 	key := "concurrent-key"
 	enableInput := settingssvc.UpdateCatalogSourceInput{
-		Kind: config.KindJellyfin,
+		Kind: settings.KindJellyfin,
 		Jellyfin: &settingssvc.UpdateJellyfinInput{
 			URL:           "http://jellyfin:8096",
 			APIKey:        &key,
@@ -326,16 +326,16 @@ func TestTestCatalogSource(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 
-	var lastCfg config.Jellyfin
+	var lastCfg settings.Jellyfin
 	var testerErr error
 	var testerLibs []catalog.Library
-	defaults := config.Defaults()
+	defaults := settings.Defaults()
 	snap, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.Logger(t))
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
 	svc := settingssvc.NewService(pool, nil, snap,
-		func(_ context.Context, cfg config.Jellyfin) ([]catalog.Library, error) {
+		func(_ context.Context, cfg settings.Jellyfin) ([]catalog.Library, error) {
 			lastCfg = cfg
 			if testerErr != nil {
 				return nil, testerErr
@@ -367,7 +367,7 @@ func TestTestCatalogSource(t *testing.T) {
 		t.Fatalf("TestCatalogSource with unsaved key: %v", err)
 	}
 	if lastCfg.URL != "http://jellyfin-unsaved:8096" || lastCfg.APIKey != "unsaved-key" ||
-		lastCfg.ListTimeout != config.Defaults().CatalogSource.Jellyfin.ListTimeout {
+		lastCfg.ListTimeout != settings.Defaults().CatalogSource.Jellyfin.ListTimeout {
 		t.Errorf("tester received cfg = %+v", lastCfg)
 	}
 	if diff := cmp.Diff(testerLibs, libs); diff != "" {
@@ -377,7 +377,7 @@ func TestTestCatalogSource(t *testing.T) {
 	// 3. 保存目录源后，省略 apiKey 复用库内密钥，且支持自定义 listTimeout
 	savedKey := "saved-db-key"
 	if err := svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
-		Kind: config.KindJellyfin,
+		Kind: settings.KindJellyfin,
 		Jellyfin: &settingssvc.UpdateJellyfinInput{
 			URL:           "http://jellyfin:8096",
 			APIKey:        &savedKey,

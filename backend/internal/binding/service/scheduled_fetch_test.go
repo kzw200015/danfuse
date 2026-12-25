@@ -13,7 +13,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -27,7 +27,7 @@ func assertFetched(t *testing.T, what string, src *testenv.FakeCollector, want .
 }
 
 // testScheduledFetch 定时拉取的时间规则，取配置项的默认值。
-var testScheduledFetch = config.Defaults().ScheduledFetch
+var testScheduledFetch = settings.Defaults().ScheduledFetch
 
 // fetchEnv 定时拉取测试的环境：两集（testenv.SeedEpisodes），源适配器只注册了 src，binding.ScheduledFetchService 在后台运行。
 type fetchEnv struct {
@@ -45,12 +45,12 @@ func newFetchEnv(t *testing.T, pool *pgxpool.Pool, adapters ...source.Adapter) *
 	return newFetchEnvWithRule(t, pool, testScheduledFetch, adapters...)
 }
 
-func newFetchEnvWithRule(t *testing.T, pool *pgxpool.Pool, initial config.ScheduledFetch, adapters ...source.Adapter) *fetchEnv {
+func newFetchEnvWithRule(t *testing.T, pool *pgxpool.Pool, initial settings.ScheduledFetch, adapters ...source.Adapter) *fetchEnv {
 	t.Helper()
 	testenv.SeedEpisodes(t, pool)
 	e := &fetchEnv{t: t, pool: pool}
 	logger := testenv.SlogTo(io.MultiWriter(t.Output(), &e.logs))
-	cfg := config.Defaults()
+	cfg := settings.Defaults()
 	cfg.ScheduledFetch = initial
 	initialSnap, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, logger)
 	if err != nil {
@@ -248,7 +248,7 @@ func TestScheduledFetchHotReloadWindowAndInterval(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		src := &testenv.FakeCollector{Videos: testenv.FakeVideos("a")}
-		env := newFetchEnvWithRule(t, pool, config.ScheduledFetch{
+		env := newFetchEnvWithRule(t, pool, settings.ScheduledFetch{
 			Interval: 12 * time.Hour,
 			Window:   0,
 		}, src)
@@ -263,7 +263,7 @@ func TestScheduledFetchHotReloadWindowAndInterval(t *testing.T) {
 		assertFetched(t, "window=0 时不拉取", src)
 
 		// 本机热开启（触发 wake）：不推进时间即刻拉取
-		if err := env.settings.UpdateScheduledFetch(t.Context(), config.ScheduledFetch{
+		if err := env.settings.UpdateScheduledFetch(t.Context(), settings.ScheduledFetch{
 			Interval: 12 * time.Hour,
 			Window:   60 * 24 * time.Hour,
 		}); err != nil {
@@ -273,7 +273,7 @@ func TestScheduledFetchHotReloadWindowAndInterval(t *testing.T) {
 		assertFetched(t, "本机 wake 热开启后立即拉取", src, "a")
 
 		// 本机热关闭后，即使超过 12 小时也不再拉取
-		if err := env.settings.UpdateScheduledFetch(t.Context(), config.ScheduledFetch{
+		if err := env.settings.UpdateScheduledFetch(t.Context(), settings.ScheduledFetch{
 			Interval: 12 * time.Hour,
 			Window:   0,
 		}); err != nil {
@@ -336,7 +336,7 @@ func TestScheduledFetchNonOverlappingAndHotReloadSafe(t *testing.T) {
 		}
 
 		// 在途期间触发本机 wake（保持 window > 0），同实例防重入跳过，不启动第二轮
-		if err := env.settings.UpdateScheduledFetch(t.Context(), config.ScheduledFetch{
+		if err := env.settings.UpdateScheduledFetch(t.Context(), settings.ScheduledFetch{
 			Interval: 6 * time.Hour,
 			Window:   60 * 24 * time.Hour,
 		}); err != nil {
@@ -362,7 +362,7 @@ func TestScheduledFetchNonOverlappingAndHotReloadSafe(t *testing.T) {
 		assertNoExtraFetch("跨过 1 分钟定时扫描期间")
 
 		// 在途期间将 window 改为 0 并触发 wake，不打断正在进行的这一轮
-		if err := env.settings.UpdateScheduledFetch(t.Context(), config.ScheduledFetch{
+		if err := env.settings.UpdateScheduledFetch(t.Context(), settings.ScheduledFetch{
 			Interval: testScheduledFetch.Interval,
 			Window:   0,
 		}); err != nil {

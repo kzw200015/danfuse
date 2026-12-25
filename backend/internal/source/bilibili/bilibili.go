@@ -24,7 +24,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -79,7 +79,7 @@ var (
 )
 
 // New 不连 B 站。同一个进程里只应有一个 Adapter：令牌桶在它里面，所有绑定共用。
-func New(cfg config.Bilibili, logger *slog.Logger) *Adapter {
+func New(cfg settings.Bilibili, logger *slog.Logger) *Adapter {
 	auth := &source.AuthTracker{}
 	return &Adapter{
 		client:           newClient(cfg, logger, auth),

@@ -15,18 +15,13 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
 func TestMain(m *testing.M) {
 	dbtest.Main(m)
 }
-
-type fakeServer struct {
-	start func(ctx context.Context) error
-}
-
-func (s fakeServer) Start(ctx context.Context) error { return s.start(ctx) }
 
 // TestRunDrainsHTTPBeforeStoppingBackground 收到停止信号后，先等 HTTP 服务排空在途请求（期间后台管理器仍可受理 Add），
 // HTTP 服务返回后才停止后台管理器并等待所有子任务收尾。
@@ -37,7 +32,7 @@ func TestRunDrainsHTTPBeforeStoppingBackground(t *testing.T) {
 		started := make(chan struct{})
 
 		a := &App{
-			server: fakeServer{start: func(ctx context.Context) error {
+			runServer: func(ctx context.Context) error {
 				<-ctx.Done()
 				// 模拟优雅关闭期间仍在处理的 HTTP 请求向后台管理器提交子任务
 				if err := bg.Add("inflight", func(taskCtx context.Context) {
@@ -51,7 +46,7 @@ func TestRunDrainsHTTPBeforeStoppingBackground(t *testing.T) {
 				<-started
 				order = append(order, "http-stopped")
 				return nil
-			}},
+			},
 			bg: bg,
 		}
 
@@ -80,8 +75,8 @@ func TestRunStopsBackgroundWhenServerFails(t *testing.T) {
 		bgStopped := false
 
 		a := &App{
-			server: fakeServer{start: func(context.Context) error { return wantErr }},
-			bg:     bg,
+			runServer: func(context.Context) error { return wantErr },
+			bg:        bg,
 			startTasks: []func() error{
 				func() error {
 					return bg.Add("permanent", func(taskCtx context.Context) {
@@ -135,21 +130,18 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 			pool := dbtest.Pool(t)
 			discard := slog.New(slog.DiscardHandler)
 			cfg := config.Defaults()
-			cfg.Sources.Bilibili.Sessdata = tt.sessdata
-			cfg.Sources.Dandanplay.AppID = tt.dandanAppID
-			cfg.Sources.Dandanplay.AppSecret = tt.dandanSecret
-			initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, discard)
+			legacy := settings.Defaults()
+			legacy.Sources.Bilibili.Sessdata = tt.sessdata
+			legacy.Sources.Dandanplay.AppID = tt.dandanAppID
+			legacy.Sources.Dandanplay.AppSecret = tt.dandanSecret
+			initial, err := settingssvc.Bootstrap(t.Context(), pool, &legacy, discard)
 			if err != nil {
 				t.Fatalf("Bootstrap: %v", err)
 			}
 			a := New(&cfg, discard, nil, pool, initial)
-			h, ok := a.server.(http.Handler)
-			if !ok {
-				t.Fatalf("a.server (%T) does not implement http.Handler", a.server)
-			}
 
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/settings", nil))
+			a.server.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/settings", nil))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET /api/settings status = %d, body = %s", rec.Code, rec.Body)
 			}
@@ -211,14 +203,14 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 			testutil.AssertJSON(t, rec.Body.Bytes(), want)
 
 			authRec := httptest.NewRecorder()
-			h.ServeHTTP(authRec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/sources/animeko/auth-check", nil))
+			a.server.ServeHTTP(authRec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/sources/animeko/auth-check", nil))
 			if authRec.Code != http.StatusBadRequest {
 				t.Errorf("POST /api/sources/animeko/auth-check status = %d, want 400, body = %s", authRec.Code, authRec.Body)
 			}
 
 			if tt.dandanAppID == "" {
 				dandanCheckRec := httptest.NewRecorder()
-				h.ServeHTTP(dandanCheckRec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/sources/dandanplay/auth-check", nil))
+				a.server.ServeHTTP(dandanCheckRec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/sources/dandanplay/auth-check", nil))
 				if dandanCheckRec.Code != http.StatusOK {
 					t.Errorf("POST /api/sources/dandanplay/auth-check status = %d, want 200, body = %s", dandanCheckRec.Code, dandanCheckRec.Body)
 				}

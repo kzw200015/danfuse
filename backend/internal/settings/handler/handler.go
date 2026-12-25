@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
@@ -237,7 +237,7 @@ func (h *Handler) respondSnapshot(w http.ResponseWriter, snap service.Snapshot) 
 		token := snap.Dandanplay.Token
 		resp.DandanplayToken = &token
 	}
-	if snap.CatalogSource.Kind == config.KindJellyfin {
+	if snap.CatalogSource.Kind == settings.KindJellyfin {
 		jf := snap.CatalogSource.Jellyfin
 		libs := jf.Libraries
 		if libs == nil {
@@ -256,7 +256,7 @@ func (h *Handler) respondSnapshot(w http.ResponseWriter, snap service.Snapshot) 
 	return response.OK(w, resp)
 }
 
-func attachSourceConfig(item *sourceSettings, cfg config.Sources) {
+func attachSourceConfig(item *sourceSettings, cfg settings.Sources) {
 	switch item.ID {
 	case "bilibili":
 		b := cfg.Bilibili

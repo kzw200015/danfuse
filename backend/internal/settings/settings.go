@@ -1,10 +1,36 @@
-package config
+// Package settings 系统设置的纯值类型、默认值、规整与校验规则，以及启动期遗留 YAML/环境变量的兼容加载。
+// 根包不访问数据库、不依赖 HTTP 层；持久化、内存快照缓存与订阅通知在 settings/service，管理 API 在 settings/handler。
+package settings
 
 import (
+	"fmt"
+	"slices"
 	"time"
 
 	"github.com/spf13/viper"
 )
+
+var defaultConfig Config
+
+func init() {
+	v := viper.New()
+	setDefaults(v)
+	if err := v.Unmarshal(&defaultConfig); err != nil {
+		panic(fmt.Sprintf("settings: unmarshal defaults: %v", err))
+	}
+}
+
+// Config 7 组可由遗留配置文件/环境变量迁入数据库的系统设置值集合（不含仅存库的 ch_convert_settings）。
+type Config struct {
+	Dandanplay     Dandanplay     `mapstructure:"dandanplay"`
+	CatalogSource  CatalogSource  `mapstructure:"catalog_source"`
+	Sync           Sync           `mapstructure:"sync"`
+	Follow         Follow         `mapstructure:"follow"`
+	ScheduledFetch ScheduledFetch `mapstructure:"scheduled_fetch"`
+	Sources        Sources        `mapstructure:"sources"`
+	DanmakuFile    DanmakuFile    `mapstructure:"danmaku_file"`
+	Legacy         LegacyState    `mapstructure:"-"`
+}
 
 // Sources 远端弹幕源适配器的配置。
 type Sources struct {
@@ -125,8 +151,18 @@ type DanmakuFile struct {
 	SeasonMaxUploadMB int64 `mapstructure:"season_max_upload_mb"` // 按季上传一次合计的上限，单位 MB
 }
 
-// setSettingsDefaults 为系统设置值类型注册默认值，供 Defaults() 与遗留业务配置兼容读取使用。
-func setSettingsDefaults(v *viper.Viper) {
+// Defaults 返回全部系统设置的默认值副本（不读配置文件与环境变量）。
+func Defaults() Config {
+	cfg := defaultConfig
+	if cfg.CatalogSource.Jellyfin.Libraries != nil {
+		cfg.CatalogSource.Jellyfin.Libraries = slices.Clone(cfg.CatalogSource.Jellyfin.Libraries)
+	} else {
+		cfg.CatalogSource.Jellyfin.Libraries = []string{}
+	}
+	return cfg
+}
+
+func setDefaults(v *viper.Viper) {
 	v.SetDefault("dandanplay.token", "")
 
 	v.SetDefault("catalog_source.kind", "")

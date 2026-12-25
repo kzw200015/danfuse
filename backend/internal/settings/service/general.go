@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
 
@@ -26,7 +26,7 @@ const (
 
 // UpdateDandanplay 校验并更新弹弹 API 访问令牌（空串表示清空令牌），落库后同步更新内存快照并通知订阅者。
 func (s *Service) UpdateDandanplay(ctx context.Context, token string) error {
-	if err := config.ValidateDandanplayToken(token); err != nil {
+	if err := settings.ValidateDandanplayToken(token); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidDandanplayTokenMessage)
 	}
 	return s.updateLocked(func() (func(*Snapshot), error) {
@@ -57,8 +57,8 @@ func (s *Service) UpdateChConvert(ctx context.Context, policy chconvert.Policy) 
 }
 
 // UpdateSync 独立保存定时同步间隔与同步记录保留次数，落库成功后同步更新内存快照并按 GroupSync 触发订阅通知。
-func (s *Service) UpdateSync(ctx context.Context, cfg config.Sync) error {
-	if err := config.ValidateNonNegativeDuration("sync.interval", cfg.Interval); err != nil {
+func (s *Service) UpdateSync(ctx context.Context, cfg settings.Sync) error {
+	if err := settings.ValidateNonNegativeDuration("sync.interval", cfg.Interval); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidSyncIntervalMessage)
 	}
 	if cfg.KeepRuns < 1 {
@@ -77,11 +77,11 @@ func (s *Service) UpdateSync(ctx context.Context, cfg config.Sync) error {
 }
 
 // UpdateFollow 校验并更新季绑定追更设置，落库成功后同步更新内存快照并按 GroupFollow 触发订阅通知。
-func (s *Service) UpdateFollow(ctx context.Context, cfg config.Follow) error {
-	if err := config.ValidatePositiveDuration("follow.scan_interval", cfg.ScanInterval); err != nil {
+func (s *Service) UpdateFollow(ctx context.Context, cfg settings.Follow) error {
+	if err := settings.ValidatePositiveDuration("follow.scan_interval", cfg.ScanInterval); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidFollowScanIntervalMessage)
 	}
-	if err := config.ValidatePositiveDuration("follow.check_interval", cfg.CheckInterval); err != nil {
+	if err := settings.ValidatePositiveDuration("follow.check_interval", cfg.CheckInterval); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidFollowCheckIntervalMessage)
 	}
 	return s.updateLocked(func() (func(*Snapshot), error) {
@@ -97,11 +97,11 @@ func (s *Service) UpdateFollow(ctx context.Context, cfg config.Follow) error {
 }
 
 // UpdateScheduledFetch 校验并更新定时拉取设置，落库成功后同步更新内存快照并按 GroupScheduledFetch 触发订阅通知。
-func (s *Service) UpdateScheduledFetch(ctx context.Context, cfg config.ScheduledFetch) error {
-	if err := config.ValidateScheduledFetchInterval(cfg.Interval); err != nil {
+func (s *Service) UpdateScheduledFetch(ctx context.Context, cfg settings.ScheduledFetch) error {
+	if err := settings.ValidateScheduledFetchInterval(cfg.Interval); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidScheduledFetchIntervalMessage)
 	}
-	if err := config.ValidateNonNegativeDuration("scheduled_fetch.window", cfg.Window); err != nil {
+	if err := settings.ValidateNonNegativeDuration("scheduled_fetch.window", cfg.Window); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidScheduledFetchWindowMessage)
 	}
 	return s.updateLocked(func() (func(*Snapshot), error) {
@@ -117,7 +117,7 @@ func (s *Service) UpdateScheduledFetch(ctx context.Context, cfg config.Scheduled
 }
 
 // UpdateDanmakuFile 校验并更新弹幕文件上传上限，落库成功后同步更新内存快照并通知订阅者。
-func (s *Service) UpdateDanmakuFile(ctx context.Context, cfg config.DanmakuFile) error {
+func (s *Service) UpdateDanmakuFile(ctx context.Context, cfg settings.DanmakuFile) error {
 	if err := cfg.Validate(); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidDanmakuFileMessage)
 	}

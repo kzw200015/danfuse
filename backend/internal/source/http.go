@@ -30,7 +30,7 @@ const (
 // ErrResponseTooLarge 远端响应体超过限制。
 var ErrResponseTooLarge = errors.New("response too large")
 
-// NewTransport 克隆默认 http.Transport；proxy 非空时设置为固定代理（非法代理 URL 会 panic，正常启动由 config.Load 拦截）。
+// NewTransport 克隆默认 http.Transport；proxy 非空时设置为固定代理（非法代理 URL 会 panic，正常启动与保存由 settings 校验拦截）。
 func NewTransport(proxy string) *http.Transport {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if proxy != "" {

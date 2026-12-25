@@ -790,3 +790,61 @@ func TestRegistryReplace(t *testing.T) {
 		t.Errorf("Get(missing) err = %v, want ErrAdapterNotFound", err)
 	}
 }
+
+type blockingFetchAdapter struct {
+	fakeAdapter
+	fetchFn func(ctx context.Context) (Fetched, error)
+}
+
+func (a *blockingFetchAdapter) Fetch(ctx context.Context, _ Ref) (Fetched, error) {
+	return a.fetchFn(ctx)
+}
+
+func TestRegistryReplaceInflightAndConcurrentSafety(t *testing.T) {
+	entered := make(chan struct{})
+	resume := make(chan struct{})
+
+	gen1 := &blockingFetchAdapter{
+		fetchFn: func(context.Context) (Fetched, error) {
+			close(entered)
+			<-resume
+			return Fetched{Title: "gen-1"}, nil
+		},
+	}
+	gen1.id, gen1.name = "bilibili", "B 站"
+	gen2 := &blockingFetchAdapter{
+		fetchFn: func(context.Context) (Fetched, error) {
+			return Fetched{Title: "gen-2"}, nil
+		},
+	}
+	gen2.id, gen2.name = "bilibili", "B 站"
+	r := NewRegistry(gen1, &fakeAdapter{id: "animeko", name: "Animeko"})
+
+	oldRef, err := r.Get("bilibili")
+	if err != nil {
+		t.Fatalf("Get(gen1): %v", err)
+	}
+	inflight := make(chan Fetched, 1)
+	go func() {
+		f, _ := oldRef.Fetch(t.Context(), Ref(`"1"`))
+		inflight <- f
+	}()
+	<-entered
+
+	// 在途请求阻塞期间替换适配器：新请求立即切到 gen2，在途请求持旧引用平稳完成
+	if replaced := r.Replace(gen2); replaced != gen1 {
+		t.Fatalf("Replace = %v, want gen1", replaced)
+	}
+	newRef, err := r.Get("bilibili")
+	if err != nil {
+		t.Fatalf("Get(gen2): %v", err)
+	}
+	if f, err := newRef.Fetch(t.Context(), Ref(`"2"`)); err != nil || f.Title != "gen-2" {
+		t.Fatalf("new Fetch = (%+v, %v), want gen-2", f, err)
+	}
+
+	close(resume)
+	if f := <-inflight; f.Title != "gen-1" {
+		t.Fatalf("inflight Fetch = %+v, want gen-1", f)
+	}
+}

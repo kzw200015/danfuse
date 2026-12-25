@@ -14,8 +14,8 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -28,7 +28,7 @@ func TestCacheCurrentImmutability(t *testing.T) {
 
 	key := "k1"
 	if err := svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
-		Kind: config.KindJellyfin,
+		Kind: settings.KindJellyfin,
 		Jellyfin: &settingssvc.UpdateJellyfinInput{
 			URL:           "http://jf:8096",
 			APIKey:        &key,
@@ -75,7 +75,7 @@ func TestSubscribeDiffsPerGroupAndLibrariesSlice(t *testing.T) {
 	svc.Subscribe(settingssvc.GroupSourceBilibili, func(settingssvc.Snapshot) { biliCalls++ })
 
 	// 1. 修改 Sync：只通知 GroupSync
-	if err := svc.UpdateSync(t.Context(), config.Sync{Interval: time.Hour, KeepRuns: 20}); err != nil {
+	if err := svc.UpdateSync(t.Context(), settings.Sync{Interval: time.Hour, KeepRuns: 20}); err != nil {
 		t.Fatal(err)
 	}
 	if syncCalls != 1 || catCalls != 0 || biliCalls != 0 {
@@ -83,7 +83,7 @@ func TestSubscribeDiffsPerGroupAndLibrariesSlice(t *testing.T) {
 	}
 
 	// 2. 再次保存完全相同的 Sync：不重复通知
-	if err := svc.UpdateSync(t.Context(), config.Sync{Interval: time.Hour, KeepRuns: 20}); err != nil {
+	if err := svc.UpdateSync(t.Context(), settings.Sync{Interval: time.Hour, KeepRuns: 20}); err != nil {
 		t.Fatal(err)
 	}
 	if syncCalls != 1 {
@@ -95,7 +95,7 @@ func TestSubscribeDiffsPerGroupAndLibrariesSlice(t *testing.T) {
 	saveLibs := func(libs []string) {
 		t.Helper()
 		if err := svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
-			Kind: config.KindJellyfin,
+			Kind: settings.KindJellyfin,
 			Jellyfin: &settingssvc.UpdateJellyfinInput{
 				URL:           "http://jf:8096",
 				APIKey:        &key,
@@ -135,7 +135,7 @@ func TestPeriodicRefreshConvergesAndPreservesCacheOnError(t *testing.T) {
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		var logs testenv.LockedBuffer
 		logger := testenv.SlogTo(&logs)
-		defaults := config.Defaults()
+		defaults := settings.Defaults()
 		initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, logger)
 		if err != nil {
 			t.Fatalf("Bootstrap: %v", err)
@@ -233,7 +233,7 @@ func TestConcurrentUpdateAndRefreshLinearizable(t *testing.T) {
 	for i := range 8 {
 		wg.Go(func() {
 			for j := range 5 {
-				_ = svc.UpdateSync(context.Background(), config.Sync{
+				_ = svc.UpdateSync(context.Background(), settings.Sync{
 					Interval: time.Duration(i*10+j+1) * time.Second,
 					KeepRuns: int32(10 + i + j),
 				})

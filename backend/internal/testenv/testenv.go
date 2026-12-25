@@ -25,10 +25,10 @@ import (
 	dandansvc "github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	exportsvc "github.com/kzw200015/danfuse/backend/internal/export/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
@@ -59,7 +59,7 @@ func New(t testing.TB, adapters ...source.Adapter) *Env {
 func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *Env {
 	t.Helper()
 	logger := Logger(t)
-	defaults := config.Defaults()
+	defaults := settings.Defaults()
 	initialSettings, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, logger)
 	if err != nil {
 		t.Fatalf("bootstrap default settings: %v", err)
@@ -67,20 +67,20 @@ func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *
 	sources := source.NewRegistry(adapters...)
 	bg := background.NewManager()
 	t.Cleanup(bg.Shutdown) // 在关闭连接池之前停掉在途后台任务
-	settings := settingssvc.NewService(pool, bg, initialSettings, nil, logger)
+	settingsSvc := settingssvc.NewService(pool, bg, initialSettings, nil, logger)
 	bindings := bindingsvc.NewService(pool, sources, bg, logger)
-	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, settings.Follow, logger)
-	settings.Subscribe(settingssvc.GroupFollow, func(settingssvc.Snapshot) { seasonBindings.WakeFollow() })
+	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, settingsSvc.Follow, logger)
+	settingsSvc.Subscribe(settingssvc.GroupFollow, func(settingssvc.Snapshot) { seasonBindings.WakeFollow() })
 	blockedWords := blockwordsvc.NewService(pool)
 	return &Env{
 		Pool:           pool,
 		Background:     bg,
-		Settings:       settings,
+		Settings:       settingsSvc,
 		Bindings:       bindings,
 		SeasonBindings: seasonBindings,
 		Catalog:        catalogsvc.NewService(pool, testutil.Static[catalog.Source](&FakeCatalog{}), bindings, seasonBindings),
 		BlockedWords:   blockedWords,
-		Dandan:         dandansvc.NewService(pool, bindings, blockedWords, settings.ChConvert),
+		Dandan:         dandansvc.NewService(pool, bindings, blockedWords, settingsSvc.ChConvert),
 		Export:         exportsvc.NewService(pool),
 	}
 }

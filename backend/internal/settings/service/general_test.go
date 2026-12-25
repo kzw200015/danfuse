@@ -11,9 +11,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
@@ -84,7 +84,7 @@ func TestUpdateSync(t *testing.T) {
 	svc.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { notifyCount++ })
 
 	// 未配置目录源时也允许保存非零定时同步间隔，并触发变更回调
-	want := config.Sync{
+	want := settings.Sync{
 		Interval: 6 * time.Hour,
 		KeepRuns: 35,
 	}
@@ -99,7 +99,7 @@ func TestUpdateSync(t *testing.T) {
 	}
 
 	// 支持将 interval 设为 0 关闭定时同步，同时保留独立修改的 keepRuns
-	closed := config.Sync{
+	closed := settings.Sync{
 		Interval: 0,
 		KeepRuns: 10,
 	}
@@ -116,12 +116,12 @@ func TestUpdateSync(t *testing.T) {
 	// 非法入参必须返回 400、不修改库内值、不触发回调
 	invalidCases := []struct {
 		name string
-		cfg  config.Sync
+		cfg  settings.Sync
 	}{
-		{"negative interval", config.Sync{Interval: -time.Second, KeepRuns: 20}},
-		{"sub-millisecond interval", config.Sync{Interval: 500 * time.Microsecond, KeepRuns: 20}},
-		{"keepRuns=0", config.Sync{Interval: time.Hour, KeepRuns: 0}},
-		{"keepRuns<0", config.Sync{Interval: time.Hour, KeepRuns: -5}},
+		{"negative interval", settings.Sync{Interval: -time.Second, KeepRuns: 20}},
+		{"sub-millisecond interval", settings.Sync{Interval: 500 * time.Microsecond, KeepRuns: 20}},
+		{"keepRuns=0", settings.Sync{Interval: time.Hour, KeepRuns: 0}},
+		{"keepRuns<0", settings.Sync{Interval: time.Hour, KeepRuns: -5}},
 	}
 	for _, tc := range invalidCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,7 +148,7 @@ func TestUpdateFollow(t *testing.T) {
 	var wakes atomic.Int32
 	svc.Subscribe(settingssvc.GroupFollow, func(settingssvc.Snapshot) { wakes.Add(1) })
 
-	for _, next := range []config.Follow{
+	for _, next := range []settings.Follow{
 		{ScanInterval: 30 * time.Second, CheckInterval: 6 * time.Hour},
 		{ScanInterval: 5 * time.Minute, CheckInterval: 24 * time.Hour},
 		{ScanInterval: 1500 * time.Millisecond, CheckInterval: 2500 * time.Millisecond},
@@ -166,12 +166,12 @@ func TestUpdateFollow(t *testing.T) {
 	}
 
 	// 非法参数返回 400、不修改数据库、也不触发唤醒回调
-	wantKeep := config.Follow{ScanInterval: 2 * time.Minute, CheckInterval: 8 * time.Hour}
+	wantKeep := settings.Follow{ScanInterval: 2 * time.Minute, CheckInterval: 8 * time.Hour}
 	if err := svc.UpdateFollow(t.Context(), wantKeep); err != nil {
 		t.Fatalf("seed follow: %v", err)
 	}
 	wakesBeforeInvalid := wakes.Load()
-	for _, invalid := range []config.Follow{
+	for _, invalid := range []settings.Follow{
 		{ScanInterval: 0, CheckInterval: time.Hour},
 		{ScanInterval: -time.Second, CheckInterval: time.Hour},
 		{ScanInterval: 500 * time.Microsecond, CheckInterval: time.Hour},
@@ -201,11 +201,11 @@ func TestUpdateScheduledFetch(t *testing.T) {
 	var wakes atomic.Int32
 	svc.Subscribe(settingssvc.GroupScheduledFetch, func(settingssvc.Snapshot) { wakes.Add(1) })
 
-	for _, next := range []config.ScheduledFetch{
+	for _, next := range []settings.ScheduledFetch{
 		{Interval: 6 * time.Hour, Window: 30 * 24 * time.Hour},
 		{Interval: 2 * time.Hour, Window: 0},
 		{Interval: 1500 * time.Millisecond, Window: 500 * time.Millisecond},
-		{Interval: config.MaxScheduledFetchInterval, Window: 24 * time.Hour},
+		{Interval: settings.MaxScheduledFetchInterval, Window: 24 * time.Hour},
 	} {
 		before := wakes.Load()
 		if err := svc.UpdateScheduledFetch(t.Context(), next); err != nil {
@@ -220,16 +220,16 @@ func TestUpdateScheduledFetch(t *testing.T) {
 	}
 
 	// 非法参数返回 400、不修改数据库、也不触发唤醒回调
-	wantKeep := config.ScheduledFetch{Interval: 4 * time.Hour, Window: 7 * 24 * time.Hour}
+	wantKeep := settings.ScheduledFetch{Interval: 4 * time.Hour, Window: 7 * 24 * time.Hour}
 	if err := svc.UpdateScheduledFetch(t.Context(), wantKeep); err != nil {
 		t.Fatalf("seed scheduled_fetch: %v", err)
 	}
 	wakesBeforeInvalid := wakes.Load()
-	for _, invalid := range []config.ScheduledFetch{
+	for _, invalid := range []settings.ScheduledFetch{
 		{Interval: 0, Window: 24 * time.Hour},
 		{Interval: -time.Hour, Window: 24 * time.Hour},
 		{Interval: 500 * time.Microsecond, Window: 24 * time.Hour},
-		{Interval: config.MaxScheduledFetchInterval + time.Millisecond, Window: 24 * time.Hour},
+		{Interval: settings.MaxScheduledFetchInterval + time.Millisecond, Window: 24 * time.Hour},
 		{Interval: time.Hour, Window: -time.Second},
 		{Interval: time.Hour, Window: 500 * time.Microsecond},
 	} {
@@ -252,7 +252,7 @@ func TestUpdateDanmakuFile(t *testing.T) {
 	pool := dbtest.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
-	want := config.DanmakuFile{
+	want := settings.DanmakuFile{
 		MaxFiles:          12,
 		MaxFileMB:         3,
 		MaxUploadMB:       25,
@@ -269,18 +269,18 @@ func TestUpdateDanmakuFile(t *testing.T) {
 	// 任一项 < 1 或超出可表示安全上限必须返回 400 且不修改已存值
 	invalidCases := []struct {
 		name string
-		cfg  config.DanmakuFile
+		cfg  settings.DanmakuFile
 	}{
-		{"maxFiles=0", config.DanmakuFile{MaxFiles: 0, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
-		{"maxFiles<0", config.DanmakuFile{MaxFiles: -1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
-		{"maxFiles>int32", config.DanmakuFile{MaxFiles: math.MaxInt32 + 1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
-		{"maxFileMB=0", config.DanmakuFile{MaxFiles: 1, MaxFileMB: 0, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
-		{"maxUploadMB=0", config.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: 0, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
-		{"maxUploadMB overflow", config.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: math.MaxInt64 >> 20, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
-		{"seasonMaxFiles=0", config.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 0, SeasonMaxUploadMB: 1}},
-		{"seasonMaxFiles>int32", config.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: math.MaxInt32 + 1, SeasonMaxUploadMB: 1}},
-		{"seasonMaxUploadMB=0", config.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: 0}},
-		{"seasonMaxUploadMB overflow", config.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: math.MaxInt64 >> 20}},
+		{"maxFiles=0", settings.DanmakuFile{MaxFiles: 0, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
+		{"maxFiles<0", settings.DanmakuFile{MaxFiles: -1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
+		{"maxFiles>int32", settings.DanmakuFile{MaxFiles: math.MaxInt32 + 1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
+		{"maxFileMB=0", settings.DanmakuFile{MaxFiles: 1, MaxFileMB: 0, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
+		{"maxUploadMB=0", settings.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: 0, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
+		{"maxUploadMB overflow", settings.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: math.MaxInt64 >> 20, SeasonMaxFiles: 1, SeasonMaxUploadMB: 1}},
+		{"seasonMaxFiles=0", settings.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 0, SeasonMaxUploadMB: 1}},
+		{"seasonMaxFiles>int32", settings.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: math.MaxInt32 + 1, SeasonMaxUploadMB: 1}},
+		{"seasonMaxUploadMB=0", settings.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: 0}},
+		{"seasonMaxUploadMB overflow", settings.DanmakuFile{MaxFiles: 1, MaxFileMB: 1, MaxUploadMB: 1, SeasonMaxFiles: 1, SeasonMaxUploadMB: math.MaxInt64 >> 20}},
 	}
 	for _, tc := range invalidCases {
 		t.Run(tc.name, func(t *testing.T) {

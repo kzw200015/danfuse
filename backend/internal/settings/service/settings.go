@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
 
@@ -21,22 +21,22 @@ func (s *Service) DandanplayToken() string {
 }
 
 // Sync 无锁同步读取当前定时同步设置。
-func (s *Service) Sync() config.Sync {
+func (s *Service) Sync() settings.Sync {
 	return s.cache.Load().Sync
 }
 
 // Follow 无锁同步读取当前季绑定追更设置。
-func (s *Service) Follow() config.Follow {
+func (s *Service) Follow() settings.Follow {
 	return s.cache.Load().Follow
 }
 
 // ScheduledFetch 无锁同步读取当前定时拉取设置。
-func (s *Service) ScheduledFetch() config.ScheduledFetch {
+func (s *Service) ScheduledFetch() settings.ScheduledFetch {
 	return s.cache.Load().ScheduledFetch
 }
 
 // DanmakuFile 无锁同步读取当前弹幕文件上传上限设置。
-func (s *Service) DanmakuFile() config.DanmakuFile {
+func (s *Service) DanmakuFile() settings.DanmakuFile {
 	return s.cache.Load().DanmakuFile
 }
 
@@ -88,47 +88,47 @@ func loadSnapshot(ctx context.Context, q *dao.Queries) (Snapshot, error) {
 	}
 	return Snapshot{
 		ChConvert:     policy,
-		Dandanplay:    config.Dandanplay{Token: row.DandanplayToken},
+		Dandanplay:    settings.Dandanplay{Token: row.DandanplayToken},
 		CatalogSource: catalogSource,
-		Sync: config.Sync{
+		Sync: settings.Sync{
 			Interval: millisToDuration(row.SyncIntervalMs),
 			KeepRuns: row.SyncKeepRuns,
 		},
-		Follow: config.Follow{
+		Follow: settings.Follow{
 			ScanInterval:  millisToDuration(row.FollowScanIntervalMs),
 			CheckInterval: millisToDuration(row.FollowCheckIntervalMs),
 		},
-		ScheduledFetch: config.ScheduledFetch{
+		ScheduledFetch: settings.ScheduledFetch{
 			Interval: millisToDuration(row.ScheduledFetchIntervalMs),
 			Window:   millisToDuration(row.ScheduledFetchWindowMs),
 		},
-		DanmakuFile: config.DanmakuFile{
+		DanmakuFile: settings.DanmakuFile{
 			MaxFiles:          int(row.DanmakuFileMaxFiles),
 			MaxFileMB:         row.DanmakuFileMaxFileMb,
 			MaxUploadMB:       row.DanmakuFileMaxUploadMb,
 			SeasonMaxFiles:    int(row.DanmakuFileSeasonMaxFiles),
 			SeasonMaxUploadMB: row.DanmakuFileSeasonMaxUploadMb,
 		},
-		Sources: config.Sources{
-			Bilibili: config.Bilibili{
+		Sources: settings.Sources{
+			Bilibili: settings.Bilibili{
 				Sessdata:          row.BilibiliSessdata,
 				RequestsPerSecond: row.BilibiliRequestsPerSecond,
 				Burst:             int(row.BilibiliBurst),
 				FetchConcurrency:  int(row.BilibiliFetchConcurrency),
 				RequestTimeout:    millisToDuration(row.BilibiliRequestTimeoutMs),
 			},
-			Bahamut: config.Bahamut{
+			Bahamut: settings.Bahamut{
 				RequestsPerSecond: row.BahamutRequestsPerSecond,
 				Burst:             int(row.BahamutBurst),
 				RequestTimeout:    millisToDuration(row.BahamutRequestTimeoutMs),
 				Proxy:             row.BahamutProxy,
 			},
-			Animeko: config.Animeko{
+			Animeko: settings.Animeko{
 				BaseURL:   row.AnimekoBaseUrl,
 				RateLimit: millisToDuration(row.AnimekoRateLimitMs),
 				Proxy:     row.AnimekoProxy,
 			},
-			Dandanplay: config.DandanplaySource{
+			Dandanplay: settings.DandanplaySource{
 				AppID:       row.DandanplaySourceAppID,
 				AppSecret:   row.DandanplaySourceAppSecret,
 				WithRelated: row.DandanplaySourceWithRelated,
@@ -140,21 +140,21 @@ func loadSnapshot(ctx context.Context, q *dao.Queries) (Snapshot, error) {
 	}, nil
 }
 
-func mapCatalogSource(row dao.GetAllSettingsRow) (config.CatalogSource, error) {
+func mapCatalogSource(row dao.GetAllSettingsRow) (settings.CatalogSource, error) {
 	switch row.CatalogSourceKind {
 	case "":
-		return config.CatalogSource{}, nil
-	case config.KindJellyfin:
+		return settings.CatalogSource{}, nil
+	case settings.KindJellyfin:
 		if row.JellyfinUrl == nil || row.JellyfinPublicUrl == nil || row.JellyfinApiKey == nil || row.JellyfinListTimeoutMs == nil || row.JellyfinPosterTimeoutMs == nil {
-			return config.CatalogSource{}, fmt.Errorf("catalog_source_jellyfin_settings row missing for kind %q", row.CatalogSourceKind)
+			return settings.CatalogSource{}, fmt.Errorf("catalog_source_jellyfin_settings row missing for kind %q", row.CatalogSourceKind)
 		}
 		libs := slices.Clone(row.JellyfinLibraries)
 		if libs == nil {
 			libs = []string{}
 		}
-		return config.CatalogSource{
+		return settings.CatalogSource{
 			Kind: row.CatalogSourceKind,
-			Jellyfin: config.Jellyfin{
+			Jellyfin: settings.Jellyfin{
 				URL:           *row.JellyfinUrl,
 				PublicURL:     *row.JellyfinPublicUrl,
 				APIKey:        *row.JellyfinApiKey,
@@ -164,6 +164,6 @@ func mapCatalogSource(row dao.GetAllSettingsRow) (config.CatalogSource, error) {
 			},
 		}, nil
 	default:
-		return config.CatalogSource{}, fmt.Errorf("unsupported stored catalog_source kind: %q", row.CatalogSourceKind)
+		return settings.CatalogSource{}, fmt.Errorf("unsupported stored catalog_source kind: %q", row.CatalogSourceKind)
 	}
 }

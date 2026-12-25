@@ -1,18 +1,11 @@
-// Package config 基于 viper 加载应用配置：配置文件 + 环境变量覆盖。
-// 配置分为两层：
-//   - 启动配置（server、log、database）：加载期强制 fail-fast 校验，变更需重启；
-//   - 遗留业务配置（7 组业务段）：兼容解析并探测外部显式传入的非空残留，供首次启动自动迁入数据库；
-//     加载期不因遗留配置残缺或非法阻断启动，仅在目标设置表尚未初始化时按组规整与严格校验。
-//
-// 文件划分：
-//   - config.go：顶层 Config、启动配置类型（Server、Log、Database）、Defaults、Load、LoadDatabase 与启动默认值/规整校验入口
-//   - settings.go：系统设置值类型及其默认值注册
-//   - validate.go：全部规整（Normalize）与校验规则（Validate、启动配置及通用辅助校验）
-//   - legacy.go：遗留 7 组业务配置兼容解析、未知键校验、残留探测与历史顶层 bilibili 拦截
+// Package config 基于 viper 加载应用启动配置（server、log、database）：配置文件 + 环境变量覆盖，加载期强制 fail-fast 校验。
+// 运行期可变的业务系统设置位于 internal/settings（根包放值类型与遗留兼容加载，settings/service 负责持久化与快照缓存）。
 package config
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -20,10 +13,12 @@ import (
 	"github.com/spf13/viper"
 )
 
+// EnvPrefix 环境变量前缀，例如 DANFUSE_DATABASE_DSN 覆盖 database.dsn。
+const EnvPrefix = "DANFUSE"
+
 var (
 	defaultConfig Config
-	knownLeaves   map[string]bool
-	knownPrefixes map[string]bool
+	startupKeys   []string
 )
 
 func init() {
@@ -32,32 +27,14 @@ func init() {
 	if err := v.Unmarshal(&defaultConfig); err != nil {
 		panic(fmt.Sprintf("config: unmarshal defaults: %v", err))
 	}
-	knownLeaves = make(map[string]bool)
-	knownPrefixes = make(map[string]bool)
-	for _, key := range v.AllKeys() {
-		knownLeaves[key] = true
-		parts := strings.Split(key, ".")
-		for i := 1; i < len(parts); i++ {
-			knownPrefixes[strings.Join(parts[:i], ".")] = true
-		}
-	}
+	startupKeys = v.AllKeys()
+	slices.Sort(startupKeys)
 }
 
-// envPrefix 环境变量前缀，例如 DANFUSE_DATABASE_DSN 覆盖 database.dsn。
-const envPrefix = "DANFUSE"
-
 type Config struct {
-	Server         Server         `mapstructure:"server"`
-	Log            Log            `mapstructure:"log"`
-	Database       Database       `mapstructure:"database"`
-	Dandanplay     Dandanplay     `mapstructure:"dandanplay"`
-	CatalogSource  CatalogSource  `mapstructure:"catalog_source"`
-	Sync           Sync           `mapstructure:"sync"`
-	Follow         Follow         `mapstructure:"follow"`
-	ScheduledFetch ScheduledFetch `mapstructure:"scheduled_fetch"`
-	Sources        Sources        `mapstructure:"sources"`
-	DanmakuFile    DanmakuFile    `mapstructure:"danmaku_file"`
-	Legacy         LegacyState    `mapstructure:"-"`
+	Server   Server   `mapstructure:"server"`
+	Log      Log      `mapstructure:"log"`
+	Database Database `mapstructure:"database"`
 }
 
 type Server struct {
@@ -87,26 +64,14 @@ type Database struct {
 	MigrateTimeout  time.Duration `mapstructure:"migrate_timeout"` // 执行数据库迁移的超时上限
 }
 
-// Defaults 全部取默认值的配置：不读配置文件和环境变量，也不校验（database.dsn 为空）。
-// 测试和系统设置初始化用它取得默认值，不手抄默认值。
+// Defaults 返回启动配置默认值：不读配置文件和环境变量，也不校验（database.dsn 为空）。
 func Defaults() Config {
-	cfg := defaultConfig
-	if cfg.CatalogSource.Jellyfin.Libraries != nil {
-		cfg.CatalogSource.Jellyfin.Libraries = slices.Clone(cfg.CatalogSource.Jellyfin.Libraries)
-	} else {
-		cfg.CatalogSource.Jellyfin.Libraries = []string{}
-	}
-	return cfg
+	return defaultConfig
 }
 
-// Load 读取配置。path 为空时仅使用默认值和环境变量。
-// 加载期仅对启动配置（server、log、database）、未知 YAML 键与历史顶层 bilibili 键/旧环境变量做 fail-fast 校验；
-// 7 组遗留业务配置按组兼容解码并探测外部非空残留，不阻断已迁库实例启动。
-func Load(path string) (*Config, error) {
-	if err := checkLegacyEnv(); err != nil {
-		return nil, err
-	}
-
+// Load 读取并校验启动配置（server、log、database）。path 为空时仅使用默认值和环境变量。
+// extraKnownKeys 可附加放行的额外点分 YAML 键名（例如遗留业务配置键），其余未知键一律 fail-fast 报错。
+func Load(path string, extraKnownKeys ...string) (*Config, error) {
 	var fileViper *viper.Viper
 	if path != "" {
 		fileViper = viper.New()
@@ -114,10 +79,7 @@ func Load(path string) (*Config, error) {
 		if err := fileViper.ReadInConfig(); err != nil {
 			return nil, fmt.Errorf("read config %s: %w", path, err)
 		}
-		if err := checkLegacyBilibiliYAML(fileViper); err != nil {
-			return nil, err
-		}
-		if err := validateKnownYAMLKeys(fileViper); err != nil {
+		if err := validateKnownYAMLKeys(fileViper, extraKnownKeys); err != nil {
 			return nil, err
 		}
 	}
@@ -130,40 +92,24 @@ func Load(path string) (*Config, error) {
 	}
 
 	cfg := Defaults()
-
-	var startup struct {
-		Server   Server   `mapstructure:"server"`
-		Log      Log      `mapstructure:"log"`
-		Database Database `mapstructure:"database"`
-	}
-	if err := v.Unmarshal(&startup); err != nil {
+	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
-	cfg.Server = startup.Server
-	cfg.Log = startup.Log
-	cfg.Database = startup.Database
-	cfg.normalizeStartup()
-	if err := cfg.validateStartup(); err != nil {
+	cfg.normalize()
+	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-
-	decodeErrs := cfg.decodeLegacyGroups(v)
-	residuals := detectLegacyResiduals(fileViper)
-	if len(residuals) > 0 || len(decodeErrs) > 0 {
-		cfg.Legacy = LegacyState{
-			residuals:  residuals,
-			decodeErrs: decodeErrs,
-		}
-	}
-
 	return &cfg, nil
 }
 
-// LoadDatabase 仅读取并校验数据库配置，供 -migrate-only 或独立迁移命令使用，避免依赖其余业务配置项。
+// LoadDatabase 仅读取并校验数据库配置，供 -migrate-only 或独立迁移命令使用，避免依赖其余启动配置项。
 func LoadDatabase(path string) (Database, error) {
-	v, err := readConfig(path)
-	if err != nil {
-		return Database{}, err
+	v := newBaseViper()
+	if path != "" {
+		v.SetConfigFile(path)
+		if err := v.ReadInConfig(); err != nil {
+			return Database{}, fmt.Errorf("read config %s: %w", path, err)
+		}
 	}
 	var cfg struct {
 		Database Database `mapstructure:"database"`
@@ -182,26 +128,15 @@ func newBaseViper() *viper.Viper {
 	v := viper.New()
 	setDefaults(v)
 
-	v.SetEnvPrefix(envPrefix)
+	v.SetEnvPrefix(EnvPrefix)
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
 	return v
 }
 
-func readConfig(path string) (*viper.Viper, error) {
-	v := newBaseViper()
-	if path != "" {
-		v.SetConfigFile(path)
-		if err := v.ReadInConfig(); err != nil {
-			return nil, fmt.Errorf("read config %s: %w", path, err)
-		}
-	}
-	return v, nil
-}
-
-// setStartupDefaults 为启动配置（server、log、database）设置默认值。
+// setDefaults 为启动配置（server、log、database）设置默认值。
 // configs/config.example.yaml 只列出启动配置项，取值与这里一致（config_test 检查两者同步）。
-func setStartupDefaults(v *viper.Viper) {
+func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.addr", ":8080")
 	v.SetDefault("server.graceful_timeout", 10*time.Second)
 	// 上传整季弹幕文件（默认上限 200 MB）和当场拉取、导出弹幕都可能耗时较长，默认不限制整次请求的读、写超时（0 表示不限）；
@@ -226,21 +161,127 @@ func setStartupDefaults(v *viper.Viper) {
 	v.SetDefault("database.migrate_timeout", 5*time.Minute)
 }
 
-func setDefaults(v *viper.Viper) {
-	setStartupDefaults(v)
-	setSettingsDefaults(v)
-}
-
-func (c *Config) normalizeStartup() {
+func (c *Config) normalize() {
 	c.Server.Addr = strings.TrimSpace(c.Server.Addr)
 	c.Log.Level = strings.ToLower(strings.TrimSpace(c.Log.Level))
 	c.Log.Format = strings.ToLower(strings.TrimSpace(c.Log.Format))
 	c.Database.DSN = strings.TrimSpace(c.Database.DSN)
 }
 
-func (c *Config) validateStartup() error {
-	if err := c.validateServerAndLog(); err != nil {
-		return err
+func (c *Config) validate() error {
+	if c.Server.Addr == "" {
+		return errors.New("config: server.addr is required")
+	}
+	if c.Server.GracefulTimeout <= 0 {
+		return errors.New("config: server.graceful_timeout must be positive")
+	}
+	if c.Server.ReadTimeout < 0 {
+		return errors.New("config: server.read_timeout must not be negative (0 means no limit)")
+	}
+	if c.Server.ReadHeaderTimeout < 0 {
+		return errors.New("config: server.read_header_timeout must not be negative (0 means no limit)")
+	}
+	if c.Server.WriteTimeout < 0 {
+		return errors.New("config: server.write_timeout must not be negative (0 means no limit)")
+	}
+	if c.Server.IdleTimeout < 0 {
+		return errors.New("config: server.idle_timeout must not be negative (0 means no limit)")
+	}
+	if c.Server.MaxBodyBytes < 0 {
+		return errors.New("config: server.max_body_bytes must not be negative (0 means no limit)")
+	}
+	switch c.Log.Level {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("config: invalid log.level %q (must be debug, info, warn, or error)", c.Log.Level)
+	}
+	switch c.Log.Format {
+	case "text", "json":
+	default:
+		return fmt.Errorf("config: invalid log.format %q (must be text or json)", c.Log.Format)
+	}
+	if c.Log.BufferSize < 1 {
+		return errors.New("config: log.buffer_size must be at least 1")
 	}
 	return c.Database.validate()
+}
+
+func (d Database) validate() error {
+	if d.DSN == "" {
+		return errors.New("config: database.dsn is required")
+	}
+	if d.MaxConns < 0 {
+		return errors.New("config: database.max_conns must not be negative (0 means the pgx default)")
+	}
+	if d.MinConns < 0 {
+		return errors.New("config: database.min_conns must not be negative")
+	}
+	if d.MaxConns > 0 && d.MinConns > d.MaxConns {
+		return errors.New("config: database.min_conns must not exceed database.max_conns")
+	}
+	if d.MaxConnLifetime < 0 {
+		return errors.New("config: database.max_conn_lifetime must not be negative")
+	}
+	if d.MaxConnIdleTime < 0 {
+		return errors.New("config: database.max_conn_idle_time must not be negative")
+	}
+	if d.ConnectTimeout <= 0 {
+		return errors.New("config: database.connect_timeout must be positive")
+	}
+	if d.MigrateTimeout <= 0 {
+		return errors.New("config: database.migrate_timeout must be positive")
+	}
+	return nil
+}
+
+func validateKnownYAMLKeys(fileViper *viper.Viper, extraKnownKeys []string) error {
+	knownLeaves := make(map[string]bool, len(startupKeys)+len(extraKnownKeys))
+	knownPrefixes := make(map[string]bool)
+	addKey := func(key string) {
+		knownLeaves[key] = true
+		parts := strings.Split(key, ".")
+		for i := 1; i < len(parts); i++ {
+			knownPrefixes[strings.Join(parts[:i], ".")] = true
+		}
+	}
+	for _, key := range startupKeys {
+		addKey(key)
+	}
+	for _, key := range extraKnownKeys {
+		addKey(key)
+	}
+
+	// viper.AllSettings 会跳过值为 null 的键，而 AllKeys 会跳过空映射 {}，两者必须互补检查。
+	allKeys := fileViper.AllKeys()
+	slices.Sort(allKeys)
+	for _, key := range allKeys {
+		if !knownLeaves[key] && !knownPrefixes[key] {
+			return fmt.Errorf("unmarshal config: unknown config key %q", key)
+		}
+	}
+	return walkYAMLSettings("", fileViper.AllSettings(), knownLeaves, knownPrefixes)
+}
+
+func walkYAMLSettings(prefix string, m map[string]any, knownLeaves, knownPrefixes map[string]bool) error {
+	keys := slices.Sorted(maps.Keys(m))
+	for _, k := range keys {
+		full := k
+		if prefix != "" {
+			full = prefix + "." + k
+		}
+		val := m[k]
+		if sub, ok := val.(map[string]any); ok {
+			if !knownPrefixes[full] {
+				return fmt.Errorf("unmarshal config: unknown config key %q", full)
+			}
+			if err := walkYAMLSettings(full, sub, knownLeaves, knownPrefixes); err != nil {
+				return err
+			}
+			continue
+		}
+		if !knownLeaves[full] && !knownPrefixes[full] {
+			return fmt.Errorf("unmarshal config: unknown config key %q", full)
+		}
+	}
+	return nil
 }

@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -39,7 +39,7 @@ type client struct {
 	logger     *slog.Logger
 }
 
-func newClient(cfg config.Bahamut, logger *slog.Logger) *client {
+func newClient(cfg settings.Bahamut, logger *slog.Logger) *client {
 	return &client{
 		http: &http.Client{
 			Timeout:   cfg.RequestTimeout,

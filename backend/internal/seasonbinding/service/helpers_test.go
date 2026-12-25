@@ -17,10 +17,10 @@ import (
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -69,7 +69,7 @@ type seasonEnv struct {
 }
 
 // testFollow 追更的时间规则，取配置项的默认值。
-var testFollow = config.Defaults().Follow
+var testFollow = settings.Defaults().Follow
 
 // newSeasonEnv 在 synctest 气泡里调用，pool 是气泡里新建的连接池。集的建出时间为现在（假时间），与追更比较的时间一致。
 func newSeasonEnv(t *testing.T, pool *pgxpool.Pool, src source.Adapter, episodes ...int) *seasonEnv {
@@ -82,7 +82,7 @@ func newSeasonEnvWithAdapters(t *testing.T, pool *pgxpool.Pool, adapters []sourc
 	return newSeasonEnvWithFollow(t, pool, testFollow, adapters, episodes...)
 }
 
-func newSeasonEnvWithFollow(t *testing.T, pool *pgxpool.Pool, initialFollow config.Follow, adapters []source.Adapter, episodes ...int) *seasonEnv {
+func newSeasonEnvWithFollow(t *testing.T, pool *pgxpool.Pool, initialFollow settings.Follow, adapters []source.Adapter, episodes ...int) *seasonEnv {
 	t.Helper()
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO series (type, title) VALUES ('tv', '星海旅人');
@@ -92,7 +92,7 @@ func newSeasonEnvWithFollow(t *testing.T, pool *pgxpool.Pool, initialFollow conf
 	}
 	e := &seasonEnv{t: t, pool: pool, adapters: adapters}
 	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
-	cfg := config.Defaults()
+	cfg := settings.Defaults()
 	cfg.Follow = initialFollow
 	if _, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, logger); err != nil {
 		t.Fatalf("Bootstrap settings: %v", err)
@@ -108,7 +108,7 @@ func newSeasonEnvWithFollow(t *testing.T, pool *pgxpool.Pool, initialFollow conf
 func (e *seasonEnv) start() {
 	sources := source.NewRegistry(e.adapters...)
 	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
-	defaults := config.Defaults()
+	defaults := settings.Defaults()
 	snap, err := settingssvc.Bootstrap(e.t.Context(), e.pool, &defaults, logger)
 	if err != nil {
 		e.t.Fatalf("Bootstrap settings on start: %v", err)

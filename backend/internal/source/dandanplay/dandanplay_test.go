@@ -13,7 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -48,7 +48,7 @@ func TestSignatureHeadersAndSubpathBaseURL(t *testing.T) {
 	tr := newFakeTransport(t, map[string][]fakeResponse{
 		"/proxy/api/v2/search/anime?keyword=frieren": {jsonResp(loadFixture(t, "search-frieren.json"))},
 	})
-	a := tr.adapterWith(func(c *config.DandanplaySource) {
+	a := tr.adapterWith(func(c *settings.DandanplaySource) {
 		c.BaseURL = "https://dandan.example.com/proxy/"
 		c.AppID = "my_app"
 		c.AppSecret = "my_secret"
@@ -88,7 +88,7 @@ func TestMissingCredentialsFailFastWithoutNetwork(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			tr := newFakeTransport(t, nil)
-			a := tr.adapterWith(func(c *config.DandanplaySource) {
+			a := tr.adapterWith(func(c *settings.DandanplaySource) {
 				c.AppID = tt.appID
 				c.AppSecret = tt.appSecret
 			})
@@ -250,7 +250,7 @@ func TestFetchFixtureReplayAndWithRelated(t *testing.T) {
 				"/api/v2/bangumi/17617": {jsonResp(loadFixture(t, "bangumi-17617.json"))},
 				wantQuery:               {jsonResp(loadFixture(t, "comment-176170001.json"))},
 			})
-			a := tr.adapterWith(func(c *config.DandanplaySource) {
+			a := tr.adapterWith(func(c *settings.DandanplaySource) {
 				c.WithRelated = withRelated
 			})
 

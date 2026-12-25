@@ -18,10 +18,10 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -722,7 +722,7 @@ func TestTriggerRejected(t *testing.T) {
 		t.Parallel()
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			bg := background.NewManager()
-			svc := service.NewSyncService(pool, testutil.Static[catalog.Source](&testenv.FakeCatalog{}), testutil.Static(config.Defaults().Sync), bg, testenv.Logger(t))
+			svc := service.NewSyncService(pool, testutil.Static[catalog.Source](&testenv.FakeCatalog{}), testutil.Static(settings.Defaults().Sync), bg, testenv.Logger(t))
 			stop := testenv.StartBackground(t, bg, svc)
 			stop() // 后台管理器已停止：不再接收触发
 
@@ -750,8 +750,8 @@ func TestTriggerRejected(t *testing.T) {
 }
 
 // hourly 定时同步间隔为 1 小时的配置。
-func hourly() config.Sync {
-	cfg := config.Defaults().Sync
+func hourly() settings.Sync {
+	cfg := settings.Defaults().Sync
 	cfg.Interval = time.Hour
 	return cfg
 }
@@ -892,7 +892,7 @@ func TestSyncInterruptedOnShutdown(t *testing.T) {
 			Gate: make(chan struct{}),
 		}
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(config.Defaults().Sync), bg, testenv.Logger(t))
+		svc := service.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(settings.Defaults().Sync), bg, testenv.Logger(t))
 		stop := testenv.StartBackground(t, bg, svc)
 		id := testenv.TriggerSync(t, svc)
 		src.Gate <- struct{}{}
@@ -1044,11 +1044,11 @@ func dynamicFakeCatalogSource(settings *settingssvc.Service, fake catalog.Source
 	}
 }
 
-func enableFakeJellyfin(t *testing.T, settings *settingssvc.Service) {
+func enableFakeJellyfin(t *testing.T, svc *settingssvc.Service) {
 	t.Helper()
 	apiKey := "test-key"
-	err := settings.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
-		Kind: config.KindJellyfin,
+	err := svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
+		Kind: settings.KindJellyfin,
 		Jellyfin: &settingssvc.UpdateJellyfinInput{
 			URL:           "http://jellyfin:8096",
 			APIKey:        &apiKey,
@@ -1111,7 +1111,7 @@ func TestScheduledSyncHotReload(t *testing.T) {
 			checkRuns(t, svc, "初始关闭 2 小时后")
 
 			// 从关闭改为每 2 小时同步一次：本机 wake 立即生效并同步（从未同步过）
-			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 2 * time.Hour, KeepRuns: 20}); err != nil {
+			if err := env.Settings.UpdateSync(t.Context(), settings.Sync{Interval: 2 * time.Hour, KeepRuns: 20}); err != nil {
 				t.Fatal(err)
 			}
 			checkRuns(t, svc, "开启每 2 小时后立即触发", "schedule succeeded")
@@ -1121,13 +1121,13 @@ func TestScheduledSyncHotReload(t *testing.T) {
 			checkRuns(t, svc, "30 分钟后尚未到期", "schedule succeeded")
 
 			// 缩短间隔为 20 分钟：距上次同步已满 30 分钟，wake 立即触发第二次同步
-			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 20 * time.Minute, KeepRuns: 20}); err != nil {
+			if err := env.Settings.UpdateSync(t.Context(), settings.Sync{Interval: 20 * time.Minute, KeepRuns: 20}); err != nil {
 				t.Fatal(err)
 			}
 			checkRuns(t, svc, "缩短间隔为 20 分钟后立即触发", "schedule succeeded", "schedule succeeded")
 
 			// 再次关闭定时同步：推进 2 小时不再触发
-			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 0, KeepRuns: 20}); err != nil {
+			if err := env.Settings.UpdateSync(t.Context(), settings.Sync{Interval: 0, KeepRuns: 20}); err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(2 * time.Hour)
@@ -1140,7 +1140,7 @@ func TestScheduledSyncHotReload(t *testing.T) {
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			env := testenv.NewWithPool(t, pool)
 			// 未配置目录源时允许先开启定时同步
-			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: time.Hour, KeepRuns: 20}); err != nil {
+			if err := env.Settings.UpdateSync(t.Context(), settings.Sync{Interval: time.Hour, KeepRuns: 20}); err != nil {
 				t.Fatal(err)
 			}
 
@@ -1176,7 +1176,7 @@ func TestScheduledSyncHotReload(t *testing.T) {
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			env := testenv.NewWithPool(t, pool)
 			enableFakeJellyfin(t, env.Settings)
-			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: time.Hour, KeepRuns: 20}); err != nil {
+			if err := env.Settings.UpdateSync(t.Context(), settings.Sync{Interval: time.Hour, KeepRuns: 20}); err != nil {
 				t.Fatal(err)
 			}
 
@@ -1192,11 +1192,11 @@ func TestScheduledSyncHotReload(t *testing.T) {
 			checkRuns(t, svc, "定时同步进行中", "schedule running")
 
 			// 在途期间连续变更定时同步间隔、关闭定时同步并停用目录源
-			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 10 * time.Minute, KeepRuns: 20}); err != nil {
+			if err := env.Settings.UpdateSync(t.Context(), settings.Sync{Interval: 10 * time.Minute, KeepRuns: 20}); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()
-			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 0, KeepRuns: 20}); err != nil {
+			if err := env.Settings.UpdateSync(t.Context(), settings.Sync{Interval: 0, KeepRuns: 20}); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()
@@ -1214,7 +1214,7 @@ func TestScheduledSyncHotReload(t *testing.T) {
 				t.Fatalf("手动同步状态 = %s, want running", got)
 			}
 
-			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 5 * time.Minute, KeepRuns: 20}); err != nil {
+			if err := env.Settings.UpdateSync(t.Context(), settings.Sync{Interval: 5 * time.Minute, KeepRuns: 20}); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()
@@ -1281,7 +1281,7 @@ func TestSyncKeepRunsLiveUpdate(t *testing.T) {
 		}
 
 		// 在线调小 keep_runs 为 3：ListRuns 立刻只返回最新 3 条
-		if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 0, KeepRuns: 3}); err != nil {
+		if err := env.Settings.UpdateSync(t.Context(), settings.Sync{Interval: 0, KeepRuns: 3}); err != nil {
 			t.Fatal(err)
 		}
 		runs, err := svc.ListRuns(t.Context())
@@ -1306,7 +1306,7 @@ func TestSyncKeepRunsLiveUpdate(t *testing.T) {
 		}
 
 		// 在线调大 keep_runs 为 10 后再执行 2 次同步（#7、#8）：全部 5 条均保留
-		if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 0, KeepRuns: 10}); err != nil {
+		if err := env.Settings.UpdateSync(t.Context(), settings.Sync{Interval: 0, KeepRuns: 10}); err != nil {
 			t.Fatal(err)
 		}
 		testenv.SyncOnce(t, svc)

@@ -10,8 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -665,7 +665,7 @@ func TestFollowHotReloadScanAndCheckInterval(t *testing.T) {
 			},
 			Videos: testenv.FakeVideos("a", "b", "c", "d", "e"),
 		}
-		env := newSeasonEnvWithFollow(t, pool, config.Follow{
+		env := newSeasonEnvWithFollow(t, pool, settings.Follow{
 			ScanInterval:  10 * time.Minute,
 			CheckInterval: 12 * time.Hour,
 		}, []source.Adapter{src}, 1)
@@ -679,7 +679,7 @@ func TestFollowHotReloadScanAndCheckInterval(t *testing.T) {
 		synctest.Wait()
 		assertStrings(t, "10m 扫描未到时未补建第 2 集", env.bindings(), []string{"1 a 1"})
 
-		if err := env.settings.UpdateFollow(t.Context(), config.Follow{
+		if err := env.settings.UpdateFollow(t.Context(), settings.Follow{
 			ScanInterval:  30 * time.Second,
 			CheckInterval: 12 * time.Hour,
 		}); err != nil {
@@ -696,7 +696,7 @@ func TestFollowHotReloadScanAndCheckInterval(t *testing.T) {
 		assertStrings(t, "按新 30s 间隔补建第 3 集", env.bindings(), []string{"1 a 1", "2 b 1", "3 c 1"})
 
 		// 2. 拉长 scan_interval（30s -> 5m）：2m 时不扫描，满 5m 才补建第 4 集
-		if err := env.settings.UpdateFollow(t.Context(), config.Follow{
+		if err := env.settings.UpdateFollow(t.Context(), settings.Follow{
 			ScanInterval:  5 * time.Minute,
 			CheckInterval: 12 * time.Hour,
 		}); err != nil {
@@ -719,7 +719,7 @@ func TestFollowHotReloadScanAndCheckInterval(t *testing.T) {
 		if got := src.ListCount(); got != listsBefore {
 			t.Fatalf("3h < 12h 不应检查合集：got %d, want %d", got, listsBefore)
 		}
-		if err := env.settings.UpdateFollow(t.Context(), config.Follow{
+		if err := env.settings.UpdateFollow(t.Context(), settings.Follow{
 			ScanInterval:  5 * time.Minute,
 			CheckInterval: 2 * time.Hour,
 		}); err != nil {
@@ -731,7 +731,7 @@ func TestFollowHotReloadScanAndCheckInterval(t *testing.T) {
 		}
 
 		// 4. 多实例 1 分钟兜底：先设为较长周期，推进 2h，由另一实例改库（无本机 wake）缩短为 scan=30s/check=1h
-		if err := env.settings.UpdateFollow(t.Context(), config.Follow{
+		if err := env.settings.UpdateFollow(t.Context(), settings.Follow{
 			ScanInterval:  10 * time.Minute,
 			CheckInterval: 12 * time.Hour,
 		}); err != nil {
@@ -818,7 +818,7 @@ func TestFollowHotReloadDoesNotInterruptInFlightBackfill(t *testing.T) {
 		}
 
 		// 两者均在途时多次修改追更配置触发重调度，不应打断任何在途执行体
-		for _, next := range []config.Follow{
+		for _, next := range []settings.Follow{
 			{ScanInterval: 30 * time.Second, CheckInterval: 2 * time.Hour},
 			{ScanInterval: 5 * time.Minute, CheckInterval: 6 * time.Hour},
 		} {

@@ -20,7 +20,7 @@
 4. **下游全面回归纯同步无错读取与通知驱动对象重载**：
    - **远端弹幕源适配器（`app/source_manager.go`）**：`source.Registry` 内置 `atomic.Pointer[[]Adapter]`（读路径无锁零分配）与 `Replace(next Adapter) Adapter`（写时复制替换并返回旧实例），`Get(id)`、`GetCollector(id)`、`GetSearcher(id)`、`Descriptors()` 保持纯同步形态（无 `ctx`、`Descriptors` 无 `error`）。`app/source_manager.go` 的 `newSourceRegistry` 启动时直接用初始快照构造全部 4 个适配器注册进 `source.Registry`（零网络 IO），订阅 `GroupSourceBilibili` / `GroupSourceBahamut` / `GroupSourceAnimeko` / `GroupSourceDandanplay` 变更通知，在通知到来时经 `Registry.Replace` 原地原子替换变更源（重置其 `AuthTracker` 并对旧实例调用 `CloseIdleConnections()`），未变源完全不受影响，在途请求持旧引用平稳完成。
    - **目录源（`app/catalog_source.go`）**：由 `app.NewCatalogSourceProvider` 维护 `atomic.Pointer[catalog.Source]`，按初始快照构造并订阅 `GroupCatalogSource` 变更通知原地原子重建或置空，对外暴露纯同步无错 `catalog.SourceProvider`（`func() catalog.Source`）；连接测试媒体库类型 `catalog.Library` 下沉至 `catalog` 根包供适配器与设置层共用。
-   - **无状态参数**：`dandan/handler` 令牌校验退化为 `func() string`（零 500 分支），`dandan/service` 简繁策略退化为 `func() chconvert.Policy`，`binding/handler` 与 `seasonbinding/handler` 上传上限退化为 `func() config.DanmakuFile`，全部业务领域不再直接依赖 `settings/service`。
+   - **无状态参数**：`dandan/handler` 令牌校验退化为 `func() string`（零 500 分支），`dandan/service` 简繁策略退化为 `func() chconvert.Policy`，`binding/handler` 与 `seasonbinding/handler` 上传上限退化为 `func() settings.DanmakuFile`，全部业务领域不再直接依赖 `settings/service`。
 5. **动态弹弹 API 令牌路由与独立路径脱敏组件**：
    - `/dandanplay/api/v2/*` 与 `/dandanplay/{token}/api/v2/*` 统一常驻挂载，每次请求无锁比对内存快照中的令牌放行或返回 404（均携带 CORS 头）。
    - 路径脱敏由 `dandan/handler` 内的独立组件 `PathRedactor`（接收无锁 `func() string` 令牌回调）实现，保留 `/dandanplay/api/...` 在 `token != "api"` 时不脱敏的边界；`infra/server` 保持纯标准 HTTP 管道语义，`server.New(cfg, logger, mounts, opts)` 由 `app.New` 直接通过 `server.Options{UI, SkipLogPaths, PathRedactor}` 完整组装。
@@ -45,5 +45,5 @@
 - 多实例部署下：本机 `PUT /api/settings/*` 即刻同步更新本机缓存并完成下游重载与唤醒；其他实例在管理界面刷新 `GET /api/settings` 时始终看到数据库真值并顺手同步本机缓存，后台路径则经 `settings:refresh` 在最长 1 分钟内自动收敛。
 - 数据库短时不可用时，所有无锁读路径（令牌鉴权、日志脱敏、源适配器查找、目录源链接、简繁策略、上传上限）继续依赖上次成功内存快照平稳服务，不产生级联 500；`settings:refresh` 仅记 `ERROR` 日志等待恢复。
 - `source.Registry` 与 `server.Options.PathRedactor` 保持纯同步、零 `ctx` 形态；`app.New` 通过传入启动期 `Bootstrap` 产出的初始 `Snapshot` 继续保持 100% 零 IO。
-- 旧 7 组 YAML 键与 `DANFUSE_*` 环境变量的兼容解析在 `infra/config` 中长期保留以保障老用户跨版本无感升级，同时配置模板 `config.example.yaml` 与部署示例 `compose.yaml` 精简为仅包含启动配置。
+- 旧 7 组 YAML 键与 `DANFUSE_*` 环境变量的兼容解析归属 `internal/settings` 根包长期保留以保障老用户跨版本无感升级（`infra/config` 仅保留启动配置），同时配置模板 `config.example.yaml` 与部署示例 `compose.yaml` 精简为仅包含启动配置。
 - `AuthTracker` 仍保持纯内存态不入库，仅在对应源配置真正变化触发重建时重置。

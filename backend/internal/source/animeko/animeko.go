@@ -19,7 +19,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -57,7 +57,7 @@ var (
 )
 
 // New 构造 Animeko 适配器，不做网络 IO；同一进程只应有一个实例以共用全局限流器。
-func New(cfg config.Animeko, logger *slog.Logger) *Adapter {
+func New(cfg settings.Animeko, logger *slog.Logger) *Adapter {
 	return &Adapter{client: newClient(cfg, logger)}
 }
 

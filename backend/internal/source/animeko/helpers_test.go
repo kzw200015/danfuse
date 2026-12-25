@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
 func testAdapter(t *testing.T, baseURL string) *Adapter {
 	t.Helper()
-	cfg := config.Defaults().Sources.Animeko
+	cfg := settings.Defaults().Sources.Animeko
 	if baseURL != "" {
 		cfg.BaseURL = baseURL
 	}

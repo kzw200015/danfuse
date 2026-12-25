@@ -1,13 +1,11 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,209 +13,39 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
-// trackedFakeAdapter 带实例编号、凭据健康追踪、空闲连接关闭计数与可控阻塞 Fetch 的假适配器。
-type trackedFakeAdapter struct {
-	id         string
-	name       string
-	generation int
-	configured bool
-	auth       *source.AuthTracker
-	closed     atomic.Int32
-	fetchFn    func(ctx context.Context, generation int) (source.Fetched, error)
-}
-
-var (
-	_ source.Adapter       = (*trackedFakeAdapter)(nil)
-	_ source.EpisodeLinker = (*trackedFakeAdapter)(nil)
-	_ source.Authenticator = (*trackedFakeAdapter)(nil)
-	_ idleConnectionCloser = (*trackedFakeAdapter)(nil)
-)
-
-func (a *trackedFakeAdapter) ID() string   { return a.id }
-func (a *trackedFakeAdapter) Name() string { return a.name }
-func (a *trackedFakeAdapter) Describe(source.Ref) (source.Display, error) {
-	return source.Display{Label: a.name}, nil
-}
-
-func (a *trackedFakeAdapter) EncodeTarget(r source.Ref) (string, error) {
-	return string(r), nil
-}
-
-func (a *trackedFakeAdapter) ResolveTarget(target string) (source.Ref, error) {
-	return source.Ref(target), nil
-}
-
-func (a *trackedFakeAdapter) ParseEpisodeLink(_ context.Context, link string) (source.Ref, error) {
-	prefix := a.id + "://"
-	if rest, ok := strings.CutPrefix(link, prefix); ok {
-		return source.Ref(rest), nil
-	}
-	return nil, source.ErrUnrecognized
-}
-
-func (a *trackedFakeAdapter) Fetch(ctx context.Context, _ source.Ref) (source.Fetched, error) {
-	if a.fetchFn != nil {
-		return a.fetchFn(ctx, a.generation)
-	}
-	return source.Fetched{Title: a.id}, nil
-}
-
-func (a *trackedFakeAdapter) AuthStatus() *source.AuthStatus {
-	if a.auth == nil {
-		return nil
-	}
-	return a.auth.Status(a.configured, "未配置")
-}
-
-func (a *trackedFakeAdapter) CheckAuth(context.Context) (*source.AuthStatus, error) {
-	if a.auth == nil {
-		return nil, source.ErrAuthCheckUnsupported
-	}
-	if !a.configured {
-		return a.AuthStatus(), nil
-	}
-	seq := a.auth.NextSeq()
-	return a.auth.Update(seq, source.AuthHealthValid, "凭据有效"), nil
-}
-
-func (a *trackedFakeAdapter) CloseIdleConnections() {
-	a.closed.Add(1)
-}
-
-func TestSourceManagerNotificationRebuildAndInflightSafety(t *testing.T) {
+// TestSourceManagerRebuildsOnlyChangedSourceAndRefreshConverges 使用真实适配器验证：
+//  1. 修改单个源配置时仅替换该源实例，其余 3 源指针不变；
+//  2. 外部实例直接改库后经 settings.Refresh 同样只替换变化源，其余 3 源保持复用。
+func TestSourceManagerRebuildsOnlyChangedSourceAndRefreshConverges(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
-	defaults := config.Defaults()
-	defaults.Sources.Bilibili.Sessdata = "init-sessdata"
-	defaults.Sources.Dandanplay.AppID = "dd-id"
-	defaults.Sources.Dandanplay.AppSecret = "dd-secret"
+	defaults := settings.Defaults()
 	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, discard)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	settings := settingssvc.NewService(pool, nil, initial, nil, discard)
+	svc := settingssvc.NewService(pool, nil, initial, nil, discard)
+	reg := newSourceRegistry(svc, discard)
 
-	var (
-		mu             sync.Mutex
-		biliInstances  []*trackedFakeAdapter
-		bahaInstances  []*trackedFakeAdapter
-		aniInstances   []*trackedFakeAdapter
-		ddInstances    []*trackedFakeAdapter
-		inflightEnter  = make(chan struct{})
-		inflightResume = make(chan struct{})
-	)
-
-	factory := sourceAdapterFactory{
-		NewBilibili: func(cfg config.Bilibili, _ *slog.Logger) source.Adapter {
-			mu.Lock()
-			defer mu.Unlock()
-			gen := len(biliInstances) + 1
-			inst := &trackedFakeAdapter{
-				id:         "bilibili",
-				name:       "B 站",
-				generation: gen,
-				configured: cfg.Sessdata != "",
-				auth:       &source.AuthTracker{},
-				fetchFn: func(_ context.Context, g int) (source.Fetched, error) {
-					if g == 1 {
-						close(inflightEnter)
-						<-inflightResume
-					}
-					return source.Fetched{Title: "bili-gen-" + string(rune('0'+g))}, nil
-				},
-			}
-			biliInstances = append(biliInstances, inst)
-			return inst
-		},
-		NewBahamut: func(config.Bahamut, *slog.Logger) source.Adapter {
-			mu.Lock()
-			defer mu.Unlock()
-			inst := &trackedFakeAdapter{id: "bahamut", name: "动画疯", generation: len(bahaInstances) + 1}
-			bahaInstances = append(bahaInstances, inst)
-			return inst
-		},
-		NewAnimeko: func(config.Animeko, *slog.Logger) source.Adapter {
-			mu.Lock()
-			defer mu.Unlock()
-			inst := &trackedFakeAdapter{id: "animeko", name: "Animeko", generation: len(aniInstances) + 1}
-			aniInstances = append(aniInstances, inst)
-			return inst
-		},
-		NewDandanplay: func(cfg config.DandanplaySource, _ *slog.Logger) source.Adapter {
-			mu.Lock()
-			defer mu.Unlock()
-			inst := &trackedFakeAdapter{
-				id:         "dandanplay",
-				name:       "弹弹play",
-				generation: len(ddInstances) + 1,
-				configured: cfg.AppID != "" && cfg.AppSecret != "",
-				auth:       &source.AuthTracker{},
-			}
-			ddInstances = append(ddInstances, inst)
-			return inst
-		},
-	}
-
-	reg := newSourceRegistry(settings, discard, factory)
-
-	// 1. 构造阶段直接用初始快照构造全部 4 个适配器（零数据库/网络 IO）
-	if len(biliInstances) != 1 || len(bahaInstances) != 1 || len(aniInstances) != 1 || len(ddInstances) != 1 {
-		t.Fatalf("manager construction should eagerly build all 4 adapters, got counts=(%d,%d,%d,%d)",
-			len(biliInstances), len(bahaInstances), len(aniInstances), len(ddInstances))
-	}
-
-	// 2. 分别将 B 站与弹弹play 的健康态标为 valid
-	stBili, err := reg.CheckAuth(t.Context(), "bilibili")
-	if err != nil || stBili == nil || stBili.Health != source.AuthHealthValid {
-		t.Fatalf("CheckAuth(bilibili) = (%+v, %v), want valid", stBili, err)
-	}
-	stDD, err := reg.CheckAuth(t.Context(), "dandanplay")
-	if err != nil || stDD == nil || stDD.Health != source.AuthHealthValid {
-		t.Fatalf("CheckAuth(dandanplay) = (%+v, %v), want valid", stDD, err)
-	}
-
-	// 3. 配置未变时重复调用 Get / Descriptors / ResolveLink：全部复用原实例并保留健康态
-	if _, err := reg.Get("bilibili"); err != nil {
-		t.Fatalf("Get(bilibili): %v", err)
-	}
-	if _, err := reg.ResolveLink(t.Context(), "bilibili://ep1", ""); err != nil {
-		t.Fatalf("ResolveLink: %v", err)
-	}
-	descs := reg.Descriptors()
-	if len(descs) != 4 || descs[0].Auth.Health != source.AuthHealthValid || descs[3].Auth.Health != source.AuthHealthValid {
-		t.Fatalf("unchanged config should preserve AuthTracker state, got descs = %+v", descs)
-	}
-	if len(biliInstances) != 1 || len(bahaInstances) != 1 || len(aniInstances) != 1 || len(ddInstances) != 1 {
-		t.Fatalf("unchanged config rebuilt adapters: counts=(%d,%d,%d,%d), want (1,1,1,1)",
-			len(biliInstances), len(bahaInstances), len(aniInstances), len(ddInstances))
-	}
-
-	// 4. 启动一个持旧 B 站实例的在途 Fetch，在它阻塞期间修改 B 站配置
-	oldBili, err := reg.Get("bilibili")
-	if err != nil {
-		t.Fatalf("Get(bilibili) before update: %v", err)
-	}
-	inflightDone := make(chan source.Fetched, 1)
-	inflightErr := make(chan error, 1)
-	go func() {
-		f, err := oldBili.Fetch(t.Context(), source.Ref("1"))
+	mustGet := func(id string) any {
+		t.Helper()
+		a, err := reg.Get(id)
 		if err != nil {
-			inflightErr <- err
-			return
+			t.Fatalf("Get(%s): %v", id, err)
 		}
-		inflightDone <- f
-	}()
-	<-inflightEnter
+		return a
+	}
 
-	// 仅修改 B 站配置（其余 3 个源不动）：通知驱动同步重建，无需等下次读请求
-	newCookie := "updated-sessdata"
-	if err := settings.UpdateSourceBilibili(t.Context(), settingssvc.UpdateSourceBilibiliParams{
-		Sessdata:          &newCookie,
+	bili1, baha1, ani1, dd1 := mustGet("bilibili"), mustGet("bahamut"), mustGet("animeko"), mustGet("dandanplay")
+
+	// 1. 仅更新 B 站配置：只重建 B 站，其余 3 源指针不变
+	if err := svc.UpdateSourceBilibili(t.Context(), settingssvc.UpdateSourceBilibiliParams{
+		Sessdata:          new("updated-sessdata"),
 		RequestsPerSecond: 5,
 		Burst:             12,
 		FetchConcurrency:  8,
@@ -225,62 +53,64 @@ func TestSourceManagerNotificationRebuildAndInflightSafety(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBilibili: %v", err)
 	}
-
-	// 更新返回当下即已完成第 2 代 B 站重建与旧实例 CloseIdleConnections，其余 3 源零重建且弹弹play 保留健康态
-	if len(biliInstances) != 2 {
-		t.Fatalf("bilibili build count = %d, want 2", len(biliInstances))
+	bili2 := mustGet("bilibili")
+	if bili2 == bili1 {
+		t.Fatal("bilibili adapter was not rebuilt after update")
 	}
-	if len(bahaInstances) != 1 || len(aniInstances) != 1 || len(ddInstances) != 1 {
-		t.Fatalf("unchanged sources rebuilt: baha=%d ani=%d dd=%d, want (1,1,1)",
-			len(bahaInstances), len(aniInstances), len(ddInstances))
-	}
-	if got := biliInstances[0].closed.Load(); got != 1 {
-		t.Errorf("old bilibili CloseIdleConnections calls = %d, want 1", got)
-	}
-	if bahaInstances[0].closed.Load() != 0 || aniInstances[0].closed.Load() != 0 || ddInstances[0].closed.Load() != 0 {
-		t.Errorf("unchanged sources should not close idle connections")
-	}
-	descs = reg.Descriptors()
-	if descs[0].Auth == nil || !descs[0].Auth.Configured || descs[0].Auth.Health != "" {
-		t.Errorf("rebuilt bilibili auth = %+v, want configured=true and reset health", descs[0].Auth)
-	}
-	if descs[3].Auth == nil || descs[3].Auth.Health != source.AuthHealthValid {
-		t.Errorf("unchanged dandanplay auth = %+v, want preserved valid health", descs[3].Auth)
+	if mustGet("bahamut") != baha1 || mustGet("animeko") != ani1 || mustGet("dandanplay") != dd1 {
+		t.Fatal("unchanged sources were unexpectedly rebuilt after bilibili update")
 	}
 
-	// 新发起的 Fetch 立刻走第 2 代实例
-	newBili, err := reg.Get("bilibili")
-	if err != nil {
-		t.Fatalf("Get(bilibili) after update: %v", err)
-	}
-	newFetched, err := newBili.Fetch(t.Context(), source.Ref("2"))
-	if err != nil || newFetched.Title != "bili-gen-2" {
-		t.Fatalf("new Fetch = (%+v, %v), want bili-gen-2", newFetched, err)
-	}
-
-	// 放行在途旧请求，确认平稳完成
-	close(inflightResume)
-	select {
-	case err := <-inflightErr:
-		t.Fatalf("inflight Fetch err = %v", err)
-	case oldFetched := <-inflightDone:
-		if oldFetched.Title != "bili-gen-1" {
-			t.Fatalf("inflight Fetch title = %q, want bili-gen-1", oldFetched.Title)
-		}
-	}
-
-	// 5. 模拟另一实例直接 SQL 修改 B 站配置后经 Refresh 收敛：触发第 3 代重建并释放第 2 代空闲连接
+	// 2. 模拟另一实例直接 SQL 修改 B 站配置后经 Refresh 收敛：只重建 B 站
 	if _, err := pool.Exec(t.Context(), `UPDATE source_bilibili_settings SET burst = 20, updated_at = now() WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
-	if err := settings.Refresh(t.Context()); err != nil {
+	if err := svc.Refresh(t.Context()); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
-	if len(biliInstances) != 3 || biliInstances[1].closed.Load() != 1 {
-		t.Errorf("after Refresh: biliInstances=%d gen2Closed=%d, want (3, 1)", len(biliInstances), biliInstances[1].closed.Load())
+	if mustGet("bilibili") == bili2 {
+		t.Fatal("bilibili adapter was not rebuilt after Refresh")
 	}
-	if len(bahaInstances) != 1 || len(aniInstances) != 1 || len(ddInstances) != 1 {
-		t.Errorf("Refresh rebuilt unchanged sources: (%d,%d,%d)", len(bahaInstances), len(aniInstances), len(ddInstances))
+	if mustGet("bahamut") != baha1 || mustGet("animeko") != ani1 || mustGet("dandanplay") != dd1 {
+		t.Fatal("unchanged sources were unexpectedly rebuilt after Refresh")
+	}
+
+	// 3. 仅更新动画疯 / Animeko / 弹弹play：每次只替换对应源
+	if err := svc.UpdateSourceBahamut(t.Context(), settingssvc.UpdateSourceBahamutParams{
+		RequestsPerSecond: 3.5,
+		Burst:             7,
+		RequestTimeout:    15 * time.Second,
+		Proxy:             new("http://127.0.0.1:7890"),
+	}); err != nil {
+		t.Fatalf("UpdateSourceBahamut: %v", err)
+	}
+	baha2 := mustGet("bahamut")
+	if baha2 == baha1 || mustGet("animeko") != ani1 || mustGet("dandanplay") != dd1 {
+		t.Fatal("bahamut update should only rebuild bahamut")
+	}
+
+	if err := svc.UpdateSourceAnimeko(t.Context(), settingssvc.UpdateSourceAnimekoParams{
+		BaseURL:   "https://mirror.animeko.org",
+		RateLimit: 350 * time.Millisecond,
+		Proxy:     new("socks5://127.0.0.1:1080"),
+	}); err != nil {
+		t.Fatalf("UpdateSourceAnimeko: %v", err)
+	}
+	ani2 := mustGet("animeko")
+	if ani2 == ani1 || mustGet("bahamut") != baha2 || mustGet("dandanplay") != dd1 {
+		t.Fatal("animeko update should only rebuild animeko")
+	}
+
+	if err := svc.UpdateSourceDandanplay(t.Context(), settingssvc.UpdateSourceDandanplayParams{
+		WithRelated: true,
+		BaseURL:     "https://proxy.dandanplay.example",
+		RateLimit:   200 * time.Millisecond,
+		Proxy:       new("http://127.0.0.1:8080"),
+	}); err != nil {
+		t.Fatalf("UpdateSourceDandanplay: %v", err)
+	}
+	if mustGet("dandanplay") == dd1 || mustGet("bahamut") != baha2 || mustGet("animeko") != ani2 {
+		t.Fatal("dandanplay update should only rebuild dandanplay")
 	}
 }
 
@@ -288,22 +118,15 @@ func TestSourceManagerPreservesAdaptersWhenRefreshFails(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
-	defaults := config.Defaults()
+	defaults := settings.Defaults()
 	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, discard)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
 
 	closedPool := dbtest.Open(t, pool.Config())
-	settings := settingssvc.NewService(closedPool, nil, initial, nil, discard)
-	var builds atomic.Int32
-	factory := sourceAdapterFactory{
-		NewBilibili: func(config.Bilibili, *slog.Logger) source.Adapter {
-			builds.Add(1)
-			return &trackedFakeAdapter{id: "bilibili", name: "B 站"}
-		},
-	}
-	reg := newSourceRegistry(settings, discard, factory)
+	svc := settingssvc.NewService(closedPool, nil, initial, nil, discard)
+	reg := newSourceRegistry(svc, discard)
 
 	first, err := reg.Get("bilibili")
 	if err != nil {
@@ -312,7 +135,7 @@ func TestSourceManagerPreservesAdaptersWhenRefreshFails(t *testing.T) {
 
 	// 数据库故障时 Refresh 报错，但不破坏已有内存快照与适配器实例
 	closedPool.Close()
-	if err := settings.Refresh(t.Context()); err == nil {
+	if err := svc.Refresh(t.Context()); err == nil {
 		t.Fatal("Refresh during DB failure = nil, want error")
 	}
 
@@ -320,8 +143,8 @@ func TestSourceManagerPreservesAdaptersWhenRefreshFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get during DB failure: %v", err)
 	}
-	if again != first || builds.Load() != 1 {
-		t.Errorf("DB failure should preserve cached adapter: same=%v builds=%d", again == first, builds.Load())
+	if again != first {
+		t.Error("DB failure should preserve cached adapter instance")
 	}
 	if descs := reg.Descriptors(); len(descs) != 4 {
 		t.Errorf("Descriptors during DB failure len = %d, want 4", len(descs))
@@ -335,20 +158,20 @@ func TestAppNewBilibiliHotReload(t *testing.T) {
 	pool := dbtest.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
 	cfg := config.Defaults()
-	initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, discard)
+	defaults := settings.Defaults()
+	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, discard)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
 
 	a := New(&cfg, discard, nil, pool, initial)
-	h := a.server.(http.Handler)
 
 	// 1. 在线写入 SESSDATA 与新参数
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/settings/sources/bilibili",
 		strings.NewReader(`{"sessdata":"hot-cookie%2C1","requestsPerSecond":4,"burst":15,"fetchConcurrency":8,"requestTimeoutMs":12000}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	a.server.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT bilibili status = %d, body = %s", rec.Code, rec.Body)
 	}
@@ -374,7 +197,7 @@ func TestAppNewBilibiliHotReload(t *testing.T) {
 		strings.NewReader(`{"sessdata":"","requestsPerSecond":4,"burst":15,"fetchConcurrency":8,"requestTimeoutMs":12000}`))
 	clearReq.Header.Set("Content-Type", "application/json")
 	clearRec := httptest.NewRecorder()
-	h.ServeHTTP(clearRec, clearReq)
+	a.server.ServeHTTP(clearRec, clearReq)
 	if clearRec.Code != http.StatusOK {
 		t.Fatalf("PUT bilibili clear status = %d, body = %s", clearRec.Code, clearRec.Body)
 	}
@@ -393,243 +216,18 @@ func TestAppNewBilibiliHotReload(t *testing.T) {
 	}`)
 }
 
-func extractFirstSource(t *testing.T, body []byte) []byte {
-	t.Helper()
-	return extractSourceByID(t, body, "bilibili")
-}
-
-func extractSourceByID(t *testing.T, body []byte, id string) []byte {
-	t.Helper()
-	var env struct {
-		Data struct {
-			Sources []json.RawMessage `json:"sources"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &env); err != nil {
-		t.Fatalf("unmarshal settings response: %v", err)
-	}
-	for _, raw := range env.Data.Sources {
-		var head struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(raw, &head); err == nil && head.ID == id {
-			return raw
-		}
-	}
-	t.Fatalf("source %q not found in %s", id, body)
-	return nil
-}
-
-// trackedSharedCollector 在 trackedFakeAdapter 上补充共享链接认领能力，用于验证多源消歧随凭据热变更联动。
-type trackedSharedCollector struct {
-	*trackedFakeAdapter
-	sharedPrefix string
-}
-
-var (
-	_ source.Collector         = (*trackedSharedCollector)(nil)
-	_ source.SharedLinkMatcher = (*trackedSharedCollector)(nil)
-)
-
-func (a *trackedSharedCollector) MatchCollectionLink(link string) bool {
-	return strings.HasPrefix(link, a.sharedPrefix)
-}
-
-func (a *trackedSharedCollector) ParseCollectionLink(_ context.Context, link string) ([]source.CollectionCandidate, error) {
-	if !a.MatchCollectionLink(link) {
-		return nil, source.ErrUnrecognized
-	}
-	return []source.CollectionCandidate{{Kind: "MAIN", Ref: source.CollectionRef(`"c1"`)}}, nil
-}
-
-func (a *trackedSharedCollector) ListCollection(context.Context, source.CollectionRef) (source.Collection, error) {
-	return source.Collection{Title: a.name}, nil
-}
-
-func (a *trackedSharedCollector) DescribeCollection(source.CollectionRef) (source.Display, error) {
-	return source.Display{Label: a.name}, nil
-}
-
-func TestSourceManagerRebuildsBahamutAnimekoDandanplayIndependently(t *testing.T) {
-	t.Parallel()
-	pool := dbtest.Pool(t)
-	discard := slog.New(slog.DiscardHandler)
-	defaults := config.Defaults()
-	defaults.Sources.Bilibili.Sessdata = "bili-cookie"
-	defaults.Sources.Dandanplay.AppID = "dd-id"
-	defaults.Sources.Dandanplay.AppSecret = "dd-secret"
-	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, discard)
-	if err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
-	settings := settingssvc.NewService(pool, nil, initial, nil, discard)
-
-	var (
-		mu            sync.Mutex
-		biliInstances []*trackedFakeAdapter
-		bahaInstances []*trackedFakeAdapter
-		aniInstances  []*trackedFakeAdapter
-		ddInstances   []*trackedFakeAdapter
-	)
-
-	const bgmLink = "https://bgm.tv/subject/400602"
-
-	factory := sourceAdapterFactory{
-		NewBilibili: func(cfg config.Bilibili, _ *slog.Logger) source.Adapter {
-			mu.Lock()
-			defer mu.Unlock()
-			inst := &trackedFakeAdapter{
-				id:         "bilibili",
-				name:       "B 站",
-				generation: len(biliInstances) + 1,
-				configured: cfg.Sessdata != "",
-				auth:       &source.AuthTracker{},
-			}
-			biliInstances = append(biliInstances, inst)
-			return inst
-		},
-		NewBahamut: func(config.Bahamut, *slog.Logger) source.Adapter {
-			mu.Lock()
-			defer mu.Unlock()
-			inst := &trackedFakeAdapter{id: "bahamut", name: "动画疯", generation: len(bahaInstances) + 1}
-			bahaInstances = append(bahaInstances, inst)
-			return inst
-		},
-		NewAnimeko: func(config.Animeko, *slog.Logger) source.Adapter {
-			mu.Lock()
-			defer mu.Unlock()
-			base := &trackedFakeAdapter{id: "animeko", name: "Animeko", generation: len(aniInstances) + 1}
-			aniInstances = append(aniInstances, base)
-			return &trackedSharedCollector{trackedFakeAdapter: base, sharedPrefix: "https://bgm.tv/subject/"}
-		},
-		NewDandanplay: func(cfg config.DandanplaySource, _ *slog.Logger) source.Adapter {
-			mu.Lock()
-			defer mu.Unlock()
-			base := &trackedFakeAdapter{
-				id:         "dandanplay",
-				name:       "弹弹play",
-				generation: len(ddInstances) + 1,
-				configured: cfg.AppID != "" && cfg.AppSecret != "",
-				auth:       &source.AuthTracker{},
-			}
-			ddInstances = append(ddInstances, base)
-			return &trackedSharedCollector{trackedFakeAdapter: base, sharedPrefix: "https://bgm.tv/subject/"}
-		},
-	}
-
-	reg := newSourceRegistry(settings, discard, factory)
-
-	// 初始：将 B 站与弹弹play 标为 valid
-	if _, err := reg.CheckAuth(t.Context(), "bilibili"); err != nil {
-		t.Fatalf("CheckAuth(bilibili): %v", err)
-	}
-	if _, err := reg.CheckAuth(t.Context(), "dandanplay"); err != nil {
-		t.Fatalf("CheckAuth(dandanplay): %v", err)
-	}
-
-	// 1. 仅修改动画疯：只重建动画疯，关闭旧连接池，其余 3 源保留实例与健康态
-	if err := settings.UpdateSourceBahamut(t.Context(), settingssvc.UpdateSourceBahamutParams{
-		RequestsPerSecond: 3.5,
-		Burst:             7,
-		RequestTimeout:    15 * time.Second,
-		Proxy:             new("http://127.0.0.1:7890"),
-	}); err != nil {
-		t.Fatalf("UpdateSourceBahamut: %v", err)
-	}
-	descs := reg.Descriptors()
-	if len(biliInstances) != 1 || len(bahaInstances) != 2 || len(aniInstances) != 1 || len(ddInstances) != 1 {
-		t.Fatalf("counts after bahamut = (%d,%d,%d,%d), want (1,2,1,1)",
-			len(biliInstances), len(bahaInstances), len(aniInstances), len(ddInstances))
-	}
-	if bahaInstances[0].closed.Load() != 1 {
-		t.Errorf("old bahamut CloseIdleConnections = %d, want 1", bahaInstances[0].closed.Load())
-	}
-	if descs[0].Auth.Health != source.AuthHealthValid || descs[3].Auth.Health != source.AuthHealthValid {
-		t.Errorf("bahamut update should preserve bilibili and dandanplay auth health: %+v", descs)
-	}
-
-	// 2. 仅修改 Animeko：只重建 Animeko，其余 3 源不受影响
-	if err := settings.UpdateSourceAnimeko(t.Context(), settingssvc.UpdateSourceAnimekoParams{
-		BaseURL:   "https://mirror.animeko.org",
-		RateLimit: 350 * time.Millisecond,
-		Proxy:     new("socks5://127.0.0.1:1080"),
-	}); err != nil {
-		t.Fatalf("UpdateSourceAnimeko: %v", err)
-	}
-	descs = reg.Descriptors()
-	if len(biliInstances) != 1 || len(bahaInstances) != 2 || len(aniInstances) != 2 || len(ddInstances) != 1 {
-		t.Fatalf("counts after animeko = (%d,%d,%d,%d), want (1,2,2,1)",
-			len(biliInstances), len(bahaInstances), len(aniInstances), len(ddInstances))
-	}
-	if aniInstances[0].closed.Load() != 1 {
-		t.Errorf("old animeko CloseIdleConnections = %d, want 1", aniInstances[0].closed.Load())
-	}
-	if descs[0].Auth.Health != source.AuthHealthValid || descs[3].Auth.Health != source.AuthHealthValid {
-		t.Errorf("animeko update should preserve bilibili and dandanplay auth health: %+v", descs)
-	}
-
-	// 3. 变更弹弹play 代理或基地址：只重建弹弹play 并重置其凭据健康态，B 站仍保留 valid
-	if err := settings.UpdateSourceDandanplay(t.Context(), settingssvc.UpdateSourceDandanplayParams{
-		WithRelated: true,
-		BaseURL:     "https://proxy.dandanplay.example",
-		RateLimit:   200 * time.Millisecond,
-		Proxy:       new("http://127.0.0.1:8080"),
-	}); err != nil {
-		t.Fatalf("UpdateSourceDandanplay(baseUrl/proxy): %v", err)
-	}
-	descs = reg.Descriptors()
-	if len(biliInstances) != 1 || len(bahaInstances) != 2 || len(aniInstances) != 2 || len(ddInstances) != 2 {
-		t.Fatalf("counts after dandanplay = (%d,%d,%d,%d), want (1,2,2,2)",
-			len(biliInstances), len(bahaInstances), len(aniInstances), len(ddInstances))
-	}
-	if ddInstances[0].closed.Load() != 1 {
-		t.Errorf("old dandanplay CloseIdleConnections = %d, want 1", ddInstances[0].closed.Load())
-	}
-	if descs[3].Auth == nil || !descs[3].Auth.Configured || descs[3].Auth.Health != "" {
-		t.Errorf("dandanplay auth after rebuild = %+v, want configured=true and reset health", descs[3].Auth)
-	}
-	if descs[0].Auth.Health != source.AuthHealthValid {
-		t.Errorf("bilibili auth should remain valid, got %+v", descs[0].Auth)
-	}
-
-	// 4. 多源链接消歧随弹弹play 凭据清空/恢复实时切换
-	resBoth, err := reg.ResolveCollectionLink(t.Context(), bgmLink, "")
-	if err != nil {
-		t.Fatalf("ResolveCollectionLink(both): %v", err)
-	}
-	if len(resBoth.Adapters) != 2 || resBoth.Adapters[0].ID != "animeko" || resBoth.Adapters[1].ID != "dandanplay" {
-		t.Fatalf("ResolveCollectionLink(both) adapters = %+v, want [animeko, dandanplay]", resBoth.Adapters)
-	}
-
-	// 清空弹弹play 凭据后仅剩 Animeko，不触发多源消歧
-	if err := settings.UpdateSourceDandanplay(t.Context(), settingssvc.UpdateSourceDandanplayParams{
-		AppID:       new(""),
-		AppSecret:   new(""),
-		WithRelated: true,
-		BaseURL:     "https://proxy.dandanplay.example",
-		RateLimit:   200 * time.Millisecond,
-	}); err != nil {
-		t.Fatalf("UpdateSourceDandanplay(clear creds): %v", err)
-	}
-	resSingle, err := reg.ResolveCollectionLink(t.Context(), bgmLink, "")
-	if err != nil {
-		t.Fatalf("ResolveCollectionLink(cleared): %v", err)
-	}
-	if len(resSingle.Adapters) != 0 || resSingle.Adapter == nil || resSingle.Adapter.ID() != "animeko" {
-		t.Fatalf("ResolveCollectionLink(cleared) = %+v, want single animeko", resSingle)
-	}
-}
-
 // TestAppNewBahamutAnimekoDandanplayHotReload 通过完整 app.New HTTP 管道验证：
 //  1. 动画疯、Animeko、弹弹play 三源在线更新立即生效、代理脱敏且不覆写含账密原值；
 //  2. 弹弹play 凭据热配置/热清空实时联动 POST /api/sources/dandanplay/auth-check、健康态重置与
-//     POST /api/sources/resolve-link 的 Bangumi 多源消歧。
+//     POST /api/sources/resolve-link 的 Bangumi 多源消歧；
+//  3. 更新无关源（动画疯）不重置弹弹play 已探活的 valid 健康态。
 func TestAppNewBahamutAnimekoDandanplayHotReload(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
 	cfg := config.Defaults()
-	initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, discard)
+	defaults := settings.Defaults()
+	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, discard)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
@@ -660,14 +258,13 @@ func TestAppNewBahamutAnimekoDandanplayHotReload(t *testing.T) {
 	defer dandanSrv.Close()
 
 	a := New(&cfg, discard, nil, pool, initial)
-	h := a.server.(http.Handler)
 
 	doJSON := func(method, target, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		a.server.ServeHTTP(rec, req)
 		return rec
 	}
 
@@ -744,6 +341,16 @@ func TestAppNewBahamutAnimekoDandanplayHotReload(t *testing.T) {
 		t.Fatalf("auth-check X-AppId = %q, want hot-dd-id", got)
 	}
 
+	// 更新无关源（动画疯）不会重建弹弹play，其 valid 健康态完整保留
+	rec = doJSON(http.MethodPut, "/api/settings/sources/bahamut",
+		`{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":10000}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT bahamut second time status = %d, body = %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(string(extractSourceByID(t, rec.Body.Bytes(), "dandanplay")), `"health":"valid"`) {
+		t.Errorf("updating bahamut should preserve dandanplay valid auth health, got %s", extractSourceByID(t, rec.Body.Bytes(), "dandanplay"))
+	}
+
 	// Bangumi 作品链接零上游请求返回多源消歧 [animeko, dandanplay]
 	beforeHits := animekoHits.Load()
 	rec = doJSON(http.MethodPost, "/api/sources/resolve-link", `{"link":"https://bgm.tv/subject/400602"}`)
@@ -783,4 +390,31 @@ func TestAppNewBahamutAnimekoDandanplayHotReload(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"kind":"collection"`) || !strings.Contains(rec.Body.String(), `"adapter":"animeko"`) {
 		t.Fatalf("expected direct animeko collection after clearing dandanplay creds, got (%d) %s", rec.Code, rec.Body.String())
 	}
+}
+
+func extractFirstSource(t *testing.T, body []byte) []byte {
+	t.Helper()
+	return extractSourceByID(t, body, "bilibili")
+}
+
+func extractSourceByID(t *testing.T, body []byte, id string) []byte {
+	t.Helper()
+	var env struct {
+		Data struct {
+			Sources []json.RawMessage `json:"sources"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatalf("unmarshal settings response: %v", err)
+	}
+	for _, raw := range env.Data.Sources {
+		var head struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &head); err == nil && head.ID == id {
+			return raw
+		}
+	}
+	t.Fatalf("source %q not found in %s", id, body)
+	return nil
 }

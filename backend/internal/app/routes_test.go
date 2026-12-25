@@ -22,6 +22,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 )
 
@@ -120,8 +121,8 @@ func TestBodyLimitAndUploadBypass(t *testing.T) {
 	discard := slog.New(slog.DiscardHandler)
 	h := Handlers{
 		BlockWord:     blockwordhandler.NewHandler(nil),
-		SeasonBinding: seasonbindinghandler.NewHandler(nil, testutil.Static(config.Defaults().DanmakuFile)),
-		Binding:       bindinghandler.NewHandler(nil, testutil.Static(config.Defaults().DanmakuFile)),
+		SeasonBinding: seasonbindinghandler.NewHandler(nil, testutil.Static(settings.Defaults().DanmakuFile)),
+		Binding:       bindinghandler.NewHandler(nil, testutil.Static(settings.Defaults().DanmakuFile)),
 		Dandan:        dandanhandler.NewHandler(nil, testutil.Static(""), discard),
 	}
 	srv := server.New(config.Server{}, discard, h.Mounts(16), server.Options{SkipLogPaths: SkipLogPaths()})

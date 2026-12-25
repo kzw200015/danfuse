@@ -10,9 +10,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
@@ -34,7 +34,7 @@ func TestUpdateSourceBilibili(t *testing.T) {
 		t.Fatalf("UpdateSourceBilibili(set) = %v", err)
 	}
 	got := svc.Current().Sources.Bilibili
-	want := config.Bilibili{
+	want := settings.Bilibili{
 		Sessdata:          initialCookie,
 		RequestsPerSecond: 1.5,
 		Burst:             4,
@@ -56,7 +56,7 @@ func TestUpdateSourceBilibili(t *testing.T) {
 		t.Fatalf("UpdateSourceBilibili(keep) = %v", err)
 	}
 	got = svc.Current().Sources.Bilibili
-	want = config.Bilibili{
+	want = settings.Bilibili{
 		Sessdata:          initialCookie,
 		RequestsPerSecond: 2.5,
 		Burst:             8,
@@ -188,7 +188,7 @@ func TestUpdateSourceBahamut(t *testing.T) {
 		t.Fatalf("UpdateSourceBahamut(set) = %v", err)
 	}
 	got := svc.Current().Sources.Bahamut
-	want := config.Bahamut{
+	want := settings.Bahamut{
 		RequestsPerSecond: 1.5,
 		Burst:             4,
 		RequestTimeout:    15 * time.Second,
@@ -208,7 +208,7 @@ func TestUpdateSourceBahamut(t *testing.T) {
 		t.Fatalf("UpdateSourceBahamut(keep) = %v", err)
 	}
 	got = svc.Current().Sources.Bahamut
-	want = config.Bahamut{
+	want = settings.Bahamut{
 		RequestsPerSecond: 2.5,
 		Burst:             8,
 		RequestTimeout:    2500 * time.Millisecond,
@@ -352,7 +352,7 @@ func TestUpdateSourceAnimeko(t *testing.T) {
 		t.Fatalf("UpdateSourceAnimeko(set) = %v", err)
 	}
 	got := svc.Current().Sources.Animeko
-	want := config.Animeko{
+	want := settings.Animeko{
 		BaseURL:   "https://mirror.animeko.org/api",
 		RateLimit: 350 * time.Millisecond,
 		Proxy:     initialProxy,
@@ -370,7 +370,7 @@ func TestUpdateSourceAnimeko(t *testing.T) {
 		t.Fatalf("UpdateSourceAnimeko(keep) = %v", err)
 	}
 	got = svc.Current().Sources.Animeko
-	want = config.Animeko{
+	want = settings.Animeko{
 		BaseURL:   "http://127.0.0.1:9000",
 		RateLimit: 500 * time.Millisecond,
 		Proxy:     initialProxy,
@@ -480,7 +480,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 		t.Fatalf("UpdateSourceDandanplay(set) = %v", err)
 	}
 	got := svc.Current().Sources.Dandanplay
-	want := config.DandanplaySource{
+	want := settings.DandanplaySource{
 		AppID:       initialID,
 		AppSecret:   initialSecret,
 		WithRelated: false,
@@ -504,7 +504,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 		t.Fatalf("UpdateSourceDandanplay(keep) = %v", err)
 	}
 	got = svc.Current().Sources.Dandanplay
-	want = config.DandanplaySource{
+	want = settings.DandanplaySource{
 		AppID:       initialID,
 		AppSecret:   initialSecret,
 		WithRelated: true,

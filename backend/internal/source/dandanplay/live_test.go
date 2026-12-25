@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -36,7 +36,7 @@ func TestLive(t *testing.T) {
 		t.Skip("set DANFUSE_SOURCES_DANDANPLAY_APP_ID and DANFUSE_SOURCES_DANDANPLAY_APP_SECRET to run -live")
 	}
 
-	cfg := config.Defaults().Sources.Dandanplay
+	cfg := settings.Defaults().Sources.Dandanplay
 	cfg.AppID = appID
 	cfg.AppSecret = appSecret
 	a := New(cfg, slog.New(slog.DiscardHandler))

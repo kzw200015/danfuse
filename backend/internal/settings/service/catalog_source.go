@@ -10,9 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
 
@@ -25,7 +25,7 @@ const (
 
 // JellyfinTester 探测 Jellyfin 连通性并返回媒体库清单；由 internal/app 注入真实适配器，
 // 保持 settings/service 不直接依赖 catalog/jellyfin。
-type JellyfinTester func(ctx context.Context, cfg config.Jellyfin) ([]catalog.Library, error)
+type JellyfinTester func(ctx context.Context, cfg settings.Jellyfin) ([]catalog.Library, error)
 
 // UpdateCatalogSourceInput 保存目录源设置的入参：
 // Kind 为空串表示停用目录源；Kind 为 "jellyfin" 时必须提供 Jellyfin。
@@ -56,9 +56,9 @@ func (s *Service) UpdateCatalogSource(ctx context.Context, input UpdateCatalogSo
 			if err := s.disableCatalogSource(ctx); err != nil {
 				return nil, err
 			}
-			return func(next *Snapshot) { next.CatalogSource = config.CatalogSource{} }, nil
+			return func(next *Snapshot) { next.CatalogSource = settings.CatalogSource{} }, nil
 		})
-	case config.KindJellyfin:
+	case settings.KindJellyfin:
 		if input.Jellyfin == nil {
 			return apierr.ErrBadRequest.WithMessage("启用 Jellyfin 目录源时必须提供配置信息")
 		}
@@ -99,9 +99,9 @@ func (s *Service) disableCatalogSource(ctx context.Context) error {
 	})
 }
 
-func (s *Service) saveJellyfinCatalogSource(ctx context.Context, jf config.Jellyfin, apiKeyInput *string) (config.CatalogSource, error) {
+func (s *Service) saveJellyfinCatalogSource(ctx context.Context, jf settings.Jellyfin, apiKeyInput *string) (settings.CatalogSource, error) {
 	now := time.Now()
-	var saved config.CatalogSource
+	var saved settings.CatalogSource
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockCatalogSource)); err != nil {
 			return err
@@ -116,17 +116,17 @@ func (s *Service) saveJellyfinCatalogSource(ctx context.Context, jf config.Jelly
 			if err != nil {
 				return fmt.Errorf("get current catalog_source api_key: %w", err)
 			}
-			if current.Kind != config.KindJellyfin || current.JellyfinApiKey == nil || *current.JellyfinApiKey == "" {
+			if current.Kind != settings.KindJellyfin || current.JellyfinApiKey == nil || *current.JellyfinApiKey == "" {
 				return apierr.ErrBadRequest.WithMessage("首次启用 Jellyfin 时必须填写 API Key")
 			}
 			resolved.APIKey = *current.JellyfinApiKey
 		}
 
-		candidate := config.CatalogSource{Kind: config.KindJellyfin, Jellyfin: resolved}
+		candidate := settings.CatalogSource{Kind: settings.KindJellyfin, Jellyfin: resolved}
 
 		// 先确保主表 kind = 'jellyfin'，再 upsert 子表行，满足 (catalog_source_id, kind) 复合外键约束。
 		if err := q.UpdateCatalogSourceKind(ctx, dao.UpdateCatalogSourceKindParams{
-			Kind:      config.KindJellyfin,
+			Kind:      settings.KindJellyfin,
 			UpdatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("update catalog_source_settings kind: %w", err)
@@ -160,20 +160,20 @@ type TestCatalogSourceInput struct {
 func (s *Service) TestCatalogSource(ctx context.Context, input TestCatalogSourceInput) ([]catalog.Library, error) {
 	kind := strings.TrimSpace(input.Kind)
 	if kind == "" {
-		kind = config.KindJellyfin
+		kind = settings.KindJellyfin
 	}
-	if kind != config.KindJellyfin {
+	if kind != settings.KindJellyfin {
 		return nil, apierr.ErrBadRequest.WithMessage(ErrInvalidCatalogSourceKindMessage)
 	}
 
-	urlStr := config.NormalizeURL(input.URL)
-	if err := config.ValidateHTTPURL("catalog_source.jellyfin.url", urlStr); err != nil {
+	urlStr := settings.NormalizeURL(input.URL)
+	if err := settings.ValidateHTTPURL("catalog_source.jellyfin.url", urlStr); err != nil {
 		return nil, apierr.ErrBadRequest.WithMessage("接口地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点")
 	}
 
-	listTimeout := config.Defaults().CatalogSource.Jellyfin.ListTimeout
+	listTimeout := settings.Defaults().CatalogSource.Jellyfin.ListTimeout
 	if input.ListTimeout != nil {
-		if err := config.ValidatePositiveDuration("catalog_source.jellyfin.list_timeout", *input.ListTimeout); err != nil {
+		if err := settings.ValidatePositiveDuration("catalog_source.jellyfin.list_timeout", *input.ListTimeout); err != nil {
 			return nil, apierr.ErrBadRequest.WithMessage(ErrInvalidCatalogListTimeoutMessage)
 		}
 		listTimeout = *input.ListTimeout
@@ -190,7 +190,7 @@ func (s *Service) TestCatalogSource(ctx context.Context, input TestCatalogSource
 		if err != nil {
 			return nil, fmt.Errorf("get catalog_source api_key: %w", err)
 		}
-		if saved.Kind != config.KindJellyfin || saved.JellyfinApiKey == nil || *saved.JellyfinApiKey == "" {
+		if saved.Kind != settings.KindJellyfin || saved.JellyfinApiKey == nil || *saved.JellyfinApiKey == "" {
 			return nil, apierr.ErrBadRequest.WithMessage("请填写 Jellyfin API Key")
 		}
 		apiKey = *saved.JellyfinApiKey
@@ -200,7 +200,7 @@ func (s *Service) TestCatalogSource(ctx context.Context, input TestCatalogSource
 		return nil, errors.New("jellyfin tester is not configured")
 	}
 
-	libs, err := s.jellyfinTester(ctx, config.Jellyfin{
+	libs, err := s.jellyfinTester(ctx, settings.Jellyfin{
 		URL:         urlStr,
 		APIKey:      apiKey,
 		ListTimeout: listTimeout,
@@ -223,15 +223,15 @@ func (s *Service) TestCatalogSource(ctx context.Context, input TestCatalogSource
 	return libs, nil
 }
 
-func normalizeAndValidateJellyfinInput(in UpdateJellyfinInput) (config.Jellyfin, *string, error) {
-	urlStr := config.NormalizeURL(in.URL)
-	if err := config.ValidateHTTPURL("catalog_source.jellyfin.url", urlStr); err != nil {
-		return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("接口地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点")
+func normalizeAndValidateJellyfinInput(in UpdateJellyfinInput) (settings.Jellyfin, *string, error) {
+	urlStr := settings.NormalizeURL(in.URL)
+	if err := settings.ValidateHTTPURL("catalog_source.jellyfin.url", urlStr); err != nil {
+		return settings.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("接口地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点")
 	}
-	publicURL := config.NormalizeURL(in.PublicURL)
+	publicURL := settings.NormalizeURL(in.PublicURL)
 	if publicURL != "" {
-		if err := config.ValidateHTTPURL("catalog_source.jellyfin.public_url", publicURL); err != nil {
-			return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("公网地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点")
+		if err := settings.ValidateHTTPURL("catalog_source.jellyfin.public_url", publicURL); err != nil {
+			return settings.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("公网地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点")
 		}
 	}
 
@@ -239,23 +239,23 @@ func normalizeAndValidateJellyfinInput(in UpdateJellyfinInput) (config.Jellyfin,
 	if in.APIKey != nil {
 		trimmed := strings.TrimSpace(*in.APIKey)
 		if trimmed == "" {
-			return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("请填写 Jellyfin API Key")
+			return settings.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("请填写 Jellyfin API Key")
 		}
 		apiKeyInput = &trimmed
 	}
 
-	libraries := config.NormalizeLibraries(in.Libraries)
+	libraries := settings.NormalizeLibraries(in.Libraries)
 	if len(libraries) == 0 {
-		return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("请至少配置一个媒体库")
+		return settings.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("请至少配置一个媒体库")
 	}
-	if err := config.ValidatePositiveDuration("catalog_source.jellyfin.list_timeout", in.ListTimeout); err != nil {
-		return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage(ErrInvalidCatalogListTimeoutMessage)
+	if err := settings.ValidatePositiveDuration("catalog_source.jellyfin.list_timeout", in.ListTimeout); err != nil {
+		return settings.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage(ErrInvalidCatalogListTimeoutMessage)
 	}
-	if err := config.ValidatePositiveDuration("catalog_source.jellyfin.poster_timeout", in.PosterTimeout); err != nil {
-		return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage(ErrInvalidCatalogPosterTimeoutMessage)
+	if err := settings.ValidatePositiveDuration("catalog_source.jellyfin.poster_timeout", in.PosterTimeout); err != nil {
+		return settings.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage(ErrInvalidCatalogPosterTimeoutMessage)
 	}
 
-	return config.Jellyfin{
+	return settings.Jellyfin{
 		URL:           urlStr,
 		PublicURL:     publicURL,
 		Libraries:     libraries,

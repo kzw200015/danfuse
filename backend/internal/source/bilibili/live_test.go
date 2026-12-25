@@ -45,8 +45,8 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku/bilifmt"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -182,7 +182,7 @@ func TestLive(t *testing.T) {
 	if !*live {
 		t.Skip("live 模式默认关闭，用 -args -live 打开")
 	}
-	a := New(config.Defaults().Sources.Bilibili, discardLogger)
+	a := New(settings.Defaults().Sources.Bilibili, discardLogger)
 	if *update {
 		a.client.http.Transport = recordFake(t).transport()
 	}

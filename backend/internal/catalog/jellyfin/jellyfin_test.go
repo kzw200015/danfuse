@@ -21,8 +21,8 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
 // 离线样本里媒体库与剧的 Jellyfin Id，两个版本相同。
@@ -354,7 +354,7 @@ func TestListUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
 
-	_, err := New(config.Jellyfin{URL: srv.URL, APIKey: testAPIKey, Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context(), nil)
+	_, err := New(settings.Jellyfin{URL: srv.URL, APIKey: testAPIKey, Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context(), nil)
 
 	if got, want := message(t, err), "列出媒体库失败：无法连接 Jellyfin"; got != want {
 		t.Errorf("List() 的提示 = %q, want %q", got, want)
@@ -372,7 +372,7 @@ func TestListRejected(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := New(config.Jellyfin{URL: srv.URL, APIKey: "wrong", Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context(), nil)
+	_, err := New(settings.Jellyfin{URL: srv.URL, APIKey: "wrong", Libraries: []string{"番剧"}, ListTimeout: time.Minute}).List(t.Context(), nil)
 
 	if got, want := message(t, err), "列出媒体库失败：Jellyfin 拒绝了请求，请检查 API Key（HTTP 401）"; got != want {
 		t.Errorf("List() 的提示 = %q, want %q", got, want)
@@ -822,7 +822,7 @@ func TestURLWithSubpath(t *testing.T) {
 	}))
 	t.Cleanup(public.Close)
 
-	src := New(config.Jellyfin{
+	src := New(settings.Jellyfin{
 		URL: proxy.URL + "/jellyfin", PublicURL: public.URL + "/public",
 		APIKey: testAPIKey, Libraries: []string{"电影"}, ListTimeout: time.Minute, PosterTimeout: time.Minute,
 	})
@@ -864,7 +864,7 @@ func TestLink(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			src := New(config.Jellyfin{URL: tt.apiURL, PublicURL: tt.publicURL})
+			src := New(settings.Jellyfin{URL: tt.apiURL, PublicURL: tt.publicURL})
 			got := src.Link(tt.sourceID)
 			want := catalog.Link{URL: tt.wantURL, Label: "Jellyfin"}
 			if got != want {
@@ -1108,7 +1108,7 @@ func TestListLibraries(t *testing.T) {
 				{"Name":"混合","ItemId":"lib3","CollectionType":""}
 			]`,
 		})
-		libs, err := ListLibraries(t.Context(), config.Jellyfin{
+		libs, err := ListLibraries(t.Context(), settings.Jellyfin{
 			URL:         fake.url,
 			APIKey:      testAPIKey,
 			ListTimeout: time.Minute,
@@ -1134,7 +1134,7 @@ func TestListLibraries(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			_, err := ListLibraries(t.Context(), config.Jellyfin{
+			_, err := ListLibraries(t.Context(), settings.Jellyfin{
 				URL:         srv.URL,
 				APIKey:      "bad-key",
 				ListTimeout: time.Minute,

@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
 
@@ -22,7 +22,7 @@ import (
 //   - 表已有行时完全忽略遗留配置，若探测到外部显式传入的非空残留值，汇总输出一条不含任何敏感值的 WARN 日志提醒清理；
 //   - 既有 ch_convert_settings 行原样保留，仅在表为空时兜底补齐默认值；
 //   - 全部初始化完成后读取并返回初始完整 Snapshot，交由装配层零 IO 构造 Service 与下游组件。
-func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log *slog.Logger) (Snapshot, error) {
+func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *settings.Config, log *slog.Logger) (Snapshot, error) {
 	q := dao.New(pool)
 	exists, err := q.GetSettingsExistence(ctx)
 	if err != nil {
@@ -33,14 +33,14 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log 
 	local.CatalogSource.Jellyfin.Libraries = slices.Clone(cfg.CatalogSource.Jellyfin.Libraries)
 
 	type groupStep struct {
-		group  config.LegacyGroup
+		group  settings.LegacyGroup
 		exists bool
 		insert func(now time.Time) error
 	}
 
 	steps := []groupStep{
 		{
-			group:  config.LegacyGroupDandanplay,
+			group:  settings.LegacyGroupDandanplay,
 			exists: exists.HasDandanplay,
 			insert: func(now time.Time) error {
 				return q.InsertDandanplaySettingsIfMissing(ctx, dao.InsertDandanplaySettingsIfMissingParams{
@@ -50,14 +50,14 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log 
 			},
 		},
 		{
-			group:  config.LegacyGroupCatalogSource,
+			group:  settings.LegacyGroupCatalogSource,
 			exists: exists.HasCatalogSource,
 			insert: func(now time.Time) error {
 				return insertCatalogSourceIfMissing(ctx, pool, q, &local, now)
 			},
 		},
 		{
-			group:  config.LegacyGroupSync,
+			group:  settings.LegacyGroupSync,
 			exists: exists.HasSync,
 			insert: func(now time.Time) error {
 				return q.InsertSyncSettingsIfMissing(ctx, dao.InsertSyncSettingsIfMissingParams{
@@ -68,7 +68,7 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log 
 			},
 		},
 		{
-			group:  config.LegacyGroupFollow,
+			group:  settings.LegacyGroupFollow,
 			exists: exists.HasFollow,
 			insert: func(now time.Time) error {
 				return q.InsertFollowSettingsIfMissing(ctx, dao.InsertFollowSettingsIfMissingParams{
@@ -79,7 +79,7 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log 
 			},
 		},
 		{
-			group:  config.LegacyGroupScheduledFetch,
+			group:  settings.LegacyGroupScheduledFetch,
 			exists: exists.HasScheduledFetch,
 			insert: func(now time.Time) error {
 				return q.InsertScheduledFetchSettingsIfMissing(ctx, dao.InsertScheduledFetchSettingsIfMissingParams{
@@ -90,7 +90,7 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log 
 			},
 		},
 		{
-			group:  config.LegacyGroupSourceBilibili,
+			group:  settings.LegacyGroupSourceBilibili,
 			exists: exists.HasSourceBilibili,
 			insert: func(now time.Time) error {
 				b := local.Sources.Bilibili
@@ -105,7 +105,7 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log 
 			},
 		},
 		{
-			group:  config.LegacyGroupSourceBahamut,
+			group:  settings.LegacyGroupSourceBahamut,
 			exists: exists.HasSourceBahamut,
 			insert: func(now time.Time) error {
 				b := local.Sources.Bahamut
@@ -119,7 +119,7 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log 
 			},
 		},
 		{
-			group:  config.LegacyGroupSourceAnimeko,
+			group:  settings.LegacyGroupSourceAnimeko,
 			exists: exists.HasSourceAnimeko,
 			insert: func(now time.Time) error {
 				a := local.Sources.Animeko
@@ -132,7 +132,7 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log 
 			},
 		},
 		{
-			group:  config.LegacyGroupSourceDandanplay,
+			group:  settings.LegacyGroupSourceDandanplay,
 			exists: exists.HasSourceDandanplay,
 			insert: func(now time.Time) error {
 				d := local.Sources.Dandanplay
@@ -148,7 +148,7 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log 
 			},
 		},
 		{
-			group:  config.LegacyGroupDanmakuFile,
+			group:  settings.LegacyGroupDanmakuFile,
 			exists: exists.HasDanmakuFile,
 			insert: func(now time.Time) error {
 				df := local.DanmakuFile
@@ -214,7 +214,7 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, log 
 
 // insertCatalogSourceIfMissing 在目录源事务级咨询锁下原子初始化主表与子表，
 // 确保多实例并发启动（即便各自携带不同目录源形态）也严格维持主子表 1:1 约束且零冲突。
-func insertCatalogSourceIfMissing(ctx context.Context, pool *pgxpool.Pool, queries *dao.Queries, cfg *config.Config, now time.Time) error {
+func insertCatalogSourceIfMissing(ctx context.Context, pool *pgxpool.Pool, queries *dao.Queries, cfg *settings.Config, now time.Time) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockCatalogSource)); err != nil {
 			return err
@@ -233,7 +233,7 @@ func insertCatalogSourceIfMissing(ctx context.Context, pool *pgxpool.Pool, queri
 		}); err != nil {
 			return fmt.Errorf("bootstrap catalog_source_settings: %w", err)
 		}
-		if cfg.CatalogSource.Kind == config.KindJellyfin {
+		if cfg.CatalogSource.Kind == settings.KindJellyfin {
 			jf := cfg.CatalogSource.Jellyfin
 			if err := q.InsertCatalogSourceJellyfinSettingsIfMissing(ctx, dao.InsertCatalogSourceJellyfinSettingsIfMissingParams{
 				Url:             jf.URL,

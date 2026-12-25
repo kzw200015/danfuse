@@ -22,7 +22,7 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
 
@@ -53,13 +53,13 @@ const (
 // Snapshot 全部 12 张系统设置表的完整不可变内存快照（包含凭据明文，仅供内部消费与测试，禁止直接序列化对外输出）。
 type Snapshot struct {
 	ChConvert      chconvert.Policy
-	Dandanplay     config.Dandanplay
-	CatalogSource  config.CatalogSource
-	Sync           config.Sync
-	Follow         config.Follow
-	ScheduledFetch config.ScheduledFetch
-	DanmakuFile    config.DanmakuFile
-	Sources        config.Sources
+	Dandanplay     settings.Dandanplay
+	CatalogSource  settings.CatalogSource
+	Sync           settings.Sync
+	Follow         settings.Follow
+	ScheduledFetch settings.ScheduledFetch
+	DanmakuFile    settings.DanmakuFile
+	Sources        settings.Sources
 }
 
 // Service 管理全部系统设置表的内存快照缓存、按组订阅通知与数据库持久化。
@@ -195,14 +195,14 @@ func (s *Service) notifyGroups(changed []Group) {
 }
 
 func cloneSnapshot(s Snapshot) Snapshot {
-	if s.CatalogSource.Kind == config.KindJellyfin {
+	if s.CatalogSource.Kind == settings.KindJellyfin {
 		if s.CatalogSource.Jellyfin.Libraries == nil {
 			s.CatalogSource.Jellyfin.Libraries = []string{}
 		} else {
 			s.CatalogSource.Jellyfin.Libraries = slices.Clone(s.CatalogSource.Jellyfin.Libraries)
 		}
 	} else {
-		s.CatalogSource.Jellyfin = config.Jellyfin{}
+		s.CatalogSource.Jellyfin = settings.Jellyfin{}
 	}
 	return s
 }
@@ -245,7 +245,7 @@ func diffGroups(prev, next Snapshot) []Group {
 	return changed
 }
 
-func catalogSourceEqual(a, b config.CatalogSource) bool {
+func catalogSourceEqual(a, b settings.CatalogSource) bool {
 	if a.Kind != b.Kind {
 		return false
 	}

@@ -13,8 +13,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -56,7 +56,7 @@ func TestBootstrapEmptyDBWritesDefaults(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	var logBuf testenv.LockedBuffer
-	defaults := config.Defaults()
+	defaults := settings.Defaults()
 	got, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.SlogTo(&logBuf))
 	if err != nil {
 		t.Fatalf("Bootstrap() error = %v", err)
@@ -64,7 +64,7 @@ func TestBootstrapEmptyDBWritesDefaults(t *testing.T) {
 	want := settingssvc.Snapshot{
 		ChConvert:      chconvert.PolicyFollow,
 		Dandanplay:     defaults.Dandanplay,
-		CatalogSource:  config.CatalogSource{}, // 未启用目录源时子表无行
+		CatalogSource:  settings.CatalogSource{}, // 未启用目录源时子表无行
 		Sync:           defaults.Sync,
 		Follow:         defaults.Follow,
 		ScheduledFetch: defaults.ScheduledFetch,
@@ -145,9 +145,9 @@ danmaku_file:
 	if err := os.WriteFile(path, []byte(yamlContent), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(path)
+	cfg, err := settings.LoadLegacy(path)
 	if err != nil {
-		t.Fatalf("config.Load() error = %v", err)
+		t.Fatalf("settings.LoadLegacy() error = %v", err)
 	}
 
 	var logBuf testenv.LockedBuffer
@@ -157,10 +157,10 @@ danmaku_file:
 	}
 	want := settingssvc.Snapshot{
 		ChConvert:  chconvert.PolicySimplified,
-		Dandanplay: config.Dandanplay{Token: "my-legacy-token"},
-		CatalogSource: config.CatalogSource{
-			Kind: config.KindJellyfin,
-			Jellyfin: config.Jellyfin{
+		Dandanplay: settings.Dandanplay{Token: "my-legacy-token"},
+		CatalogSource: settings.CatalogSource{
+			Kind: settings.KindJellyfin,
+			Jellyfin: settings.Jellyfin{
 				URL:           "http://jellyfin:8096/jf",
 				PublicURL:     "https://media.example.com/jf",
 				APIKey:        "jf-secret-key",
@@ -169,23 +169,23 @@ danmaku_file:
 				PosterTimeout: 45 * time.Second,
 			},
 		},
-		Sync:           config.Sync{Interval: 6 * time.Hour, KeepRuns: 50},
-		Follow:         config.Follow{ScanInterval: 2 * time.Minute, CheckInterval: 8 * time.Hour},
-		ScheduledFetch: config.ScheduledFetch{Interval: 24 * time.Hour, Window: 0},
-		DanmakuFile: config.DanmakuFile{
+		Sync:           settings.Sync{Interval: 6 * time.Hour, KeepRuns: 50},
+		Follow:         settings.Follow{ScanInterval: 2 * time.Minute, CheckInterval: 8 * time.Hour},
+		ScheduledFetch: settings.ScheduledFetch{Interval: 24 * time.Hour, Window: 0},
+		DanmakuFile: settings.DanmakuFile{
 			MaxFiles: 100, MaxFileMB: 20, MaxUploadMB: 80, SeasonMaxFiles: 600, SeasonMaxUploadMB: 300,
 		},
-		Sources: config.Sources{
-			Bilibili: config.Bilibili{
+		Sources: settings.Sources{
+			Bilibili: settings.Bilibili{
 				Sessdata: "1a2b%2C1790000000%2Cabc", RequestsPerSecond: 1.5, Burst: 4, FetchConcurrency: 6, RequestTimeout: 15 * time.Second,
 			},
-			Bahamut: config.Bahamut{
+			Bahamut: settings.Bahamut{
 				RequestsPerSecond: 0.5, Burst: 2, RequestTimeout: 12 * time.Second, Proxy: "socks5://127.0.0.1:1080",
 			},
-			Animeko: config.Animeko{
+			Animeko: settings.Animeko{
 				BaseURL: "https://mirror.animeko.example/api", RateLimit: 500 * time.Millisecond, Proxy: "http://127.0.0.1:7890",
 			},
-			Dandanplay: config.DandanplaySource{
+			Dandanplay: settings.DandanplaySource{
 				AppID: "dd-app", AppSecret: "dd-secret", WithRelated: false, BaseURL: "https://dd.example.com", RateLimit: 300 * time.Millisecond, Proxy: "socks5h://127.0.0.1:1080",
 			},
 		},
@@ -203,7 +203,7 @@ func TestBootstrapSyncIntervalDecoupledFromCatalogSource(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 
-	cfg := config.Defaults()
+	cfg := settings.Defaults()
 	cfg.CatalogSource.Kind = ""
 	cfg.Sync.Interval = 12 * time.Hour
 
@@ -224,8 +224,8 @@ func TestBootstrapFirstRunFailsFastOnInvalidLegacyConfig(t *testing.T) {
 	t.Run("残缺 Jellyfin 配置首次迁库 fail-fast", func(t *testing.T) {
 		pool := dbtest.Pool(t)
 
-		cfg := config.Defaults()
-		cfg.CatalogSource.Kind = config.KindJellyfin
+		cfg := settings.Defaults()
+		cfg.CatalogSource.Kind = settings.KindJellyfin
 		// 缺少 url / api_key / libraries
 
 		_, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testenv.Logger(t))
@@ -243,7 +243,7 @@ func TestBootstrapFirstRunFailsFastOnInvalidLegacyConfig(t *testing.T) {
 		t.Setenv("DANFUSE_DATABASE_DSN", "postgres://localhost/danfuse")
 		t.Setenv("DANFUSE_SYNC_INTERVAL", "not-a-duration")
 
-		cfg, err := config.Load("")
+		cfg, err := settings.LoadLegacy("")
 		if err != nil {
 			t.Fatalf("Load() unexpected error = %v", err)
 		}
@@ -258,7 +258,7 @@ func TestBootstrapFirstRunFailsFastOnInvalidLegacyConfig(t *testing.T) {
 		t.Setenv("DANFUSE_DATABASE_DSN", "postgres://localhost/danfuse")
 		t.Setenv("DANFUSE_SOURCES_BAHAMUT_PROXY", "ftp://user:"+secret+"@proxy.example.com:21")
 
-		cfg, err := config.Load("")
+		cfg, err := settings.LoadLegacy("")
 		if err != nil {
 			t.Fatalf("Load() unexpected error = %v", err)
 		}
@@ -280,11 +280,11 @@ func TestBootstrapExistingRowsIgnoreBrokenLegacyAndWarnOnceWithoutSecrets(t *tes
 	pool := dbtest.Pool(t)
 
 	// 第一次初始化：写入有效初始设置
-	initial := config.Defaults()
+	initial := settings.Defaults()
 	initial.Dandanplay.Token = "original-token"
-	initial.CatalogSource = config.CatalogSource{
-		Kind: config.KindJellyfin,
-		Jellyfin: config.Jellyfin{
+	initial.CatalogSource = settings.CatalogSource{
+		Kind: settings.KindJellyfin,
+		Jellyfin: settings.Jellyfin{
 			URL:           "http://jf-orig:8096",
 			APIKey:        "orig-api-key",
 			Libraries:     []string{"番剧"},
@@ -292,7 +292,7 @@ func TestBootstrapExistingRowsIgnoreBrokenLegacyAndWarnOnceWithoutSecrets(t *tes
 			PosterTimeout: 30 * time.Second,
 		},
 	}
-	initial.Sync = config.Sync{Interval: 24 * time.Hour, KeepRuns: 20}
+	initial.Sync = settings.Sync{Interval: 24 * time.Hour, KeepRuns: 20}
 	wantSnapshot, err := settingssvc.Bootstrap(t.Context(), pool, &initial, testenv.Logger(t))
 	if err != nil {
 		t.Fatalf("initial Bootstrap() error = %v", err)
@@ -314,7 +314,7 @@ func TestBootstrapExistingRowsIgnoreBrokenLegacyAndWarnOnceWithoutSecrets(t *tes
 	t.Setenv("DANFUSE_SOURCES_DANDANPLAY_APP_SECRET", newAppSecret)
 	t.Setenv("DANFUSE_SOURCES_ANIMEKO_PROXY", "") // 空占位不算残留
 
-	reloadedCfg, err := config.Load("")
+	reloadedCfg, err := settings.LoadLegacy("")
 	if err != nil {
 		t.Fatalf("Load() with broken legacy config should succeed, got %v", err)
 	}
@@ -370,7 +370,7 @@ func TestBootstrapPerTableIndependenceAndChConvertFallback(t *testing.T) {
 	pool := dbtest.Pool(t)
 
 	// 先初始化自定义设置
-	custom := config.Defaults()
+	custom := settings.Defaults()
 	custom.Sync.KeepRuns = 42
 	custom.Sources.Animeko.RateLimit = 750 * time.Millisecond
 	if _, err := settingssvc.Bootstrap(t.Context(), pool, &custom, testenv.Logger(t)); err != nil {
@@ -382,7 +382,7 @@ func TestBootstrapPerTableIndependenceAndChConvertFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	defaults := config.Defaults()
+	defaults := settings.Defaults()
 	snap, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.Logger(t))
 	if err != nil {
 		t.Fatalf("Bootstrap() error = %v", err)
@@ -416,11 +416,11 @@ func TestBootstrapConcurrentIdempotent(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			cfg := config.Defaults()
+			cfg := settings.Defaults()
 			if idx%2 == 0 {
-				cfg.CatalogSource = config.CatalogSource{
-					Kind: config.KindJellyfin,
-					Jellyfin: config.Jellyfin{
+				cfg.CatalogSource = settings.CatalogSource{
+					Kind: settings.KindJellyfin,
+					Jellyfin: settings.Jellyfin{
 						URL:           "http://jellyfin:8096",
 						APIKey:        "secret",
 						Libraries:     []string{"番剧"},
@@ -447,7 +447,7 @@ func TestBootstrapConcurrentIdempotent(t *testing.T) {
 	}
 
 	// 验证最终数据库完整可读且严格满足目录源主子表 1:1 不变量
-	defaults := config.Defaults()
+	defaults := settings.Defaults()
 	if _, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.Logger(t)); err != nil {
 		t.Fatalf("Bootstrap() after concurrent bootstrap error = %v", err)
 	}

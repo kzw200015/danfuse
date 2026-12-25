@@ -1,4 +1,4 @@
-package config
+package settings
 
 import (
 	"errors"
@@ -49,7 +49,7 @@ func NormalizeLibraries(raw []string) []string {
 func ValidateDandanplayToken(token string) error {
 	// "." 和 ".." 在路径里表示当前目录、上级目录，会被浏览器和反向代理改写
 	if !tokenPattern.MatchString(token) || token == "." || token == ".." {
-		return errors.New("config: dandanplay.token may only contain letters, digits, '-', '.', '_' and '~', and must not be '.' or '..'")
+		return errors.New("settings: dandanplay.token may only contain letters, digits, '-', '.', '_' and '~', and must not be '.' or '..'")
 	}
 	return nil
 }
@@ -59,7 +59,7 @@ func ValidateBilibiliSessdata(sessdata string) error {
 	// 原样作为 Cookie 的值发送：只能是浏览器里看到的那一串（逗号编码成了 %2C）。
 	// 含有 Cookie 值不允许的字符时 net/http 会加引号或丢掉这些字符，登录态悄悄失效，不如校验时直接报错
 	if strings.ContainsFunc(sessdata, func(r rune) bool { return !isCookieOctet(r) }) {
-		return errors.New("config: sources.bilibili.sessdata must be the cookie value as shown in the browser (no spaces, commas, semicolons, quotes or backslashes)")
+		return errors.New("settings: sources.bilibili.sessdata must be the cookie value as shown in the browser (no spaces, commas, semicolons, quotes or backslashes)")
 	}
 	return nil
 }
@@ -68,10 +68,10 @@ func ValidateBilibiliSessdata(sessdata string) error {
 func ValidateHTTPURL(key, value string) error {
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("config: %s must be an http(s) URL", key)
+		return fmt.Errorf("settings: %s must be an http(s) URL", key)
 	}
 	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return fmt.Errorf("config: %s must not contain a query or fragment", key)
+		return fmt.Errorf("settings: %s must not contain a query or fragment", key)
 	}
 	return nil
 }
@@ -83,13 +83,13 @@ func ValidateProxyURL(key, value string) error {
 	}
 	u, err := url.Parse(value)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("config: %s must be a valid http(s) or socks5 proxy URL", key)
+		return fmt.Errorf("settings: %s must be a valid http(s) or socks5 proxy URL", key)
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https", "socks5", "socks5h":
 		return nil
 	default:
-		return fmt.Errorf("config: %s must use http, https, socks5 or socks5h scheme", key)
+		return fmt.Errorf("settings: %s must use http, https, socks5 or socks5h scheme", key)
 	}
 }
 
@@ -140,10 +140,10 @@ func (cs CatalogSource) Validate() error {
 			}
 		}
 		if jf.APIKey == "" {
-			return errors.New("config: catalog_source.jellyfin.api_key is required")
+			return errors.New("settings: catalog_source.jellyfin.api_key is required")
 		}
 		if len(jf.Libraries) == 0 {
-			return errors.New("config: catalog_source.jellyfin.libraries is required")
+			return errors.New("settings: catalog_source.jellyfin.libraries is required")
 		}
 		if err := ValidatePositiveDuration("catalog_source.jellyfin.list_timeout", jf.ListTimeout); err != nil {
 			return err
@@ -153,7 +153,7 @@ func (cs CatalogSource) Validate() error {
 		}
 		return nil
 	default:
-		return fmt.Errorf("config: catalog_source.kind must be empty or %q", KindJellyfin)
+		return fmt.Errorf("settings: catalog_source.kind must be empty or %q", KindJellyfin)
 	}
 }
 
@@ -162,7 +162,7 @@ func (s Sync) Validate() error {
 		return err
 	}
 	if s.KeepRuns < 1 {
-		return errors.New("config: sync.keep_runs must be at least 1")
+		return errors.New("settings: sync.keep_runs must be at least 1")
 	}
 	return nil
 }
@@ -212,73 +212,7 @@ func (df DanmakuFile) Validate() error {
 		df.MaxFileMB < 1 || df.MaxFileMB > MaxSafeUploadLimitMB ||
 		df.MaxUploadMB < 1 || df.MaxUploadMB > MaxSafeUploadLimitMB ||
 		df.SeasonMaxUploadMB < 1 || df.SeasonMaxUploadMB > MaxSafeUploadLimitMB {
-		return errors.New("config: danmaku_file.max_files, max_file_mb, max_upload_mb, season_max_files and season_max_upload_mb must be at least 1 and within safe limits")
-	}
-	return nil
-}
-
-func (c *Config) validateServerAndLog() error {
-	if c.Server.Addr == "" {
-		return errors.New("config: server.addr is required")
-	}
-	if c.Server.GracefulTimeout <= 0 {
-		return errors.New("config: server.graceful_timeout must be positive")
-	}
-	if c.Server.ReadTimeout < 0 {
-		return errors.New("config: server.read_timeout must not be negative (0 means no limit)")
-	}
-	if c.Server.ReadHeaderTimeout < 0 {
-		return errors.New("config: server.read_header_timeout must not be negative (0 means no limit)")
-	}
-	if c.Server.WriteTimeout < 0 {
-		return errors.New("config: server.write_timeout must not be negative (0 means no limit)")
-	}
-	if c.Server.IdleTimeout < 0 {
-		return errors.New("config: server.idle_timeout must not be negative (0 means no limit)")
-	}
-	if c.Server.MaxBodyBytes < 0 {
-		return errors.New("config: server.max_body_bytes must not be negative (0 means no limit)")
-	}
-	switch c.Log.Level {
-	case "debug", "info", "warn", "error":
-	default:
-		return fmt.Errorf("config: invalid log.level %q (must be debug, info, warn, or error)", c.Log.Level)
-	}
-	switch c.Log.Format {
-	case "text", "json":
-	default:
-		return fmt.Errorf("config: invalid log.format %q (must be text or json)", c.Log.Format)
-	}
-	if c.Log.BufferSize < 1 {
-		return errors.New("config: log.buffer_size must be at least 1")
-	}
-	return nil
-}
-
-func (d Database) validate() error {
-	if d.DSN == "" {
-		return errors.New("config: database.dsn is required")
-	}
-	if d.MaxConns < 0 {
-		return errors.New("config: database.max_conns must not be negative (0 means the pgx default)")
-	}
-	if d.MinConns < 0 {
-		return errors.New("config: database.min_conns must not be negative")
-	}
-	if d.MaxConns > 0 && d.MinConns > d.MaxConns {
-		return errors.New("config: database.min_conns must not exceed database.max_conns")
-	}
-	if d.MaxConnLifetime < 0 {
-		return errors.New("config: database.max_conn_lifetime must not be negative")
-	}
-	if d.MaxConnIdleTime < 0 {
-		return errors.New("config: database.max_conn_idle_time must not be negative")
-	}
-	if d.ConnectTimeout <= 0 {
-		return errors.New("config: database.connect_timeout must be positive")
-	}
-	if d.MigrateTimeout <= 0 {
-		return errors.New("config: database.migrate_timeout must be positive")
+		return errors.New("settings: danmaku_file.max_files, max_file_mb, max_upload_mb, season_max_files and season_max_upload_mb must be at least 1 and within safe limits")
 	}
 	return nil
 }
@@ -286,10 +220,10 @@ func (d Database) validate() error {
 // ValidatePositiveDuration 校验正时长参数（必须 >= 1ms）。
 func ValidatePositiveDuration(key string, d time.Duration) error {
 	if d <= 0 {
-		return fmt.Errorf("config: %s must be positive", key)
+		return fmt.Errorf("settings: %s must be positive", key)
 	}
 	if d < time.Millisecond {
-		return fmt.Errorf("config: %s must be at least 1ms", key)
+		return fmt.Errorf("settings: %s must be at least 1ms", key)
 	}
 	return nil
 }
@@ -297,10 +231,10 @@ func ValidatePositiveDuration(key string, d time.Duration) error {
 // ValidateNonNegativeDuration 校验非负时长参数（0 表示关闭，否则必须 >= 1ms）。
 func ValidateNonNegativeDuration(key string, d time.Duration) error {
 	if d < 0 {
-		return fmt.Errorf("config: %s must not be negative", key)
+		return fmt.Errorf("settings: %s must not be negative", key)
 	}
 	if d > 0 && d < time.Millisecond {
-		return fmt.Errorf("config: %s must be 0 or at least 1ms", key)
+		return fmt.Errorf("settings: %s must be 0 or at least 1ms", key)
 	}
 	return nil
 }
@@ -311,7 +245,7 @@ func ValidateScheduledFetchInterval(d time.Duration) error {
 		return err
 	}
 	if d > MaxScheduledFetchInterval {
-		return errors.New("config: scheduled_fetch.interval exceeds safe maximum")
+		return errors.New("settings: scheduled_fetch.interval exceeds safe maximum")
 	}
 	return nil
 }
@@ -320,7 +254,7 @@ func ValidateScheduledFetchInterval(d time.Duration) error {
 func ValidateRequestsPerSecond(key string, rps float64) error {
 	// !(rps > 0) 同时拦截 NaN 和非正数，IsInf 拦截 +Inf，避免穿透后破坏 rate.Limiter。
 	if !(rps > 0) || math.IsInf(rps, 0) {
-		return fmt.Errorf("config: %s must be positive", key)
+		return fmt.Errorf("settings: %s must be positive", key)
 	}
 	return nil
 }
@@ -328,7 +262,7 @@ func ValidateRequestsPerSecond(key string, rps float64) error {
 // ValidatePositiveInt32 校验正 int32 整数参数（1 <= v <= math.MaxInt32）。
 func ValidatePositiveInt32(key string, v int) error {
 	if v < 1 || v > math.MaxInt32 {
-		return fmt.Errorf("config: %s must be between 1 and MaxInt32", key)
+		return fmt.Errorf("settings: %s must be between 1 and MaxInt32", key)
 	}
 	return nil
 }

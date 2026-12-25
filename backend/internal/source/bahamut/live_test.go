@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -32,7 +32,7 @@ func TestLive(t *testing.T) {
 		t.Skip("pass -live to run against real Bahamut API")
 	}
 
-	cfg := config.Defaults().Sources.Bahamut
+	cfg := settings.Defaults().Sources.Bahamut
 	a := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	if *update {

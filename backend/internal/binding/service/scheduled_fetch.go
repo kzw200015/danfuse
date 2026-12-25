@@ -11,8 +11,8 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
 // scheduledFetchScanInterval 定时拉取开启时的到期扫描间隔：到期的绑定最迟过这么久被拉取。
@@ -34,7 +34,7 @@ type ScheduledFetchService struct {
 	q        *dao.Queries
 	bindings *Service // 复用它的 refetch
 	bg       *background.Manager
-	loadRule func() config.ScheduledFetch
+	loadRule func() settings.ScheduledFetch
 	waker    *background.Waker
 	logger   *slog.Logger
 }
@@ -43,7 +43,7 @@ func NewScheduledFetchService(
 	pool *pgxpool.Pool,
 	bindings *Service,
 	bg *background.Manager,
-	loadRule func() config.ScheduledFetch,
+	loadRule func() settings.ScheduledFetch,
 	logger *slog.Logger,
 ) *ScheduledFetchService {
 	if loadRule == nil {
@@ -90,7 +90,7 @@ func (s *ScheduledFetchService) run(ctx context.Context) {
 // 按上次尝试拉取的时间从早到晚一个接一个地重新拉取（只增不删，见 fetchOne）；限流时本轮跳过该适配器剩余绑定，下一次扫描接着做。
 // 列出时不持有租约：其他实例可能刚拉取过其中一些，fetchOne 拉取每个绑定之前会再确认一次仍然到期。
 // 有到期的绑定时，结束时记一条 "scheduled fetch finished"；没有的不记，免得每次扫描一条。
-func (s *ScheduledFetchService) scan(ctx context.Context, rule config.ScheduledFetch) {
+func (s *ScheduledFetchService) scan(ctx context.Context, rule settings.ScheduledFetch) {
 	start := time.Now()
 	due, err := s.q.ListDueScheduledFetches(ctx, scheduledFetchDueParams(rule, nil))
 	if err != nil {
@@ -147,7 +147,7 @@ func (s *ScheduledFetchService) scan(ctx context.Context, rule config.ScheduledF
 }
 
 // scheduledFetchDueParams 按现在的时间和定时拉取的 4 段阶梯规则判定是否到期的参数；id 不为 nil 时只判定这一个绑定。
-func scheduledFetchDueParams(rule config.ScheduledFetch, id *int64) dao.ListDueScheduledFetchesParams {
+func scheduledFetchDueParams(rule settings.ScheduledFetch, id *int64) dao.ListDueScheduledFetchesParams {
 	now := time.Now()
 	base := rule.Interval
 	return dao.ListDueScheduledFetchesParams{
@@ -179,7 +179,7 @@ func safeMulDuration(d time.Duration, n int64) time.Duration {
 // fetchOne 重新拉取一个到期的绑定。拉取之前用同一条查询按当时的时间再确认一次仍然到期：列出之后它可能刚被手动重新拉取过，
 // 或者已被删除，都跳过。复用 Service.refetch：失败时记下尝试拉取的时间，弹幕源不存在时标为失效；
 // 限流记在 r.rateLimited 上，本轮只跳过该适配器剩余的绑定。返回的错误是服务器内部错误（或 ctx 的错误），结束这一轮。
-func (s *ScheduledFetchService) fetchOne(ctx context.Context, lease *database.Lease, r *refetchBatchRound, rule config.ScheduledFetch, item dao.ListDueScheduledFetchesRow) error {
+func (s *ScheduledFetchService) fetchOne(ctx context.Context, lease *database.Lease, r *refetchBatchRound, rule settings.ScheduledFetch, item dao.ListDueScheduledFetchesRow) error {
 	due, err := s.q.ListDueScheduledFetches(ctx, scheduledFetchDueParams(rule, &item.ID))
 	if err != nil {
 		return fmt.Errorf("check binding %d due: %w", item.ID, err)

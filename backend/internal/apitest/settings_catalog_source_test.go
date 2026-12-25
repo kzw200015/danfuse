@@ -11,11 +11,12 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
+	"github.com/kzw200015/danfuse/backend/internal/catalog/jellyfin"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -31,12 +32,12 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 	pool := dbtest.Pool(t)
 	var logs testenv.LockedBuffer
 	log := newJSONLogger(&logs)
-	defaults := config.Defaults()
+	defaults := settings.Defaults()
 	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, log)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	svc := settingssvc.NewService(pool, nil, initial, app.NewJellyfinTester(), log)
+	svc := settingssvc.NewService(pool, nil, initial, jellyfin.ListLibraries, log)
 
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(svc, source.NewRegistry()),
@@ -195,12 +196,12 @@ func TestSettingsCatalogSourceTestAPI(t *testing.T) {
 	pool := dbtest.Pool(t)
 	var logs testenv.LockedBuffer
 	log := newJSONLogger(&logs)
-	defaults := config.Defaults()
+	defaults := settings.Defaults()
 	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, log)
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	svc := settingssvc.NewService(pool, nil, initial, app.NewJellyfinTester(), log)
+	svc := settingssvc.NewService(pool, nil, initial, jellyfin.ListLibraries, log)
 
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(svc, source.NewRegistry()),

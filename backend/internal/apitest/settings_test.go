@@ -21,11 +21,11 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -94,7 +94,7 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 	t.Run("默认空库完整结构化返回与源配置字段对齐", func(t *testing.T) {
 		t.Parallel()
 		pool := dbtest.Pool(t)
-		cfg := config.Defaults()
+		cfg := settings.Defaults()
 		cfg.Sources.Bilibili.Sessdata = sessdata
 		cfg.Sources.Bahamut.Proxy = "http://127.0.0.1:7890"
 		cfg.Sources.Animeko.Proxy = "socks5://" + proxyUser + ":" + proxyPass + "@proxy.example.com:1080"
@@ -208,11 +208,11 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 	t.Run("启用 Jellyfin 目录源与非整秒同步间隔时不泄露 API Key", func(t *testing.T) {
 		t.Parallel()
 		pool := dbtest.Pool(t)
-		cfg := config.Defaults()
+		cfg := settings.Defaults()
 		cfg.Dandanplay.Token = "s3cret"
-		cfg.CatalogSource = config.CatalogSource{
-			Kind: config.KindJellyfin,
-			Jellyfin: config.Jellyfin{
+		cfg.CatalogSource = settings.CatalogSource{
+			Kind: settings.KindJellyfin,
+			Jellyfin: settings.Jellyfin{
 				URL:           "http://jellyfin:8096",
 				PublicURL:     "https://media.example.com/jellyfin",
 				APIKey:        apiKey,
@@ -221,7 +221,7 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 				PosterTimeout: 15 * time.Second,
 			},
 		}
-		cfg.Sync = config.Sync{Interval: 1500 * time.Millisecond, KeepRuns: 35}
+		cfg.Sync = settings.Sync{Interval: 1500 * time.Millisecond, KeepRuns: 35}
 		initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testenv.Logger(t))
 		if err != nil {
 			t.Fatalf("Bootstrap: %v", err)

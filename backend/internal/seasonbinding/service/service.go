@@ -16,11 +16,11 @@ import (
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -76,10 +76,10 @@ type Service struct {
 	pool        *pgxpool.Pool // 开事务，拿按季绑定的租约
 	q           *dao.Queries
 	sources     *source.Registry
-	bindings    *bindingsvc.Service  // 槽位里的绑定由它写入
-	bg          *background.Manager  // 中心后台任务管理器：追更扫描与手动补建子任务
-	loadFollow  func() config.Follow // 无锁同步读取最新追更时间规则
-	followWaker *background.Waker    // 非阻塞唤醒追更调度循环
+	bindings    *bindingsvc.Service    // 槽位里的绑定由它写入
+	bg          *background.Manager    // 中心后台任务管理器：追更扫描与手动补建子任务
+	loadFollow  func() settings.Follow // 无锁同步读取最新追更时间规则
+	followWaker *background.Waker      // 非阻塞唤醒追更调度循环
 	logger      *slog.Logger
 	taskSeq     atomic.Uint64
 
@@ -92,7 +92,7 @@ func NewService(
 	sources *source.Registry,
 	bindings *bindingsvc.Service,
 	bg *background.Manager,
-	loadFollow func() config.Follow,
+	loadFollow func() settings.Follow,
 	logger *slog.Logger,
 ) *Service {
 	if loadFollow == nil {

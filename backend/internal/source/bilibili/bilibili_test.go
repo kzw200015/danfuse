@@ -18,7 +18,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -195,7 +195,7 @@ func TestParseEpisodeLink(t *testing.T) {
 }
 
 func TestDescribe(t *testing.T) {
-	a := New(config.Bilibili{}, discardLogger)
+	a := New(settings.Bilibili{}, discardLogger)
 	tests := []struct {
 		ref  string
 		want source.Display
@@ -216,7 +216,7 @@ func TestDescribe(t *testing.T) {
 
 // TestDescribeRoundTrip 由链接解析出的 ref 展示出的链接，再解析一次得到相同的 ref。
 func TestDescribeRoundTrip(t *testing.T) {
-	a := New(config.Bilibili{}, discardLogger)
+	a := New(settings.Bilibili{}, discardLogger)
 	for _, link := range []string{"av170001", "av170001?p=7", "BV1ZY4y187fA", "av1", "av2251799813685247", "ep508404", "ep1"} {
 		ref, err := a.ParseEpisodeLink(t.Context(), link)
 		if err != nil {
@@ -577,7 +577,7 @@ func TestFetchSegmentConcurrency(t *testing.T) {
 		if len(fake.requested()) != 22 {
 			t.Errorf("请求 = %q, want 元数据、XML 加 20 段", fake.requested())
 		}
-		if want := config.Defaults().Sources.Bilibili.FetchConcurrency; fake.maxInflight != want {
+		if want := settings.Defaults().Sources.Bilibili.FetchConcurrency; fake.maxInflight != want {
 			t.Errorf("最多同时请求了 %d 个，want %d", fake.maxInflight, want)
 		}
 	})
@@ -633,7 +633,7 @@ func TestSessdata(t *testing.T) {
 
 func TestAdapterMetadataAndAuthStatus(t *testing.T) {
 	t.Run("未配置 SESSDATA 仍正常注册并上报未配置提示", func(t *testing.T) {
-		a := New(config.Defaults().Sources.Bilibili, discardLogger)
+		a := New(settings.Defaults().Sources.Bilibili, discardLogger)
 		if a.ID() != "bilibili" || a.Name() != "B 站" {
 			t.Fatalf("ID/Name = (%q, %q), want (\"bilibili\", \"B 站\")", a.ID(), a.Name())
 		}
@@ -650,7 +650,7 @@ func TestAdapterMetadataAndAuthStatus(t *testing.T) {
 	})
 
 	t.Run("已配置 SESSDATA 时上报已配置", func(t *testing.T) {
-		cfg := config.Defaults().Sources.Bilibili
+		cfg := settings.Defaults().Sources.Bilibili
 		cfg.Sessdata = "1a2b3c"
 		a := New(cfg, discardLogger)
 		got := source.NewRegistry(a).Descriptors()
@@ -756,7 +756,7 @@ func TestAdapterMetadataAndAuthStatus(t *testing.T) {
 
 func TestTargetCodec(t *testing.T) {
 	t.Parallel()
-	a := New(config.Bilibili{}, slog.New(slog.DiscardHandler))
+	a := New(settings.Bilibili{}, slog.New(slog.DiscardHandler))
 
 	validCases := []struct {
 		name   string

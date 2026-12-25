@@ -21,7 +21,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -63,7 +63,7 @@ var (
 )
 
 // New 构造弹弹play 适配器，不做网络 IO；同一进程只应有一个实例以共用全局限流器。
-func New(cfg config.DandanplaySource, logger *slog.Logger) *Adapter {
+func New(cfg settings.DandanplaySource, logger *slog.Logger) *Adapter {
 	auth := &source.AuthTracker{}
 	return &Adapter{
 		client:      newClient(cfg, logger, auth),

@@ -5,8 +5,8 @@ import (
 	"net/http"
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
@@ -45,7 +45,7 @@ type updateSyncRequest struct {
 	IntervalMs *int64 `json:"intervalMs"`
 	KeepRuns   *int64 `json:"keepRuns"`
 
-	cfg config.Sync
+	cfg settings.Sync
 }
 
 func (r *updateSyncRequest) Validate() error {
@@ -62,7 +62,7 @@ func (r *updateSyncRequest) Validate() error {
 	if *r.KeepRuns < 1 || *r.KeepRuns > math.MaxInt32 {
 		return request.InvalidParam(service.ErrInvalidSyncKeepRunsMessage)
 	}
-	r.cfg = config.Sync{
+	r.cfg = settings.Sync{
 		Interval: interval,
 		KeepRuns: int32(*r.KeepRuns),
 	}
@@ -80,7 +80,7 @@ type updateFollowRequest struct {
 	ScanIntervalMs  *int64 `json:"scanIntervalMs"`
 	CheckIntervalMs *int64 `json:"checkIntervalMs"`
 
-	parsed config.Follow
+	parsed settings.Follow
 }
 
 func (r *updateFollowRequest) Validate() error {
@@ -98,7 +98,7 @@ func (r *updateFollowRequest) Validate() error {
 	if !ok {
 		return request.InvalidParam(service.ErrInvalidFollowCheckIntervalMessage)
 	}
-	r.parsed = config.Follow{
+	r.parsed = settings.Follow{
 		ScanInterval:  scanInterval,
 		CheckInterval: checkInterval,
 	}
@@ -116,7 +116,7 @@ type updateScheduledFetchRequest struct {
 	IntervalMs *int64 `json:"intervalMs"`
 	WindowMs   *int64 `json:"windowMs"`
 
-	parsed config.ScheduledFetch
+	parsed settings.ScheduledFetch
 }
 
 func (r *updateScheduledFetchRequest) Validate() error {
@@ -134,7 +134,7 @@ func (r *updateScheduledFetchRequest) Validate() error {
 	if !ok {
 		return request.InvalidParam(service.ErrInvalidScheduledFetchWindowMessage)
 	}
-	r.parsed = config.ScheduledFetch{
+	r.parsed = settings.ScheduledFetch{
 		Interval: interval,
 		Window:   window,
 	}
@@ -155,7 +155,7 @@ type updateDanmakuFileRequest struct {
 	SeasonMaxFiles    *int   `json:"seasonMaxFiles"`
 	SeasonMaxUploadMB *int64 `json:"seasonMaxUploadMb"`
 
-	cfg config.DanmakuFile
+	cfg settings.DanmakuFile
 }
 
 func (r *updateDanmakuFileRequest) Validate() error {
@@ -163,7 +163,7 @@ func (r *updateDanmakuFileRequest) Validate() error {
 		r.SeasonMaxFiles == nil || r.SeasonMaxUploadMB == nil {
 		return request.InvalidParam(service.ErrInvalidDanmakuFileMessage)
 	}
-	r.cfg = config.DanmakuFile{
+	r.cfg = settings.DanmakuFile{
 		MaxFiles:          *r.MaxFiles,
 		MaxFileMB:         *r.MaxFileMB,
 		MaxUploadMB:       *r.MaxUploadMB,

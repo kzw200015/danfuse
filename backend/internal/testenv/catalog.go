@@ -11,9 +11,9 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
 // FakeCatalog 实现 catalog.Source 的假目录源：List 返回 Items 的清单，Items 依次产出 Items。
@@ -112,7 +112,7 @@ func Item(s *catalog.Series, warnings ...string) catalog.Item {
 func StartSync(t *testing.T, pool *pgxpool.Pool, src catalog.Source) *catalogsvc.SyncService {
 	t.Helper()
 	bg := background.NewManager()
-	svc := catalogsvc.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(config.Defaults().Sync), bg, Logger(t))
+	svc := catalogsvc.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(settings.Defaults().Sync), bg, Logger(t))
 	StartBackground(t, bg, svc)
 	return svc
 }

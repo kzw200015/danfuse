@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
 
@@ -38,7 +38,7 @@ func (s *Service) UpdateSourceBilibili(ctx context.Context, p UpdateSourceBilibi
 	var sessdata *string
 	if p.Sessdata != nil {
 		trimmed := strings.TrimSpace(*p.Sessdata)
-		if err := config.ValidateBilibiliSessdata(trimmed); err != nil {
+		if err := settings.ValidateBilibiliSessdata(trimmed); err != nil {
 			return apierr.ErrBadRequest.WithMessage(ErrInvalidBilibiliSessdataMessage)
 		}
 		sessdata = &trimmed
@@ -46,7 +46,7 @@ func (s *Service) UpdateSourceBilibili(ctx context.Context, p UpdateSourceBilibi
 	if err := validateSourceRateLimit("sources.bilibili", p.RequestsPerSecond, p.Burst, p.RequestTimeout); err != nil {
 		return err
 	}
-	if err := config.ValidatePositiveInt32("sources.bilibili.fetch_concurrency", p.FetchConcurrency); err != nil {
+	if err := settings.ValidatePositiveInt32("sources.bilibili.fetch_concurrency", p.FetchConcurrency); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidFetchConcurrencyMessage)
 	}
 
@@ -62,7 +62,7 @@ func (s *Service) UpdateSourceBilibili(ctx context.Context, p UpdateSourceBilibi
 		if err != nil {
 			return nil, fmt.Errorf("update source_bilibili_settings: %w", err)
 		}
-		saved := config.Bilibili{
+		saved := settings.Bilibili{
 			Sessdata:          row.Sessdata,
 			RequestsPerSecond: row.RequestsPerSecond,
 			Burst:             int(row.Burst),
@@ -103,7 +103,7 @@ func (s *Service) UpdateSourceBahamut(ctx context.Context, p UpdateSourceBahamut
 		if err != nil {
 			return nil, fmt.Errorf("update source_bahamut_settings: %w", err)
 		}
-		saved := config.Bahamut{
+		saved := settings.Bahamut{
 			RequestsPerSecond: row.RequestsPerSecond,
 			Burst:             int(row.Burst),
 			RequestTimeout:    millisToDuration(row.RequestTimeoutMs),
@@ -138,7 +138,7 @@ func (s *Service) UpdateSourceAnimeko(ctx context.Context, p UpdateSourceAnimeko
 		if err != nil {
 			return nil, fmt.Errorf("update source_animeko_settings: %w", err)
 		}
-		saved := config.Animeko{
+		saved := settings.Animeko{
 			BaseURL:   row.BaseUrl,
 			RateLimit: millisToDuration(row.RateLimitMs),
 			Proxy:     row.Proxy,
@@ -188,7 +188,7 @@ func (s *Service) UpdateSourceDandanplay(ctx context.Context, p UpdateSourceDand
 		if err != nil {
 			return nil, fmt.Errorf("update source_dandanplay_settings: %w", err)
 		}
-		saved := config.DandanplaySource{
+		saved := settings.DandanplaySource{
 			AppID:       row.AppID,
 			AppSecret:   row.AppSecret,
 			WithRelated: row.WithRelated,
@@ -201,24 +201,24 @@ func (s *Service) UpdateSourceDandanplay(ctx context.Context, p UpdateSourceDand
 }
 
 func validateSourceRateLimit(prefix string, rps float64, burst int, timeout time.Duration) error {
-	if err := config.ValidateRequestsPerSecond(prefix+".requests_per_second", rps); err != nil {
+	if err := settings.ValidateRequestsPerSecond(prefix+".requests_per_second", rps); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidRequestsPerSecondMessage)
 	}
-	if err := config.ValidatePositiveInt32(prefix+".burst", burst); err != nil {
+	if err := settings.ValidatePositiveInt32(prefix+".burst", burst); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidBurstMessage)
 	}
-	if err := config.ValidatePositiveDuration(prefix+".request_timeout", timeout); err != nil {
+	if err := settings.ValidatePositiveDuration(prefix+".request_timeout", timeout); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidRequestTimeoutMessage)
 	}
 	return nil
 }
 
 func normalizeSourceEndpoint(prefix, rawBaseURL string, rateLimit time.Duration, rawProxy *string) (string, *string, error) {
-	baseURL := config.NormalizeURL(rawBaseURL)
-	if err := config.ValidateHTTPURL(prefix+".base_url", baseURL); err != nil {
+	baseURL := settings.NormalizeURL(rawBaseURL)
+	if err := settings.ValidateHTTPURL(prefix+".base_url", baseURL); err != nil {
 		return "", nil, apierr.ErrBadRequest.WithMessage(ErrInvalidBaseURLMessage)
 	}
-	if err := config.ValidatePositiveDuration(prefix+".rate_limit", rateLimit); err != nil {
+	if err := settings.ValidatePositiveDuration(prefix+".rate_limit", rateLimit); err != nil {
 		return "", nil, apierr.ErrBadRequest.WithMessage(ErrInvalidRateLimitMessage)
 	}
 	proxy, err := normalizeOptionalProxy(rawProxy)
@@ -235,7 +235,7 @@ func normalizeOptionalProxy(raw *string) (*string, error) {
 		return nil, nil
 	}
 	trimmed := strings.TrimSpace(*raw)
-	if err := config.ValidateProxyURL("proxy", trimmed); err != nil {
+	if err := settings.ValidateProxyURL("proxy", trimmed); err != nil {
 		return nil, apierr.ErrBadRequest.WithMessage(ErrInvalidProxyMessage)
 	}
 	return &trimmed, nil

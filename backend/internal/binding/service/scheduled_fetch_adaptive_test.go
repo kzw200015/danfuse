@@ -11,7 +11,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -151,12 +151,12 @@ func TestScheduledFetchTieredAndConvergenceAndRateLimitBackoff(t *testing.T) {
 			logger := testenv.Logger(t)
 			bg := background.NewManager()
 			bindings := service.NewService(pool, source.NewRegistry(src), bg, logger)
-			hugeRule := config.ScheduledFetch{
+			hugeRule := settings.ScheduledFetch{
 				// 乘以 2/4/8 均会超出 int64 上限；若未做饱和钳位会回绕为负，导致 Due2/Due3/Due4 落到未来并立刻误触发拉取
 				Interval: time.Duration(math.MaxInt64 / 2),
 				Window:   60 * 24 * time.Hour,
 			}
-			sf := service.NewScheduledFetchService(pool, bindings, bg, func() config.ScheduledFetch { return hugeRule }, logger)
+			sf := service.NewScheduledFetchService(pool, bindings, bg, func() settings.ScheduledFetch { return hugeRule }, logger)
 			testenv.StartBackground(t, bg, sf)
 
 			now := time.Now()

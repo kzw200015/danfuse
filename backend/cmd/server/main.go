@@ -12,6 +12,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
@@ -50,7 +51,11 @@ func run(configPath string, migrateOnly bool) error {
 		return database.Migrate(migrateCtx, pool, log)
 	}
 
-	cfg, err := config.Load(configPath)
+	legacySettings, err := settings.LoadLegacy(configPath)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(configPath, settings.LegacyKeys()...)
 	if err != nil {
 		return err
 	}
@@ -73,7 +78,7 @@ func run(configPath string, migrateOnly bool) error {
 		}
 	}
 
-	initialSettings, err := settingssvc.Bootstrap(ctx, pool, cfg, log)
+	initialSettings, err := settingssvc.Bootstrap(ctx, pool, legacySettings, log)
 	if err != nil {
 		return err
 	}

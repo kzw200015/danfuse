@@ -17,7 +17,7 @@ import (
 	"strings"
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
 type Source struct {
@@ -29,7 +29,7 @@ type Source struct {
 var _ catalog.Source = (*Source)(nil)
 
 // New 只保存配置，不连 Jellyfin：Jellyfin 没开时 danfuse 也要能启动。
-func New(cfg config.Jellyfin) *Source {
+func New(cfg settings.Jellyfin) *Source {
 	return &Source{
 		client:    &client{baseURL: cfg.URL, apiKey: cfg.APIKey, listTimeout: cfg.ListTimeout, posterTimeout: cfg.PosterTimeout},
 		libraries: cfg.Libraries,
@@ -74,7 +74,7 @@ func (s *Source) Link(sourceID string) catalog.Link {
 }
 
 // ListLibraries 探测 Jellyfin 连通性并返回全部媒体库（按名称排序，标注类型是否适用于同步）。
-func ListLibraries(ctx context.Context, cfg config.Jellyfin) ([]catalog.Library, error) {
+func ListLibraries(ctx context.Context, cfg settings.Jellyfin) ([]catalog.Library, error) {
 	c := &client{
 		baseURL:       cfg.URL,
 		apiKey:        cfg.APIKey,

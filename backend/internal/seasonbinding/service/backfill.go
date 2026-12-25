@@ -12,9 +12,9 @@ import (
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
+	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -131,7 +131,7 @@ func (s *Service) tryBackfillLease(ctx context.Context, id int64) (*database.Lea
 // 列出之后才检查过的（拿到租约之后再确认一次）也跳过，同一个季绑定不会重复补建。
 // 与同步不耦合：新集靠"这一季里有集晚于上次检查时间建出"在一个扫描间隔内被发现。
 // 有到期的季绑定时，扫描做完记一条 "follow scan finished"：到期几个、补建了几个、跳过了几个；没有到期的不记，免得每次扫描一条。
-func (s *Service) scan(ctx context.Context, cfg config.Follow) {
+func (s *Service) scan(ctx context.Context, cfg settings.Follow) {
 	start := time.Now()
 	due, err := s.q.ListDueSeasonBindings(ctx, followDueParams(cfg, nil))
 	if err != nil {
@@ -215,7 +215,7 @@ func dueReasons(d dao.ListDueSeasonBindingsRow) []string {
 
 // followDueParams 按现在的时间和追更的检查周期（follow.check_interval）判定追更是否到期的参数；
 // id 不为 nil 时只判定这一个季绑定。
-func followDueParams(cfg config.Follow, id *int64) dao.ListDueSeasonBindingsParams {
+func followDueParams(cfg settings.Follow, id *int64) dao.ListDueSeasonBindingsParams {
 	now := time.Now()
 	return dao.ListDueSeasonBindingsParams{
 		ID:        id,

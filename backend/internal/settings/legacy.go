@@ -1,4 +1,4 @@
-package config
+package settings
 
 import (
 	"errors"
@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/spf13/viper"
+
+	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 )
 
 // LegacyGroup 标识一组可自动迁入数据库的遗留业务配置。
@@ -112,6 +114,57 @@ var legacyGroupSpecs = []legacyGroupSpec{
 	},
 }
 
+// LegacyKeys 返回所有合法的遗留业务 YAML 键名清单，供 config.Load 校验未知键时一并放行。
+func LegacyKeys() []string {
+	var keys []string
+	for _, spec := range legacyGroupSpecs {
+		keys = append(keys, spec.keys...)
+	}
+	return keys
+}
+
+// LoadLegacy 从可选配置文件与环境变量兼容加载遗留业务配置并探测非空残留，供启动期 Bootstrap 按行存在判定自动迁库。
+// 加载期仅拦截已废弃的顶层 bilibili 键与 DANFUSE_BILIBILI_* 环境变量；其余 10 组遗留配置按组延迟校验，不阻断已迁库实例启动。
+func LoadLegacy(path string) (*Config, error) {
+	if err := checkLegacyEnv(); err != nil {
+		return nil, err
+	}
+
+	var fileViper *viper.Viper
+	if path != "" {
+		fileViper = viper.New()
+		fileViper.SetConfigFile(path)
+		if err := fileViper.ReadInConfig(); err != nil {
+			return nil, fmt.Errorf("read config %s: %w", path, err)
+		}
+		if err := checkLegacyBilibiliYAML(fileViper); err != nil {
+			return nil, err
+		}
+	}
+
+	v := viper.New()
+	setDefaults(v)
+	v.SetEnvPrefix(config.EnvPrefix)
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	v.AutomaticEnv()
+	if fileViper != nil {
+		if err := v.MergeConfigMap(fileViper.AllSettings()); err != nil {
+			return nil, fmt.Errorf("merge config %s: %w", path, err)
+		}
+	}
+
+	cfg := Defaults()
+	decodeErrs := cfg.decodeLegacyGroups(v)
+	residuals := detectLegacyResiduals(fileViper)
+	if len(residuals) > 0 || len(decodeErrs) > 0 {
+		cfg.Legacy = LegacyState{
+			residuals:  residuals,
+			decodeErrs: decodeErrs,
+		}
+	}
+	return &cfg, nil
+}
+
 // LegacyState 记录兼容解析遗留业务配置时的探测结果与按组解码错误。
 // 仅在目标设置表尚未写入行（首次迁库）时校验对应组；已有行时跳过导入，若存在非空残留则汇总记录 WARN。
 type LegacyState struct {
@@ -192,7 +245,7 @@ func (c *Config) ValidateLegacyGroup(group LegacyGroup) error {
 	case LegacyGroupDanmakuFile:
 		return c.DanmakuFile.Validate()
 	default:
-		return fmt.Errorf("config: unknown legacy group %q", group)
+		return fmt.Errorf("settings: unknown legacy group %q", group)
 	}
 }
 
@@ -202,7 +255,7 @@ func decodeLegacyGroup[W any](v *viper.Viper, group LegacyGroup, errs *map[Legac
 		if *errs == nil {
 			*errs = make(map[LegacyGroup]error)
 		}
-		(*errs)[group] = fmt.Errorf("config: decode %s: %w", group, err)
+		(*errs)[group] = fmt.Errorf("settings: decode %s: %w", group, err)
 		return
 	}
 	apply(dst)
@@ -298,7 +351,7 @@ func detectLegacyResiduals(fileViper *viper.Viper) map[LegacyGroup]bool {
 	for _, spec := range legacyGroupSpecs {
 		found := false
 		for _, key := range spec.keys {
-			envKey := envPrefix + "_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
+			envKey := config.EnvPrefix + "_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
 			if val, ok := os.LookupEnv(envKey); ok && strings.TrimSpace(val) != "" {
 				found = true
 				break
@@ -346,47 +399,11 @@ func hasNonEmptyYAMLValue(v any) bool {
 	}
 }
 
-func validateKnownYAMLKeys(fileViper *viper.Viper) error {
-	// viper.AllSettings 会跳过值为 null 的键，而 AllKeys 会跳过空映射 {}，两者必须互补检查。
-	allKeys := fileViper.AllKeys()
-	slices.Sort(allKeys)
-	for _, key := range allKeys {
-		if !knownLeaves[key] && !knownPrefixes[key] {
-			return fmt.Errorf("unmarshal config: unknown config key %q", key)
-		}
-	}
-	return walkYAMLSettings("", fileViper.AllSettings())
-}
-
-func walkYAMLSettings(prefix string, m map[string]any) error {
-	keys := slices.Sorted(maps.Keys(m))
-	for _, k := range keys {
-		full := k
-		if prefix != "" {
-			full = prefix + "." + k
-		}
-		val := m[k]
-		if sub, ok := val.(map[string]any); ok {
-			if !knownPrefixes[full] {
-				return fmt.Errorf("unmarshal config: unknown config key %q", full)
-			}
-			if err := walkYAMLSettings(full, sub); err != nil {
-				return err
-			}
-			continue
-		}
-		if !knownLeaves[full] && !knownPrefixes[full] {
-			return fmt.Errorf("unmarshal config: unknown config key %q", full)
-		}
-	}
-	return nil
-}
-
 // checkLegacyBilibiliYAML 拦截配置文件里已废弃的顶层 bilibili 键。
 func checkLegacyBilibiliYAML(fileViper *viper.Viper) error {
 	// viper 的 AllKeys 会跳过空映射（bilibili: {}），InConfig 与 AllKeys 合并拦截。
 	if fileViper.InConfig("bilibili") || slices.Contains(fileViper.AllKeys(), "bilibili") {
-		return errors.New(`config: legacy top-level key "bilibili" is no longer supported; use "sources.bilibili" instead`)
+		return errors.New(`settings: legacy top-level key "bilibili" is no longer supported; use "sources.bilibili" instead`)
 	}
 	return nil
 }
@@ -396,11 +413,11 @@ func checkLegacyBilibiliYAML(fileViper *viper.Viper) error {
 func checkLegacyEnv() error {
 	env := os.Environ()
 	slices.Sort(env)
-	legacyPrefix := envPrefix + "_BILIBILI_"
+	legacyPrefix := config.EnvPrefix + "_BILIBILI_"
 	for _, entry := range env {
 		key, val, ok := strings.Cut(entry, "=")
 		if ok && strings.HasPrefix(key, legacyPrefix) && val != "" {
-			return fmt.Errorf("config: legacy environment variable %s is no longer supported; use %s_SOURCES_BILIBILI_* instead", key, envPrefix)
+			return fmt.Errorf("settings: legacy environment variable %s is no longer supported; use %s_SOURCES_BILIBILI_* instead", key, config.EnvPrefix)
 		}
 	}
 	return nil
