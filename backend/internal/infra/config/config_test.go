@@ -97,6 +97,8 @@ func TestLoadRejectsUnknownKey(t *testing.T) {
 	}{
 		{"启动配置未知键", "server:\n  unknown_option: 5s\ndatabase:\n  dsn: " + dsn + "\n", nil, "unknown_option"},
 		{"顶层未知空值", "unknown_section:\ndatabase:\n  dsn: " + dsn + "\n", nil, "unknown_section"},
+		{"顶层未知空映射", "unknown_section: {}\ndatabase:\n  dsn: " + dsn + "\n", nil, "unknown_section"},
+		{"子键未知空值", "server:\n  unknown_null:\ndatabase:\n  dsn: " + dsn + "\n", nil, "unknown_null"},
 		{"未放行的额外键", "legacy:\n  key: 1\ndatabase:\n  dsn: " + dsn + "\n", nil, "legacy"},
 		{"放行列表外的子键", "legacy:\n  bad: 1\ndatabase:\n  dsn: " + dsn + "\n", []string{"legacy.good"}, "legacy.bad"},
 		{"放行列表内的键允许", "legacy:\n  good: 1\ndatabase:\n  dsn: " + dsn + "\n", []string{"legacy.good"}, ""},

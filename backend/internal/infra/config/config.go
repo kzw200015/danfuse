@@ -3,14 +3,17 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/viper"
+	"go.yaml.in/yaml/v3"
 )
 
 // EnvPrefix 环境变量前缀，例如 DANFUSE_DATABASE_DSN 覆盖 database.dsn。
@@ -70,24 +73,20 @@ func Defaults() Config {
 }
 
 // Load 读取并校验启动配置（server、log、database）。path 为空时仅使用默认值和环境变量。
-// extraKnownKeys 可附加放行的额外点分 YAML 键名（例如遗留业务配置键），其余未知键一律 fail-fast 报错。
+// extraKnownKeys 可附加放行的额外点分 YAML 键名（例如遗留业务配置键），其余未知键（含 null 值与空映射）一律 fail-fast 报错。
 func Load(path string, extraKnownKeys ...string) (*Config, error) {
-	var fileViper *viper.Viper
+	v := newBaseViper()
 	if path != "" {
-		fileViper = viper.New()
-		fileViper.SetConfigFile(path)
-		if err := fileViper.ReadInConfig(); err != nil {
+		data, err := os.ReadFile(path)
+		if err != nil {
 			return nil, fmt.Errorf("read config %s: %w", path, err)
 		}
-		if err := validateKnownYAMLKeys(fileViper, extraKnownKeys); err != nil {
+		if err := validateKnownYAMLKeys(data, extraKnownKeys); err != nil {
 			return nil, err
 		}
-	}
-
-	v := newBaseViper()
-	if fileViper != nil {
-		if err := v.MergeConfigMap(fileViper.AllSettings()); err != nil {
-			return nil, fmt.Errorf("merge config %s: %w", path, err)
+		v.SetConfigType("yaml")
+		if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
+			return nil, fmt.Errorf("read config %s: %w", path, err)
 		}
 	}
 
@@ -234,7 +233,7 @@ func (d Database) validate() error {
 	return nil
 }
 
-func validateKnownYAMLKeys(fileViper *viper.Viper, extraKnownKeys []string) error {
+func validateKnownYAMLKeys(data []byte, extraKnownKeys []string) error {
 	knownLeaves := make(map[string]bool, len(startupKeys)+len(extraKnownKeys))
 	knownPrefixes := make(map[string]bool)
 	addKey := func(key string) {
@@ -251,26 +250,22 @@ func validateKnownYAMLKeys(fileViper *viper.Viper, extraKnownKeys []string) erro
 		addKey(key)
 	}
 
-	// viper.AllSettings 会跳过值为 null 的键，而 AllKeys 会跳过空映射 {}，两者必须互补检查。
-	allKeys := fileViper.AllKeys()
-	slices.Sort(allKeys)
-	for _, key := range allKeys {
-		if !knownLeaves[key] && !knownPrefixes[key] {
-			return fmt.Errorf("unmarshal config: unknown config key %q", key)
-		}
+	var raw map[string]any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return fmt.Errorf("unmarshal config: %w", err)
 	}
-	return walkYAMLSettings("", fileViper.AllSettings(), knownLeaves, knownPrefixes)
+	return walkYAMLSettings("", raw, knownLeaves, knownPrefixes)
 }
 
 func walkYAMLSettings(prefix string, m map[string]any, knownLeaves, knownPrefixes map[string]bool) error {
 	keys := slices.Sorted(maps.Keys(m))
 	for _, k := range keys {
-		full := k
+		lower := strings.ToLower(k)
+		full := lower
 		if prefix != "" {
-			full = prefix + "." + k
+			full = prefix + "." + lower
 		}
-		val := m[k]
-		if sub, ok := val.(map[string]any); ok {
+		if sub, ok := m[k].(map[string]any); ok {
 			if !knownPrefixes[full] {
 				return fmt.Errorf("unmarshal config: unknown config key %q", full)
 			}
