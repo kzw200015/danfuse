@@ -36,7 +36,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceDandanplay(set) = %v", err)
 	}
-	got := svc.SourceDandanplay()
+	got := svc.Current().Sources.Dandanplay
 	want := config.DandanplaySource{
 		AppID:       initialID,
 		AppSecret:   initialSecret,
@@ -60,7 +60,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceDandanplay(keep) = %v", err)
 	}
-	got = svc.SourceDandanplay()
+	got = svc.Current().Sources.Dandanplay
 	want = config.DandanplaySource{
 		AppID:       initialID,
 		AppSecret:   initialSecret,
@@ -83,7 +83,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 		t.Fatalf("UpdateSourceDandanplay(update secret only) = %v", err)
 	}
 	want.AppSecret = "dd-app-secret-2"
-	if diff := cmp.Diff(want, svc.SourceDandanplay()); diff != "" {
+	if diff := cmp.Diff(want, svc.Current().Sources.Dandanplay); diff != "" {
 		t.Fatalf("SourceDandanplay(secret only) (-want +got):\n%s", diff)
 	}
 
@@ -139,7 +139,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 			}
 		})
 	}
-	if diff := cmp.Diff(want, svc.SourceDandanplay()); diff != "" {
+	if diff := cmp.Diff(want, svc.Current().Sources.Dandanplay); diff != "" {
 		t.Fatalf("非法更新不应改动已存配置 (-want +got):\n%s", diff)
 	}
 
@@ -154,7 +154,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceDandanplay(clear) = %v", err)
 	}
-	got = svc.SourceDandanplay()
+	got = svc.Current().Sources.Dandanplay
 	if got.AppID != "" || got.AppSecret != "" || got.Proxy != "" || got.WithRelated {
 		t.Errorf("清空后 got = %+v, want empty creds/proxy and withRelated=false", got)
 	}

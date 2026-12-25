@@ -77,6 +77,10 @@ export function DandanplaySourceForm({ config }: { config: DandanplaySourceConfi
       queryClient.setQueryData(settingsKeys.detail, next)
       const nextCfg = next.sources.find((s) => s.id === 'dandanplay')?.dandanplay
       if (nextCfg) {
+        setPrevSig(configSignature(nextCfg))
+        setWithRelatedDraft(nextCfg.withRelated)
+        setBaseUrlDraft(nextCfg.baseUrl)
+        setRateLimitDraft(String(nextCfg.rateLimitMs))
         setProxyDraft(initialProxyDraft(nextCfg.proxy, nextCfg.proxyHasCredentials))
       }
       setAppIdDraft('')

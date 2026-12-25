@@ -20,17 +20,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
-func newBootstrappedSettings(t *testing.T, pool *pgxpool.Pool, opts ...settingssvc.Option) *settingssvc.Service {
-	t.Helper()
-	defaults := config.Defaults()
-	snap, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.Logger(t))
-	if err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
-	return settingssvc.NewService(pool, nil, snap, testenv.Logger(t), opts...)
-}
-
-// TestCacheCurrentImmutability 验证 Current() 与 CatalogSource() 返回切片副本，外部修改不污染内存快照。
+// TestCacheCurrentImmutability 验证 Current() 返回切片副本，外部修改不污染内存快照。
 func TestCacheCurrentImmutability(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
@@ -52,8 +42,8 @@ func TestCacheCurrentImmutability(t *testing.T) {
 
 	snap := svc.Current()
 	snap.CatalogSource.Jellyfin.Libraries[0] = "MUTATED"
-	cs := svc.CatalogSource()
-	cs.Jellyfin.Libraries[1] = "MUTATED2"
+	snap2 := svc.Current()
+	snap2.CatalogSource.Jellyfin.Libraries[1] = "MUTATED2"
 
 	again := svc.Current()
 	want := []string{"番剧", "电影"}
@@ -178,7 +168,7 @@ func TestPeriodicRefreshConvergesAndPreservesCacheOnError(t *testing.T) {
 		if got := svc.DandanplayToken(); got != "peer-tok" {
 			t.Errorf("after 1m refresh: token = %q, want peer-tok", got)
 		}
-		if got := svc.ChConvertPolicy(); got != chconvert.PolicySimplified {
+		if got := svc.Current().ChConvert; got != chconvert.PolicySimplified {
 			t.Errorf("after 1m refresh: chConvert = %q, want simplified", got)
 		}
 		if tokenNotifies.Load() != 1 || chNotifies.Load() != 1 || syncNotifies.Load() != 0 {

@@ -1037,7 +1037,7 @@ func insertRun(t *testing.T, pool *pgxpool.Pool, status string, startedAt time.T
 // dynamicFakeCatalogSource 根据 settings 内存快照实时决定是否返回 fake 目录源。
 func dynamicFakeCatalogSource(settings *settingssvc.Service, fake catalog.Source) catalog.SourceProvider {
 	return func() catalog.Source {
-		if settings.CatalogSource().Kind == "" {
+		if settings.Current().CatalogSource.Kind == "" {
 			return nil
 		}
 		return fake

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -206,10 +207,22 @@ func scheduledFetchDueParams(rule config.ScheduledFetch, id *int64) dao.ListDueS
 		Tier2After:   now.Add(-7 * 24 * time.Hour),
 		Tier3After:   now.Add(-14 * 24 * time.Hour),
 		Due1:         now.Add(-base),
-		Due2:         now.Add(-2 * base),
-		Due3:         now.Add(-4 * base),
-		Due4:         now.Add(-8 * base),
+		Due2:         now.Add(-safeMulDuration(base, 2)),
+		Due3:         now.Add(-safeMulDuration(base, 4)),
+		Due4:         now.Add(-safeMulDuration(base, 8)),
 	}
+}
+
+// safeMulDuration 计算 n * d，溢出 time.Duration（int64）时饱和钳位到 math.MaxInt64，
+// 防止回绕为负值后经 now.Add(-...) 变成未来时间而误判为到期。
+func safeMulDuration(d time.Duration, n int64) time.Duration {
+	if d <= 0 || n <= 0 {
+		return 0
+	}
+	if int64(d) > math.MaxInt64/n {
+		return math.MaxInt64
+	}
+	return time.Duration(int64(d) * n)
 }
 
 // fetchOne 重新拉取一个到期的绑定。拉取之前用同一条查询按当时的时间再确认一次仍然到期：列出之后它可能刚被手动重新拉取过，

@@ -1537,4 +1537,287 @@ describe('设置页', () => {
     fireEvent.click(await screen.findByRole('button', { name: '绑定链接' }))
     expect(screen.queryByRole('tab', { name: '搜索源' })).not.toBeInTheDocument()
   })
+
+  it('定时拉取、追更与弹幕文件卡片在非整单位或极小时长下保留原精确秒数，且规整后值不变时重置草稿与 dirty', async () => {
+    let current = settings({
+      scheduledFetch: { interval: 1200, window: 28800 },
+      follow: { scanInterval: 20, checkInterval: 1200 },
+    })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateScheduledFetchSettings).mockImplementation(async (sf) => {
+      current = settings({ ...current, scheduledFetch: sf })
+      return structuredClone(current)
+    })
+    vi.mocked(updateFollowSettings).mockImplementation(async (follow) => {
+      current = settings({ ...current, follow })
+      return structuredClone(current)
+    })
+    vi.mocked(updateDanmakuFileSettings).mockImplementation(async (df) => {
+      current = settings({
+        ...current,
+        danmakuFile: { ...current.danmakuFile, ...df },
+      })
+      return structuredClone(current)
+    })
+
+    renderRoutes('/settings')
+    const page = await screen.findByRole('main')
+
+    // 1. 定时拉取：interval=1200s（20m -> 0.3333h）、window=28800s（8h -> 0.3333d）
+    const sfCard = await within(page).findByRole('region', { name: '定时拉取' })
+    fireEvent.click(within(sfCard).getByRole('button', { name: /定时拉取/ }))
+    const sfWindow = within(sfCard).getByLabelText('有效窗口')
+    const sfSave = within(sfCard).getByRole('button', { name: '保存' })
+
+    // 仅改有效窗口为 1 天：未改动的 1200s 精确保留
+    fireEvent.change(sfWindow, { target: { value: '1' } })
+    fireEvent.click(sfSave)
+    await waitFor(() =>
+      expect(updateScheduledFetchSettings).toHaveBeenCalledWith({
+        interval: 1200,
+        window: 86400,
+      }),
+    )
+
+    // 等价输入 "1.0" 保存后后端仍返回 86400：草稿归回 "1" 且按钮禁用
+    fireEvent.change(sfWindow, { target: { value: '1.0' } })
+    expect(sfSave).toBeEnabled()
+    fireEvent.click(sfSave)
+    await waitFor(() => expect(sfWindow).toHaveValue(1))
+    expect(sfSave).toBeDisabled()
+
+    // 2. 追更：scanInterval=20s（0.3333m）、checkInterval=1200s（20m -> 0.3333h）
+    const followCard = await within(page).findByRole('region', { name: '季绑定追更' })
+    fireEvent.click(within(followCard).getByRole('button', { name: /季绑定追更/ }))
+    const scanInput = within(followCard).getByLabelText('后台扫描间隔')
+    const checkInput = within(followCard).getByLabelText('合集检查周期')
+    const followSave = within(followCard).getByRole('button', { name: '保存' })
+
+    // 仅改合集检查周期为 6 小时：未改动的 20s 精确保留
+    fireEvent.change(checkInput, { target: { value: '6' } })
+    fireEvent.click(followSave)
+    await waitFor(() =>
+      expect(updateFollowSettings).toHaveBeenCalledWith({
+        scanInterval: 20,
+        checkInterval: 21600,
+      }),
+    )
+
+    // 输入等价文本 "6.0" 后后端仍返回 21600：草稿归回 "6" 且保存按钮归禁用
+    fireEvent.change(checkInput, { target: { value: '6.0' } })
+    expect(followSave).toBeEnabled()
+    fireEvent.click(followSave)
+    await waitFor(() => expect(checkInput).toHaveValue(6))
+    expect(followSave).toBeDisabled()
+    expect(scanInput).toHaveValue(0.3333)
+
+    // 3. 弹幕文件上传上限：带空格的等价输入 " 50 " 保存规整后归回 "50" 且 dirty 归 false
+    const dfCard = await within(page).findByRole('region', { name: '弹幕文件上传上限' })
+    fireEvent.click(within(dfCard).getByRole('button', { name: /弹幕文件上传上限/ }))
+    const maxFilesInput = within(dfCard).getByLabelText('单次最多文件数')
+    const dfSave = within(dfCard).getByRole('button', { name: '保存' })
+    fireEvent.change(maxFilesInput, { target: { value: ' 50 ' } })
+    expect(dfSave).toBeEnabled()
+    fireEvent.click(dfSave)
+    await waitFor(() => expect(maxFilesInput).toHaveValue('50'))
+    expect(dfSave).toBeDisabled()
+  })
+
+  it('定时拉取有效窗口为极小正值（4s 格式化为 0 天）时仅改基础间隔不得把窗口篡改为 0', async () => {
+    let current = settings({ scheduledFetch: { interval: 43200, window: 4 } })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateScheduledFetchSettings).mockImplementation(async (sf) => {
+      current = settings({ ...current, scheduledFetch: sf })
+      return structuredClone(current)
+    })
+
+    renderRoutes('/settings')
+    const page = await screen.findByRole('main')
+    const sfCard = await within(page).findByRole('region', { name: '定时拉取' })
+    fireEvent.click(within(sfCard).getByRole('button', { name: /定时拉取/ }))
+    fireEvent.change(within(sfCard).getByLabelText('基础间隔'), { target: { value: '6' } })
+    fireEvent.click(within(sfCard).getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(updateScheduledFetchSettings).toHaveBeenCalledWith({
+        interval: 21600,
+        window: 4,
+      }),
+    )
+  })
+
+  it('B 站表单启用 noValidate、支持极小合法速率，且各源表单在后端规整后值不变时同步重置草稿与 dirty', async () => {
+    let current = settings({
+      sources: [
+        {
+          id: 'bilibili',
+          name: 'B 站',
+          capabilities: { link: true, collectionLink: true, search: false },
+          auth: null,
+          bilibili: {
+            sessdataConfigured: false,
+            requestsPerSecond: 3,
+            burst: 10,
+            fetchConcurrency: 10,
+            requestTimeout: 10,
+          },
+        },
+        {
+          id: 'bahamut',
+          name: '动画疯',
+          capabilities: { link: true, collectionLink: true, search: true },
+          auth: null,
+          bahamut: {
+            requestsPerSecond: 2,
+            burst: 5,
+            requestTimeout: 10,
+            proxy: '',
+            proxyHasCredentials: false,
+          },
+        },
+        {
+          id: 'animeko',
+          name: 'Animeko',
+          capabilities: { link: true, collectionLink: true, search: false },
+          auth: null,
+          animeko: {
+            baseUrl: 'https://api.animeko.org',
+            rateLimitMs: 200,
+            proxy: '',
+            proxyHasCredentials: false,
+          },
+        },
+        {
+          id: 'dandanplay',
+          name: '弹弹play',
+          capabilities: { link: false, collectionLink: true, search: true },
+          auth: null,
+          dandanplay: {
+            appIdConfigured: false,
+            appSecretConfigured: false,
+            withRelated: true,
+            baseUrl: 'https://api.dandanplay.net',
+            rateLimitMs: 200,
+            proxy: '',
+            proxyHasCredentials: false,
+          },
+        },
+      ],
+    })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateBilibiliSourceSettings).mockImplementation(async (params) => {
+      current = settings({
+        ...current,
+        sources: current.sources.map((s) =>
+          s.id === 'bilibili'
+            ? {
+                ...s,
+                bilibili: {
+                  sessdataConfigured: false,
+                  requestsPerSecond: params.requestsPerSecond,
+                  burst: params.burst,
+                  fetchConcurrency: params.fetchConcurrency,
+                  requestTimeout: params.requestTimeout,
+                },
+              }
+            : s,
+        ),
+      })
+      return structuredClone(current)
+    })
+    vi.mocked(updateBahamutSourceSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateAnimekoSourceSettings).mockImplementation(async (params) => {
+      const normalized = params.baseUrl.replace(/\/+$/, '')
+      current = settings({
+        ...current,
+        sources: current.sources.map((s) =>
+          s.id === 'animeko'
+            ? {
+                ...s,
+                animeko: { ...s.animeko!, baseUrl: normalized, rateLimitMs: params.rateLimitMs },
+              }
+            : s,
+        ),
+      })
+      return structuredClone(current)
+    })
+    vi.mocked(updateDandanplaySourceSettings).mockImplementation(async (params) => {
+      const normalized = params.baseUrl.replace(/\/+$/, '')
+      current = settings({
+        ...current,
+        sources: current.sources.map((s) =>
+          s.id === 'dandanplay'
+            ? {
+                ...s,
+                dandanplay: {
+                  ...s.dandanplay!,
+                  baseUrl: normalized,
+                  rateLimitMs: params.rateLimitMs,
+                },
+              }
+            : s,
+        ),
+      })
+      return structuredClone(current)
+    })
+
+    renderRoutes('/settings')
+    const page = await screen.findByRole('main')
+
+    // 1. B 站：具备 noValidate；0 走中文 ErrorNote；0.005 合法正小数正常提交；"10.0" 保存规整后归回 "10" 且 dirty=false
+    const biliCard = await within(page).findByRole('region', { name: 'B 站' })
+    expect(biliCard.querySelector('form')).toHaveAttribute('novalidate')
+    const biliRps = within(biliCard).getByLabelText('平均请求速率')
+    const biliTimeout = within(biliCard).getByLabelText('单次请求超时')
+    const biliSave = within(biliCard).getByRole('button', { name: '保存' })
+
+    fireEvent.change(biliRps, { target: { value: '0' } })
+    fireEvent.click(biliSave)
+    expect(await within(biliCard).findByRole('alert')).toHaveTextContent(
+      '平均请求速率必须为大于 0 的数值',
+    )
+    expect(updateBilibiliSourceSettings).not.toHaveBeenCalled()
+
+    fireEvent.change(biliRps, { target: { value: '0.005' } })
+    fireEvent.change(biliTimeout, { target: { value: '10.0' } })
+    fireEvent.click(biliSave)
+    await waitFor(() =>
+      expect(updateBilibiliSourceSettings).toHaveBeenCalledWith({
+        requestsPerSecond: 0.005,
+        burst: 10,
+        fetchConcurrency: 10,
+        requestTimeout: 10,
+      }),
+    )
+    await waitFor(() => expect(biliTimeout).toHaveValue(10))
+    expect(biliSave).toBeDisabled()
+
+    // 2. 动画疯：输入 "10.0" 保存后后端仍返回 10，草稿重置且按钮禁用
+    const bahaCard = within(page).getByRole('region', { name: '动画疯' })
+    const bahaTimeout = within(bahaCard).getByLabelText('单次请求超时')
+    const bahaSave = within(bahaCard).getByRole('button', { name: '保存' })
+    fireEvent.change(bahaTimeout, { target: { value: '10.0' } })
+    fireEvent.click(bahaSave)
+    await waitFor(() => expect(bahaTimeout).toHaveValue(10))
+    expect(bahaSave).toBeDisabled()
+
+    // 3. Animeko：末尾斜杠经后端规整去掉后值不变，输入框立即回到规整值且按钮禁用
+    const aniCard = within(page).getByRole('region', { name: 'Animeko' })
+    const aniUrl = within(aniCard).getByLabelText('服务端地址')
+    const aniSave = within(aniCard).getByRole('button', { name: '保存' })
+    fireEvent.change(aniUrl, { target: { value: 'https://api.animeko.org/' } })
+    expect(aniSave).toBeEnabled()
+    fireEvent.click(aniSave)
+    await waitFor(() => expect(aniUrl).toHaveValue('https://api.animeko.org'))
+    expect(aniSave).toBeDisabled()
+
+    // 4. 弹弹play：末尾斜杠经后端规整去掉后值不变，输入框立即回到规整值且按钮禁用
+    const ddCard = within(page).getByRole('region', { name: '弹弹play' })
+    const ddUrl = within(ddCard).getByLabelText('服务端地址')
+    const ddSave = within(ddCard).getByRole('button', { name: '保存' })
+    fireEvent.change(ddUrl, { target: { value: 'https://api.dandanplay.net/' } })
+    expect(ddSave).toBeEnabled()
+    fireEvent.click(ddSave)
+    await waitFor(() => expect(ddUrl).toHaveValue('https://api.dandanplay.net'))
+    expect(ddSave).toBeDisabled()
+  })
 })

@@ -24,8 +24,8 @@ func TestUpdateChConvert(t *testing.T) {
 		if err := svc.UpdateChConvert(t.Context(), policy); err != nil {
 			t.Fatalf("UpdateChConvert(%q) = %v", policy, err)
 		}
-		if got := svc.ChConvertPolicy(); got != policy {
-			t.Errorf("ChConvertPolicy() = %q, want %q", got, policy)
+		if got := svc.Current().ChConvert; got != policy {
+			t.Errorf("Current().ChConvert = %q, want %q", got, policy)
 		}
 	}
 

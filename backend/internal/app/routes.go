@@ -12,6 +12,7 @@ import (
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
+	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	logshandler "github.com/kzw200015/danfuse/backend/internal/logs/handler"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
@@ -187,24 +188,30 @@ func (h Handlers) registerDandan(maxBodyBytes int64) server.RegisterFunc {
 			h.Dandan.CORS,
 		)
 
-		mountV2 := func(sub chi.Router) {
-			sub.Use(chimiddleware.Compress(5))
-			sub.Post("/match", s.Handle(h.Dandan.Match))
-			sub.Get("/search/episodes", s.Handle(h.Dandan.SearchEpisodes))
-			sub.Get("/search/anime", s.Handle(h.Dandan.SearchAnime))
-			sub.Get("/bangumi/{bangumiId}", s.Handle(h.Dandan.Bangumi))
-			sub.Get("/comment/{episodeId}", s.Handle(h.Dandan.Comment))
-			sub.Get("/related/{episodeId}", s.Handle(h.Dandan.Related))
+		notFound := http.HandlerFunc(s.NotFound)
+		methodNotAllowed := s.Handle(func(http.ResponseWriter, *http.Request) error {
+			return apierr.ErrMethodNotAllowed
+		})
+		mountV2 := func(sub chi.Router, tokenMW func(http.Handler) http.Handler) {
+			// 错误令牌（或未启用/已启用令牌状态不匹配）的非法方法请求同样返回 404，避免通过 405 探测路径；
+			// 令牌校验通过后的非法方法请求仍正常返回 405。
+			sub.MethodNotAllowed(tokenMW(methodNotAllowed).ServeHTTP)
+			sub.Group(func(g chi.Router) {
+				g.Use(tokenMW, chimiddleware.Compress(5))
+				g.Post("/match", s.Handle(h.Dandan.Match))
+				g.Get("/search/episodes", s.Handle(h.Dandan.SearchEpisodes))
+				g.Get("/search/anime", s.Handle(h.Dandan.SearchAnime))
+				g.Get("/bangumi/{bangumiId}", s.Handle(h.Dandan.Bangumi))
+				g.Get("/comment/{episodeId}", s.Handle(h.Dandan.Comment))
+				g.Get("/related/{episodeId}", s.Handle(h.Dandan.Related))
+			})
 		}
 
-		notFound := http.HandlerFunc(s.NotFound)
 		r.Route("/api/v2", func(sub chi.Router) {
-			sub.Use(h.Dandan.RequireNoToken(notFound))
-			mountV2(sub)
+			mountV2(sub, h.Dandan.RequireNoToken(notFound))
 		})
 		r.Route("/{token}/api/v2", func(sub chi.Router) {
-			sub.Use(h.Dandan.RequireToken(notFound))
-			mountV2(sub)
+			mountV2(sub, h.Dandan.RequireToken(notFound))
 		})
 	}
 }

@@ -16,8 +16,9 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { settingsKeys } from '@/hooks/use-settings'
 
+import { formatUnit, parsePositiveInt, parseSeconds, SECONDS_PER_HOUR } from './form-utils'
+
 const DEFAULT_INTERVAL_HOURS = '24'
-const MAX_INTERVAL_SECONDS = 365 * 24 * 3600
 const MAX_INT32 = 2147483647
 
 interface SyncDraft {
@@ -28,7 +29,7 @@ interface SyncDraft {
 
 function secondsToHoursInput(seconds: number): string {
   if (seconds <= 0) return DEFAULT_INTERVAL_HOURS
-  return String(Number((seconds / 3600).toFixed(6)))
+  return formatUnit(seconds, SECONDS_PER_HOUR, 6)
 }
 
 function draftFromSettings(sync: SyncSettings): SyncDraft {
@@ -39,28 +40,6 @@ function draftFromSettings(sync: SyncSettings): SyncDraft {
   }
 }
 
-function sameDraft(a: SyncDraft, b: SyncDraft): boolean {
-  return a.enabled === b.enabled && a.intervalHours === b.intervalHours && a.keepRuns === b.keepRuns
-}
-
-function parseHoursToSeconds(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (trimmed === '') return null
-  const hours = Number(trimmed)
-  if (!Number.isFinite(hours) || hours <= 0) return null
-  const seconds = Math.round(hours * 3600 * 1000) / 1000
-  if (seconds < 0.001 || seconds > MAX_INTERVAL_SECONDS) return null
-  return seconds
-}
-
-function parsePositiveInt(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (!/^[1-9]\d*$/.test(trimmed)) return null
-  const num = Number(trimmed)
-  if (!Number.isSafeInteger(num) || num < 1 || num > MAX_INT32) return null
-  return num
-}
-
 /** 定时同步在线配置与独立保存卡片 */
 export function SyncSettingsCard({ settings }: { settings: Settings }) {
   const queryClient = useQueryClient()
@@ -68,13 +47,14 @@ export function SyncSettingsCard({ settings }: { settings: Settings }) {
   const intervalId = useId()
   const keepRunsId = useId()
 
-  const saved = draftFromSettings(settings.sync)
-  const [prevSaved, setPrevSaved] = useState<SyncDraft>(saved)
+  const { sync } = settings
+  const saved = draftFromSettings(sync)
+  const [prevSync, setPrevSync] = useState({ interval: sync.interval, keepRuns: sync.keepRuns })
   const [draft, setDraft] = useState<SyncDraft>(saved)
   const [validationError, setValidationError] = useState<string | null>(null)
 
-  if (!sameDraft(saved, prevSaved)) {
-    setPrevSaved(saved)
+  if (sync.interval !== prevSync.interval || sync.keepRuns !== prevSync.keepRuns) {
+    setPrevSync({ interval: sync.interval, keepRuns: sync.keepRuns })
     setDraft(saved)
     setValidationError(null)
   }
@@ -83,6 +63,9 @@ export function SyncSettingsCard({ settings }: { settings: Settings }) {
     mutationFn: (payload: UpdateSyncSettingsRequest) => updateSyncSettings(payload),
     onSuccess: (next) => {
       queryClient.setQueryData(settingsKeys.detail, next)
+      setPrevSync({ interval: next.sync.interval, keepRuns: next.sync.keepRuns })
+      setDraft(draftFromSettings(next.sync))
+      setValidationError(null)
       toast.success('定时同步设置已保存')
     },
   })
@@ -108,15 +91,20 @@ export function SyncSettingsCard({ settings }: { settings: Settings }) {
 
     let interval = 0
     if (draft.enabled) {
-      const parsed = parseHoursToSeconds(draft.intervalHours)
-      if (parsed === null) {
-        setValidationError('同步间隔必须为大于 0 的数字')
-        return
+      // 原本已开启且未改动间隔输入框时，直接保留后端原始精确秒数，避免小数位截断覆写原值
+      if (saved.enabled && draft.intervalHours === saved.intervalHours) {
+        interval = sync.interval
+      } else {
+        const parsed = parseSeconds(draft.intervalHours, SECONDS_PER_HOUR)
+        if (parsed === null || parsed < 0.001) {
+          setValidationError('同步间隔必须为大于 0 的数字')
+          return
+        }
+        interval = parsed
       }
-      interval = parsed
     }
 
-    const keepRuns = parsePositiveInt(draft.keepRuns)
+    const keepRuns = parsePositiveInt(draft.keepRuns, MAX_INT32)
     if (keepRuns === null) {
       setValidationError('保留记录数必须为大于等于 1 的整数')
       return
@@ -157,7 +145,7 @@ export function SyncSettingsCard({ settings }: { settings: Settings }) {
       </CardHeader>
 
       <CardContent>
-        <form className="grid gap-4" onSubmit={handleSubmit}>
+        <form className="grid gap-4" noValidate onSubmit={handleSubmit}>
           <div className="grid gap-3 sm:grid-cols-2">
             {draft.enabled && (
               <div className="grid gap-1.5">

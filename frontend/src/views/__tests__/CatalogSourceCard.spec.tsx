@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { listBlockedWords } from '@/api/blocked-words'
-import { listSeries } from '@/api/series'
+import { getSeries, listSeries } from '@/api/series'
 import {
   getSettings,
   testCatalogSource,
@@ -254,6 +254,116 @@ describe('目录源设置卡片', () => {
 
     expect(await within(card).findByRole('alert')).toHaveTextContent(
       '连接 Jellyfin 失败：Jellyfin 拒绝了请求，请检查 API Key（HTTP 401）',
+    )
+  })
+
+  it('支持小数秒级超时、表单统一走中文 ErrorNote 校验，且保存成功后联动失效剧详情缓存刷新外链', async () => {
+    let currentPublicUrl = 'https://old.example.com'
+    let current: Settings = settings({
+      catalogSource: {
+        kind: 'jellyfin',
+        url: 'http://jellyfin:8096',
+        publicUrl: currentPublicUrl,
+        libraries: ['番剧'],
+        listTimeout: 120,
+        posterTimeout: 30,
+        apiKeyConfigured: true,
+      },
+    })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(listSeries).mockImplementation(async () => [
+      {
+        id: 1,
+        type: 'tv',
+        title: '星海旅人',
+        originalTitle: null,
+        year: 2025,
+        premiereDate: null,
+        tmdbId: 1001,
+        posterHash: null,
+        seasonCount: 1,
+        episodeCount: 1,
+        boundEpisodeCount: 0,
+        bindingCount: 0,
+        deadSourceCount: 0,
+        seasonBindingFailureCount: 0,
+        following: false,
+      },
+    ])
+    vi.mocked(getSeries).mockImplementation(async () => ({
+      id: 1,
+      type: 'tv',
+      title: '星海旅人',
+      originalTitle: null,
+      year: 2025,
+      premiereDate: null,
+      tmdbId: 1001,
+      posterHash: null,
+      sourceLink: { url: `${currentPublicUrl}/web/#/details?id=jf-1`, label: 'Jellyfin' },
+      seasons: [],
+    }))
+    vi.mocked(updateCatalogSourceSettings).mockImplementation(async (payload) => {
+      currentPublicUrl = (payload.publicUrl ?? '').replace(/\/+$/, '')
+      current = settings({
+        ...current,
+        catalogSource: {
+          kind: 'jellyfin',
+          url: payload.url ?? '',
+          publicUrl: currentPublicUrl,
+          libraries: payload.libraries ?? [],
+          listTimeout: payload.listTimeout ?? 120,
+          posterTimeout: payload.posterTimeout ?? 30,
+          apiKeyConfigured: true,
+        },
+      })
+      return structuredClone(current)
+    })
+
+    // 1. 先进入目录页加载剧详情，使其进入 TanStack Query 缓存
+    const { router } = renderRoutes('/catalog/1')
+    const oldLink = await screen.findByRole('link', { name: 'Jellyfin' })
+    expect(oldLink).toHaveAttribute('href', 'https://old.example.com/web/#/details?id=jf-1')
+
+    // 2. 前往设置页：表单具备 noValidate，非法 0 秒超时走中文 ErrorNote，0.5 秒小数超时正常提交
+    await router.navigate('/settings')
+    const card = await screen.findByRole('region', { name: '目录源' })
+    expect(card.querySelector('form')).toHaveAttribute('novalidate')
+
+    const listTimeoutInput = within(card).getByLabelText('列表超时（秒）')
+    const posterTimeoutInput = within(card).getByLabelText('海报超时（秒）')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+
+    fireEvent.change(listTimeoutInput, { target: { value: '0' } })
+    fireEvent.click(saveButton)
+    expect(await within(card).findByRole('alert')).toHaveTextContent('列表超时必须为大于 0 的数字')
+    expect(updateCatalogSourceSettings).not.toHaveBeenCalled()
+
+    fireEvent.change(within(card).getByLabelText('公网地址'), {
+      target: { value: 'https://new.example.com/' },
+    })
+    fireEvent.change(listTimeoutInput, { target: { value: '0.5' } })
+    fireEvent.change(posterTimeoutInput, { target: { value: '0.5' } })
+    fireEvent.click(saveButton)
+
+    await waitFor(() =>
+      expect(updateCatalogSourceSettings).toHaveBeenCalledWith({
+        kind: 'jellyfin',
+        url: 'http://jellyfin:8096',
+        publicUrl: 'https://new.example.com/',
+        libraries: ['番剧'],
+        listTimeout: 0.5,
+        posterTimeout: 0.5,
+      }),
+    )
+    expect(await screen.findByText('目录源已保存')).toBeInTheDocument()
+
+    // 3. 切回目录页剧详情：由于 seriesKeys.list 已失效，立即重新拉取并显示新外链
+    await router.navigate('/catalog/1')
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: 'Jellyfin' })).toHaveAttribute(
+        'href',
+        'https://new.example.com/web/#/details?id=jf-1',
+      ),
     )
   })
 })

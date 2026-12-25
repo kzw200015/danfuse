@@ -871,6 +871,7 @@ func TestSettingsScheduledFetchAndFollowAPI(t *testing.T) {
 		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":0,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
 		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":-1,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
 		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":0.0001,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":2e9,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
 		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":1e15,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
 		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":3600,"window":-1}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
 		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":3600,"window":0.0001}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
@@ -935,7 +936,7 @@ func TestSettingsSourceBilibiliAPI(t *testing.T) {
 			t.Fatalf("保持原值更新后 sessdataConfigured 不为 true：%s", data)
 		}
 	}
-	stored := env.Settings.SourceBilibili()
+	stored := env.Settings.Current().Sources.Bilibili
 	if stored.Sessdata != secretCookie {
 		t.Fatalf("省略/null 更新不应改动库内 sessdata，got %q", stored.Sessdata)
 	}
@@ -947,7 +948,7 @@ func TestSettingsSourceBilibiliAPI(t *testing.T) {
 	if !strings.Contains(string(decodeObject(t, data)["sources"]), `"sessdataConfigured":false`) {
 		t.Fatalf("清空后 sessdataConfigured 不为 false：%s", data)
 	}
-	stored = env.Settings.SourceBilibili()
+	stored = env.Settings.Current().Sources.Bilibili
 	if stored.Sessdata != "" {
 		t.Fatalf("清空后库内 sessdata 应为空，got %q", stored.Sessdata)
 	}
@@ -1029,7 +1030,7 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 			t.Fatalf("省略/null 更新不应清除代理：%s", data)
 		}
 	}
-	stored := env.Settings.SourceBahamut()
+	stored := env.Settings.Current().Sources.Bahamut
 	if stored.Proxy != credProxy {
 		t.Fatalf("省略/null 更新不应改动库内代理，got %q", stored.Proxy)
 	}
@@ -1059,7 +1060,7 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 	if !strings.Contains(string(decodeObject(t, data)["sources"]), `"proxy":""`) {
 		t.Fatalf("清空后 proxy 应为空串：%s", data)
 	}
-	stored = env.Settings.SourceBahamut()
+	stored = env.Settings.Current().Sources.Bahamut
 	if stored.Proxy != "" {
 		t.Fatalf("清空后库内 proxy 应为空，got %q", stored.Proxy)
 	}
@@ -1132,7 +1133,7 @@ func TestSettingsSourceAnimekoAPI(t *testing.T) {
 	} {
 		call(t, srv, http.MethodPut, "/api/settings/sources/animeko", body, http.StatusOK)
 	}
-	stored := env.Settings.SourceAnimeko()
+	stored := env.Settings.Current().Sources.Animeko
 	if stored.Proxy != credProxy {
 		t.Fatalf("省略/null 更新不应改动库内代理，got %q", stored.Proxy)
 	}
@@ -1220,7 +1221,7 @@ func TestSettingsSourceDandanplayAPI(t *testing.T) {
 	} {
 		call(t, srv, http.MethodPut, "/api/settings/sources/dandanplay", body, http.StatusOK)
 	}
-	stored := env.Settings.SourceDandanplay()
+	stored := env.Settings.Current().Sources.Dandanplay
 	if stored.AppID != secretAppID || stored.AppSecret != secretAppKey || stored.Proxy != credProxy {
 		t.Fatalf("省略/null 更新不应改动库内敏感字段，got %+v", stored)
 	}

@@ -33,7 +33,7 @@ func TestUpdateSourceBilibili(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBilibili(set) = %v", err)
 	}
-	got := svc.SourceBilibili()
+	got := svc.Current().Sources.Bilibili
 	want := config.Bilibili{
 		Sessdata:          initialCookie,
 		RequestsPerSecond: 1.5,
@@ -55,7 +55,7 @@ func TestUpdateSourceBilibili(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBilibili(keep) = %v", err)
 	}
-	got = svc.SourceBilibili()
+	got = svc.Current().Sources.Bilibili
 	want = config.Bilibili{
 		Sessdata:          initialCookie,
 		RequestsPerSecond: 2.5,
@@ -150,7 +150,7 @@ func TestUpdateSourceBilibili(t *testing.T) {
 			}
 		})
 	}
-	if diff := cmp.Diff(want, svc.SourceBilibili()); diff != "" {
+	if diff := cmp.Diff(want, svc.Current().Sources.Bilibili); diff != "" {
 		t.Fatalf("非法更新不应改动已存配置 (-want +got):\n%s", diff)
 	}
 
@@ -165,7 +165,7 @@ func TestUpdateSourceBilibili(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBilibili(clear) = %v", err)
 	}
-	got = svc.SourceBilibili()
+	got = svc.Current().Sources.Bilibili
 	if got.Sessdata != "" {
 		t.Errorf("清空后 Sessdata = %q, want empty", got.Sessdata)
 	}

@@ -57,6 +57,14 @@ export function BilibiliSourceForm({ config }: { config: BilibiliSourceConfig })
     mutationFn: (params: UpdateBilibiliSourceParams) => updateBilibiliSourceSettings(params),
     onSuccess: (next) => {
       queryClient.setQueryData(settingsKeys.detail, next)
+      const nextCfg = next.sources.find((s) => s.id === 'bilibili')?.bilibili
+      if (nextCfg) {
+        setPrevSig(configSignature(nextCfg))
+        setRpsDraft(String(nextCfg.requestsPerSecond))
+        setBurstDraft(String(nextCfg.burst))
+        setConcurrencyDraft(String(nextCfg.fetchConcurrency))
+        setTimeoutDraft(String(nextCfg.requestTimeout))
+      }
       setSessdataDraft('')
       setClearSessdata(false)
       setValidationError(null)
@@ -128,7 +136,7 @@ export function BilibiliSourceForm({ config }: { config: BilibiliSourceConfig })
   const errorMessage = validationError ?? save.error?.message ?? null
 
   return (
-    <form className="grid gap-3.5" onSubmit={handleSubmit}>
+    <form noValidate className="grid gap-3.5" onSubmit={handleSubmit}>
       <div className="grid gap-1.5">
         <label htmlFor={sessdataId} className="text-sm font-medium">
           SESSDATA
@@ -194,7 +202,7 @@ export function BilibiliSourceForm({ config }: { config: BilibiliSourceConfig })
               type="number"
               inputMode="decimal"
               step="any"
-              min="0.01"
+              min="0"
               value={rpsDraft}
               onChange={(e) => {
                 setRpsDraft(e.target.value)
@@ -260,7 +268,7 @@ export function BilibiliSourceForm({ config }: { config: BilibiliSourceConfig })
               type="number"
               inputMode="decimal"
               step="any"
-              min="0.001"
+              min="0"
               value={timeoutDraft}
               onChange={(e) => {
                 setTimeoutDraft(e.target.value)

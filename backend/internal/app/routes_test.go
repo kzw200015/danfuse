@@ -222,13 +222,24 @@ func TestDandanServerOptionsTokenAndRedaction(t *testing.T) {
 		t.Errorf("Access-Control-Allow-Origin = %q, want *", got)
 	}
 
-	// 错误 token 返回 404 统一 JSON；HEAD 仅写状态码不写响应体
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/dandanplay/wrong/api/v2/related/1", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("wrong token status = %d, want 404", rec.Code)
+	// 错误 token 与未命中子路径均返回 404 统一 JSON 且携带 CORS 头；HEAD 仅写状态码不写响应体
+	for _, path := range []string{
+		"/dandanplay/wrong/api/v2/related/1",
+		"/dandanplay/" + token + "/api/v2/nonexistent",
+		"/dandanplay/api/v2/nonexistent",
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		req.Header.Set("Origin", "https://jellyfin.example.com")
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s status = %d, want 404", path, rec.Code)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+			t.Errorf("GET %s Access-Control-Allow-Origin = %q, want *", path, got)
+		}
+		testutil.AssertJSON(t, rec.Body.Bytes(), `{"code":1,"message":"资源不存在","data":null}`)
 	}
-	testutil.AssertJSON(t, rec.Body.Bytes(), `{"code":1,"message":"资源不存在","data":null}`)
 
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodHead, "/dandanplay/wrong/api/v2/related/1", nil))

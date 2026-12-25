@@ -20,6 +20,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { useElapsed } from '@/hooks/use-elapsed'
+import { seriesKeys } from '@/hooks/use-series'
 import { settingsKeys } from '@/hooks/use-settings'
 
 const DEFAULT_LIST_TIMEOUT = 120
@@ -123,6 +124,9 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
     mutationFn: (payload: UpdateCatalogSourceRequest) => updateCatalogSourceSettings(payload),
     onSuccess: (next) => {
       queryClient.setQueryData(settingsKeys.detail, next)
+      // 同步失效剧列表与已加载的剧详情，切回目录页立即刷新跳回 Jellyfin 的外链
+      void queryClient.invalidateQueries({ queryKey: seriesKeys.list })
+      setPrevKey(sourceSnapshotKey(next.catalogSource))
       setDraft(draftFromSettings(next.catalogSource))
       setValidationError(null)
       toast.success(next.catalogSource ? '目录源已保存' : '已停用目录源')
@@ -279,7 +283,7 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
       </CardHeader>
 
       <CardContent>
-        <form className="grid gap-4" onSubmit={handleSubmit}>
+        <form className="grid gap-4" noValidate onSubmit={handleSubmit}>
           {!draft.enabled ? (
             <p className="text-sm text-muted-foreground">
               {savedEnabled
@@ -495,7 +499,7 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
                     <Input
                       id={listTimeoutId}
                       type="number"
-                      min="1"
+                      min="0"
                       step="any"
                       value={draft.listTimeout}
                       onChange={(e) => updateDraft({ listTimeout: e.target.value })}
@@ -512,7 +516,7 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
                     <Input
                       id={posterTimeoutId}
                       type="number"
-                      min="1"
+                      min="0"
                       step="any"
                       value={draft.posterTimeout}
                       onChange={(e) => updateDraft({ posterTimeout: e.target.value })}

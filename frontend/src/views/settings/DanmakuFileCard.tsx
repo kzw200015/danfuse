@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { settingsKeys } from '@/hooks/use-settings'
 import { CollapsibleSettingsCard } from './CollapsibleSettingsCard'
+import { parsePositiveInt } from './form-utils'
 
 interface DraftLimits {
   maxFiles: string
@@ -42,14 +43,6 @@ function sameDraft(a: DraftLimits, b: DraftLimits): boolean {
     a.seasonMaxFiles === b.seasonMaxFiles &&
     a.seasonMaxUploadMb === b.seasonMaxUploadMb
   )
-}
-
-function parsePositiveInt(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (!/^[1-9]\d*$/.test(trimmed)) return null
-  const num = Number(trimmed)
-  if (!Number.isSafeInteger(num) || num < 1) return null
-  return num
 }
 
 interface LimitFieldSpec {
@@ -89,6 +82,10 @@ export function DanmakuFileCard({ settings }: { settings: Settings }) {
     mutationFn: (input: UpdateDanmakuFileInput) => updateDanmakuFileSettings(input),
     onSuccess: (next) => {
       queryClient.setQueryData(settingsKeys.detail, next)
+      const nextDraft = toDraft(next.danmakuFile)
+      setPrevSaved(nextDraft)
+      setDraft(nextDraft)
+      setValidationError(null)
       toast.success('弹幕文件上传上限已保存')
     },
   })
@@ -165,7 +162,7 @@ export function DanmakuFileCard({ settings }: { settings: Settings }) {
 
   return (
     <CollapsibleSettingsCard title="弹幕文件上传上限" summary={summary}>
-      <form className="grid gap-4" onSubmit={handleSubmit}>
+      <form className="grid gap-4" noValidate onSubmit={handleSubmit}>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
           <dt className="text-muted-foreground">支持扩展名</dt>
           <dd className="font-mono">{df.extensions.join(' ')}</dd>
