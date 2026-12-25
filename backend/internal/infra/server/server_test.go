@@ -28,10 +28,10 @@ func serve(t *testing.T, srv *Server, method, target, body string) *httptest.Res
 	return rec
 }
 
-func registerAuthAndProbe(api chi.Router) {
+func registerAuthAndProbe(api chi.Router, s *Server) {
 	api.Group(func(g chi.Router) {
 		g.Use(func(http.Handler) http.Handler {
-			return Handle(func(http.ResponseWriter, *http.Request) error {
+			return s.Handle(func(http.ResponseWriter, *http.Request) error {
 				return apierr.ErrUnauthorized
 			})
 		})
@@ -70,8 +70,8 @@ func TestBodyLimitGroupIsolation(t *testing.T) {
 	srv := New(config.Server{}, slog.New(slog.DiscardHandler), []Mount{
 		{
 			Prefix: "/api",
-			Register: func(api chi.Router) {
-				api.Post("/upload", Handle(func(w http.ResponseWriter, r *http.Request) error {
+			Register: func(api chi.Router, s *Server) {
+				api.Post("/upload", s.Handle(func(w http.ResponseWriter, r *http.Request) error {
 					b, err := io.ReadAll(r.Body)
 					if err != nil {
 						return err
@@ -79,14 +79,14 @@ func TestBodyLimitGroupIsolation(t *testing.T) {
 					return response.OK(w, len(b))
 				}))
 				api.Group(func(g chi.Router) {
-					g.Use(BodyLimit(16))
-					g.Post("/limited", Handle(func(w http.ResponseWriter, _ *http.Request) error {
+					g.Use(s.BodyLimit(16))
+					g.Post("/limited", s.Handle(func(w http.ResponseWriter, _ *http.Request) error {
 						return response.OK(w, nil)
 					}))
 				})
 				api.Group(func(g chi.Router) {
-					g.Use(BodyLimit(0))
-					g.Post("/unlimited", Handle(func(w http.ResponseWriter, r *http.Request) error {
+					g.Use(s.BodyLimit(0))
+					g.Post("/unlimited", s.Handle(func(w http.ResponseWriter, r *http.Request) error {
 						b, err := io.ReadAll(r.Body)
 						if err != nil {
 							return err
@@ -98,8 +98,8 @@ func TestBodyLimitGroupIsolation(t *testing.T) {
 		},
 		{
 			Prefix: "/dandanplay",
-			Register: func(r chi.Router) {
-				r.Get("/api/v2/ping", Handle(func(w http.ResponseWriter, _ *http.Request) error {
+			Register: func(r chi.Router, s *Server) {
+				r.Get("/api/v2/ping", s.Handle(func(w http.ResponseWriter, _ *http.Request) error {
 					return response.Text(w, http.StatusOK, "pong")
 				}))
 			},

@@ -2,6 +2,7 @@ package apitest
 
 import (
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -26,7 +27,7 @@ func syncServer(t *testing.T, pool *pgxpool.Pool, src catalog.Source) *server.Se
 	t.Helper()
 	svc := testenv.StartSync(t, pool, src)
 	return newServer(app.Handlers{
-		Health: healthhandler.NewHandler(healthsvc.NewService(pool)),
+		Health: healthhandler.NewHandler(healthsvc.NewService(pool), slog.New(slog.DiscardHandler)),
 		Sync:   cataloghandler.NewSyncHandler(svc),
 	}, nil)
 }

@@ -79,7 +79,7 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 	dandans := dandansvc.NewService(pool, bindings, blockedWords, chConverts)
 
 	handlers := Handlers{
-		Health:        healthhandler.NewHandler(healthsvc.NewService(pool)),
+		Health:        healthhandler.NewHandler(healthsvc.NewService(pool), log),
 		Settings:      settingshandler.NewHandler(cfg, sources),
 		Catalog:       cataloghandler.NewHandler(catalogs),
 		Sync:          cataloghandler.NewSyncHandler(syncs),
@@ -88,7 +88,7 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 		SeasonBinding: seasonbindinghandler.NewHandler(seasonBindings, cfg.DanmakuFile),
 		Binding:       bindinghandler.NewHandler(bindings, cfg.DanmakuFile),
 		Export:        exporthandler.NewHandler(exportsvc.NewService(pool)),
-		Dandan:        dandanhandler.NewHandler(dandans, cfg.Dandanplay),
+		Dandan:        dandanhandler.NewHandler(dandans, cfg.Dandanplay, log),
 	}
 	if logBuf != nil {
 		handlers.Logs = logshandler.NewHandler(logBuf)

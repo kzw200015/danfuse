@@ -8,7 +8,6 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
-	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
 )
 
 const (
@@ -32,10 +31,10 @@ var (
 )
 
 // logRequest 弹弹 API 一次成功应答的 info 日志：处理耗时加上各接口自己的字段；request_id 由日志 handler 从 ctx 自动写入。
-func logRequest(r *http.Request, start time.Time, msg string, attrs ...slog.Attr) {
+func (h *Handler) logRequest(r *http.Request, start time.Time, msg string, attrs ...slog.Attr) {
 	attrs = append([]slog.Attr{slog.Duration("duration", time.Since(start))}, attrs...)
 	ctx := r.Context()
-	logger.FromContext(ctx).LogAttrs(ctx, slog.LevelInfo, msg, attrs...)
+	h.logger.LogAttrs(ctx, slog.LevelInfo, msg, attrs...)
 }
 
 // optionalInt v 为 nil 时返回空的 Attr，日志里不出现这个字段。
@@ -48,8 +47,8 @@ func optionalInt(key string, v *int) slog.Attr {
 
 // serverError 服务端故障：HTTP 500 加弹弹play 结构的响应体（列表为空）。错误不交给全局 errorHandler，
 // 所以在这里按它的字段记日志。
-func serverError(w http.ResponseWriter, r *http.Request, err error, body any) error {
-	response.LogServerError(r, err)
+func (h *Handler) serverError(w http.ResponseWriter, r *http.Request, err error, body any) error {
+	response.LogServerError(h.logger, r, err)
 	return response.JSON(w, http.StatusInternalServerError, body)
 }
 

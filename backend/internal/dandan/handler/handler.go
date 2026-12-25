@@ -16,6 +16,8 @@
 package handler
 
 import (
+	"log/slog"
+
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 )
@@ -25,12 +27,17 @@ const Prefix = "/dandanplay"
 
 // Handler 弹弹 API，接口在 match.go、search.go、bangumi.go、comment.go、related.go，中间件在 middleware.go。
 type Handler struct {
-	svc *service.Service
-	cfg config.Dandanplay // 路径里的 token，见 HasToken / CheckToken
+	svc    *service.Service
+	cfg    config.Dandanplay // 路径里的 token，见 HasToken / CheckToken
+	logger *slog.Logger
 }
 
-func NewHandler(svc *service.Service, cfg config.Dandanplay) *Handler {
-	return &Handler{svc: svc, cfg: cfg}
+// NewHandler 只组装对象。logger 必须非 nil。
+func NewHandler(svc *service.Service, cfg config.Dandanplay, logger *slog.Logger) *Handler {
+	if logger == nil {
+		panic("dandan: nil logger")
+	}
+	return &Handler{svc: svc, cfg: cfg, logger: logger}
 }
 
 // HasToken 是否配置了路径访问令牌：为 true 时挂载在 /dandanplay/{token}/api/v2 并附加 CheckToken，否则挂载在 /dandanplay/api/v2。

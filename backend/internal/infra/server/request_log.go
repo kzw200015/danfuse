@@ -19,7 +19,7 @@ import (
 
 const headerRequestID = "X-Request-Id"
 
-// requestID 生成或复用请求 ID，将当前 server 的 logger 与 request_id 放进 context，并用 statusResponseWriter 包装响应。
+// requestID 生成或复用请求 ID，将 request_id 放进 context 供日志 handler 输出，并用 statusResponseWriter 包装响应。
 func requestID(log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -29,8 +29,7 @@ func requestID(log *slog.Logger) func(http.Handler) http.Handler {
 			}
 			w.Header().Set(headerRequestID, id)
 
-			ctx := logger.WithLogger(r.Context(), log)
-			ctx = logger.WithAttrs(ctx, slog.String("request_id", id))
+			ctx := logger.WithAttrs(r.Context(), slog.String("request_id", id))
 			req := r.WithContext(ctx)
 
 			// net/http 在请求结束时只清理原请求上的 MultipartForm。下游在 WithContext 的副本上
@@ -96,7 +95,7 @@ func requestLogger(log *slog.Logger, backendPrefixes, skipPaths []string, redact
 
 // recoverMiddleware 捕获下游未处理的 panic 并交由 errorHandler 记日志与响应 500；
 // http.ErrAbortHandler 用于主动中止已提交的流式响应，必须原样继续 panic 给 net/http。
-func recoverMiddleware() func(http.Handler) http.Handler {
+func (s *Server) recoverMiddleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
@@ -107,7 +106,7 @@ func recoverMiddleware() func(http.Handler) http.Handler {
 				if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 					panic(http.ErrAbortHandler)
 				}
-				errorHandler(w, r, fmt.Errorf("panic recovered: %v\n%s", rec, debug.Stack()))
+				s.errorHandler(w, r, fmt.Errorf("panic recovered: %v\n%s", rec, debug.Stack()))
 			}()
 			next.ServeHTTP(w, r)
 		})
@@ -116,14 +115,14 @@ func recoverMiddleware() func(http.Handler) http.Handler {
 
 // BodyLimit 限制请求体最大字节数：maxBytes <= 0 时不限制；带 Content-Length 且超限时直接返回 413，
 // 其余（含 chunked）通过 http.MaxBytesReader 在读取时触发 *http.MaxBytesError 由 request.BindJSON 返回 413。
-func BodyLimit(maxBytes int64) func(http.Handler) http.Handler {
+func (s *Server) BodyLimit(maxBytes int64) func(http.Handler) http.Handler {
 	if maxBytes <= 0 {
 		return func(next http.Handler) http.Handler { return next }
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.ContentLength > maxBytes {
-				errorHandler(w, r, apierr.ErrRequestEntityTooLarge)
+				s.errorHandler(w, r, apierr.ErrRequestEntityTooLarge)
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxBytes)

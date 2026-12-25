@@ -70,15 +70,15 @@ func (h *Handler) Bangumi(w http.ResponseWriter, r *http.Request) error {
 	rawID := request.PathParam(r, "bangumiId")
 	id, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil {
-		logRequest(r, start, "dandanplay bangumi", slog.String("bangumi_id", rawID), slog.Bool("found", false))
+		h.logRequest(r, start, "dandanplay bangumi", slog.String("bangumi_id", rawID), slog.Bool("found", false))
 		return response.JSON(w, http.StatusOK, notFound)
 	}
 
 	season, found, err := h.svc.Season(r.Context(), id)
 	if err != nil {
-		return serverError(w, r, err, bangumiResponse{responseBase: failed})
+		return h.serverError(w, r, err, bangumiResponse{responseBase: failed})
 	}
-	logRequest(r, start, "dandanplay bangumi", slog.Int64("bangumi_id", id), slog.Bool("found", found), slog.Int("episodes", len(season.Episodes)))
+	h.logRequest(r, start, "dandanplay bangumi", slog.Int64("bangumi_id", id), slog.Bool("found", found), slog.Int("episodes", len(season.Episodes)))
 	if !found {
 		return response.JSON(w, http.StatusOK, notFound)
 	}

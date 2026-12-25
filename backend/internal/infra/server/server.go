@@ -40,8 +40,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // New 组装 HTTP 路由器：按 mounts 依次挂载各组后端路由，非空前缀自动作为后端前缀（用于前端 404 边界与请求日志）；
-// 其余路径托管 ui 里的前端文件（根下是 index.html 与 assets/），ui 为 nil 时不托管前端。
+// 其余路径托管 ui 里的前端文件（根下是 index.html 与 assets/），ui 为 nil 时不托管前端。logger 必须非 nil。
 func New(cfg config.Server, logger *slog.Logger, mounts []Mount, ui fs.FS, opts Options) *Server {
+	if logger == nil {
+		panic("server: nil logger")
+	}
+
 	backendPrefixes := make([]string, 0, len(mounts))
 	for _, m := range mounts {
 		if prefix := strings.TrimRight(m.Prefix, "/"); prefix != "" {
@@ -50,34 +54,37 @@ func New(cfg config.Server, logger *slog.Logger, mounts []Mount, ui fs.FS, opts 
 	}
 
 	r := chi.NewRouter()
+	s := &Server{cfg: cfg, logger: logger, router: r}
+
 	r.Use(
 		requestID(logger),
 		// 放在 recoverMiddleware 外层，发生 panic 的请求也能记录状态码 500
 		requestLogger(logger, backendPrefixes, opts.SkipLogPaths, opts.PathRedactor),
-		recoverMiddleware(),
+		s.recoverMiddleware(),
 	)
 
-	r.MethodNotAllowed(Handle(func(http.ResponseWriter, *http.Request) error {
+	r.MethodNotAllowed(s.Handle(func(http.ResponseWriter, *http.Request) error {
 		return apierr.ErrMethodNotAllowed
 	}))
 	if ui != nil {
-		r.NotFound(Handle(frontendHandler(ui, backendPrefixes)))
+		r.NotFound(s.Handle(frontendHandler(ui, backendPrefixes)))
 	} else {
-		r.NotFound(NotFound)
+		r.NotFound(s.NotFound)
 	}
 
 	for _, m := range mounts {
 		if m.Register == nil {
 			continue
 		}
+		register := m.Register
 		if prefix := strings.TrimRight(m.Prefix, "/"); prefix != "" {
-			r.Route(prefix, m.Register)
+			r.Route(prefix, func(sub chi.Router) { register(sub, s) })
 		} else {
-			m.Register(r)
+			register(r, s)
 		}
 	}
 
-	return &Server{cfg: cfg, logger: logger, router: r}
+	return s
 }
 
 // Start 启动 HTTP 服务并阻塞，ctx 取消后在 GracefulTimeout 内排空在途请求并退出。

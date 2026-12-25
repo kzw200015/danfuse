@@ -89,14 +89,14 @@ func pluginCatalog() []catalog.Item {
 // dandanServer 起完整的 HTTP 服务，弹弹 API 连到 pool；日志写进 logs（为 nil 时丢弃）。
 func dandanServer(t *testing.T, pool *pgxpool.Pool, token string, logs io.Writer) *server.Server {
 	t.Helper()
-	var log *slog.Logger
+	log := slog.New(slog.DiscardHandler)
 	if logs != nil {
 		log = newJSONLogger(logs)
 	}
 	env := testenv.NewWithPool(t, pool, fakeAdapter{})
 	return newServer(app.Handlers{
-		Health: healthhandler.NewHandler(healthsvc.NewService(pool)),
-		Dandan: dandanhandler.NewHandler(env.Dandan, config.Dandanplay{Token: token}),
+		Health: healthhandler.NewHandler(healthsvc.NewService(pool), log),
+		Dandan: dandanhandler.NewHandler(env.Dandan, config.Dandanplay{Token: token}, log),
 	}, log)
 }
 

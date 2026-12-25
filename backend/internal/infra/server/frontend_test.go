@@ -62,19 +62,19 @@ func TestFrontend(t *testing.T) {
 				[]Mount{
 					{
 						Prefix: "/api",
-						Register: func(api chi.Router) {
-							api.Get("/ping", Handle(func(w http.ResponseWriter, _ *http.Request) error { return response.OK(w, nil) }))
+						Register: func(api chi.Router, s *Server) {
+							api.Get("/ping", s.Handle(func(w http.ResponseWriter, _ *http.Request) error { return response.OK(w, nil) }))
 						},
 					},
 					{
 						Prefix: "/dandanplay",
-						Register: func(r chi.Router) {
-							r.Get("/api/v2/ping", Handle(func(w http.ResponseWriter, _ *http.Request) error { return response.OK(w, nil) }))
+						Register: func(r chi.Router, s *Server) {
+							r.Get("/api/v2/ping", s.Handle(func(w http.ResponseWriter, _ *http.Request) error { return response.OK(w, nil) }))
 						},
 					},
 					{
-						Register: func(r chi.Router) {
-							r.Get("/custom", Handle(func(w http.ResponseWriter, _ *http.Request) error { return response.OK(w, nil) }))
+						Register: func(r chi.Router, s *Server) {
+							r.Get("/custom", s.Handle(func(w http.ResponseWriter, _ *http.Request) error { return response.OK(w, nil) }))
 						},
 					},
 				},

@@ -38,7 +38,7 @@ func (h *Handler) Comment(w http.ResponseWriter, r *http.Request) error {
 	rawID := request.PathParam(r, "episodeId")
 	episodeID, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil {
-		logRequest(r, start, "dandanplay comment", slog.String("episode_id", rawID), slog.Int("count", 0))
+		h.logRequest(r, start, "dandanplay comment", slog.String("episode_id", rawID), slog.Int("count", 0))
 		return response.JSON(w, http.StatusOK, resp)
 	}
 
@@ -49,14 +49,14 @@ func (h *Handler) Comment(w http.ResponseWriter, r *http.Request) error {
 
 	items, err := h.svc.Comments(r.Context(), episodeID, requestedMode)
 	if err != nil {
-		return serverError(w, r, err, resp) // 官方没有为 comment 定义错误响应，响应体沿用它的 schema
+		return h.serverError(w, r, err, resp) // 官方没有为 comment 定义错误响应，响应体沿用它的 schema
 	}
 	resp.Count = len(items)
 	resp.Comments = make([]comment, len(items))
 	for i, it := range items {
 		resp.Comments[i] = toComment(it)
 	}
-	logRequest(r, start, "dandanplay comment", slog.Int64("episode_id", episodeID), slog.Int("count", len(items)))
+	h.logRequest(r, start, "dandanplay comment", slog.Int64("episode_id", episodeID), slog.Int("count", len(items)))
 	return response.JSON(w, http.StatusOK, resp)
 }
 

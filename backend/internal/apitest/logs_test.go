@@ -19,7 +19,7 @@ func TestLogsAPI(t *testing.T) {
 	buf := logger.NewBuffer(3, slog.LevelInfo)
 	log := slog.New(logger.NewContextHandler(buf.Handler()))
 	srv := newServer(app.Handlers{
-		Health: healthhandler.NewHandler(nil),
+		Health: healthhandler.NewHandler(nil, log),
 		Logs:   logshandler.NewHandler(buf),
 	}, log)
 

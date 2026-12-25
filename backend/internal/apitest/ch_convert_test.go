@@ -2,6 +2,7 @@ package apitest
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -103,7 +104,7 @@ func TestDandanBahamutPrefixAndChConvert(t *testing.T) {
 		BlockWord: blockwordhandler.NewHandler(env.BlockedWords),
 		ChConvert: chconverthandler.NewHandler(env.ChConvert),
 		Export:    exporthandler.NewHandler(env.Export),
-		Dandan:    dandanhandler.NewHandler(env.Dandan, config.Dandanplay{}),
+		Dandan:    dandanhandler.NewHandler(env.Dandan, config.Dandanplay{}, slog.New(slog.DiscardHandler)),
 	}, nil)
 
 	call(t, srv, http.MethodPost, "/api/blocked-words", `{"kind":"keyword","pattern":"剧透"}`, http.StatusCreated)

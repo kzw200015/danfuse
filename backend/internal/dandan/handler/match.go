@@ -48,14 +48,14 @@ func (h *Handler) Match(w http.ResponseWriter, r *http.Request) error {
 	resp := matchResponse{responseBase: succeeded, Matches: []matchResult{}}
 	var req matchRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.MatchMode == "hashOnly" {
-		logRequest(r, start, "dandanplay match", slog.String("file_name", req.FileName), slog.String("match_mode", req.MatchMode),
+		h.logRequest(r, start, "dandanplay match", slog.String("file_name", req.FileName), slog.String("match_mode", req.MatchMode),
 			slog.Bool("invalid_body", err != nil), slog.Int("candidates", 0), slog.Bool("matched", false))
 		return response.JSON(w, http.StatusOK, resp)
 	}
 
 	result, err := h.svc.Match(r.Context(), req.FileName, maxSeasons)
 	if err != nil {
-		return serverError(w, r, err, matchResponse{responseBase: failed, Matches: []matchResult{}})
+		return h.serverError(w, r, err, matchResponse{responseBase: failed, Matches: []matchResult{}})
 	}
 	resp.IsMatched = result.Exact
 	resp.Matches = make([]matchResult, 0, len(result.Candidates))
@@ -73,7 +73,7 @@ func (h *Handler) Match(w http.ResponseWriter, r *http.Request) error {
 	if result.Exact {
 		attrs = append(attrs, slog.Int64("anime_id", resp.Matches[0].AnimeID), slog.Int64("episode_id", resp.Matches[0].EpisodeID))
 	}
-	logRequest(r, start, "dandanplay match", attrs...)
+	h.logRequest(r, start, "dandanplay match", attrs...)
 	return response.JSON(w, http.StatusOK, resp)
 }
 

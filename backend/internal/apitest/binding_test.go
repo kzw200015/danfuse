@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"testing"
@@ -496,7 +497,7 @@ func TestCreateAnimekoBindingAndDandanPrefix(t *testing.T) {
 	env := testenv.NewWithPool(t, pool, adapter)
 	srv := newServer(app.Handlers{
 		Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits),
-		Dandan:  dandanhandler.NewHandler(env.Dandan, config.Dandanplay{}),
+		Dandan:  dandanhandler.NewHandler(env.Dandan, config.Dandanplay{}, slog.New(slog.DiscardHandler)),
 	}, nil)
 
 	call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": "https://bgm.tv/ep/1227087"}`, http.StatusCreated)

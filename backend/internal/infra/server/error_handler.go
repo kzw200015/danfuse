@@ -6,7 +6,6 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
-	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
 )
 
 // statusResponseWriter 追踪响应是否已提交（status != 0）及最终状态码，并实现 Unwrap 兼容 http.ResponseController。
@@ -48,16 +47,16 @@ func unwrapStatusWriter(w http.ResponseWriter) *statusResponseWriter {
 	return nil
 }
 
-// errorHandler 全局错误处理：把任意 error 转换为统一响应结构，5xx 记 error 日志，4xx 不记录。
+// errorHandler 全局错误处理：把任意 error 转换为统一响应结构，5xx 用 s.logger 记 error 日志，4xx 不记录。
 //   - *apierr.Error：按其 HTTP 状态码与业务码返回
 //   - 其他错误：500 + CodeFail，不向客户端暴露细节（细节只进日志）
 //
 // 响应头已经输出（例如边读边写的流式响应中途出错）时响应改不成错误了：5xx 照常记日志，再中止连接（http.ErrAbortHandler，
 // net/http 不记录它），客户端把这次请求标为失败，而不是收下一份看着正常、实际不完整的响应体。
-func errorHandler(w http.ResponseWriter, r *http.Request, err error) {
+func (s *Server) errorHandler(w http.ResponseWriter, r *http.Request, err error) {
 	appErr := toAppError(err)
 	if appErr.HTTPStatus >= http.StatusInternalServerError {
-		response.LogServerError(r, err)
+		response.LogServerError(s.logger, r, err)
 	}
 	if sw := unwrapStatusWriter(w); sw != nil && sw.status != 0 {
 		panic(http.ErrAbortHandler)
@@ -70,7 +69,7 @@ func errorHandler(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr = response.Fail(w, appErr)
 	}
 	if writeErr != nil {
-		logger.FromContext(r.Context()).ErrorContext(r.Context(), "write error response failed", "error", writeErr)
+		s.logger.ErrorContext(r.Context(), "write error response failed", "error", writeErr)
 	}
 }
 
@@ -82,6 +81,6 @@ func toAppError(err error) *apierr.Error {
 }
 
 // NotFound 按全局统一错误格式返回 404 响应（HEAD 仅写状态码）。
-func NotFound(w http.ResponseWriter, r *http.Request) {
-	errorHandler(w, r, apierr.ErrNotFound)
+func (s *Server) NotFound(w http.ResponseWriter, r *http.Request) {
+	s.errorHandler(w, r, apierr.ErrNotFound)
 }

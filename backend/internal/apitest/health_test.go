@@ -1,6 +1,7 @@
 package apitest
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,7 +33,7 @@ func TestHealthProbes(t *testing.T) {
 				pool.Close()
 			}
 			srv := newServer(app.Handlers{
-				Health: healthhandler.NewHandler(healthsvc.NewService(pool)),
+				Health: healthhandler.NewHandler(healthsvc.NewService(pool), slog.New(slog.DiscardHandler)),
 			}, nil)
 
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.path, nil)

@@ -79,8 +79,8 @@ func TestErrorHandlerLogsServerErrors(t *testing.T) {
 			t.Parallel()
 			var logs bytes.Buffer
 			srv := New(config.Server{}, newJSONLogger(&logs), []Mount{{
-				Register: func(r chi.Router) {
-					r.Get("/items/{id}", Handle(tt.handler))
+				Register: func(r chi.Router, s *Server) {
+					r.Get("/items/{id}", s.Handle(tt.handler))
 				},
 			}}, nil, Options{})
 
@@ -120,8 +120,8 @@ func TestErrorHandlerClientGone(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer
 	srv := New(config.Server{}, newJSONLogger(&logs), []Mount{{
-		Register: func(r chi.Router) {
-			r.Get("/items/{id}", Handle(func(_ http.ResponseWriter, r *http.Request) error {
+		Register: func(r chi.Router, s *Server) {
+			r.Get("/items/{id}", s.Handle(func(_ http.ResponseWriter, r *http.Request) error {
 				return fmt.Errorf("list items: %w", r.Context().Err())
 			}))
 		},
@@ -159,8 +159,8 @@ func TestErrorHandlerAbortsCommittedResponse(t *testing.T) {
 			t.Parallel()
 			var logs bytes.Buffer
 			srv := New(config.Server{}, newJSONLogger(&logs), []Mount{{
-				Register: func(r chi.Router) {
-					r.Get("/items/{id}", Handle(func(w http.ResponseWriter, _ *http.Request) error {
+				Register: func(r chi.Router, s *Server) {
+					r.Get("/items/{id}", s.Handle(func(w http.ResponseWriter, _ *http.Request) error {
 						w.WriteHeader(http.StatusOK)
 						if _, err := w.Write([]byte("partial")); err != nil {
 							return err
@@ -206,9 +206,9 @@ func TestBodyLimitReturns413(t *testing.T) {
 	t.Parallel()
 	srv := New(config.Server{}, slog.New(slog.DiscardHandler), []Mount{{
 		Prefix: "/api",
-		Register: func(api chi.Router) {
-			api.Use(BodyLimit(16))
-			api.Post("/echo", Handle(func(_ http.ResponseWriter, r *http.Request) error {
+		Register: func(api chi.Router, s *Server) {
+			api.Use(s.BodyLimit(16))
+			api.Post("/echo", s.Handle(func(_ http.ResponseWriter, r *http.Request) error {
 				_, err := request.BindJSON[payloadRequest](r)
 				return err
 			}))
