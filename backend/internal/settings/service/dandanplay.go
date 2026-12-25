@@ -15,7 +15,7 @@ const ErrInvalidDandanplayTokenMessage = "访问令牌只能包含字母、数�
 
 // UpdateDandanplay 校验并更新弹弹 API 访问令牌（空串表示清空令牌），落库后同步更新内存快照并通知订阅者。
 func (s *Service) UpdateDandanplay(ctx context.Context, token string) error {
-	if err := (config.Dandanplay{Token: token}).Validate(); err != nil {
+	if err := config.ValidateDandanplayToken(token); err != nil {
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidDandanplayTokenMessage)
 	}
 	return s.updateLocked(func(next *Snapshot) error {

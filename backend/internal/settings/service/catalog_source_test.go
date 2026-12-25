@@ -328,14 +328,14 @@ func TestTestCatalogSource(t *testing.T) {
 
 	var lastCfg config.Jellyfin
 	var testerErr error
-	var testerLibs []settingssvc.CatalogLibrary
+	var testerLibs []catalog.Library
 	defaults := config.Defaults()
 	snap, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.Logger(t))
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
 	svc := settingssvc.NewService(pool, nil, snap,
-		func(_ context.Context, cfg config.Jellyfin) ([]settingssvc.CatalogLibrary, error) {
+		func(_ context.Context, cfg config.Jellyfin) ([]catalog.Library, error) {
 			lastCfg = cfg
 			if testerErr != nil {
 				return nil, testerErr
@@ -355,11 +355,11 @@ func TestTestCatalogSource(t *testing.T) {
 
 	// 2. 使用未保存表单里的凭据和地址，未传 listTimeout 时使用默认值
 	unsavedKey := "  unsaved-key  "
-	testerLibs = []settingssvc.CatalogLibrary{
+	testerLibs = []catalog.Library{
 		{Name: "番剧", CollectionType: "tvshows", Supported: true},
 		{Name: "音乐", CollectionType: "music", Supported: false},
 	}
-	res, err := svc.TestCatalogSource(t.Context(), settingssvc.TestCatalogSourceInput{
+	libs, err := svc.TestCatalogSource(t.Context(), settingssvc.TestCatalogSourceInput{
 		URL:    " http://jellyfin-unsaved:8096/ ",
 		APIKey: &unsavedKey,
 	})
@@ -370,7 +370,7 @@ func TestTestCatalogSource(t *testing.T) {
 		lastCfg.ListTimeout != config.Defaults().CatalogSource.Jellyfin.ListTimeout {
 		t.Errorf("tester received cfg = %+v", lastCfg)
 	}
-	if diff := cmp.Diff(testerLibs, res.Libraries); diff != "" {
+	if diff := cmp.Diff(testerLibs, libs); diff != "" {
 		t.Errorf("libraries mismatch (-want +got):\n%s", diff)
 	}
 
@@ -390,7 +390,7 @@ func TestTestCatalogSource(t *testing.T) {
 	}
 	customTimeout := 12 * time.Second
 	testerLibs = nil
-	res, err = svc.TestCatalogSource(t.Context(), settingssvc.TestCatalogSourceInput{
+	libs, err = svc.TestCatalogSource(t.Context(), settingssvc.TestCatalogSourceInput{
 		URL:         "http://jellyfin-preview:8096",
 		APIKey:      nil,
 		ListTimeout: &customTimeout,
@@ -401,8 +401,8 @@ func TestTestCatalogSource(t *testing.T) {
 	if lastCfg.APIKey != savedKey || lastCfg.ListTimeout != customTimeout {
 		t.Errorf("tester cfg = %+v, want apiKey=%q listTimeout=%v", lastCfg, savedKey, customTimeout)
 	}
-	if res.Libraries == nil || len(res.Libraries) != 0 {
-		t.Errorf("empty libraries should be non-nil slice, got %#v", res.Libraries)
+	if libs == nil || len(libs) != 0 {
+		t.Errorf("empty libraries should be non-nil slice, got %#v", libs)
 	}
 
 	// 4. 鉴权失败（401/403）映射 400，连接/上游失败映射 502

@@ -16,7 +16,8 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { settingsKeys } from '@/hooks/use-settings'
 
-import { formatUnit, parsePositiveInt, parseSeconds, SECONDS_PER_HOUR } from './form-utils'
+import { formatDurationUnit, MS_PER_HOUR, parseDurationMs, parsePositiveInt } from './form-utils'
+import { useSettingsDraft } from './use-settings-draft'
 
 const DEFAULT_INTERVAL_HOURS = '24'
 const MAX_INT32 = 2147483647
@@ -27,17 +28,21 @@ interface SyncDraft {
   keepRuns: string
 }
 
-function secondsToHoursInput(seconds: number): string {
-  if (seconds <= 0) return DEFAULT_INTERVAL_HOURS
-  return formatUnit(seconds, SECONDS_PER_HOUR, 6)
+function msToHoursInput(ms: number): string {
+  if (ms <= 0) return DEFAULT_INTERVAL_HOURS
+  return formatDurationUnit(ms, MS_PER_HOUR, 6)
 }
 
 function draftFromSettings(sync: SyncSettings): SyncDraft {
   return {
-    enabled: sync.interval > 0,
-    intervalHours: secondsToHoursInput(sync.interval),
+    enabled: sync.intervalMs > 0,
+    intervalHours: msToHoursInput(sync.intervalMs),
     keepRuns: String(sync.keepRuns),
   }
+}
+
+function syncSignature(sync: SyncSettings): string {
+  return `${sync.intervalMs}|${sync.keepRuns}`
 }
 
 /** 定时同步在线配置与独立保存卡片 */
@@ -49,23 +54,20 @@ export function SyncSettingsCard({ settings }: { settings: Settings }) {
 
   const { sync } = settings
   const saved = draftFromSettings(sync)
-  const [prevSync, setPrevSync] = useState({ interval: sync.interval, keepRuns: sync.keepRuns })
-  const [draft, setDraft] = useState<SyncDraft>(saved)
   const [validationError, setValidationError] = useState<string | null>(null)
 
-  if (sync.interval !== prevSync.interval || sync.keepRuns !== prevSync.keepRuns) {
-    setPrevSync({ interval: sync.interval, keepRuns: sync.keepRuns })
-    setDraft(saved)
-    setValidationError(null)
-  }
+  const { draft, patchDraft, syncFromServer } = useSettingsDraft(
+    sync,
+    draftFromSettings,
+    syncSignature(sync),
+    () => setValidationError(null),
+  )
 
   const save = useMutation({
     mutationFn: (payload: UpdateSyncSettingsRequest) => updateSyncSettings(payload),
     onSuccess: (next) => {
       queryClient.setQueryData(settingsKeys.detail, next)
-      setPrevSync({ interval: next.sync.interval, keepRuns: next.sync.keepRuns })
-      setDraft(draftFromSettings(next.sync))
-      setValidationError(null)
+      syncFromServer(next.sync, syncSignature(next.sync))
       toast.success('定时同步设置已保存')
     },
   })
@@ -81,7 +83,7 @@ export function SyncSettingsCard({ settings }: { settings: Settings }) {
   }
 
   function updateDraft(patch: Partial<SyncDraft>) {
-    setDraft((prev) => ({ ...prev, ...patch }))
+    patchDraft(patch)
     clearErrors()
   }
 
@@ -89,18 +91,18 @@ export function SyncSettingsCard({ settings }: { settings: Settings }) {
     e.preventDefault()
     if (!dirty || save.isPending) return
 
-    let interval = 0
+    let intervalMs = 0
     if (draft.enabled) {
-      // 原本已开启且未改动间隔输入框时，直接保留后端原始精确秒数，避免小数位截断覆写原值
+      // 原本已开启且未改动间隔输入框时，直接保留后端原始精确毫秒，避免展示位截断覆写原值
       if (saved.enabled && draft.intervalHours === saved.intervalHours) {
-        interval = sync.interval
+        intervalMs = sync.intervalMs
       } else {
-        const parsed = parseSeconds(draft.intervalHours, SECONDS_PER_HOUR)
-        if (parsed === null || parsed < 0.001) {
+        const parsed = parseDurationMs(draft.intervalHours, MS_PER_HOUR)
+        if (parsed === null || parsed < 1) {
           setValidationError('同步间隔必须为大于 0 的数字')
           return
         }
-        interval = parsed
+        intervalMs = parsed
       }
     }
 
@@ -111,7 +113,7 @@ export function SyncSettingsCard({ settings }: { settings: Settings }) {
     }
 
     setValidationError(null)
-    save.mutate({ interval, keepRuns })
+    save.mutate({ intervalMs, keepRuns })
   }
 
   const errorMessage = validationError ?? save.error?.message ?? null

@@ -176,20 +176,24 @@ func isPureDomain(relDir string) bool {
 		hasPathPrefix(relDir, "danmakufile")
 }
 
-// isPureDomainOrAdapter 纯计算领域包以及外部系统适配器（catalog/jellyfin、source/*）。
+// isPureDomainOrAdapter 纯计算领域包以及外部系统适配器（catalog/jellyfin、source/<adapter>）。
 func isPureDomainOrAdapter(relDir string) bool {
 	return isPureDomain(relDir) ||
 		hasPathPrefix(relDir, "catalog/jellyfin") ||
-		strings.HasPrefix(relDir, "source/")
+		(strings.HasPrefix(relDir, "source/") && relDir != "source/handler")
 }
 
 // sourceAdapterDir 识别 internal/source/<adapter> 适配器子包并返回其相对目录（例如 "source/bilibili"）。
+// source/handler 属于 HTTP handler 分层而非外部适配器。
 func sourceAdapterDir(imp, internalPrefix string) (string, bool) {
 	rel, ok := strings.CutPrefix(imp, internalPrefix+"source/")
 	if !ok || rel == "" {
 		return "", false
 	}
 	adapter, _, _ := strings.Cut(rel, "/")
+	if adapter == "handler" {
+		return "", false
+	}
 	return "source/" + adapter, true
 }
 

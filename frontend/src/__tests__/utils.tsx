@@ -84,7 +84,7 @@ export function settings(patch: Partial<Settings> = {}): Settings {
     dandanplayToken: null,
     chConvert: 'follow',
     catalogSource: null,
-    sync: { interval: 0, keepRuns: 20 },
+    sync: { intervalMs: 0, keepRuns: 20 },
     sources: [
       {
         id: 'bilibili',
@@ -100,7 +100,7 @@ export function settings(patch: Partial<Settings> = {}): Settings {
           requestsPerSecond: 3,
           burst: 10,
           fetchConcurrency: 10,
-          requestTimeout: 10,
+          requestTimeoutMs: 10_000,
         },
       },
     ],
@@ -112,8 +112,8 @@ export function settings(patch: Partial<Settings> = {}): Settings {
       seasonMaxFiles: 500,
       seasonMaxUploadMb: 200,
     },
-    follow: { scanInterval: 60, checkInterval: 43200 },
-    scheduledFetch: { interval: 43200, window: 5184000 },
+    follow: { scanIntervalMs: 60_000, checkIntervalMs: 43_200_000 },
+    scheduledFetch: { intervalMs: 43_200_000, windowMs: 5_184_000_000 },
     ...patch,
   }
 }

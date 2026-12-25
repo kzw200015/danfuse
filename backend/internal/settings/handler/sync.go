@@ -10,20 +10,20 @@ import (
 )
 
 type updateSyncRequest struct {
-	Interval *float64 `json:"interval"`
-	KeepRuns *int64   `json:"keepRuns"`
+	IntervalMs *int64 `json:"intervalMs"`
+	KeepRuns   *int64 `json:"keepRuns"`
 
 	cfg config.Sync
 }
 
 func (r *updateSyncRequest) Validate() error {
-	if r.Interval == nil {
+	if r.IntervalMs == nil {
 		return request.InvalidParam("请提供定时同步间隔")
 	}
 	if r.KeepRuns == nil {
 		return request.InvalidParam("请提供同步记录保留次数")
 	}
-	interval, ok := parseSecondsDuration(*r.Interval, true)
+	interval, ok := parseMillisDuration(*r.IntervalMs, true)
 	if !ok {
 		return request.InvalidParam("定时同步间隔必须为 0 或大于等于 1 毫秒")
 	}
@@ -50,5 +50,5 @@ func (h *Handler) UpdateSync(w http.ResponseWriter, r *http.Request) error {
 	if err := h.svc.UpdateSync(r.Context(), req.cfg); err != nil {
 		return err
 	}
-	return h.respondSettings(w, r)
+	return h.respondCurrent(w)
 }

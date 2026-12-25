@@ -9,24 +9,24 @@ import (
 )
 
 type updateScheduledFetchRequest struct {
-	Interval *float64 `json:"interval"`
-	Window   *float64 `json:"window"`
+	IntervalMs *int64 `json:"intervalMs"`
+	WindowMs   *int64 `json:"windowMs"`
 
 	parsed config.ScheduledFetch
 }
 
 func (r *updateScheduledFetchRequest) Validate() error {
-	if r.Interval == nil {
-		return request.InvalidParam("缺少 interval 参数")
+	if r.IntervalMs == nil {
+		return request.InvalidParam("缺少 intervalMs 参数")
 	}
-	if r.Window == nil {
-		return request.InvalidParam("缺少 window 参数")
+	if r.WindowMs == nil {
+		return request.InvalidParam("缺少 windowMs 参数")
 	}
-	interval, ok := parseSecondsDuration(*r.Interval, false)
-	if !ok || interval > service.MaxScheduledFetchInterval {
+	interval, ok := parseMillisDuration(*r.IntervalMs, false)
+	if !ok || interval > config.MaxScheduledFetchInterval {
 		return request.InvalidParam(service.ErrInvalidScheduledFetchIntervalMessage)
 	}
-	window, ok := parseSecondsDuration(*r.Window, true)
+	window, ok := parseMillisDuration(*r.WindowMs, true)
 	if !ok {
 		return request.InvalidParam(service.ErrInvalidScheduledFetchWindowMessage)
 	}
@@ -46,5 +46,5 @@ func (h *Handler) UpdateScheduledFetch(w http.ResponseWriter, r *http.Request) e
 	if err := h.svc.UpdateScheduledFetch(r.Context(), req.parsed); err != nil {
 		return err
 	}
-	return h.respondSettings(w, r)
+	return h.respondCurrent(w)
 }

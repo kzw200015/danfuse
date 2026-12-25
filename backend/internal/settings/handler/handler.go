@@ -1,9 +1,7 @@
-// Package handler 提供系统设置的读写管理 API（GET /api/settings、各配置组独立 PUT 接口）
-// 以及面向远端弹幕源的辅助接口：凭据检测（POST /api/sources/{id}/auth-check）与只读的源作品搜索/分集展开
-// （POST /api/sources/resolve-link、GET /api/sources/{id}/search、GET /api/sources/{id}/search/{workId}/episodes）。
+// Package handler 提供系统设置的读写管理 API（GET /api/settings、各配置组独立 PUT 接口与目录源连接测试）。
 //
 // 文件划分：
-//   - handler.go：Handler 骨架、GET /api/settings、全量设置视图构造与代理脱敏、凭据检测
+//   - handler.go：Handler 骨架、GET /api/settings、全量设置视图构造、毫秒时长解析与代理脱敏
 //   - dandanplay.go：PUT /api/settings/dandanplay
 //   - ch_convert.go：PUT /api/settings/ch-convert
 //   - catalog_source.go：PUT /api/settings/catalog-source、POST /api/settings/catalog-source/test
@@ -15,12 +13,9 @@
 //   - source_bahamut.go：PUT /api/settings/sources/bahamut
 //   - source_animeko.go：PUT /api/settings/sources/animeko
 //   - source_dandanplay.go：PUT /api/settings/sources/dandanplay
-//   - sources.go：远端弹幕源链接解析与作品搜索辅助接口
 package handler
 
 import (
-	"context"
-	"errors"
 	"math"
 	"net/http"
 	"net/url"
@@ -29,14 +24,12 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 	"github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
-// Handler 系统设置与远端弹幕源辅助接口。
+// Handler 系统设置管理 API。
 type Handler struct {
 	svc     *service.Service
 	sources *source.Registry
@@ -78,13 +71,13 @@ type bilibiliSourceSettings struct {
 	RequestsPerSecond  float64 `json:"requestsPerSecond"`
 	Burst              int     `json:"burst"`
 	FetchConcurrency   int     `json:"fetchConcurrency"`
-	RequestTimeout     float64 `json:"requestTimeout"`
+	RequestTimeoutMs   int64   `json:"requestTimeoutMs"`
 }
 
 type bahamutSourceSettings struct {
 	RequestsPerSecond   float64 `json:"requestsPerSecond"`
 	Burst               int     `json:"burst"`
-	RequestTimeout      float64 `json:"requestTimeout"`
+	RequestTimeoutMs    int64   `json:"requestTimeoutMs"`
 	Proxy               string  `json:"proxy"`
 	ProxyHasCredentials bool    `json:"proxyHasCredentials"`
 }
@@ -126,32 +119,32 @@ type danmakuFileSettings struct {
 	SeasonMaxUploadMB int64    `json:"seasonMaxUploadMb"`
 }
 
-// syncSettings 定时同步设置，interval 单位为秒（0 表示关闭）。
+// syncSettings 定时同步设置，intervalMs 单位为毫秒（0 表示关闭）。
 type syncSettings struct {
-	Interval float64 `json:"interval"`
-	KeepRuns int32   `json:"keepRuns"`
+	IntervalMs int64 `json:"intervalMs"`
+	KeepRuns   int32 `json:"keepRuns"`
 }
 
-// followSettings 追更的时间规则，单位秒。
+// followSettings 追更的时间规则，单位毫秒。
 type followSettings struct {
-	ScanInterval  float64 `json:"scanInterval"`
-	CheckInterval float64 `json:"checkInterval"`
+	ScanIntervalMs  int64 `json:"scanIntervalMs"`
+	CheckIntervalMs int64 `json:"checkIntervalMs"`
 }
 
-// scheduledFetchSettings 定时拉取的时间规则，单位秒。
+// scheduledFetchSettings 定时拉取的时间规则，单位毫秒。
 type scheduledFetchSettings struct {
-	Interval float64 `json:"interval"`
-	Window   float64 `json:"window"` // 0 表示关闭定时拉取
+	IntervalMs int64 `json:"intervalMs"`
+	WindowMs   int64 `json:"windowMs"` // 0 表示关闭定时拉取
 }
 
-// catalogSourceSettings 目录源的非敏感配置，不含 API key 明文。
+// catalogSourceSettings 目录源的非敏感配置，不含 API key 明文；超时单位毫秒。
 type catalogSourceSettings struct {
 	Kind             string   `json:"kind"`
 	URL              string   `json:"url"`
 	PublicURL        string   `json:"publicUrl"` // 浏览器访问的地址；空串表示沿用 URL
 	Libraries        []string `json:"libraries"`
-	ListTimeout      float64  `json:"listTimeout"`
-	PosterTimeout    float64  `json:"posterTimeout"`
+	ListTimeoutMs    int64    `json:"listTimeoutMs"`
+	PosterTimeoutMs  int64    `json:"posterTimeoutMs"`
 	APIKeyConfigured bool     `json:"apiKeyConfigured"`
 }
 
@@ -163,11 +156,11 @@ type settingsResponse struct {
 	ChConvert string `json:"chConvert"`
 	// CatalogSource 目录源配置；nil 表示未配置目录源。
 	CatalogSource *catalogSourceSettings `json:"catalogSource"`
-	// Sync 定时同步配置（interval 单位秒，0 表示关闭）。
+	// Sync 定时同步配置（intervalMs 单位毫秒，0 表示关闭）。
 	Sync syncSettings `json:"sync"`
-	// Follow 追更的时间规则，单位秒。
+	// Follow 追更的时间规则，单位毫秒。
 	Follow followSettings `json:"follow"`
-	// ScheduledFetch 定时拉取的时间规则，单位秒。
+	// ScheduledFetch 定时拉取的时间规则，单位毫秒。
 	ScheduledFetch scheduledFetchSettings `json:"scheduledFetch"`
 	// DanmakuFile 弹幕文件扩展名清单及上传上限。
 	DanmakuFile danmakuFileSettings `json:"danmakuFile"`
@@ -175,17 +168,21 @@ type settingsResponse struct {
 	Sources []sourceSettings `json:"sources"`
 }
 
-// Get GET /api/settings
+// Get GET /api/settings（直接查库返回最新真值并同步本机缓存）。
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) error {
-	return h.respondSettings(w, r)
-}
-
-func (h *Handler) respondSettings(w http.ResponseWriter, r *http.Request) error {
 	snap, err := h.svc.Snapshot(r.Context())
 	if err != nil {
 		return err
 	}
+	return h.respondSnapshot(w, snap)
+}
 
+// respondCurrent 供各 PUT 接口在落库并完成本机同步通知后直接响应最新内存快照，避免重复全库查询。
+func (h *Handler) respondCurrent(w http.ResponseWriter) error {
+	return h.respondSnapshot(w, h.svc.Current())
+}
+
+func (h *Handler) respondSnapshot(w http.ResponseWriter, snap service.Snapshot) error {
 	var descs []source.Descriptor
 	if h.sources != nil {
 		descs = h.sources.Descriptors()
@@ -205,16 +202,16 @@ func (h *Handler) respondSettings(w http.ResponseWriter, r *http.Request) error 
 	resp := settingsResponse{
 		ChConvert: string(snap.ChConvert),
 		Sync: syncSettings{
-			Interval: snap.Sync.Interval.Seconds(),
-			KeepRuns: snap.Sync.KeepRuns,
+			IntervalMs: snap.Sync.Interval.Milliseconds(),
+			KeepRuns:   snap.Sync.KeepRuns,
 		},
 		Follow: followSettings{
-			ScanInterval:  snap.Follow.ScanInterval.Seconds(),
-			CheckInterval: snap.Follow.CheckInterval.Seconds(),
+			ScanIntervalMs:  snap.Follow.ScanInterval.Milliseconds(),
+			CheckIntervalMs: snap.Follow.CheckInterval.Milliseconds(),
 		},
 		ScheduledFetch: scheduledFetchSettings{
-			Interval: snap.ScheduledFetch.Interval.Seconds(),
-			Window:   snap.ScheduledFetch.Window.Seconds(),
+			IntervalMs: snap.ScheduledFetch.Interval.Milliseconds(),
+			WindowMs:   snap.ScheduledFetch.Window.Milliseconds(),
 		},
 		DanmakuFile: danmakuFileSettings{
 			Extensions:        danmakufile.Extensions(),
@@ -241,8 +238,8 @@ func (h *Handler) respondSettings(w http.ResponseWriter, r *http.Request) error 
 			URL:              jf.URL,
 			PublicURL:        jf.PublicURL,
 			Libraries:        libs,
-			ListTimeout:      jf.ListTimeout.Seconds(),
-			PosterTimeout:    jf.PosterTimeout.Seconds(),
+			ListTimeoutMs:    jf.ListTimeout.Milliseconds(),
+			PosterTimeoutMs:  jf.PosterTimeout.Milliseconds(),
 			APIKeyConfigured: jf.APIKey != "",
 		}
 	}
@@ -258,7 +255,7 @@ func attachSourceConfig(item *sourceSettings, cfg config.Sources) {
 			RequestsPerSecond:  b.RequestsPerSecond,
 			Burst:              b.Burst,
 			FetchConcurrency:   b.FetchConcurrency,
-			RequestTimeout:     b.RequestTimeout.Seconds(),
+			RequestTimeoutMs:   b.RequestTimeout.Milliseconds(),
 		}
 	case "bahamut":
 		b := cfg.Bahamut
@@ -266,7 +263,7 @@ func attachSourceConfig(item *sourceSettings, cfg config.Sources) {
 		item.Bahamut = &bahamutSourceSettings{
 			RequestsPerSecond:   b.RequestsPerSecond,
 			Burst:               b.Burst,
-			RequestTimeout:      b.RequestTimeout.Seconds(),
+			RequestTimeoutMs:    b.RequestTimeout.Milliseconds(),
 			Proxy:               proxy,
 			ProxyHasCredentials: hasCreds,
 		}
@@ -313,43 +310,16 @@ func redactProxy(raw string) (string, bool) {
 	return strings.Replace(redacted.String(), "://", "://***@", 1), true
 }
 
-// maxDurationSeconds 允许从 JSON 秒数转换到 time.Duration 的安全上限，避免乘以纳秒时溢出 int64。
-const maxDurationSeconds = float64((math.MaxInt64 / int64(time.Second)) - 1024)
+const maxDurationMillis = math.MaxInt64 / int64(time.Millisecond)
 
-// parseSecondsDuration 将 JSON 传入的秒数安全转为毫秒精度的 time.Duration。
-// allowZero 为 true 时接受 0（表示关闭）；非零值必须 >= 1ms 且不超过 time.Duration 安全上限。
-func parseSecondsDuration(sec float64, allowZero bool) (time.Duration, bool) {
-	if math.IsNaN(sec) || math.IsInf(sec, 0) || sec > maxDurationSeconds {
+// parseMillisDuration 将 JSON 传入的整数毫秒安全换算为 time.Duration。
+// allowZero 为 true 时接受 0（表示关闭）；非零值必须 >= 1ms 且不超过 time.Duration 上限。
+func parseMillisDuration(ms int64, allowZero bool) (time.Duration, bool) {
+	if ms < 0 || ms > maxDurationMillis {
 		return 0, false
 	}
-	if sec == 0 {
+	if ms == 0 {
 		return 0, allowZero
 	}
-	if sec < 0 || sec < 0.001 {
-		return 0, false
-	}
-	return time.Duration(math.Round(sec*1000)) * time.Millisecond, true
-}
-
-// CheckSourceAuth POST /api/sources/{id}/auth-check
-// 按需检测指定源适配器的登录凭据是否有效（纯内存状态更新，不访问数据库）。
-func (h *Handler) CheckSourceAuth(w http.ResponseWriter, r *http.Request) error {
-	id := request.PathParam(r, "id")
-	ctx, cancel := context.WithTimeout(r.Context(), source.FetchTimeout)
-	defer cancel()
-
-	status, err := h.sources.CheckAuth(ctx, id)
-	if err != nil {
-		switch {
-		case errors.Is(err, source.ErrAdapterNotFound):
-			return apierr.ErrNotFound.WithMessage("找不到这个弹幕源")
-		case errors.Is(err, source.ErrAuthCheckUnsupported):
-			return apierr.ErrBadRequest.WithMessage("该弹幕源不支持凭据检测")
-		}
-		if srcErr, ok := errors.AsType[*source.Error](err); ok {
-			return apierr.ErrBadGateway.WithMessage(srcErr.Message).Wrap(srcErr.Err)
-		}
-		return err
-	}
-	return response.OK(w, toSourceAuthSettings(status))
+	return time.Duration(ms) * time.Millisecond, true
 }

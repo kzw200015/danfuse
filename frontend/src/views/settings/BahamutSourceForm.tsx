@@ -19,11 +19,32 @@ import {
   SourceProxyField,
 } from '@/views/settings/SourceProxyField'
 
+import { formatDurationUnit, MS_PER_SECOND, parseDurationMs } from './form-utils'
+import { useSettingsDraft } from './use-settings-draft'
+
+interface BahamutDraft {
+  rps: string
+  burst: string
+  timeout: string
+  proxy: string
+  clearProxy: boolean
+}
+
+function toDraft(config: BahamutSourceConfig): BahamutDraft {
+  return {
+    rps: String(config.requestsPerSecond),
+    burst: String(config.burst),
+    timeout: formatDurationUnit(config.requestTimeoutMs, MS_PER_SECOND),
+    proxy: initialProxyDraft(config.proxy, config.proxyHasCredentials),
+    clearProxy: false,
+  }
+}
+
 function configSignature(config: BahamutSourceConfig): string {
   return [
     config.requestsPerSecond,
     config.burst,
-    config.requestTimeout,
+    config.requestTimeoutMs,
     config.proxy,
     config.proxyHasCredentials ? '1' : '0',
   ].join('|')
@@ -37,26 +58,14 @@ export function BahamutSourceForm({ config }: { config: BahamutSourceConfig }) {
   const timeoutId = useId()
   const proxyId = useId()
 
-  const sig = configSignature(config)
-  const [prevSig, setPrevSig] = useState(sig)
-  const [rpsDraft, setRpsDraft] = useState(String(config.requestsPerSecond))
-  const [burstDraft, setBurstDraft] = useState(String(config.burst))
-  const [timeoutDraft, setTimeoutDraft] = useState(String(config.requestTimeout))
-  const [proxyDraft, setProxyDraft] = useState(() =>
-    initialProxyDraft(config.proxy, config.proxyHasCredentials),
-  )
-  const [clearProxy, setClearProxy] = useState(false)
+  const saved = toDraft(config)
   const [validationError, setValidationError] = useState<string | null>(null)
-
-  if (sig !== prevSig) {
-    setPrevSig(sig)
-    setRpsDraft(String(config.requestsPerSecond))
-    setBurstDraft(String(config.burst))
-    setTimeoutDraft(String(config.requestTimeout))
-    setProxyDraft(initialProxyDraft(config.proxy, config.proxyHasCredentials))
-    setClearProxy(false)
-    setValidationError(null)
-  }
+  const { draft, patchDraft, syncFromServer } = useSettingsDraft(
+    config,
+    toDraft,
+    configSignature(config),
+    () => setValidationError(null),
+  )
 
   const save = useMutation({
     mutationFn: (params: UpdateBahamutSourceParams) => updateBahamutSourceSettings(params),
@@ -64,45 +73,47 @@ export function BahamutSourceForm({ config }: { config: BahamutSourceConfig }) {
       queryClient.setQueryData(settingsKeys.detail, next)
       const nextCfg = next.sources.find((s) => s.id === 'bahamut')?.bahamut
       if (nextCfg) {
-        setPrevSig(configSignature(nextCfg))
-        setRpsDraft(String(nextCfg.requestsPerSecond))
-        setBurstDraft(String(nextCfg.burst))
-        setTimeoutDraft(String(nextCfg.requestTimeout))
-        setProxyDraft(initialProxyDraft(nextCfg.proxy, nextCfg.proxyHasCredentials))
+        syncFromServer(nextCfg, configSignature(nextCfg))
       }
-      setClearProxy(false)
-      setValidationError(null)
       toast.success('动画疯设置已保存')
     },
   })
 
-  const clearErrors = () => {
+  function clearErrors() {
     if (validationError) setValidationError(null)
     if (save.error) save.reset()
   }
 
+  function updateDraft(patch: Partial<BahamutDraft>) {
+    patchDraft(patch)
+    clearErrors()
+  }
+
   const dirty =
-    rpsDraft !== String(config.requestsPerSecond) ||
-    burstDraft !== String(config.burst) ||
-    timeoutDraft !== String(config.requestTimeout) ||
-    isProxyDirty(config.proxy, config.proxyHasCredentials, proxyDraft, clearProxy)
+    draft.rps !== saved.rps ||
+    draft.burst !== saved.burst ||
+    draft.timeout !== saved.timeout ||
+    isProxyDirty(config.proxy, config.proxyHasCredentials, draft.proxy, draft.clearProxy)
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (!dirty || save.isPending) return
 
-    const rps = Number(rpsDraft)
+    const rps = Number(draft.rps)
     if (!Number.isFinite(rps) || rps <= 0) {
       setValidationError('平均请求速率必须为大于 0 的数值')
       return
     }
-    const burst = Number(burstDraft)
+    const burst = Number(draft.burst)
     if (!Number.isInteger(burst) || burst < 1) {
       setValidationError('突发上限必须为不小于 1 的整数')
       return
     }
-    const requestTimeout = Number(timeoutDraft)
-    if (!Number.isFinite(requestTimeout) || requestTimeout <= 0) {
+    const requestTimeoutMs =
+      draft.timeout === saved.timeout
+        ? config.requestTimeoutMs
+        : parseDurationMs(draft.timeout, MS_PER_SECOND)
+    if (requestTimeoutMs === null || requestTimeoutMs < 1) {
       setValidationError('单次请求超时必须大于 0')
       return
     }
@@ -110,13 +121,13 @@ export function BahamutSourceForm({ config }: { config: BahamutSourceConfig }) {
     const params: UpdateBahamutSourceParams = {
       requestsPerSecond: rps,
       burst,
-      requestTimeout,
+      requestTimeoutMs,
     }
     const proxyPayload = resolveProxyPayload(
       config.proxy,
       config.proxyHasCredentials,
-      proxyDraft,
-      clearProxy,
+      draft.proxy,
+      draft.clearProxy,
     )
     if (proxyPayload !== undefined) {
       params.proxy = proxyPayload
@@ -142,11 +153,8 @@ export function BahamutSourceForm({ config }: { config: BahamutSourceConfig }) {
               inputMode="decimal"
               step="any"
               min="0"
-              value={rpsDraft}
-              onChange={(e) => {
-                setRpsDraft(e.target.value)
-                clearErrors()
-              }}
+              value={draft.rps}
+              onChange={(e) => updateDraft({ rps: e.target.value })}
               className="min-w-0 flex-1"
             />
             <span className="shrink-0 text-xs text-muted-foreground">次/秒</span>
@@ -164,11 +172,8 @@ export function BahamutSourceForm({ config }: { config: BahamutSourceConfig }) {
               inputMode="numeric"
               step="1"
               min="1"
-              value={burstDraft}
-              onChange={(e) => {
-                setBurstDraft(e.target.value)
-                clearErrors()
-              }}
+              value={draft.burst}
+              onChange={(e) => updateDraft({ burst: e.target.value })}
               className="min-w-0 flex-1"
             />
             <span className="shrink-0 text-xs text-muted-foreground">次</span>
@@ -186,11 +191,8 @@ export function BahamutSourceForm({ config }: { config: BahamutSourceConfig }) {
               inputMode="decimal"
               step="any"
               min="0"
-              value={timeoutDraft}
-              onChange={(e) => {
-                setTimeoutDraft(e.target.value)
-                clearErrors()
-              }}
+              value={draft.timeout}
+              onChange={(e) => updateDraft({ timeout: e.target.value })}
               className="min-w-0 flex-1"
             />
             <span className="shrink-0 text-xs text-muted-foreground">秒</span>
@@ -202,24 +204,22 @@ export function BahamutSourceForm({ config }: { config: BahamutSourceConfig }) {
         id={proxyId}
         proxy={config.proxy}
         hasCredentials={config.proxyHasCredentials}
-        draft={proxyDraft}
-        clearing={clearProxy}
+        draft={draft.proxy}
+        clearing={draft.clearProxy}
         disabled={save.isPending}
-        onDraftChange={(next) => {
-          setProxyDraft(next)
-          if (clearProxy && next !== '') setClearProxy(false)
-          clearErrors()
-        }}
-        onClear={() => {
-          setClearProxy(true)
-          setProxyDraft('')
-          clearErrors()
-        }}
-        onUndoClear={() => {
-          setClearProxy(false)
-          setProxyDraft(initialProxyDraft(config.proxy, config.proxyHasCredentials))
-          clearErrors()
-        }}
+        onDraftChange={(next) =>
+          updateDraft({
+            proxy: next,
+            clearProxy: draft.clearProxy && next !== '' ? false : draft.clearProxy,
+          })
+        }
+        onClear={() => updateDraft({ clearProxy: true, proxy: '' })}
+        onUndoClear={() =>
+          updateDraft({
+            clearProxy: false,
+            proxy: initialProxyDraft(config.proxy, config.proxyHasCredentials),
+          })
+        }
       />
 
       {errorMessage && (

@@ -45,6 +45,13 @@ type Link struct {
 	Label string // 目录源的名称，例如 Jellyfin
 }
 
+// Library 探测目录源返回的一个媒体库及其同步适用性。
+type Library struct {
+	Name           string
+	CollectionType string
+	Supported      bool
+}
+
 // Error 目录源适配返回的错误（List、Items 产出的错误和 Series.PosterErr）。Message 是同步页上显示的提示，
 // 由适配写，因为提示与目录源有关（例如"列出媒体库失败：无法连接 Jellyfin"），带上管理员能自己排查的信息
 // （HTTP 状态码、出错的媒体库或剧）；Err 是底层原因（请求的路径、系统错误等），只进日志。调用方用 errors.AsType 取出。

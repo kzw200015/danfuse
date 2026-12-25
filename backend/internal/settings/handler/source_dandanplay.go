@@ -29,7 +29,7 @@ func (r *updateSourceDandanplayRequest) Validate() error {
 	if r.RateLimitMs == nil {
 		return request.InvalidParam("缺少 rateLimitMs 参数")
 	}
-	rateLimit, ok := millisToPositiveDuration(*r.RateLimitMs)
+	rateLimit, ok := parseMillisDuration(*r.RateLimitMs, false)
 	if !ok {
 		return request.InvalidParam(service.ErrInvalidRateLimitMessage)
 	}
@@ -53,5 +53,5 @@ func (h *Handler) UpdateSourceDandanplay(w http.ResponseWriter, r *http.Request)
 	}); err != nil {
 		return err
 	}
-	return h.respondSettings(w, r)
+	return h.respondCurrent(w)
 }

@@ -13,7 +13,7 @@ type updateDandanplayRequest struct {
 }
 
 func (r *updateDandanplayRequest) Validate() error {
-	if err := (config.Dandanplay{Token: r.Token}).Validate(); err != nil {
+	if err := config.ValidateDandanplayToken(r.Token); err != nil {
 		return request.InvalidParam(service.ErrInvalidDandanplayTokenMessage)
 	}
 	return nil
@@ -28,5 +28,5 @@ func (h *Handler) UpdateDandanplay(w http.ResponseWriter, r *http.Request) error
 	if err := h.svc.UpdateDandanplay(r.Context(), req.Token); err != nil {
 		return err
 	}
-	return h.respondSettings(w, r)
+	return h.respondCurrent(w)
 }

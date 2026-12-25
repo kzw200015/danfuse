@@ -19,6 +19,24 @@ import {
   SourceProxyField,
 } from '@/views/settings/SourceProxyField'
 
+import { useSettingsDraft } from './use-settings-draft'
+
+interface AnimekoDraft {
+  baseUrl: string
+  rateLimit: string
+  proxy: string
+  clearProxy: boolean
+}
+
+function toDraft(config: AnimekoSourceConfig): AnimekoDraft {
+  return {
+    baseUrl: config.baseUrl,
+    rateLimit: String(config.rateLimitMs),
+    proxy: initialProxyDraft(config.proxy, config.proxyHasCredentials),
+    clearProxy: false,
+  }
+}
+
 function configSignature(config: AnimekoSourceConfig): string {
   return [
     config.baseUrl,
@@ -35,24 +53,13 @@ export function AnimekoSourceForm({ config }: { config: AnimekoSourceConfig }) {
   const rateLimitId = useId()
   const proxyId = useId()
 
-  const sig = configSignature(config)
-  const [prevSig, setPrevSig] = useState(sig)
-  const [baseUrlDraft, setBaseUrlDraft] = useState(config.baseUrl)
-  const [rateLimitDraft, setRateLimitDraft] = useState(String(config.rateLimitMs))
-  const [proxyDraft, setProxyDraft] = useState(() =>
-    initialProxyDraft(config.proxy, config.proxyHasCredentials),
-  )
-  const [clearProxy, setClearProxy] = useState(false)
   const [validationError, setValidationError] = useState<string | null>(null)
-
-  if (sig !== prevSig) {
-    setPrevSig(sig)
-    setBaseUrlDraft(config.baseUrl)
-    setRateLimitDraft(String(config.rateLimitMs))
-    setProxyDraft(initialProxyDraft(config.proxy, config.proxyHasCredentials))
-    setClearProxy(false)
-    setValidationError(null)
-  }
+  const { draft, patchDraft, syncFromServer } = useSettingsDraft(
+    config,
+    toDraft,
+    configSignature(config),
+    () => setValidationError(null),
+  )
 
   const save = useMutation({
     mutationFn: (params: UpdateAnimekoSourceParams) => updateAnimekoSourceSettings(params),
@@ -60,37 +67,37 @@ export function AnimekoSourceForm({ config }: { config: AnimekoSourceConfig }) {
       queryClient.setQueryData(settingsKeys.detail, next)
       const nextCfg = next.sources.find((s) => s.id === 'animeko')?.animeko
       if (nextCfg) {
-        setPrevSig(configSignature(nextCfg))
-        setBaseUrlDraft(nextCfg.baseUrl)
-        setRateLimitDraft(String(nextCfg.rateLimitMs))
-        setProxyDraft(initialProxyDraft(nextCfg.proxy, nextCfg.proxyHasCredentials))
+        syncFromServer(nextCfg, configSignature(nextCfg))
       }
-      setClearProxy(false)
-      setValidationError(null)
       toast.success('Animeko 设置已保存')
     },
   })
 
-  const clearErrors = () => {
+  function clearErrors() {
     if (validationError) setValidationError(null)
     if (save.error) save.reset()
   }
 
+  function updateDraft(patch: Partial<AnimekoDraft>) {
+    patchDraft(patch)
+    clearErrors()
+  }
+
   const dirty =
-    baseUrlDraft.trim() !== config.baseUrl ||
-    rateLimitDraft !== String(config.rateLimitMs) ||
-    isProxyDirty(config.proxy, config.proxyHasCredentials, proxyDraft, clearProxy)
+    draft.baseUrl.trim() !== config.baseUrl ||
+    draft.rateLimit !== String(config.rateLimitMs) ||
+    isProxyDirty(config.proxy, config.proxyHasCredentials, draft.proxy, draft.clearProxy)
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (!dirty || save.isPending) return
 
-    const baseUrl = baseUrlDraft.trim()
+    const baseUrl = draft.baseUrl.trim()
     if (baseUrl === '') {
       setValidationError('服务端地址不能为空')
       return
     }
-    const rateLimitMs = Number(rateLimitDraft)
+    const rateLimitMs = Number(draft.rateLimit)
     if (!Number.isInteger(rateLimitMs) || rateLimitMs < 1) {
       setValidationError('最小请求间隔必须为不小于 1 的整数（单位毫秒）')
       return
@@ -103,8 +110,8 @@ export function AnimekoSourceForm({ config }: { config: AnimekoSourceConfig }) {
     const proxyPayload = resolveProxyPayload(
       config.proxy,
       config.proxyHasCredentials,
-      proxyDraft,
-      clearProxy,
+      draft.proxy,
+      draft.clearProxy,
     )
     if (proxyPayload !== undefined) {
       params.proxy = proxyPayload
@@ -127,11 +134,8 @@ export function AnimekoSourceForm({ config }: { config: AnimekoSourceConfig }) {
             id={baseUrlId}
             type="text"
             autoComplete="off"
-            value={baseUrlDraft}
-            onChange={(e) => {
-              setBaseUrlDraft(e.target.value)
-              clearErrors()
-            }}
+            value={draft.baseUrl}
+            onChange={(e) => updateDraft({ baseUrl: e.target.value })}
             placeholder="https://api.animeko.org"
             className="font-mono"
           />
@@ -148,11 +152,8 @@ export function AnimekoSourceForm({ config }: { config: AnimekoSourceConfig }) {
               inputMode="numeric"
               step="1"
               min="1"
-              value={rateLimitDraft}
-              onChange={(e) => {
-                setRateLimitDraft(e.target.value)
-                clearErrors()
-              }}
+              value={draft.rateLimit}
+              onChange={(e) => updateDraft({ rateLimit: e.target.value })}
               className="min-w-0 flex-1"
             />
             <span className="shrink-0 text-xs text-muted-foreground">毫秒</span>
@@ -164,24 +165,22 @@ export function AnimekoSourceForm({ config }: { config: AnimekoSourceConfig }) {
         id={proxyId}
         proxy={config.proxy}
         hasCredentials={config.proxyHasCredentials}
-        draft={proxyDraft}
-        clearing={clearProxy}
+        draft={draft.proxy}
+        clearing={draft.clearProxy}
         disabled={save.isPending}
-        onDraftChange={(next) => {
-          setProxyDraft(next)
-          if (clearProxy && next !== '') setClearProxy(false)
-          clearErrors()
-        }}
-        onClear={() => {
-          setClearProxy(true)
-          setProxyDraft('')
-          clearErrors()
-        }}
-        onUndoClear={() => {
-          setClearProxy(false)
-          setProxyDraft(initialProxyDraft(config.proxy, config.proxyHasCredentials))
-          clearErrors()
-        }}
+        onDraftChange={(next) =>
+          updateDraft({
+            proxy: next,
+            clearProxy: draft.clearProxy && next !== '' ? false : draft.clearProxy,
+          })
+        }
+        onClear={() => updateDraft({ clearProxy: true, proxy: '' })}
+        onUndoClear={() =>
+          updateDraft({
+            clearProxy: false,
+            proxy: initialProxyDraft(config.proxy, config.proxyHasCredentials),
+          })
+        }
       />
 
       {errorMessage && (

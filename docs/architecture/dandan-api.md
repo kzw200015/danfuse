@@ -28,7 +28,7 @@
   - 当前令牌非空时仅放行 `/dandanplay/{token}/api/v2/*` 且与路径段常数时间比对一致，无令牌路径或错误令牌路径均交由 `server.NotFound` 返回 404；
   - 本机在线保存新令牌后立即切换生效、旧地址立即返回 404，无需重启；多实例经 `settings:refresh` 最迟 1 分钟自动收敛。
 - `CORS`（带 Origin 的请求回 `Access-Control-Allow-Origin: *`，允许 GET、POST（`match`），预检回显请求头）挂在 `/dandanplay` 外层，保证未命中子路径与令牌不匹配的 404 也携带 CORS 头；Gzip 仅挂在两个 `api/v2` 子路由组上，管理 API 不加。
-- 路径脱敏独立于 `dandan/handler`，由 `internal/app/redactor.go` 的 `DandanPathRedactor` 实现并经 `Handlers.PathRedactor` 装配进 `server.Options.PathRedactor`（签名 `func(string) string`）：无锁读取 `settings.Current().Dandanplay.Token`，非 `/dandanplay/` 路径零开销原样返回；配置了令牌时脱敏 `/dandanplay/<token>/...` 首段（`/dandanplay/api/...` 在 `token != "api"` 时保留原样，字面量 `token == "api"` 时同样脱敏首段），确保请求日志在任何状态（包括数据库短时不可用期间）下都不泄露令牌。
+- 路径脱敏由 `dandan/handler/redactor.go` 的独立组件 `PathRedactor`（接收无锁 `TokenGetter`）实现，由 `app.New` 直接装配进 `server.Options.PathRedactor`（签名 `func(string) string`）：非 `/dandanplay/` 路径零开销原样返回；配置了令牌时脱敏 `/dandanplay/<token>/...` 首段（`/dandanplay/api/...` 在 `token != "api"` 时保留原样，字面量 `token == "api"` 时同样脱敏首段），确保请求日志在任何状态（包括数据库短时不可用期间）下都不泄露令牌。
 
 ## 测试
 

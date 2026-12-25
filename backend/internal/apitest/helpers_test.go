@@ -18,11 +18,19 @@ func TestMain(m *testing.M) { dbtest.Main(m) }
 
 // newServer 按 app.Handlers 装配测试用的 HTTP 服务（跳过未提供的 handler）。
 func newServer(h app.Handlers, log *slog.Logger) *server.Server {
+	return newServerWithOptions(h, log, server.Options{})
+}
+
+// newServerWithOptions 按 app.Handlers 与自定义 server.Options 装配测试用 HTTP 服务。
+func newServerWithOptions(h app.Handlers, log *slog.Logger, opts server.Options) *server.Server {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	if opts.SkipLogPaths == nil {
+		opts.SkipLogPaths = app.SkipLogPaths()
+	}
 	cfg := config.Defaults().Server
-	return server.New(cfg, log, h.Mounts(cfg.MaxBodyBytes), h.ServerOptions())
+	return server.New(cfg, log, h.Mounts(cfg.MaxBodyBytes), opts)
 }
 
 // newJSONLogger 构造带 ContextHandler 的 JSON 日志器，确保 request_id 随请求上下文写入日志。

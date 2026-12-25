@@ -10,6 +10,159 @@ import (
 	"time"
 )
 
+const getAllSettings = `-- name: GetAllSettings :one
+SELECT
+    ch.mode                    AS ch_convert_mode,
+    dp.token                   AS dandanplay_token,
+    cs.kind                    AS catalog_source_kind,
+    jf.url                     AS jellyfin_url,
+    jf.public_url              AS jellyfin_public_url,
+    jf.api_key                 AS jellyfin_api_key,
+    jf.libraries               AS jellyfin_libraries,
+    jf.list_timeout_ms         AS jellyfin_list_timeout_ms,
+    jf.poster_timeout_ms       AS jellyfin_poster_timeout_ms,
+    sy.interval_ms             AS sync_interval_ms,
+    sy.keep_runs               AS sync_keep_runs,
+    fl.scan_interval_ms        AS follow_scan_interval_ms,
+    fl.check_interval_ms       AS follow_check_interval_ms,
+    sf.interval_ms             AS scheduled_fetch_interval_ms,
+    sf.window_ms               AS scheduled_fetch_window_ms,
+    df.max_files               AS danmaku_file_max_files,
+    df.max_file_mb             AS danmaku_file_max_file_mb,
+    df.max_upload_mb           AS danmaku_file_max_upload_mb,
+    df.season_max_files        AS danmaku_file_season_max_files,
+    df.season_max_upload_mb    AS danmaku_file_season_max_upload_mb,
+    bi.sessdata                AS bilibili_sessdata,
+    bi.requests_per_second     AS bilibili_requests_per_second,
+    bi.burst                   AS bilibili_burst,
+    bi.fetch_concurrency       AS bilibili_fetch_concurrency,
+    bi.request_timeout_ms      AS bilibili_request_timeout_ms,
+    ba.requests_per_second     AS bahamut_requests_per_second,
+    ba.burst                   AS bahamut_burst,
+    ba.request_timeout_ms      AS bahamut_request_timeout_ms,
+    ba.proxy                   AS bahamut_proxy,
+    an.base_url                AS animeko_base_url,
+    an.rate_limit_ms           AS animeko_rate_limit_ms,
+    an.proxy                   AS animeko_proxy,
+    dd.app_id                  AS dandanplay_source_app_id,
+    dd.app_secret              AS dandanplay_source_app_secret,
+    dd.with_related            AS dandanplay_source_with_related,
+    dd.base_url                AS dandanplay_source_base_url,
+    dd.rate_limit_ms           AS dandanplay_source_rate_limit_ms,
+    dd.proxy                   AS dandanplay_source_proxy
+FROM ch_convert_settings ch
+CROSS JOIN dandanplay_settings dp
+CROSS JOIN catalog_source_settings cs
+LEFT JOIN catalog_source_jellyfin_settings jf
+       ON jf.catalog_source_id = cs.id
+CROSS JOIN sync_settings sy
+CROSS JOIN follow_settings fl
+CROSS JOIN scheduled_fetch_settings sf
+CROSS JOIN danmaku_file_settings df
+CROSS JOIN source_bilibili_settings bi
+CROSS JOIN source_bahamut_settings ba
+CROSS JOIN source_animeko_settings an
+CROSS JOIN source_dandanplay_settings dd
+WHERE ch.id = 1
+  AND dp.id = 1
+  AND cs.id = 1
+  AND sy.id = 1
+  AND fl.id = 1
+  AND sf.id = 1
+  AND df.id = 1
+  AND bi.id = 1
+  AND ba.id = 1
+  AND an.id = 1
+  AND dd.id = 1
+`
+
+type GetAllSettingsRow struct {
+	ChConvertMode                string
+	DandanplayToken              string
+	CatalogSourceKind            string
+	JellyfinUrl                  *string
+	JellyfinPublicUrl            *string
+	JellyfinApiKey               *string
+	JellyfinLibraries            []string
+	JellyfinListTimeoutMs        *int64
+	JellyfinPosterTimeoutMs      *int64
+	SyncIntervalMs               int64
+	SyncKeepRuns                 int32
+	FollowScanIntervalMs         int64
+	FollowCheckIntervalMs        int64
+	ScheduledFetchIntervalMs     int64
+	ScheduledFetchWindowMs       int64
+	DanmakuFileMaxFiles          int32
+	DanmakuFileMaxFileMb         int64
+	DanmakuFileMaxUploadMb       int64
+	DanmakuFileSeasonMaxFiles    int32
+	DanmakuFileSeasonMaxUploadMb int64
+	BilibiliSessdata             string
+	BilibiliRequestsPerSecond    float64
+	BilibiliBurst                int32
+	BilibiliFetchConcurrency     int32
+	BilibiliRequestTimeoutMs     int64
+	BahamutRequestsPerSecond     float64
+	BahamutBurst                 int32
+	BahamutRequestTimeoutMs      int64
+	BahamutProxy                 string
+	AnimekoBaseUrl               string
+	AnimekoRateLimitMs           int64
+	AnimekoProxy                 string
+	DandanplaySourceAppID        string
+	DandanplaySourceAppSecret    string
+	DandanplaySourceWithRelated  bool
+	DandanplaySourceBaseUrl      string
+	DandanplaySourceRateLimitMs  int64
+	DandanplaySourceProxy        string
+}
+
+func (q *Queries) GetAllSettings(ctx context.Context) (GetAllSettingsRow, error) {
+	row := q.db.QueryRow(ctx, getAllSettings)
+	var i GetAllSettingsRow
+	err := row.Scan(
+		&i.ChConvertMode,
+		&i.DandanplayToken,
+		&i.CatalogSourceKind,
+		&i.JellyfinUrl,
+		&i.JellyfinPublicUrl,
+		&i.JellyfinApiKey,
+		&i.JellyfinLibraries,
+		&i.JellyfinListTimeoutMs,
+		&i.JellyfinPosterTimeoutMs,
+		&i.SyncIntervalMs,
+		&i.SyncKeepRuns,
+		&i.FollowScanIntervalMs,
+		&i.FollowCheckIntervalMs,
+		&i.ScheduledFetchIntervalMs,
+		&i.ScheduledFetchWindowMs,
+		&i.DanmakuFileMaxFiles,
+		&i.DanmakuFileMaxFileMb,
+		&i.DanmakuFileMaxUploadMb,
+		&i.DanmakuFileSeasonMaxFiles,
+		&i.DanmakuFileSeasonMaxUploadMb,
+		&i.BilibiliSessdata,
+		&i.BilibiliRequestsPerSecond,
+		&i.BilibiliBurst,
+		&i.BilibiliFetchConcurrency,
+		&i.BilibiliRequestTimeoutMs,
+		&i.BahamutRequestsPerSecond,
+		&i.BahamutBurst,
+		&i.BahamutRequestTimeoutMs,
+		&i.BahamutProxy,
+		&i.AnimekoBaseUrl,
+		&i.AnimekoRateLimitMs,
+		&i.AnimekoProxy,
+		&i.DandanplaySourceAppID,
+		&i.DandanplaySourceAppSecret,
+		&i.DandanplaySourceWithRelated,
+		&i.DandanplaySourceBaseUrl,
+		&i.DandanplaySourceRateLimitMs,
+		&i.DandanplaySourceProxy,
+	)
+	return i, err
+}
+
 const getCatalogSourceSettings = `-- name: GetCatalogSourceSettings :one
 SELECT
     cs.kind,
@@ -50,239 +203,5 @@ func (q *Queries) GetCatalogSourceSettings(ctx context.Context) (GetCatalogSourc
 		&i.JellyfinListTimeoutMs,
 		&i.JellyfinPosterTimeoutMs,
 	)
-	return i, err
-}
-
-const getChConvertSettings = `-- name: GetChConvertSettings :one
-SELECT mode, updated_at
-FROM ch_convert_settings
-WHERE id = 1
-`
-
-type GetChConvertSettingsRow struct {
-	Mode      string
-	UpdatedAt time.Time
-}
-
-func (q *Queries) GetChConvertSettings(ctx context.Context) (GetChConvertSettingsRow, error) {
-	row := q.db.QueryRow(ctx, getChConvertSettings)
-	var i GetChConvertSettingsRow
-	err := row.Scan(&i.Mode, &i.UpdatedAt)
-	return i, err
-}
-
-const getDandanplaySettings = `-- name: GetDandanplaySettings :one
-SELECT token, updated_at
-FROM dandanplay_settings
-WHERE id = 1
-`
-
-type GetDandanplaySettingsRow struct {
-	Token     string
-	UpdatedAt time.Time
-}
-
-func (q *Queries) GetDandanplaySettings(ctx context.Context) (GetDandanplaySettingsRow, error) {
-	row := q.db.QueryRow(ctx, getDandanplaySettings)
-	var i GetDandanplaySettingsRow
-	err := row.Scan(&i.Token, &i.UpdatedAt)
-	return i, err
-}
-
-const getDanmakuFileSettings = `-- name: GetDanmakuFileSettings :one
-SELECT max_files, max_file_mb, max_upload_mb, season_max_files, season_max_upload_mb, updated_at
-FROM danmaku_file_settings
-WHERE id = 1
-`
-
-type GetDanmakuFileSettingsRow struct {
-	MaxFiles          int32
-	MaxFileMb         int64
-	MaxUploadMb       int64
-	SeasonMaxFiles    int32
-	SeasonMaxUploadMb int64
-	UpdatedAt         time.Time
-}
-
-func (q *Queries) GetDanmakuFileSettings(ctx context.Context) (GetDanmakuFileSettingsRow, error) {
-	row := q.db.QueryRow(ctx, getDanmakuFileSettings)
-	var i GetDanmakuFileSettingsRow
-	err := row.Scan(
-		&i.MaxFiles,
-		&i.MaxFileMb,
-		&i.MaxUploadMb,
-		&i.SeasonMaxFiles,
-		&i.SeasonMaxUploadMb,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getFollowSettings = `-- name: GetFollowSettings :one
-SELECT scan_interval_ms, check_interval_ms, updated_at
-FROM follow_settings
-WHERE id = 1
-`
-
-type GetFollowSettingsRow struct {
-	ScanIntervalMs  int64
-	CheckIntervalMs int64
-	UpdatedAt       time.Time
-}
-
-func (q *Queries) GetFollowSettings(ctx context.Context) (GetFollowSettingsRow, error) {
-	row := q.db.QueryRow(ctx, getFollowSettings)
-	var i GetFollowSettingsRow
-	err := row.Scan(&i.ScanIntervalMs, &i.CheckIntervalMs, &i.UpdatedAt)
-	return i, err
-}
-
-const getScheduledFetchSettings = `-- name: GetScheduledFetchSettings :one
-SELECT interval_ms, window_ms, updated_at
-FROM scheduled_fetch_settings
-WHERE id = 1
-`
-
-type GetScheduledFetchSettingsRow struct {
-	IntervalMs int64
-	WindowMs   int64
-	UpdatedAt  time.Time
-}
-
-func (q *Queries) GetScheduledFetchSettings(ctx context.Context) (GetScheduledFetchSettingsRow, error) {
-	row := q.db.QueryRow(ctx, getScheduledFetchSettings)
-	var i GetScheduledFetchSettingsRow
-	err := row.Scan(&i.IntervalMs, &i.WindowMs, &i.UpdatedAt)
-	return i, err
-}
-
-const getSourceAnimekoSettings = `-- name: GetSourceAnimekoSettings :one
-SELECT base_url, rate_limit_ms, proxy, updated_at
-FROM source_animeko_settings
-WHERE id = 1
-`
-
-type GetSourceAnimekoSettingsRow struct {
-	BaseUrl     string
-	RateLimitMs int64
-	Proxy       string
-	UpdatedAt   time.Time
-}
-
-func (q *Queries) GetSourceAnimekoSettings(ctx context.Context) (GetSourceAnimekoSettingsRow, error) {
-	row := q.db.QueryRow(ctx, getSourceAnimekoSettings)
-	var i GetSourceAnimekoSettingsRow
-	err := row.Scan(
-		&i.BaseUrl,
-		&i.RateLimitMs,
-		&i.Proxy,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getSourceBahamutSettings = `-- name: GetSourceBahamutSettings :one
-SELECT requests_per_second, burst, request_timeout_ms, proxy, updated_at
-FROM source_bahamut_settings
-WHERE id = 1
-`
-
-type GetSourceBahamutSettingsRow struct {
-	RequestsPerSecond float64
-	Burst             int32
-	RequestTimeoutMs  int64
-	Proxy             string
-	UpdatedAt         time.Time
-}
-
-func (q *Queries) GetSourceBahamutSettings(ctx context.Context) (GetSourceBahamutSettingsRow, error) {
-	row := q.db.QueryRow(ctx, getSourceBahamutSettings)
-	var i GetSourceBahamutSettingsRow
-	err := row.Scan(
-		&i.RequestsPerSecond,
-		&i.Burst,
-		&i.RequestTimeoutMs,
-		&i.Proxy,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getSourceBilibiliSettings = `-- name: GetSourceBilibiliSettings :one
-SELECT sessdata, requests_per_second, burst, fetch_concurrency, request_timeout_ms, updated_at
-FROM source_bilibili_settings
-WHERE id = 1
-`
-
-type GetSourceBilibiliSettingsRow struct {
-	Sessdata          string
-	RequestsPerSecond float64
-	Burst             int32
-	FetchConcurrency  int32
-	RequestTimeoutMs  int64
-	UpdatedAt         time.Time
-}
-
-func (q *Queries) GetSourceBilibiliSettings(ctx context.Context) (GetSourceBilibiliSettingsRow, error) {
-	row := q.db.QueryRow(ctx, getSourceBilibiliSettings)
-	var i GetSourceBilibiliSettingsRow
-	err := row.Scan(
-		&i.Sessdata,
-		&i.RequestsPerSecond,
-		&i.Burst,
-		&i.FetchConcurrency,
-		&i.RequestTimeoutMs,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getSourceDandanplaySettings = `-- name: GetSourceDandanplaySettings :one
-SELECT app_id, app_secret, with_related, base_url, rate_limit_ms, proxy, updated_at
-FROM source_dandanplay_settings
-WHERE id = 1
-`
-
-type GetSourceDandanplaySettingsRow struct {
-	AppID       string
-	AppSecret   string
-	WithRelated bool
-	BaseUrl     string
-	RateLimitMs int64
-	Proxy       string
-	UpdatedAt   time.Time
-}
-
-func (q *Queries) GetSourceDandanplaySettings(ctx context.Context) (GetSourceDandanplaySettingsRow, error) {
-	row := q.db.QueryRow(ctx, getSourceDandanplaySettings)
-	var i GetSourceDandanplaySettingsRow
-	err := row.Scan(
-		&i.AppID,
-		&i.AppSecret,
-		&i.WithRelated,
-		&i.BaseUrl,
-		&i.RateLimitMs,
-		&i.Proxy,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getSyncSettings = `-- name: GetSyncSettings :one
-SELECT interval_ms, keep_runs, updated_at
-FROM sync_settings
-WHERE id = 1
-`
-
-type GetSyncSettingsRow struct {
-	IntervalMs int64
-	KeepRuns   int32
-	UpdatedAt  time.Time
-}
-
-func (q *Queries) GetSyncSettings(ctx context.Context) (GetSyncSettingsRow, error) {
-	row := q.db.QueryRow(ctx, getSyncSettings)
-	var i GetSyncSettingsRow
-	err := row.Scan(&i.IntervalMs, &i.KeepRuns, &i.UpdatedAt)
 	return i, err
 }

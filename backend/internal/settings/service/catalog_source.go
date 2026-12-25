@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -17,16 +16,9 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
 
-// CatalogLibrary 探测目录源返回的一个媒体库及其同步适用性。
-type CatalogLibrary struct {
-	Name           string `json:"name"`
-	CollectionType string `json:"collectionType"`
-	Supported      bool   `json:"supported"`
-}
-
 // JellyfinTester 探测 Jellyfin 连通性并返回媒体库清单；由 internal/app 注入真实适配器，
 // 保持 settings/service 不直接依赖 catalog/jellyfin。
-type JellyfinTester func(ctx context.Context, cfg config.Jellyfin) ([]CatalogLibrary, error)
+type JellyfinTester func(ctx context.Context, cfg config.Jellyfin) ([]catalog.Library, error)
 
 // UpdateCatalogSourceInput 保存目录源设置的入参：
 // Kind 为空串表示停用目录源；Kind 为 "jellyfin" 时必须提供 Jellyfin。
@@ -163,30 +155,25 @@ type TestCatalogSourceInput struct {
 	ListTimeout *time.Duration
 }
 
-// CatalogSourceTestResult 目录源连接测试结果：可用媒体库列表（保证非 nil）。
-type CatalogSourceTestResult struct {
-	Libraries []CatalogLibrary `json:"libraries"`
-}
-
 // TestCatalogSource 测试目录源连通性并返回媒体库清单（网络请求在事务外执行，不持有数据库锁）。
-func (s *Service) TestCatalogSource(ctx context.Context, input TestCatalogSourceInput) (CatalogSourceTestResult, error) {
+func (s *Service) TestCatalogSource(ctx context.Context, input TestCatalogSourceInput) ([]catalog.Library, error) {
 	kind := strings.TrimSpace(input.Kind)
 	if kind == "" {
 		kind = config.KindJellyfin
 	}
 	if kind != config.KindJellyfin {
-		return CatalogSourceTestResult{}, apierr.ErrBadRequest.WithMessage("不支持的目录源种类")
+		return nil, apierr.ErrBadRequest.WithMessage("不支持的目录源种类")
 	}
 
-	urlStr := strings.TrimRight(strings.TrimSpace(input.URL), "/")
-	if !isValidCatalogHTTPURL(urlStr) {
-		return CatalogSourceTestResult{}, apierr.ErrBadRequest.WithMessage("接口地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点")
+	urlStr := config.NormalizeURL(input.URL)
+	if err := config.ValidateHTTPURL("catalog_source.jellyfin.url", urlStr); err != nil {
+		return nil, apierr.ErrBadRequest.WithMessage("接口地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点")
 	}
 
 	listTimeout := config.Defaults().CatalogSource.Jellyfin.ListTimeout
 	if input.ListTimeout != nil {
 		if *input.ListTimeout < time.Millisecond {
-			return CatalogSourceTestResult{}, apierr.ErrBadRequest.WithMessage("列表超时必须大于 0")
+			return nil, apierr.ErrBadRequest.WithMessage("列表超时必须大于 0")
 		}
 		listTimeout = *input.ListTimeout
 	}
@@ -195,21 +182,21 @@ func (s *Service) TestCatalogSource(ctx context.Context, input TestCatalogSource
 	if input.APIKey != nil {
 		apiKey = strings.TrimSpace(*input.APIKey)
 		if apiKey == "" {
-			return CatalogSourceTestResult{}, apierr.ErrBadRequest.WithMessage("请填写 Jellyfin API Key")
+			return nil, apierr.ErrBadRequest.WithMessage("请填写 Jellyfin API Key")
 		}
 	} else {
 		saved, err := loadCatalogSource(ctx, s.q)
 		if err != nil {
-			return CatalogSourceTestResult{}, err
+			return nil, err
 		}
 		if saved.Kind != config.KindJellyfin || saved.Jellyfin.APIKey == "" {
-			return CatalogSourceTestResult{}, apierr.ErrBadRequest.WithMessage("请填写 Jellyfin API Key")
+			return nil, apierr.ErrBadRequest.WithMessage("请填写 Jellyfin API Key")
 		}
 		apiKey = saved.Jellyfin.APIKey
 	}
 
 	if s.jellyfinTester == nil {
-		return CatalogSourceTestResult{}, errors.New("jellyfin tester is not configured")
+		return nil, errors.New("jellyfin tester is not configured")
 	}
 
 	libs, err := s.jellyfinTester(ctx, config.Jellyfin{
@@ -220,29 +207,31 @@ func (s *Service) TestCatalogSource(ctx context.Context, input TestCatalogSource
 	if err != nil {
 		if catalogErr, ok := errors.AsType[*catalog.Error](err); ok {
 			if errors.Is(catalogErr, catalog.ErrUnauthorized) {
-				return CatalogSourceTestResult{}, apierr.ErrBadRequest.WithMessage(catalogErr.Message)
+				return nil, apierr.ErrBadRequest.WithMessage(catalogErr.Message)
 			}
-			return CatalogSourceTestResult{}, apierr.ErrBadGateway.WithMessage(catalogErr.Message).Wrap(catalogErr.Err)
+			return nil, apierr.ErrBadGateway.WithMessage(catalogErr.Message).Wrap(catalogErr.Err)
 		}
 		if ctx.Err() != nil {
-			return CatalogSourceTestResult{}, err
+			return nil, err
 		}
-		return CatalogSourceTestResult{}, fmt.Errorf("test jellyfin catalog source: %w", err)
+		return nil, fmt.Errorf("test jellyfin catalog source: %w", err)
 	}
 	if libs == nil {
-		libs = []CatalogLibrary{}
+		libs = []catalog.Library{}
 	}
-	return CatalogSourceTestResult{Libraries: libs}, nil
+	return libs, nil
 }
 
 func normalizeAndValidateJellyfinInput(in UpdateJellyfinInput) (config.Jellyfin, *string, error) {
-	urlStr := strings.TrimRight(strings.TrimSpace(in.URL), "/")
-	if !isValidCatalogHTTPURL(urlStr) {
+	urlStr := config.NormalizeURL(in.URL)
+	if err := config.ValidateHTTPURL("catalog_source.jellyfin.url", urlStr); err != nil {
 		return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("接口地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点")
 	}
-	publicURL := strings.TrimRight(strings.TrimSpace(in.PublicURL), "/")
-	if publicURL != "" && !isValidCatalogHTTPURL(publicURL) {
-		return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("公网地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点")
+	publicURL := config.NormalizeURL(in.PublicURL)
+	if publicURL != "" {
+		if err := config.ValidateHTTPURL("catalog_source.jellyfin.public_url", publicURL); err != nil {
+			return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("公网地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点")
+		}
 	}
 
 	var apiKeyInput *string
@@ -254,7 +243,7 @@ func normalizeAndValidateJellyfinInput(in UpdateJellyfinInput) (config.Jellyfin,
 		apiKeyInput = &trimmed
 	}
 
-	libraries := normalizeLibraries(in.Libraries)
+	libraries := config.NormalizeLibraries(in.Libraries)
 	if len(libraries) == 0 {
 		return config.Jellyfin{}, nil, apierr.ErrBadRequest.WithMessage("请至少配置一个媒体库")
 	}
@@ -272,32 +261,4 @@ func normalizeAndValidateJellyfinInput(in UpdateJellyfinInput) (config.Jellyfin,
 		ListTimeout:   in.ListTimeout,
 		PosterTimeout: in.PosterTimeout,
 	}, apiKeyInput, nil
-}
-
-func normalizeLibraries(raw []string) []string {
-	seen := make(map[string]struct{}, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, name := range raw {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		if _, dup := seen[name]; dup {
-			continue
-		}
-		seen[name] = struct{}{}
-		out = append(out, name)
-	}
-	return out
-}
-
-func isValidCatalogHTTPURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return false
-	}
-	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return false
-	}
-	return true
 }

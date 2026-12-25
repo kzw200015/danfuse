@@ -53,8 +53,8 @@ describe('目录源设置卡片', () => {
             url: payload.url ?? '',
             publicUrl: payload.publicUrl ?? '',
             libraries: payload.libraries ?? [],
-            listTimeout: payload.listTimeout ?? 120,
-            posterTimeout: payload.posterTimeout ?? 30,
+            listTimeoutMs: payload.listTimeoutMs ?? 120_000,
+            posterTimeoutMs: payload.posterTimeoutMs ?? 30_000,
             apiKeyConfigured: true,
           },
         })
@@ -88,7 +88,7 @@ describe('目录源设置卡片', () => {
         kind: 'jellyfin',
         url: 'http://jellyfin:8096',
         apiKey: 'jf-secret-key',
-        listTimeout: 120,
+        listTimeoutMs: 120_000,
       }),
     )
 
@@ -128,8 +128,8 @@ describe('目录源设置卡片', () => {
         publicUrl: 'https://media.example.com/jf',
         apiKey: 'jf-secret-key',
         libraries: ['番剧', '特摄'],
-        listTimeout: 90,
-        posterTimeout: 15,
+        listTimeoutMs: 90_000,
+        posterTimeoutMs: 15_000,
       }),
     )
     expect(await screen.findByText('目录源已保存')).toBeInTheDocument()
@@ -150,8 +150,8 @@ describe('目录源设置卡片', () => {
         url: 'http://jellyfin:8096',
         publicUrl: '',
         libraries: ['番剧'],
-        listTimeout: 120,
-        posterTimeout: 30,
+        listTimeoutMs: 120_000,
+        posterTimeoutMs: 30_000,
         apiKeyConfigured: true,
       },
     })
@@ -170,8 +170,8 @@ describe('目录源设置卡片', () => {
             url: payload.url ?? '',
             publicUrl: payload.publicUrl ?? '',
             libraries: payload.libraries ?? [],
-            listTimeout: payload.listTimeout ?? 120,
-            posterTimeout: payload.posterTimeout ?? 30,
+            listTimeoutMs: payload.listTimeoutMs ?? 120_000,
+            posterTimeoutMs: payload.posterTimeoutMs ?? 30_000,
             apiKeyConfigured: true,
           },
         })
@@ -187,7 +187,7 @@ describe('目录源设置卡片', () => {
       expect(testCatalogSource).toHaveBeenCalledWith({
         kind: 'jellyfin',
         url: 'http://jellyfin:8096',
-        listTimeout: 120,
+        listTimeoutMs: 120_000,
       }),
     )
 
@@ -202,8 +202,8 @@ describe('目录源设置卡片', () => {
         url: 'http://jellyfin:8096',
         publicUrl: 'https://public.example.com',
         libraries: ['番剧'],
-        listTimeout: 120,
-        posterTimeout: 30,
+        listTimeoutMs: 120_000,
+        posterTimeoutMs: 30_000,
       }),
     )
     expect(await screen.findByText('目录源已保存')).toBeInTheDocument()
@@ -239,8 +239,8 @@ describe('目录源设置卡片', () => {
           url: 'http://jellyfin:8096',
           publicUrl: '',
           libraries: ['番剧'],
-          listTimeout: 120,
-          posterTimeout: 30,
+          listTimeoutMs: 120_000,
+          posterTimeoutMs: 30_000,
           apiKeyConfigured: true,
         },
       }),
@@ -265,8 +265,8 @@ describe('目录源设置卡片', () => {
         url: 'http://jellyfin:8096',
         publicUrl: currentPublicUrl,
         libraries: ['番剧'],
-        listTimeout: 120,
-        posterTimeout: 30,
+        listTimeoutMs: 120_000,
+        posterTimeoutMs: 30_000,
         apiKeyConfigured: true,
       },
     })
@@ -311,8 +311,8 @@ describe('目录源设置卡片', () => {
           url: payload.url ?? '',
           publicUrl: currentPublicUrl,
           libraries: payload.libraries ?? [],
-          listTimeout: payload.listTimeout ?? 120,
-          posterTimeout: payload.posterTimeout ?? 30,
+          listTimeoutMs: payload.listTimeoutMs ?? 120_000,
+          posterTimeoutMs: payload.posterTimeoutMs ?? 30_000,
           apiKeyConfigured: true,
         },
       })
@@ -351,8 +351,8 @@ describe('目录源设置卡片', () => {
         url: 'http://jellyfin:8096',
         publicUrl: 'https://new.example.com/',
         libraries: ['番剧'],
-        listTimeout: 0.5,
-        posterTimeout: 0.5,
+        listTimeoutMs: 500,
+        posterTimeoutMs: 500,
       }),
     )
     expect(await screen.findByText('目录源已保存')).toBeInTheDocument()

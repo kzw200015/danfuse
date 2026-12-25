@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const updateSourceDandanplaySettings = `-- name: UpdateSourceDandanplaySettings :exec
+const updateSourceDandanplaySettings = `-- name: UpdateSourceDandanplaySettings :one
 INSERT INTO source_dandanplay_settings (
     id, app_id, app_secret, with_related, base_url, rate_limit_ms, proxy, updated_at
 )
@@ -32,6 +32,7 @@ SET app_id        = COALESCE($1, source_dandanplay_settings.app_id),
     rate_limit_ms = EXCLUDED.rate_limit_ms,
     proxy         = COALESCE($6, source_dandanplay_settings.proxy),
     updated_at    = EXCLUDED.updated_at
+RETURNING app_id, app_secret, with_related, base_url, rate_limit_ms, proxy
 `
 
 type UpdateSourceDandanplaySettingsParams struct {
@@ -44,8 +45,17 @@ type UpdateSourceDandanplaySettingsParams struct {
 	UpdatedAt   time.Time
 }
 
-func (q *Queries) UpdateSourceDandanplaySettings(ctx context.Context, arg UpdateSourceDandanplaySettingsParams) error {
-	_, err := q.db.Exec(ctx, updateSourceDandanplaySettings,
+type UpdateSourceDandanplaySettingsRow struct {
+	AppID       string
+	AppSecret   string
+	WithRelated bool
+	BaseUrl     string
+	RateLimitMs int64
+	Proxy       string
+}
+
+func (q *Queries) UpdateSourceDandanplaySettings(ctx context.Context, arg UpdateSourceDandanplaySettingsParams) (UpdateSourceDandanplaySettingsRow, error) {
+	row := q.db.QueryRow(ctx, updateSourceDandanplaySettings,
 		arg.AppID,
 		arg.AppSecret,
 		arg.WithRelated,
@@ -54,5 +64,14 @@ func (q *Queries) UpdateSourceDandanplaySettings(ctx context.Context, arg Update
 		arg.Proxy,
 		arg.UpdatedAt,
 	)
-	return err
+	var i UpdateSourceDandanplaySettingsRow
+	err := row.Scan(
+		&i.AppID,
+		&i.AppSecret,
+		&i.WithRelated,
+		&i.BaseUrl,
+		&i.RateLimitMs,
+		&i.Proxy,
+	)
+	return i, err
 }

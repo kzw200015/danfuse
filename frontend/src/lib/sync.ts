@@ -1,6 +1,6 @@
 import type { Settings } from '@/api/settings'
 import type { SyncRun, SyncStatus, SyncTrigger } from '@/api/sync'
-import { formatSeconds } from '@/lib/time'
+import { formatMillis } from '@/lib/time'
 
 export const runStatusText: Record<SyncStatus, string> = {
   running: '同步中',
@@ -27,6 +27,6 @@ export function progressValue(run: SyncRun) {
 /** 同步页标题旁的定时同步说明 */
 export function scheduleText(settings: Settings) {
   if (settings.catalogSource === null) return '未配置目录源'
-  if (settings.sync.interval === 0) return '未开启定时同步'
-  return `每 ${formatSeconds(settings.sync.interval)}自动同步一次`
+  if (settings.sync.intervalMs === 0) return '未开启定时同步'
+  return `每 ${formatMillis(settings.sync.intervalMs)}自动同步一次`
 }

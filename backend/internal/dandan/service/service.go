@@ -8,9 +8,17 @@ import (
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	blockwordsvc "github.com/kzw200015/danfuse/backend/internal/blockword/service"
+	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/dandan/dao"
-	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
+
+// ChConvertPolicyGetter 无锁同步读取当前简繁转换默认策略。
+type ChConvertPolicyGetter func() chconvert.Policy
+
+// StaticChConvertPolicy 返回固定简繁转换策略读取函数，主要供测试使用。
+func StaticChConvertPolicy(policy chconvert.Policy) ChConvertPolicyGetter {
+	return func() chconvert.Policy { return policy }
+}
 
 // Service 弹弹 API 背后的查询：在目录里搜索季、按名称识别一集、按 ID 取季，读取一集所有绑定的弹幕。
 // 返回的是系统内部的结构，不是弹弹play 的 JSON：协议参数的转换与格式化归 handler。
@@ -18,11 +26,14 @@ type Service struct {
 	q            *dao.Queries
 	bindings     *bindingsvc.Service   // 一集各绑定的弹幕
 	blockedWords *blockwordsvc.Service // 取弹幕时要去掉的屏蔽词
-	settings     *settingssvc.Service  // 简繁转换策略
+	chConvert    ChConvertPolicyGetter // 简繁转换默认策略
 }
 
-func NewService(pool *pgxpool.Pool, bindings *bindingsvc.Service, blockedWords *blockwordsvc.Service, settings *settingssvc.Service) *Service {
-	return &Service{q: dao.New(pool), bindings: bindings, blockedWords: blockedWords, settings: settings}
+func NewService(pool *pgxpool.Pool, bindings *bindingsvc.Service, blockedWords *blockwordsvc.Service, chConvert ChConvertPolicyGetter) *Service {
+	if chConvert == nil {
+		panic("dandan: nil chConvert policy getter")
+	}
+	return &Service{q: dao.New(pool), bindings: bindings, blockedWords: blockedWords, chConvert: chConvert}
 }
 
 func int32Ptr(v *int) *int32 {

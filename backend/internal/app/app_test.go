@@ -155,9 +155,9 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 			}
 			wantBiliConfigured := tt.sessdata != ""
 			wantDandanConfigured := tt.dandanAppID != ""
-			wantBiliCfg := `{"sessdataConfigured":false,"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`
+			wantBiliCfg := `{"sessdataConfigured":false,"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`
 			if wantBiliConfigured {
-				wantBiliCfg = `{"sessdataConfigured":true,"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`
+				wantBiliCfg = `{"sessdataConfigured":true,"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`
 			}
 			wantDandanCfg := `{"appIdConfigured":false,"appSecretConfigured":false,"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":200,"proxy":"","proxyHasCredentials":false}`
 			if wantDandanConfigured {
@@ -170,7 +170,7 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 					"dandanplayToken": null,
 					"chConvert": "follow",
 					"catalogSource": null,
-					"sync": {"interval": 0, "keepRuns": 20},
+					"sync": {"intervalMs": 0, "keepRuns": 20},
 					"sources": [{
 						"id": "bilibili",
 						"name": "B 站",
@@ -182,7 +182,7 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 						"name": "动画疯",
 						"capabilities": {"link": true, "collectionLink": true, "search": true},
 						"auth": null,
-						"bahamut": {"requestsPerSecond": 2, "burst": 5, "requestTimeout": 10, "proxy": "", "proxyHasCredentials": false}
+						"bahamut": {"requestsPerSecond": 2, "burst": 5, "requestTimeoutMs": 10000, "proxy": "", "proxyHasCredentials": false}
 					}, {
 						"id": "animeko",
 						"name": "Animeko",
@@ -204,8 +204,8 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 						"seasonMaxFiles": 500,
 						"seasonMaxUploadMb": 200
 					},
-					"follow": {"scanInterval": 60, "checkInterval": 43200},
-					"scheduledFetch": {"interval": 43200, "window": 5184000}
+					"follow": {"scanIntervalMs": 60000, "checkIntervalMs": 43200000},
+					"scheduledFetch": {"intervalMs": 43200000, "windowMs": 5184000000}
 				}
 			}`
 			testutil.AssertJSON(t, rec.Body.Bytes(), want)

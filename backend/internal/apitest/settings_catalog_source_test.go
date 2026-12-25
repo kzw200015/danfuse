@@ -49,16 +49,16 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 		"publicUrl": "https://media.example.com/jf/",
 		"apiKey": %q,
 		"libraries": ["番剧", "电影", "番剧"],
-		"listTimeout": 90,
-		"posterTimeout": 15
+		"listTimeoutMs": 90000,
+		"posterTimeoutMs": 15000
 	}`, apiKey1), http.StatusOK)
 	testutil.AssertJSON(t, decodeObject(t, data)["catalogSource"], `{
 		"kind": "jellyfin",
 		"url": "http://jellyfin:8096",
 		"publicUrl": "https://media.example.com/jf",
 		"libraries": ["番剧", "电影"],
-		"listTimeout": 90,
-		"posterTimeout": 15,
+		"listTimeoutMs": 90000,
+		"posterTimeoutMs": 15000,
 		"apiKeyConfigured": true
 	}`)
 	if strings.Contains(string(data), apiKey1) {
@@ -72,16 +72,16 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 		"url": "http://jellyfin-2:8096",
 		"publicUrl": "",
 		"libraries": ["番剧"],
-		"listTimeout": 120,
-		"posterTimeout": 30
+		"listTimeoutMs": 120000,
+		"posterTimeoutMs": 30000
 	}`, http.StatusOK)
 	testutil.AssertJSON(t, decodeObject(t, data)["catalogSource"], `{
 		"kind": "jellyfin",
 		"url": "http://jellyfin-2:8096",
 		"publicUrl": "",
 		"libraries": ["番剧"],
-		"listTimeout": 120,
-		"posterTimeout": 30,
+		"listTimeoutMs": 120000,
+		"posterTimeoutMs": 30000,
 		"apiKeyConfigured": true
 	}`)
 	stored := svc.Current().CatalogSource
@@ -96,8 +96,8 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 		"publicUrl": "",
 		"apiKey": null,
 		"libraries": ["番剧"],
-		"listTimeout": 60,
-		"posterTimeout": 20
+		"listTimeoutMs": 60000,
+		"posterTimeoutMs": 20000
 	}`, http.StatusOK)
 	stored = svc.Current().CatalogSource
 	if stored.Jellyfin.APIKey != apiKey1 {
@@ -110,8 +110,8 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 		"publicUrl": "",
 		"apiKey": %q,
 		"libraries": ["番剧"],
-		"listTimeout": 60,
-		"posterTimeout": 20
+		"listTimeoutMs": 60000,
+		"posterTimeoutMs": 20000
 	}`, apiKey2), http.StatusOK)
 	if strings.Contains(string(data), apiKey2) {
 		t.Errorf("PUT 响应泄露了 apiKey2：%s", data)
@@ -124,12 +124,12 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 	// 4. 校验错误：启用传空 apiKey、非法 URL、空媒体库、非正超时、不支持的种类
 	assertAPIErrors(t, srv, []apiError{
 		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"plex"}`, http.StatusBadRequest, "不支持的目录源种类"},
-		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","apiKey":"","libraries":["番剧"],"listTimeout":60,"posterTimeout":30}`, http.StatusBadRequest, "请填写 Jellyfin API Key"},
-		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"ftp://jf:8096","libraries":["番剧"],"listTimeout":60,"posterTimeout":30}`, http.StatusBadRequest, "接口地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点"},
-		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","publicUrl":"http://pub:8096?x=1","libraries":["番剧"],"listTimeout":60,"posterTimeout":30}`, http.StatusBadRequest, "公网地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点"},
-		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","libraries":[],"listTimeout":60,"posterTimeout":30}`, http.StatusBadRequest, "请至少配置一个媒体库"},
-		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","libraries":["番剧"],"listTimeout":0,"posterTimeout":30}`, http.StatusBadRequest, "列表超时必须大于 0"},
-		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","libraries":["番剧"],"listTimeout":60,"posterTimeout":-1}`, http.StatusBadRequest, "海报超时必须大于 0"},
+		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","apiKey":"","libraries":["番剧"],"listTimeoutMs":60000,"posterTimeoutMs":30000}`, http.StatusBadRequest, "请填写 Jellyfin API Key"},
+		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"ftp://jf:8096","libraries":["番剧"],"listTimeoutMs":60000,"posterTimeoutMs":30000}`, http.StatusBadRequest, "接口地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点"},
+		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","publicUrl":"http://pub:8096?x=1","libraries":["番剧"],"listTimeoutMs":60000,"posterTimeoutMs":30000}`, http.StatusBadRequest, "公网地址必须是有效的 http:// 或 https:// 地址，且不能包含查询参数或锚点"},
+		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","libraries":[],"listTimeoutMs":60000,"posterTimeoutMs":30000}`, http.StatusBadRequest, "请至少配置一个媒体库"},
+		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","libraries":["番剧"],"listTimeoutMs":0,"posterTimeoutMs":30000}`, http.StatusBadRequest, "列表超时必须大于 0"},
+		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","libraries":["番剧"],"listTimeoutMs":60000,"posterTimeoutMs":-1}`, http.StatusBadRequest, "海报超时必须大于 0"},
 	})
 
 	// 5. 停用目录源：返回 catalogSource: null，主子表满足不变量
@@ -139,7 +139,7 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 
 	// 停用后再次启用不带 apiKey 返回 400
 	assertAPIErrors(t, srv, []apiError{
-		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","libraries":["番剧"],"listTimeout":60,"posterTimeout":30}`, http.StatusBadRequest, "首次启用 Jellyfin 时必须填写 API Key"},
+		{http.MethodPut, "/api/settings/catalog-source", `{"kind":"jellyfin","url":"http://jf:8096","libraries":["番剧"],"listTimeoutMs":60000,"posterTimeoutMs":30000}`, http.StatusBadRequest, "首次启用 Jellyfin 时必须填写 API Key"},
 	})
 
 	// 日志中绝不泄露任何 API Key 明文
@@ -215,7 +215,7 @@ func TestSettingsCatalogSourceTestAPI(t *testing.T) {
 	_, _, data := call(t, srv, http.MethodPost, "/api/settings/catalog-source/test", fmt.Sprintf(`{
 		"url": %q,
 		"apiKey": %q,
-		"listTimeout": 30
+		"listTimeoutMs": 30000
 	}`, fakeJF.URL+"/", validKey), http.StatusOK)
 	testutil.AssertJSON(t, data, `{
 		"libraries": [
@@ -256,8 +256,8 @@ func TestSettingsCatalogSourceTestAPI(t *testing.T) {
 		"publicUrl": "",
 		"apiKey": %q,
 		"libraries": ["番剧"],
-		"listTimeout": 60,
-		"posterTimeout": 15
+		"listTimeoutMs": 60000,
+		"posterTimeoutMs": 15000
 	}`, fakeJF.URL, validKey), http.StatusOK)
 
 	_, _, data = call(t, srv, http.MethodPost, "/api/settings/catalog-source/test", fmt.Sprintf(`{
@@ -334,8 +334,8 @@ func TestCatalogSourceHotReloadOnSeriesLinkAndSync(t *testing.T) {
 		"publicUrl": "",
 		"apiKey": %q,
 		"libraries": ["番剧"],
-		"listTimeout": 60,
-		"posterTimeout": 15
+		"listTimeoutMs": 60000,
+		"posterTimeoutMs": 15000
 	}`, fakeJF.URL, apiKey), http.StatusOK)
 
 	_, _, data = call(t, srv, http.MethodGet, "/api/series/1", "", http.StatusOK)
@@ -350,8 +350,8 @@ func TestCatalogSourceHotReloadOnSeriesLinkAndSync(t *testing.T) {
 		"url": %q,
 		"publicUrl": "https://media.example.com/jellyfin/",
 		"libraries": ["番剧"],
-		"listTimeout": 60,
-		"posterTimeout": 15
+		"listTimeoutMs": 60000,
+		"posterTimeoutMs": 15000
 	}`, fakeJF.URL), http.StatusOK)
 
 	_, _, data = call(t, srv, http.MethodGet, "/api/series/1", "", http.StatusOK)

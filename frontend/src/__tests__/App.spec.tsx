@@ -369,11 +369,11 @@ describe('设置页', () => {
           url: 'http://jellyfin:8096',
           publicUrl: 'https://media.example.com/jellyfin',
           libraries: ['番剧', '电影'],
-          listTimeout: 120,
-          posterTimeout: 30,
+          listTimeoutMs: 120_000,
+          posterTimeoutMs: 30_000,
           apiKeyConfigured: true,
         },
-        sync: { interval: 86400, keepRuns: 20 },
+        sync: { intervalMs: 86_400_000, keepRuns: 20 },
         sources: [
           {
             id: 'bilibili',
@@ -500,8 +500,8 @@ describe('设置页', () => {
           url: 'http://192.168.1.10:8096/jellyfin',
           publicUrl: '',
           libraries: ['番剧'],
-          listTimeout: 120,
-          posterTimeout: 30,
+          listTimeoutMs: 120_000,
+          posterTimeoutMs: 30_000,
           apiKeyConfigured: true,
         },
       }),
@@ -518,7 +518,7 @@ describe('设置页', () => {
 
   it('未配置目录源、源凭据，关闭定时拉取', async () => {
     vi.mocked(getSettings).mockResolvedValue(
-      settings({ scheduledFetch: { interval: 43200, window: 0 } }),
+      settings({ scheduledFetch: { intervalMs: 43_200_000, windowMs: 0 } }),
     )
     renderRoutes('/catalog')
 
@@ -534,7 +534,7 @@ describe('设置页', () => {
   })
 
   it('定时拉取折叠卡片支持按小时/天编辑、设为 0 关闭与独立保存，并刷新规则说明', async () => {
-    let current = settings({ scheduledFetch: { interval: 43200, window: 5184000 } })
+    let current = settings({ scheduledFetch: { intervalMs: 43_200_000, windowMs: 5_184_000_000 } })
     vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
     vi.mocked(updateScheduledFetchSettings).mockImplementation(async (sf) => {
       current = settings({ ...current, scheduledFetch: sf })
@@ -575,8 +575,8 @@ describe('设置页', () => {
     fireEvent.click(saveButton)
     await waitFor(() =>
       expect(updateScheduledFetchSettings).toHaveBeenCalledWith({
-        interval: 21600,
-        window: 2592000,
+        intervalMs: 21_600_000,
+        windowMs: 2_592_000_000,
       }),
     )
     expect(await screen.findByText('定时拉取设置已保存')).toBeInTheDocument()
@@ -592,8 +592,8 @@ describe('设置页', () => {
     fireEvent.click(saveButton)
     await waitFor(() =>
       expect(updateScheduledFetchSettings).toHaveBeenCalledWith({
-        interval: 21600,
-        window: 0,
+        intervalMs: 21_600_000,
+        windowMs: 0,
       }),
     )
     expect(within(card).getByText('当前规则：关闭')).toBeInTheDocument()
@@ -611,7 +611,7 @@ describe('设置页', () => {
   })
 
   it('季绑定追更折叠卡片支持按分钟/小时编辑与独立保存，并同步更新目录季绑定卡片的追更说明文案', async () => {
-    let current = settings({ follow: { scanInterval: 60, checkInterval: 43200 } })
+    let current = settings({ follow: { scanIntervalMs: 60_000, checkIntervalMs: 43_200_000 } })
     vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
     vi.mocked(updateFollowSettings).mockImplementation(async (follow) => {
       current = settings({ ...current, follow })
@@ -677,8 +677,8 @@ describe('设置页', () => {
     fireEvent.click(saveButton)
     await waitFor(() =>
       expect(updateFollowSettings).toHaveBeenCalledWith({
-        scanInterval: 300,
-        checkInterval: 21600,
+        scanIntervalMs: 300_000,
+        checkIntervalMs: 21_600_000,
       }),
     )
     expect(await screen.findByText('季绑定追更设置已保存')).toBeInTheDocument()
@@ -970,7 +970,7 @@ describe('设置页', () => {
             requestsPerSecond: 3,
             burst: 10,
             fetchConcurrency: 10,
-            requestTimeout: 10,
+            requestTimeoutMs: 10_000,
           },
         },
       ],
@@ -995,7 +995,7 @@ describe('设置页', () => {
               requestsPerSecond: params.requestsPerSecond,
               burst: params.burst,
               fetchConcurrency: params.fetchConcurrency,
-              requestTimeout: params.requestTimeout,
+              requestTimeoutMs: params.requestTimeoutMs,
             },
           },
         ],
@@ -1040,7 +1040,7 @@ describe('设置页', () => {
         requestsPerSecond: 1.5,
         burst: 6,
         fetchConcurrency: 4,
-        requestTimeout: 15,
+        requestTimeoutMs: 15_000,
       }),
     )
     const firstCallArg = vi.mocked(updateBilibiliSourceSettings).mock.calls[0]![0]
@@ -1058,7 +1058,7 @@ describe('设置页', () => {
         requestsPerSecond: 1.5,
         burst: 6,
         fetchConcurrency: 4,
-        requestTimeout: 15,
+        requestTimeoutMs: 15_000,
       }),
     )
     await waitFor(() => expect(sessdataInput).toHaveValue(''))
@@ -1078,7 +1078,7 @@ describe('设置页', () => {
         requestsPerSecond: 1.5,
         burst: 6,
         fetchConcurrency: 4,
-        requestTimeout: 15,
+        requestTimeoutMs: 15_000,
       }),
     )
     await waitFor(() => expect(sessdataInput).toHaveAttribute('placeholder', '未配置'))
@@ -1102,7 +1102,7 @@ describe('设置页', () => {
           bahamut: {
             requestsPerSecond: 2,
             burst: 5,
-            requestTimeout: 10,
+            requestTimeoutMs: 10_000,
             proxy: 'socks5h://***@proxy.example.com:1080',
             proxyHasCredentials: true,
           },
@@ -1134,7 +1134,7 @@ describe('设置页', () => {
             bahamut: {
               requestsPerSecond: params.requestsPerSecond,
               burst: params.burst,
-              requestTimeout: params.requestTimeout,
+              requestTimeoutMs: params.requestTimeoutMs,
               proxy: nextProxy,
               proxyHasCredentials: nextHasCreds,
             },
@@ -1174,7 +1174,7 @@ describe('设置页', () => {
       expect(updateBahamutSourceSettings).toHaveBeenCalledWith({
         requestsPerSecond: 1.5,
         burst: 4,
-        requestTimeout: 15,
+        requestTimeoutMs: 15_000,
       }),
     )
     expect('proxy' in vi.mocked(updateBahamutSourceSettings).mock.calls[0]![0]).toBe(false)
@@ -1187,7 +1187,7 @@ describe('设置页', () => {
       expect(updateBahamutSourceSettings).toHaveBeenCalledWith({
         requestsPerSecond: 1.5,
         burst: 4,
-        requestTimeout: 15,
+        requestTimeoutMs: 15_000,
         proxy: 'http://127.0.0.1:7890',
       }),
     )
@@ -1200,7 +1200,7 @@ describe('设置页', () => {
       expect(updateBahamutSourceSettings).toHaveBeenCalledWith({
         requestsPerSecond: 1.5,
         burst: 4,
-        requestTimeout: 15,
+        requestTimeoutMs: 15_000,
         proxy: '',
       }),
     )
@@ -1538,10 +1538,10 @@ describe('设置页', () => {
     expect(screen.queryByRole('tab', { name: '搜索源' })).not.toBeInTheDocument()
   })
 
-  it('定时拉取、追更与弹幕文件卡片在非整单位或极小时长下保留原精确秒数，且规整后值不变时重置草稿与 dirty', async () => {
+  it('定时拉取、追更与弹幕文件卡片在非整单位或极小时长下保留原精确毫秒，且规整后值不变时重置草稿与 dirty', async () => {
     let current = settings({
-      scheduledFetch: { interval: 1200, window: 28800 },
-      follow: { scanInterval: 20, checkInterval: 1200 },
+      scheduledFetch: { intervalMs: 1_200_000, windowMs: 28_800_000 },
+      follow: { scanIntervalMs: 20_000, checkIntervalMs: 1_200_000 },
     })
     vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
     vi.mocked(updateScheduledFetchSettings).mockImplementation(async (sf) => {
@@ -1563,47 +1563,47 @@ describe('设置页', () => {
     renderRoutes('/settings')
     const page = await screen.findByRole('main')
 
-    // 1. 定时拉取：interval=1200s（20m -> 0.3333h）、window=28800s（8h -> 0.3333d）
+    // 1. 定时拉取：intervalMs=1200000（20m -> 0.3333h）、windowMs=28800000（8h -> 0.3333d）
     const sfCard = await within(page).findByRole('region', { name: '定时拉取' })
     fireEvent.click(within(sfCard).getByRole('button', { name: /定时拉取/ }))
     const sfWindow = within(sfCard).getByLabelText('有效窗口')
     const sfSave = within(sfCard).getByRole('button', { name: '保存' })
 
-    // 仅改有效窗口为 1 天：未改动的 1200s 精确保留
+    // 仅改有效窗口为 1 天：未改动的 1200000ms 精确保留
     fireEvent.change(sfWindow, { target: { value: '1' } })
     fireEvent.click(sfSave)
     await waitFor(() =>
       expect(updateScheduledFetchSettings).toHaveBeenCalledWith({
-        interval: 1200,
-        window: 86400,
+        intervalMs: 1_200_000,
+        windowMs: 86_400_000,
       }),
     )
 
-    // 等价输入 "1.0" 保存后后端仍返回 86400：草稿归回 "1" 且按钮禁用
+    // 等价输入 "1.0" 保存后后端仍返回 86400000：草稿归回 "1" 且按钮禁用
     fireEvent.change(sfWindow, { target: { value: '1.0' } })
     expect(sfSave).toBeEnabled()
     fireEvent.click(sfSave)
     await waitFor(() => expect(sfWindow).toHaveValue(1))
     expect(sfSave).toBeDisabled()
 
-    // 2. 追更：scanInterval=20s（0.3333m）、checkInterval=1200s（20m -> 0.3333h）
+    // 2. 追更：scanIntervalMs=20000（0.3333m）、checkIntervalMs=1200000（20m -> 0.3333h）
     const followCard = await within(page).findByRole('region', { name: '季绑定追更' })
     fireEvent.click(within(followCard).getByRole('button', { name: /季绑定追更/ }))
     const scanInput = within(followCard).getByLabelText('后台扫描间隔')
     const checkInput = within(followCard).getByLabelText('合集检查周期')
     const followSave = within(followCard).getByRole('button', { name: '保存' })
 
-    // 仅改合集检查周期为 6 小时：未改动的 20s 精确保留
+    // 仅改合集检查周期为 6 小时：未改动的 20000ms 精确保留
     fireEvent.change(checkInput, { target: { value: '6' } })
     fireEvent.click(followSave)
     await waitFor(() =>
       expect(updateFollowSettings).toHaveBeenCalledWith({
-        scanInterval: 20,
-        checkInterval: 21600,
+        scanIntervalMs: 20_000,
+        checkIntervalMs: 21_600_000,
       }),
     )
 
-    // 输入等价文本 "6.0" 后后端仍返回 21600：草稿归回 "6" 且保存按钮归禁用
+    // 输入等价文本 "6.0" 后后端仍返回 21600000：草稿归回 "6" 且保存按钮归禁用
     fireEvent.change(checkInput, { target: { value: '6.0' } })
     expect(followSave).toBeEnabled()
     fireEvent.click(followSave)
@@ -1624,7 +1624,7 @@ describe('设置页', () => {
   })
 
   it('定时拉取有效窗口为极小正值（4s 格式化为 0 天）时仅改基础间隔不得把窗口篡改为 0', async () => {
-    let current = settings({ scheduledFetch: { interval: 43200, window: 4 } })
+    let current = settings({ scheduledFetch: { intervalMs: 43_200_000, windowMs: 4_000 } })
     vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
     vi.mocked(updateScheduledFetchSettings).mockImplementation(async (sf) => {
       current = settings({ ...current, scheduledFetch: sf })
@@ -1639,8 +1639,8 @@ describe('设置页', () => {
     fireEvent.click(within(sfCard).getByRole('button', { name: '保存' }))
     await waitFor(() =>
       expect(updateScheduledFetchSettings).toHaveBeenCalledWith({
-        interval: 21600,
-        window: 4,
+        intervalMs: 21_600_000,
+        windowMs: 4_000,
       }),
     )
   })
@@ -1658,7 +1658,7 @@ describe('设置页', () => {
             requestsPerSecond: 3,
             burst: 10,
             fetchConcurrency: 10,
-            requestTimeout: 10,
+            requestTimeoutMs: 10_000,
           },
         },
         {
@@ -1669,7 +1669,7 @@ describe('设置页', () => {
           bahamut: {
             requestsPerSecond: 2,
             burst: 5,
-            requestTimeout: 10,
+            requestTimeoutMs: 10_000,
             proxy: '',
             proxyHasCredentials: false,
           },
@@ -1716,7 +1716,7 @@ describe('设置页', () => {
                   requestsPerSecond: params.requestsPerSecond,
                   burst: params.burst,
                   fetchConcurrency: params.fetchConcurrency,
-                  requestTimeout: params.requestTimeout,
+                  requestTimeoutMs: params.requestTimeoutMs,
                 },
               }
             : s,
@@ -1785,7 +1785,7 @@ describe('设置页', () => {
         requestsPerSecond: 0.005,
         burst: 10,
         fetchConcurrency: 10,
-        requestTimeout: 10,
+        requestTimeoutMs: 10_000,
       }),
     )
     await waitFor(() => expect(biliTimeout).toHaveValue(10))

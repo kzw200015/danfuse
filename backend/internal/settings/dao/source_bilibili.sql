@@ -1,4 +1,4 @@
--- name: UpdateSourceBilibiliSettings :exec
+-- name: UpdateSourceBilibiliSettings :one
 INSERT INTO source_bilibili_settings (
     id, sessdata, requests_per_second, burst, fetch_concurrency, request_timeout_ms, updated_at
 )
@@ -17,4 +17,5 @@ SET sessdata            = COALESCE(sqlc.narg('sessdata'), source_bilibili_settin
     burst               = EXCLUDED.burst,
     fetch_concurrency   = EXCLUDED.fetch_concurrency,
     request_timeout_ms  = EXCLUDED.request_timeout_ms,
-    updated_at          = EXCLUDED.updated_at;
+    updated_at          = EXCLUDED.updated_at
+RETURNING sessdata, requests_per_second, burst, fetch_concurrency, request_timeout_ms;

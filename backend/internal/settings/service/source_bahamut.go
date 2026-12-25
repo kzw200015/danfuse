@@ -41,20 +41,22 @@ func (s *Service) UpdateSourceBahamut(ctx context.Context, p UpdateSourceBahamut
 	}
 
 	return s.updateLocked(func(next *Snapshot) error {
-		if err := s.q.UpdateSourceBahamutSettings(ctx, dao.UpdateSourceBahamutSettingsParams{
+		row, err := s.q.UpdateSourceBahamutSettings(ctx, dao.UpdateSourceBahamutSettingsParams{
 			RequestsPerSecond: p.RequestsPerSecond,
 			Burst:             int32(p.Burst),
 			RequestTimeoutMs:  p.RequestTimeout.Milliseconds(),
 			Proxy:             proxy,
 			UpdatedAt:         time.Now(),
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("update source_bahamut_settings: %w", err)
 		}
-		updated, err := loadSourceBahamut(ctx, s.q)
-		if err != nil {
-			return err
+		next.Sources.Bahamut = config.Bahamut{
+			RequestsPerSecond: row.RequestsPerSecond,
+			Burst:             int(row.Burst),
+			RequestTimeout:    millisToDuration(row.RequestTimeoutMs),
+			Proxy:             row.Proxy,
 		}
-		next.Sources.Bahamut = updated
 		return nil
 	})
 }
@@ -66,12 +68,7 @@ func normalizeOptionalProxy(raw *string) (*string, error) {
 		return nil, nil
 	}
 	trimmed := strings.TrimSpace(*raw)
-	if err := (config.Bahamut{
-		RequestsPerSecond: 1,
-		Burst:             1,
-		RequestTimeout:    time.Second,
-		Proxy:             trimmed,
-	}).Validate(); err != nil {
+	if err := config.ValidateProxyURL("proxy", trimmed); err != nil {
 		return nil, apierr.ErrBadRequest.WithMessage(ErrInvalidProxyMessage)
 	}
 	return &trimmed, nil

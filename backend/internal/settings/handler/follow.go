@@ -9,24 +9,24 @@ import (
 )
 
 type updateFollowRequest struct {
-	ScanInterval  *float64 `json:"scanInterval"`
-	CheckInterval *float64 `json:"checkInterval"`
+	ScanIntervalMs  *int64 `json:"scanIntervalMs"`
+	CheckIntervalMs *int64 `json:"checkIntervalMs"`
 
 	parsed config.Follow
 }
 
 func (r *updateFollowRequest) Validate() error {
-	if r.ScanInterval == nil {
-		return request.InvalidParam("缺少 scanInterval 参数")
+	if r.ScanIntervalMs == nil {
+		return request.InvalidParam("缺少 scanIntervalMs 参数")
 	}
-	if r.CheckInterval == nil {
-		return request.InvalidParam("缺少 checkInterval 参数")
+	if r.CheckIntervalMs == nil {
+		return request.InvalidParam("缺少 checkIntervalMs 参数")
 	}
-	scanInterval, ok := parseSecondsDuration(*r.ScanInterval, false)
+	scanInterval, ok := parseMillisDuration(*r.ScanIntervalMs, false)
 	if !ok {
 		return request.InvalidParam(service.ErrInvalidFollowScanIntervalMessage)
 	}
-	checkInterval, ok := parseSecondsDuration(*r.CheckInterval, false)
+	checkInterval, ok := parseMillisDuration(*r.CheckIntervalMs, false)
 	if !ok {
 		return request.InvalidParam(service.ErrInvalidFollowCheckIntervalMessage)
 	}
@@ -46,5 +46,5 @@ func (h *Handler) UpdateFollow(w http.ResponseWriter, r *http.Request) error {
 	if err := h.svc.UpdateFollow(r.Context(), req.parsed); err != nil {
 		return err
 	}
-	return h.respondSettings(w, r)
+	return h.respondCurrent(w)
 }

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const updateSourceBilibiliSettings = `-- name: UpdateSourceBilibiliSettings :exec
+const updateSourceBilibiliSettings = `-- name: UpdateSourceBilibiliSettings :one
 INSERT INTO source_bilibili_settings (
     id, sessdata, requests_per_second, burst, fetch_concurrency, request_timeout_ms, updated_at
 )
@@ -30,6 +30,7 @@ SET sessdata            = COALESCE($1, source_bilibili_settings.sessdata),
     fetch_concurrency   = EXCLUDED.fetch_concurrency,
     request_timeout_ms  = EXCLUDED.request_timeout_ms,
     updated_at          = EXCLUDED.updated_at
+RETURNING sessdata, requests_per_second, burst, fetch_concurrency, request_timeout_ms
 `
 
 type UpdateSourceBilibiliSettingsParams struct {
@@ -41,8 +42,16 @@ type UpdateSourceBilibiliSettingsParams struct {
 	UpdatedAt         time.Time
 }
 
-func (q *Queries) UpdateSourceBilibiliSettings(ctx context.Context, arg UpdateSourceBilibiliSettingsParams) error {
-	_, err := q.db.Exec(ctx, updateSourceBilibiliSettings,
+type UpdateSourceBilibiliSettingsRow struct {
+	Sessdata          string
+	RequestsPerSecond float64
+	Burst             int32
+	FetchConcurrency  int32
+	RequestTimeoutMs  int64
+}
+
+func (q *Queries) UpdateSourceBilibiliSettings(ctx context.Context, arg UpdateSourceBilibiliSettingsParams) (UpdateSourceBilibiliSettingsRow, error) {
+	row := q.db.QueryRow(ctx, updateSourceBilibiliSettings,
 		arg.Sessdata,
 		arg.RequestsPerSecond,
 		arg.Burst,
@@ -50,5 +59,13 @@ func (q *Queries) UpdateSourceBilibiliSettings(ctx context.Context, arg UpdateSo
 		arg.RequestTimeoutMs,
 		arg.UpdatedAt,
 	)
-	return err
+	var i UpdateSourceBilibiliSettingsRow
+	err := row.Scan(
+		&i.Sessdata,
+		&i.RequestsPerSecond,
+		&i.Burst,
+		&i.FetchConcurrency,
+		&i.RequestTimeoutMs,
+	)
+	return i, err
 }

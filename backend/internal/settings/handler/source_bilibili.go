@@ -13,7 +13,7 @@ type updateSourceBilibiliRequest struct {
 	RequestsPerSecond *float64 `json:"requestsPerSecond"`
 	Burst             *int     `json:"burst"`
 	FetchConcurrency  *int     `json:"fetchConcurrency"`
-	RequestTimeout    *float64 `json:"requestTimeout"`
+	RequestTimeoutMs  *int64   `json:"requestTimeoutMs"`
 
 	timeout time.Duration
 }
@@ -28,10 +28,10 @@ func (r *updateSourceBilibiliRequest) Validate() error {
 	if r.FetchConcurrency == nil {
 		return request.InvalidParam("缺少 fetchConcurrency 参数")
 	}
-	if r.RequestTimeout == nil {
-		return request.InvalidParam("缺少 requestTimeout 参数")
+	if r.RequestTimeoutMs == nil {
+		return request.InvalidParam("缺少 requestTimeoutMs 参数")
 	}
-	timeout, ok := parseSecondsDuration(*r.RequestTimeout, false)
+	timeout, ok := parseMillisDuration(*r.RequestTimeoutMs, false)
 	if !ok {
 		return request.InvalidParam(service.ErrInvalidRequestTimeoutMessage)
 	}
@@ -54,5 +54,5 @@ func (h *Handler) UpdateSourceBilibili(w http.ResponseWriter, r *http.Request) e
 	}); err != nil {
 		return err
 	}
-	return h.respondSettings(w, r)
+	return h.respondCurrent(w)
 }

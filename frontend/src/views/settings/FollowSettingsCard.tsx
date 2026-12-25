@@ -9,10 +9,27 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { settingsKeys } from '@/hooks/use-settings'
 import { followRuleText } from '@/lib/follow'
-import { formatSeconds } from '@/lib/time'
+import { formatMillis } from '@/lib/time'
 
 import { CollapsibleSettingsCard } from './CollapsibleSettingsCard'
-import { formatUnit, parseSeconds, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from './form-utils'
+import { formatDurationUnit, MS_PER_HOUR, MS_PER_MINUTE, parseDurationMs } from './form-utils'
+import { useSettingsDraft } from './use-settings-draft'
+
+interface FollowDraft {
+  scan: string
+  check: string
+}
+
+function toDraft(follow: FollowSettings): FollowDraft {
+  return {
+    scan: formatDurationUnit(follow.scanIntervalMs, MS_PER_MINUTE),
+    check: formatDurationUnit(follow.checkIntervalMs, MS_PER_HOUR),
+  }
+}
+
+function followSignature(follow: FollowSettings): string {
+  return `${follow.scanIntervalMs}|${follow.checkIntervalMs}`
+}
 
 /** 季绑定追更调优卡片（默认折叠，支持分钟/小时数值编辑与独立保存） */
 export function FollowSettingsCard({ settings }: { settings: Settings }) {
@@ -21,45 +38,26 @@ export function FollowSettingsCard({ settings }: { settings: Settings }) {
   const checkId = useId()
   const { follow } = settings
 
-  const savedScan = formatUnit(follow.scanInterval, SECONDS_PER_MINUTE)
-  const savedCheck = formatUnit(follow.checkInterval, SECONDS_PER_HOUR)
-
-  const [scanDraft, setScanDraft] = useState(savedScan)
-  const [checkDraft, setCheckDraft] = useState(savedCheck)
-  const [prevSaved, setPrevSaved] = useState({
-    scanInterval: follow.scanInterval,
-    checkInterval: follow.checkInterval,
-  })
+  const saved = toDraft(follow)
   const [validationError, setValidationError] = useState<string | null>(null)
-
-  if (
-    follow.scanInterval !== prevSaved.scanInterval ||
-    follow.checkInterval !== prevSaved.checkInterval
-  ) {
-    setPrevSaved({ scanInterval: follow.scanInterval, checkInterval: follow.checkInterval })
-    setScanDraft(savedScan)
-    setCheckDraft(savedCheck)
-    setValidationError(null)
-  }
+  const { draft, patchDraft, syncFromServer } = useSettingsDraft(
+    follow,
+    toDraft,
+    followSignature(follow),
+    () => setValidationError(null),
+  )
 
   const save = useMutation({
     mutationFn: (next: FollowSettings) => updateFollowSettings(next),
     onSuccess: (next) => {
       queryClient.setQueryData(settingsKeys.detail, next)
-      const nextFollow = next.follow
-      setPrevSaved({
-        scanInterval: nextFollow.scanInterval,
-        checkInterval: nextFollow.checkInterval,
-      })
-      setScanDraft(formatUnit(nextFollow.scanInterval, SECONDS_PER_MINUTE))
-      setCheckDraft(formatUnit(nextFollow.checkInterval, SECONDS_PER_HOUR))
-      setValidationError(null)
+      syncFromServer(next.follow, followSignature(next.follow))
       toast.success('季绑定追更设置已保存')
     },
   })
 
-  const dirty = scanDraft !== savedScan || checkDraft !== savedCheck
-  const summary = `扫描 ${formatSeconds(follow.scanInterval)} / 检查 ${formatSeconds(follow.checkInterval)}`
+  const dirty = draft.scan !== saved.scan || draft.check !== saved.check
+  const summary = `扫描 ${formatMillis(follow.scanIntervalMs)} / 检查 ${formatMillis(follow.checkIntervalMs)}`
   const errorMessage = validationError ?? save.error?.message ?? null
 
   function clearError() {
@@ -71,33 +69,33 @@ export function FollowSettingsCard({ settings }: { settings: Settings }) {
     e.preventDefault()
     if (!dirty || save.isPending) return
 
-    // 未改动输入框时直接提交后端原始精确秒数，避免展示位截断篡改未编辑字段
-    let scanInterval: number
-    if (scanDraft === savedScan) {
-      scanInterval = follow.scanInterval
+    // 未改动输入框时直接提交后端原始精确毫秒，避免展示位截断篡改未编辑字段
+    let scanIntervalMs: number
+    if (draft.scan === saved.scan) {
+      scanIntervalMs = follow.scanIntervalMs
     } else {
-      const parsed = parseSeconds(scanDraft, SECONDS_PER_MINUTE)
-      if (parsed === null || parsed < 0.001) {
+      const parsed = parseDurationMs(draft.scan, MS_PER_MINUTE)
+      if (parsed === null || parsed < 1) {
         setValidationError('后台扫描间隔必须大于 0')
         return
       }
-      scanInterval = parsed
+      scanIntervalMs = parsed
     }
 
-    let checkInterval: number
-    if (checkDraft === savedCheck) {
-      checkInterval = follow.checkInterval
+    let checkIntervalMs: number
+    if (draft.check === saved.check) {
+      checkIntervalMs = follow.checkIntervalMs
     } else {
-      const parsed = parseSeconds(checkDraft, SECONDS_PER_HOUR)
-      if (parsed === null || parsed < 0.001) {
+      const parsed = parseDurationMs(draft.check, MS_PER_HOUR)
+      if (parsed === null || parsed < 1) {
         setValidationError('合集检查周期必须大于 0')
         return
       }
-      checkInterval = parsed
+      checkIntervalMs = parsed
     }
 
     setValidationError(null)
-    save.mutate({ scanInterval, checkInterval })
+    save.mutate({ scanIntervalMs, checkIntervalMs })
   }
 
   return (
@@ -115,10 +113,10 @@ export function FollowSettingsCard({ settings }: { settings: Settings }) {
                 min={0}
                 step="any"
                 inputMode="decimal"
-                value={scanDraft}
+                value={draft.scan}
                 disabled={save.isPending}
                 onChange={(e) => {
-                  setScanDraft(e.target.value)
+                  patchDraft({ scan: e.target.value })
                   clearError()
                 }}
                 className="min-w-0 flex-1 tabular-nums"
@@ -139,10 +137,10 @@ export function FollowSettingsCard({ settings }: { settings: Settings }) {
                 min={0}
                 step="any"
                 inputMode="decimal"
-                value={checkDraft}
+                value={draft.check}
                 disabled={save.isPending}
                 onChange={(e) => {
-                  setCheckDraft(e.target.value)
+                  patchDraft({ check: e.target.value })
                   clearError()
                 }}
                 className="min-w-0 flex-1 tabular-nums"

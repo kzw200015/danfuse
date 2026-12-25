@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
@@ -46,7 +47,7 @@ func (s *Service) UpdateSourceDandanplay(ctx context.Context, p UpdateSourceDand
 	}
 
 	return s.updateLocked(func(next *Snapshot) error {
-		if err := s.q.UpdateSourceDandanplaySettings(ctx, dao.UpdateSourceDandanplaySettingsParams{
+		row, err := s.q.UpdateSourceDandanplaySettings(ctx, dao.UpdateSourceDandanplaySettingsParams{
 			AppID:       appID,
 			AppSecret:   appSecret,
 			WithRelated: p.WithRelated,
@@ -54,14 +55,18 @@ func (s *Service) UpdateSourceDandanplay(ctx context.Context, p UpdateSourceDand
 			RateLimitMs: p.RateLimit.Milliseconds(),
 			Proxy:       proxy,
 			UpdatedAt:   time.Now(),
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("update source_dandanplay_settings: %w", err)
 		}
-		updated, err := loadSourceDandanplay(ctx, s.q)
-		if err != nil {
-			return err
+		next.Sources.Dandanplay = config.DandanplaySource{
+			AppID:       row.AppID,
+			AppSecret:   row.AppSecret,
+			WithRelated: row.WithRelated,
+			BaseURL:     row.BaseUrl,
+			RateLimit:   millisToDuration(row.RateLimitMs),
+			Proxy:       row.Proxy,
 		}
-		next.Sources.Dandanplay = updated
 		return nil
 	})
 }

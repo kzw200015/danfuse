@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const updateSourceAnimekoSettings = `-- name: UpdateSourceAnimekoSettings :exec
+const updateSourceAnimekoSettings = `-- name: UpdateSourceAnimekoSettings :one
 INSERT INTO source_animeko_settings (
     id, base_url, rate_limit_ms, proxy, updated_at
 )
@@ -26,6 +26,7 @@ SET base_url      = EXCLUDED.base_url,
     rate_limit_ms = EXCLUDED.rate_limit_ms,
     proxy         = COALESCE($3, source_animeko_settings.proxy),
     updated_at    = EXCLUDED.updated_at
+RETURNING base_url, rate_limit_ms, proxy
 `
 
 type UpdateSourceAnimekoSettingsParams struct {
@@ -35,12 +36,20 @@ type UpdateSourceAnimekoSettingsParams struct {
 	UpdatedAt   time.Time
 }
 
-func (q *Queries) UpdateSourceAnimekoSettings(ctx context.Context, arg UpdateSourceAnimekoSettingsParams) error {
-	_, err := q.db.Exec(ctx, updateSourceAnimekoSettings,
+type UpdateSourceAnimekoSettingsRow struct {
+	BaseUrl     string
+	RateLimitMs int64
+	Proxy       string
+}
+
+func (q *Queries) UpdateSourceAnimekoSettings(ctx context.Context, arg UpdateSourceAnimekoSettingsParams) (UpdateSourceAnimekoSettingsRow, error) {
+	row := q.db.QueryRow(ctx, updateSourceAnimekoSettings,
 		arg.BaseUrl,
 		arg.RateLimitMs,
 		arg.Proxy,
 		arg.UpdatedAt,
 	)
-	return err
+	var i UpdateSourceAnimekoSettingsRow
+	err := row.Scan(&i.BaseUrl, &i.RateLimitMs, &i.Proxy)
+	return i, err
 }

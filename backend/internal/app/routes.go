@@ -17,6 +17,7 @@ import (
 	logshandler "github.com/kzw200015/danfuse/backend/internal/logs/handler"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
+	sourcehandler "github.com/kzw200015/danfuse/backend/internal/source/handler"
 )
 
 const (
@@ -31,6 +32,7 @@ const (
 type Handlers struct {
 	Health        *healthhandler.Handler
 	Settings      *settingshandler.Handler
+	Sources       *sourcehandler.Handler
 	Logs          *logshandler.Handler
 	Catalog       *cataloghandler.Handler
 	Sync          *cataloghandler.SyncHandler
@@ -39,7 +41,6 @@ type Handlers struct {
 	Binding       *bindinghandler.Handler
 	Export        *exporthandler.Handler
 	Dandan        *dandanhandler.Handler
-	PathRedactor  func(string) string
 }
 
 // Mounts 返回所有按前缀挂载的后端路由组（/api 与可选的 /dandanplay），前缀同时作为前端托管的 404 边界与请求日志识别依据。
@@ -93,10 +94,13 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 				g.Put("/settings/sources/bahamut", s.Handle(h.Settings.UpdateSourceBahamut))
 				g.Put("/settings/sources/animeko", s.Handle(h.Settings.UpdateSourceAnimeko))
 				g.Put("/settings/sources/dandanplay", s.Handle(h.Settings.UpdateSourceDandanplay))
-				g.Post("/sources/resolve-link", s.Handle(h.Settings.ResolveSourceLink))
-				g.Post("/sources/{id}/auth-check", s.Handle(h.Settings.CheckSourceAuth))
-				g.Get("/sources/{id}/search", s.Handle(h.Settings.SearchSources))
-				g.Get("/sources/{id}/search/{workId}/episodes", s.Handle(h.Settings.ListSourceWorkEpisodes))
+			}
+
+			if h.Sources != nil {
+				g.Post("/sources/resolve-link", s.Handle(h.Sources.ResolveLink))
+				g.Post("/sources/{id}/auth-check", s.Handle(h.Sources.CheckAuth))
+				g.Get("/sources/{id}/search", s.Handle(h.Sources.Search))
+				g.Get("/sources/{id}/search/{workId}/episodes", s.Handle(h.Sources.ListWorkEpisodes))
 			}
 
 			if h.Logs != nil {
@@ -164,18 +168,13 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 	}
 }
 
-// ServerOptions 返回传给 server.New 的日志过滤与路径脱敏选项：
-// 跳过健康探针与高频轮询接口（日志查询、最新同步状态）的请求日志，避免冲空内存日志缓冲；
-// PathRedactor 由外部装配（例如 NewDandanPathRedactor），非 /dandanplay/ 路径零开销。
-func (h Handlers) ServerOptions() server.Options {
-	return server.Options{
-		SkipLogPaths: []string{
-			apiPrefix + livezPath,
-			apiPrefix + readyzPath,
-			apiPrefix + logsPath,
-			apiPrefix + syncLatestPath,
-		},
-		PathRedactor: h.PathRedactor,
+// SkipLogPaths 返回不记请求日志的探针与高频轮询路径，避免冲空内存日志缓冲。
+func SkipLogPaths() []string {
+	return []string{
+		apiPrefix + livezPath,
+		apiPrefix + readyzPath,
+		apiPrefix + logsPath,
+		apiPrefix + syncLatestPath,
 	}
 }
 

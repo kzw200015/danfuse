@@ -35,7 +35,7 @@ func TestRoutesRegistration(t *testing.T) {
 		Catalog:   cataloghandler.NewHandler(nil),
 		BlockWord: blockwordhandler.NewHandler(nil),
 	}
-	srv := server.New(config.Server{}, discard, h.Mounts(0), h.ServerOptions())
+	srv := server.New(config.Server{}, discard, h.Mounts(0), server.Options{SkipLogPaths: SkipLogPaths()})
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/livez", nil))
@@ -55,7 +55,7 @@ func TestRoutesRegistration(t *testing.T) {
 	partialHandlers := Handlers{
 		Health: healthhandler.NewHandler(nil, discard),
 	}
-	partial := server.New(config.Server{}, discard, partialHandlers.Mounts(0), partialHandlers.ServerOptions())
+	partial := server.New(config.Server{}, discard, partialHandlers.Mounts(0), server.Options{SkipLogPaths: SkipLogPaths()})
 	for _, path := range []string{"/api/series", "/api/settings", "/api/logs", "/api/blocked-words", "/dandanplay/api/v2/related/1"} {
 		rec = httptest.NewRecorder()
 		partial.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
@@ -124,7 +124,7 @@ func TestBodyLimitAndUploadBypass(t *testing.T) {
 		Binding:       bindinghandler.NewHandler(nil, bindinghandler.StaticUploadLimits(config.Defaults().DanmakuFile)),
 		Dandan:        dandanhandler.NewHandler(nil, dandanhandler.StaticToken(""), discard),
 	}
-	srv := server.New(config.Server{}, discard, h.Mounts(16), h.ServerOptions())
+	srv := server.New(config.Server{}, discard, h.Mounts(16), server.Options{SkipLogPaths: SkipLogPaths()})
 
 	oversized := `{"text":"this payload exceeds 16 bytes"}`
 
@@ -176,9 +176,10 @@ func TestBackendPrefixesAutoDetectedWithFrontend(t *testing.T) {
 		Health: healthhandler.NewHandler(nil, discard),
 		Dandan: dandanhandler.NewHandler(nil, dandanhandler.StaticToken(""), discard),
 	}
-	opts := h.ServerOptions()
-	opts.UI = ui
-	srv := server.New(config.Server{}, discard, h.Mounts(0), opts)
+	srv := server.New(config.Server{}, discard, h.Mounts(0), server.Options{
+		UI:           ui,
+		SkipLogPaths: SkipLogPaths(),
+	})
 
 	for _, path := range []string{"/api", "/api/missing", "/dandanplay", "/dandanplay/api/v2/missing"} {
 		rec := httptest.NewRecorder()
@@ -203,10 +204,12 @@ func TestDandanServerOptionsTokenAndRedaction(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(logger.NewContextHandler(slog.NewJSONHandler(&logs, nil)))
 	h := Handlers{
-		Dandan:       dandanhandler.NewHandler(nil, dandanhandler.StaticToken(token), log),
-		PathRedactor: NewStaticDandanPathRedactor(token).Redact,
+		Dandan: dandanhandler.NewHandler(nil, dandanhandler.StaticToken(token), log),
 	}
-	srv := server.New(config.Server{}, log, h.Mounts(0), h.ServerOptions())
+	srv := server.New(config.Server{}, log, h.Mounts(0), server.Options{
+		SkipLogPaths: SkipLogPaths(),
+		PathRedactor: dandanhandler.NewPathRedactor(dandanhandler.StaticToken(token)).Redact,
+	})
 
 	// 正确 token 的 OPTIONS 预检返回 204 并带 CORS 头；请求日志脱敏 token
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/dandanplay/"+token+"/api/v2/match", nil)
@@ -255,7 +258,7 @@ func TestDandanServerOptionsTokenAndRedaction(t *testing.T) {
 	}
 
 	// 字面量 token 为 "api" 时同样脱敏首段，防止 /dandanplay/api/api/v2/... 泄露 token
-	apiTokenRedactor := NewStaticDandanPathRedactor("api")
+	apiTokenRedactor := dandanhandler.NewPathRedactor(dandanhandler.StaticToken("api"))
 	if got := apiTokenRedactor.Redact("/dandanplay/api/api/v2/match"); got != "/dandanplay/{token}/api/v2/match" {
 		t.Errorf("Redact(token=api) = %q, want /dandanplay/{token}/api/v2/match", got)
 	}

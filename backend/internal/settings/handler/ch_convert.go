@@ -31,5 +31,5 @@ func (h *Handler) UpdateChConvert(w http.ResponseWriter, r *http.Request) error 
 	if err := h.svc.UpdateChConvert(r.Context(), *req.Mode); err != nil {
 		return err
 	}
-	return h.respondSettings(w, r)
+	return h.respondCurrent(w)
 }

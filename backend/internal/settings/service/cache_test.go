@@ -261,3 +261,32 @@ func TestConcurrentUpdateAndRefreshLinearizable(t *testing.T) {
 		t.Errorf("final cached snapshot differs from DB (-db +cached):\n%s", diff)
 	}
 }
+
+// TestSubscribeCallbackReentryDoesNotDeadlock 验证订阅通知在锁外派发：
+// 回调内调用 Current() / Snapshot() 不会与写锁或缓存锁发生死锁。
+func TestSubscribeCallbackReentryDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t)
+	svc := newBootstrappedSettings(t, pool)
+
+	var seenToken string
+	var snapshotErr error
+	svc.Subscribe(settingssvc.GroupDandanplay, func(snap settingssvc.Snapshot) {
+		seenToken = svc.Current().Dandanplay.Token
+		var fresh settingssvc.Snapshot
+		fresh, snapshotErr = svc.Snapshot(t.Context())
+		if fresh.Dandanplay.Token != snap.Dandanplay.Token {
+			t.Errorf("reentrant Snapshot token = %q, want %q", fresh.Dandanplay.Token, snap.Dandanplay.Token)
+		}
+	})
+
+	if err := svc.UpdateDandanplay(t.Context(), "reentry-ok"); err != nil {
+		t.Fatalf("UpdateDandanplay: %v", err)
+	}
+	if snapshotErr != nil {
+		t.Fatalf("reentrant Snapshot error: %v", snapshotErr)
+	}
+	if seenToken != "reentry-ok" {
+		t.Errorf("seenToken = %q, want reentry-ok", seenToken)
+	}
+}

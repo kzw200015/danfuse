@@ -23,11 +23,13 @@ import (
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
+	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
+	sourcehandler "github.com/kzw200015/danfuse/backend/internal/source/handler"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
@@ -125,9 +127,9 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 				"dandanplayToken": null,
 				"chConvert": "follow",
 				"catalogSource": null,
-				"sync": {"interval": 0, "keepRuns": 20},
-				"follow": {"scanInterval": 60, "checkInterval": 43200},
-				"scheduledFetch": {"interval": 43200, "window": 5184000},
+				"sync": {"intervalMs": 0, "keepRuns": 20},
+				"follow": {"scanIntervalMs": 60000, "checkIntervalMs": 43200000},
+				"scheduledFetch": {"intervalMs": 43200000, "windowMs": 5184000000},
 				"danmakuFile": {
 					"extensions": [".xml", ".json"],
 					"maxFiles": 50,
@@ -147,7 +149,7 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 							"requestsPerSecond": 3,
 							"burst": 10,
 							"fetchConcurrency": 10,
-							"requestTimeout": 10
+							"requestTimeoutMs": 10000
 						}
 					},
 					{
@@ -158,7 +160,7 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 						"bahamut": {
 							"requestsPerSecond": 2,
 							"burst": 5,
-							"requestTimeout": 10,
+							"requestTimeoutMs": 10000,
 							"proxy": "http://127.0.0.1:7890",
 							"proxyHasCredentials": false
 						}
@@ -245,13 +247,13 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 					"url": "http://jellyfin:8096",
 					"publicUrl": "https://media.example.com/jellyfin",
 					"libraries": ["番剧", "电影"],
-					"listTimeout": 90,
-					"posterTimeout": 15,
+					"listTimeoutMs": 90000,
+					"posterTimeoutMs": 15000,
 					"apiKeyConfigured": true
 				},
-				"sync": {"interval": 1.5, "keepRuns": 35},
-				"follow": {"scanInterval": 60, "checkInterval": 43200},
-				"scheduledFetch": {"interval": 43200, "window": 5184000},
+				"sync": {"intervalMs": 1500, "keepRuns": 35},
+				"follow": {"scanIntervalMs": 60000, "checkIntervalMs": 43200000},
+				"scheduledFetch": {"intervalMs": 43200000, "windowMs": 5184000000},
 				"danmakuFile": {
 					"extensions": [".xml", ".json"],
 					"maxFiles": 50,
@@ -329,11 +331,12 @@ func TestDandanTokenHotSwitchAndLogRedaction(t *testing.T) {
 
 	var logs testenv.LockedBuffer
 	log := newJSONLogger(&logs)
-	srv := newServer(app.Handlers{
-		Settings:     settingshandler.NewHandler(env.Settings, source.NewRegistry()),
-		Dandan:       dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
-		PathRedactor: app.NewDandanPathRedactor(env.Settings).Redact,
-	}, log)
+	srv := newServerWithOptions(app.Handlers{
+		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry()),
+		Dandan:   dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
+	}, log, server.Options{
+		PathRedactor: dandanhandler.NewPathRedactor(env.Settings.DandanplayToken).Redact,
+	})
 
 	assertStatusAndCORS := func(target string, wantStatus int) {
 		t.Helper()
@@ -401,10 +404,11 @@ func TestDandanTokenAndRedactionSurviveDBOutage(t *testing.T) {
 
 	var logs testenv.LockedBuffer
 	log := newJSONLogger(&logs)
-	srv := newServer(app.Handlers{
-		Dandan:       dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
-		PathRedactor: app.NewDandanPathRedactor(env.Settings).Redact,
-	}, log)
+	srv := newServerWithOptions(app.Handlers{
+		Dandan: dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
+	}, log, server.Options{
+		PathRedactor: dandanhandler.NewPathRedactor(env.Settings.DandanplayToken).Redact,
+	})
 
 	// 错令牌与无令牌仍按内存快照正常返回 404 + CORS，不因 DB 宕机触发 500
 	if rec, _ := pluginGet(t, srv, "/dandanplay/wrong/api/v2/related/1", nil); rec.Code != http.StatusNotFound || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
@@ -587,7 +591,7 @@ func TestSourceAuthCheck(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	srv := newServer(app.Handlers{
-		Settings: settingshandler.NewHandler(nil, source.NewRegistry(
+		Sources: sourcehandler.NewHandler(source.NewRegistry(
 			&testenv.FakeCollector{AdapterID: "plain", DisplayName: "不支持检测"},
 			fakeAuthAdapter{
 				id: "bili", name: "B 站", auth: &source.AuthStatus{Configured: true},
@@ -637,7 +641,7 @@ func TestSourceSearch(t *testing.T) {
 	}
 
 	srv := newServer(app.Handlers{
-		Settings: settingshandler.NewHandler(nil, source.NewRegistry(
+		Sources: sourcehandler.NewHandler(source.NewRegistry(
 			&testenv.FakeCollector{AdapterID: "nosearch", DisplayName: "不支持搜索"},
 			searcher,
 			errSearcher,
@@ -760,7 +764,7 @@ func TestResolveSourceLink(t *testing.T) {
 	}
 
 	srv := newServer(app.Handlers{
-		Settings: settingshandler.NewHandler(nil, source.NewRegistry(
+		Sources: sourcehandler.NewHandler(source.NewRegistry(
 			linkOnly,
 			&fakeAdapter{},
 			animeko,
@@ -834,59 +838,56 @@ func TestSettingsScheduledFetchAndFollowAPI(t *testing.T) {
 		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry()),
 	}, nil)
 
-	// PUT /api/settings/scheduled-fetch：修改间隔与窗口、设为 0 关闭、非整秒均返回最新完整系统设置并触发本机唤醒
-	_, _, data := call(t, srv, http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":21600,"window":2592000}`, http.StatusOK)
+	// PUT /api/settings/scheduled-fetch：修改间隔与窗口、设为 0 关闭、毫秒精度均返回最新完整系统设置并触发本机唤醒
+	_, _, data := call(t, srv, http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":21600000,"windowMs":2592000000}`, http.StatusOK)
 	obj := decodeObject(t, data)
-	testutil.AssertJSON(t, obj["scheduledFetch"], `{"interval":21600,"window":2592000}`)
-	testutil.AssertJSON(t, obj["follow"], `{"scanInterval":60,"checkInterval":43200}`)
+	testutil.AssertJSON(t, obj["scheduledFetch"], `{"intervalMs":21600000,"windowMs":2592000000}`)
+	testutil.AssertJSON(t, obj["follow"], `{"scanIntervalMs":60000,"checkIntervalMs":43200000}`)
 	if got := sfWakes.Load(); got != 1 {
 		t.Errorf("scheduled_fetch wakes = %d, want 1", got)
 	}
 
-	_, _, data = call(t, srv, http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":1.5,"window":0}`, http.StatusOK)
-	testutil.AssertJSON(t, decodeObject(t, data)["scheduledFetch"], `{"interval":1.5,"window":0}`)
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":1500,"windowMs":0}`, http.StatusOK)
+	testutil.AssertJSON(t, decodeObject(t, data)["scheduledFetch"], `{"intervalMs":1500,"windowMs":0}`)
 	if got := sfWakes.Load(); got != 2 {
 		t.Errorf("scheduled_fetch wakes = %d, want 2", got)
 	}
 
 	// PUT /api/settings/follow：修改扫描间隔与检查周期，返回最新完整系统设置并触发本机唤醒
-	_, _, data = call(t, srv, http.MethodPut, "/api/settings/follow", `{"scanInterval":120,"checkInterval":21600}`, http.StatusOK)
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":120000,"checkIntervalMs":21600000}`, http.StatusOK)
 	obj = decodeObject(t, data)
-	testutil.AssertJSON(t, obj["follow"], `{"scanInterval":120,"checkInterval":21600}`)
-	testutil.AssertJSON(t, obj["scheduledFetch"], `{"interval":1.5,"window":0}`)
+	testutil.AssertJSON(t, obj["follow"], `{"scanIntervalMs":120000,"checkIntervalMs":21600000}`)
+	testutil.AssertJSON(t, obj["scheduledFetch"], `{"intervalMs":1500,"windowMs":0}`)
 	if got := followWakes.Load(); got != 1 {
 		t.Errorf("follow wakes = %d, want 1", got)
 	}
 
-	_, _, data = call(t, srv, http.MethodPut, "/api/settings/follow", `{"scanInterval":0.5,"checkInterval":3600.25}`, http.StatusOK)
-	testutil.AssertJSON(t, decodeObject(t, data)["follow"], `{"scanInterval":0.5,"checkInterval":3600.25}`)
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":500,"checkIntervalMs":3600250}`, http.StatusOK)
+	testutil.AssertJSON(t, decodeObject(t, data)["follow"], `{"scanIntervalMs":500,"checkIntervalMs":3600250}`)
 	if got := followWakes.Load(); got != 2 {
 		t.Errorf("follow wakes = %d, want 2", got)
 	}
 
-	// 边界校验：缺字段、<= 0、< 1ms、负数、溢出、非数值均返回 400 且不触发唤醒
+	// 边界校验：缺字段、<= 0、负数、溢出、非整数均返回 400 且不触发唤醒
 	assertAPIErrors(t, srv, []apiError{
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"window":86400}`, http.StatusBadRequest, "缺少 interval 参数"},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":3600}`, http.StatusBadRequest, "缺少 window 参数"},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":0,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":-1,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":0.0001,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":2e9,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":1e15,"window":86400}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":3600,"window":-1}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":3600,"window":0.0001}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":3600,"window":1e15}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"interval":"bad","window":0}`, http.StatusBadRequest, "请求参数错误"},
-		{http.MethodPut, "/api/settings/follow", `{"checkInterval":3600}`, http.StatusBadRequest, "缺少 scanInterval 参数"},
-		{http.MethodPut, "/api/settings/follow", `{"scanInterval":60}`, http.StatusBadRequest, "缺少 checkInterval 参数"},
-		{http.MethodPut, "/api/settings/follow", `{"scanInterval":0,"checkInterval":3600}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanInterval":-5,"checkInterval":3600}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanInterval":0.0005,"checkInterval":3600}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanInterval":1e15,"checkInterval":3600}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanInterval":60,"checkInterval":0}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanInterval":60,"checkInterval":-1}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanInterval":60,"checkInterval":0.0005}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanInterval":60,"checkInterval":1e15}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"windowMs":86400000}`, http.StatusBadRequest, "缺少 intervalMs 参数"},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":3600000}`, http.StatusBadRequest, "缺少 windowMs 参数"},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":0,"windowMs":86400000}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":-1,"windowMs":86400000}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":2000000000000,"windowMs":86400000}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":9223372036855,"windowMs":86400000}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":3600000,"windowMs":-1}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":3600000,"windowMs":9223372036855}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":1.5,"windowMs":0}`, http.StatusBadRequest, "请求参数错误"},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":"bad","windowMs":0}`, http.StatusBadRequest, "请求参数错误"},
+		{http.MethodPut, "/api/settings/follow", `{"checkIntervalMs":3600000}`, http.StatusBadRequest, "缺少 scanIntervalMs 参数"},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":60000}`, http.StatusBadRequest, "缺少 checkIntervalMs 参数"},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":0,"checkIntervalMs":3600000}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":-5,"checkIntervalMs":3600000}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":9223372036855,"checkIntervalMs":3600000}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":60000,"checkIntervalMs":0}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":60000,"checkIntervalMs":-1}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":60000,"checkIntervalMs":9223372036855}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
 		{http.MethodPut, "/api/settings/follow", `{`, http.StatusBadRequest, "请求参数错误"},
 	})
 	if sfWakes.Load() != 2 || followWakes.Load() != 2 {
@@ -906,7 +907,7 @@ func TestSettingsSourceBilibiliAPI(t *testing.T) {
 
 	// 1. 设置新 SESSDATA 与参数：返回完整最新系统设置且绝不回传明文
 	_, _, data := call(t, srv, http.MethodPut, "/api/settings/sources/bilibili",
-		`{"sessdata":"`+secretCookie+`","requestsPerSecond":1.5,"burst":4,"fetchConcurrency":6,"requestTimeout":12.5}`,
+		`{"sessdata":"`+secretCookie+`","requestsPerSecond":1.5,"burst":4,"fetchConcurrency":6,"requestTimeoutMs":12500}`,
 		http.StatusOK)
 	if strings.Contains(string(data), secretCookie) {
 		t.Fatalf("PUT /api/settings/sources/bilibili 响应泄露了 SESSDATA：%s", string(data))
@@ -921,15 +922,15 @@ func TestSettingsSourceBilibiliAPI(t *testing.T) {
 			"requestsPerSecond": 1.5,
 			"burst": 4,
 			"fetchConcurrency": 6,
-			"requestTimeout": 12.5
+			"requestTimeoutMs": 12500
 		}
 	}]`
 	testutil.AssertJSON(t, decodeObject(t, data)["sources"], wantBili)
 
 	// 2. 省略 sessdata 与传 sessdata: null 均保持已保存的 SESSDATA 不变
 	for _, body := range []string{
-		`{"requestsPerSecond":2,"burst":5,"fetchConcurrency":8,"requestTimeout":15}`,
-		`{"sessdata":null,"requestsPerSecond":2.5,"burst":6,"fetchConcurrency":9,"requestTimeout":20}`,
+		`{"requestsPerSecond":2,"burst":5,"fetchConcurrency":8,"requestTimeoutMs":15000}`,
+		`{"sessdata":null,"requestsPerSecond":2.5,"burst":6,"fetchConcurrency":9,"requestTimeoutMs":20000}`,
 	} {
 		_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bilibili", body, http.StatusOK)
 		if !strings.Contains(string(decodeObject(t, data)["sources"]), `"sessdataConfigured":true`) {
@@ -943,7 +944,7 @@ func TestSettingsSourceBilibiliAPI(t *testing.T) {
 
 	// 3. 传空串显式清空 SESSDATA
 	_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bilibili",
-		`{"sessdata":"","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`,
+		`{"sessdata":"","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`,
 		http.StatusOK)
 	if !strings.Contains(string(decodeObject(t, data)["sources"]), `"sessdataConfigured":false`) {
 		t.Fatalf("清空后 sessdataConfigured 不为 false：%s", data)
@@ -956,7 +957,7 @@ func TestSettingsSourceBilibiliAPI(t *testing.T) {
 	// 4. 参数边界校验返回 400 且错误消息绝不回显非法 SESSDATA 值
 	const badSecret = "bad-secret;value=1"
 	badRec := serve(t, srv, http.MethodPut, "/api/settings/sources/bilibili",
-		`{"sessdata":"`+badSecret+`","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`)
+		`{"sessdata":"`+badSecret+`","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("bad sessdata status = %d, want 400, body = %s", badRec.Code, badRec.Body)
 	}
@@ -965,18 +966,18 @@ func TestSettingsSourceBilibiliAPI(t *testing.T) {
 	}
 
 	assertAPIErrors(t, srv, []apiError{
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"sessdata":"a b","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidBilibiliSessdataMessage},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, "缺少 requestsPerSecond 参数"},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":0,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":-1,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, "缺少 burst 参数"},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":0,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidBurstMessage},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"requestTimeout":10}`, http.StatusBadRequest, "缺少 fetchConcurrency 参数"},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":0,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidFetchConcurrencyMessage},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10}`, http.StatusBadRequest, "缺少 requestTimeout 参数"},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":-5}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":0.0001}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"sessdata":"a b","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidBilibiliSessdataMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, "缺少 requestsPerSecond 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":0,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":-1,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, "缺少 burst 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":0,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidBurstMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, "缺少 fetchConcurrency 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":0,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidFetchConcurrencyMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10}`, http.StatusBadRequest, "缺少 requestTimeoutMs 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":-5}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":1.5}`, http.StatusBadRequest, "请求参数错误"},
 		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":"fast"}`, http.StatusBadRequest, "请求参数错误"},
 	})
 }
@@ -999,7 +1000,7 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 
 	// 1. 写入含账密代理与限流/超时参数：响应仅回显脱敏占位，不泄露账密
 	_, _, data := call(t, srv, http.MethodPut, "/api/settings/sources/bahamut",
-		`{"requestsPerSecond":1.5,"burst":4,"requestTimeout":12.5,"proxy":"`+credProxy+`"}`,
+		`{"requestsPerSecond":1.5,"burst":4,"requestTimeoutMs":12500,"proxy":"`+credProxy+`"}`,
 		http.StatusOK)
 	for _, secret := range []string{proxyUser, proxyPass} {
 		if strings.Contains(string(data), secret) {
@@ -1014,7 +1015,7 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 		"bahamut": {
 			"requestsPerSecond": 1.5,
 			"burst": 4,
-			"requestTimeout": 12.5,
+			"requestTimeoutMs": 12500,
 			"proxy": "socks5h://***@proxy.example.com:1080",
 			"proxyHasCredentials": true
 		}
@@ -1022,8 +1023,8 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 
 	// 2. 省略 proxy 与 proxy: null 均保留原含账密代理，不被脱敏占位覆写
 	for _, body := range []string{
-		`{"requestsPerSecond":2,"burst":6,"requestTimeout":15}`,
-		`{"requestsPerSecond":2.5,"burst":7,"requestTimeout":20,"proxy":null}`,
+		`{"requestsPerSecond":2,"burst":6,"requestTimeoutMs":15000}`,
+		`{"requestsPerSecond":2.5,"burst":7,"requestTimeoutMs":20000,"proxy":null}`,
 	} {
 		_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bahamut", body, http.StatusOK)
 		if !strings.Contains(string(decodeObject(t, data)["sources"]), `"proxyHasCredentials":true`) {
@@ -1037,7 +1038,7 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 
 	// 3. 写入不含账密代理时原样回显且 proxyHasCredentials=false
 	_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bahamut",
-		`{"requestsPerSecond":2,"burst":5,"requestTimeout":10,"proxy":"http://127.0.0.1:7890"}`,
+		`{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":10000,"proxy":"http://127.0.0.1:7890"}`,
 		http.StatusOK)
 	testutil.AssertJSON(t, decodeObject(t, data)["sources"], `[{
 		"id": "bahamut",
@@ -1047,7 +1048,7 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 		"bahamut": {
 			"requestsPerSecond": 2,
 			"burst": 5,
-			"requestTimeout": 10,
+			"requestTimeoutMs": 10000,
 			"proxy": "http://127.0.0.1:7890",
 			"proxyHasCredentials": false
 		}
@@ -1055,7 +1056,7 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 
 	// 4. 传空串显式清空代理
 	_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bahamut",
-		`{"requestsPerSecond":2,"burst":5,"requestTimeout":10,"proxy":""}`,
+		`{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":10000,"proxy":""}`,
 		http.StatusOK)
 	if !strings.Contains(string(decodeObject(t, data)["sources"]), `"proxy":""`) {
 		t.Fatalf("清空后 proxy 应为空串：%s", data)
@@ -1068,7 +1069,7 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 	// 5. 非法代理报错与日志绝不泄露账密
 	const badPass = "bad-baha-pass-999"
 	badRec := serve(t, srv, http.MethodPut, "/api/settings/sources/bahamut",
-		`{"requestsPerSecond":2,"burst":5,"requestTimeout":10,"proxy":"ftp://u:`+badPass+`@proxy.example.com:21"}`)
+		`{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":10000,"proxy":"ftp://u:`+badPass+`@proxy.example.com:21"}`)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("bad proxy status = %d, want 400, body = %s", badRec.Code, badRec.Body)
 	}
@@ -1077,14 +1078,14 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 	}
 
 	assertAPIErrors(t, srv, []apiError{
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"burst":5,"requestTimeout":10}`, http.StatusBadRequest, "缺少 requestsPerSecond 参数"},
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":0,"burst":5,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"requestTimeout":10}`, http.StatusBadRequest, "缺少 burst 参数"},
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":0,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidBurstMessage},
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5}`, http.StatusBadRequest, "缺少 requestTimeout 参数"},
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeout":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeout":0.0001}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeout":10,"proxy":"ftp://proxy.example.com:21"}`, http.StatusBadRequest, settingssvc.ErrInvalidProxyMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"burst":5,"requestTimeoutMs":10000}`, http.StatusBadRequest, "缺少 requestsPerSecond 参数"},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":0,"burst":5,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"requestTimeoutMs":10000}`, http.StatusBadRequest, "缺少 burst 参数"},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":0,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidBurstMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5}`, http.StatusBadRequest, "缺少 requestTimeoutMs 参数"},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":1.5}`, http.StatusBadRequest, "请求参数错误"},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":10000,"proxy":"ftp://proxy.example.com:21"}`, http.StatusBadRequest, settingssvc.ErrInvalidProxyMessage},
 	})
 }
 

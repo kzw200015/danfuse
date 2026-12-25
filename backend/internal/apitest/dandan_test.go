@@ -95,11 +95,12 @@ func dandanServer(t *testing.T, pool *pgxpool.Pool, token string) *server.Server
 			t.Fatalf("UpdateDandanplay(%q): %v", token, err)
 		}
 	}
-	return newServer(app.Handlers{
-		Health:       healthhandler.NewHandler(healthsvc.NewService(pool), log),
-		Dandan:       dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
-		PathRedactor: app.NewDandanPathRedactor(env.Settings).Redact,
-	}, log)
+	return newServerWithOptions(app.Handlers{
+		Health: healthhandler.NewHandler(healthsvc.NewService(pool), log),
+		Dandan: dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
+	}, log, server.Options{
+		PathRedactor: dandanhandler.NewPathRedactor(env.Settings.DandanplayToken).Redact,
+	})
 }
 
 // newDandanServer 新建一个库，用同步写入 items，再起弹弹 API。要在同步之外补写数据（例如绑定和弹幕）时，
@@ -1066,11 +1067,12 @@ func TestDandanServerError(t *testing.T) {
 		t.Run(tt.wantRoute, func(t *testing.T) {
 			var logs bytes.Buffer
 			log := newJSONLogger(&logs)
-			srv := newServer(app.Handlers{
-				Health:       healthhandler.NewHandler(healthsvc.NewService(pool), log),
-				Dandan:       dandanhandler.NewHandler(env.Dandan, dandanhandler.StaticToken(token), log),
-				PathRedactor: app.NewStaticDandanPathRedactor(token).Redact,
-			}, log)
+			srv := newServerWithOptions(app.Handlers{
+				Health: healthhandler.NewHandler(healthsvc.NewService(pool), log),
+				Dandan: dandanhandler.NewHandler(env.Dandan, dandanhandler.StaticToken(token), log),
+			}, log, server.Options{
+				PathRedactor: dandanhandler.NewPathRedactor(dandanhandler.StaticToken(token)).Redact,
+			})
 
 			target := "/dandanplay/" + token + "/api/v2" + tt.target
 			method := http.MethodGet

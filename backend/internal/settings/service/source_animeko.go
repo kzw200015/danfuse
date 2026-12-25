@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
@@ -40,30 +39,28 @@ func (s *Service) UpdateSourceAnimeko(ctx context.Context, p UpdateSourceAnimeko
 	}
 
 	return s.updateLocked(func(next *Snapshot) error {
-		if err := s.q.UpdateSourceAnimekoSettings(ctx, dao.UpdateSourceAnimekoSettingsParams{
+		row, err := s.q.UpdateSourceAnimekoSettings(ctx, dao.UpdateSourceAnimekoSettingsParams{
 			BaseUrl:     baseURL,
 			RateLimitMs: p.RateLimit.Milliseconds(),
 			Proxy:       proxy,
 			UpdatedAt:   time.Now(),
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("update source_animeko_settings: %w", err)
 		}
-		updated, err := loadSourceAnimeko(ctx, s.q)
-		if err != nil {
-			return err
+		next.Sources.Animeko = config.Animeko{
+			BaseURL:   row.BaseUrl,
+			RateLimit: millisToDuration(row.RateLimitMs),
+			Proxy:     row.Proxy,
 		}
-		next.Sources.Animeko = updated
 		return nil
 	})
 }
 
 // normalizeBaseURL 规整并校验远端源服务端基地址（去首尾空白与末尾斜杠，须为无查询串/片段的 http(s) URL）。
 func normalizeBaseURL(raw string) (string, error) {
-	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
-	if err := (config.Animeko{
-		BaseURL:   trimmed,
-		RateLimit: time.Millisecond,
-	}).Validate(); err != nil {
+	trimmed := config.NormalizeURL(raw)
+	if err := config.ValidateHTTPURL("base_url", trimmed); err != nil {
 		return "", apierr.ErrBadRequest.WithMessage(ErrInvalidBaseURLMessage)
 	}
 	return trimmed, nil

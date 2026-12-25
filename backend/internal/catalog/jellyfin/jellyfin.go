@@ -73,15 +73,8 @@ func (s *Source) Link(sourceID string) catalog.Link {
 	return catalog.Link{URL: s.webURL + "/web/#/details?id=" + url.QueryEscape(sourceID), Label: "Jellyfin"}
 }
 
-// Library Jellyfin 虚拟目录接口返回的一个媒体库及其同步适用性。
-type Library struct {
-	Name           string
-	CollectionType string
-	Supported      bool
-}
-
 // ListLibraries 探测 Jellyfin 连通性并返回全部媒体库（按名称排序，标注类型是否适用于同步）。
-func ListLibraries(ctx context.Context, cfg config.Jellyfin) ([]Library, error) {
+func ListLibraries(ctx context.Context, cfg config.Jellyfin) ([]catalog.Library, error) {
 	c := &client{
 		baseURL:       cfg.URL,
 		apiKey:        cfg.APIKey,
@@ -92,15 +85,15 @@ func ListLibraries(ctx context.Context, cfg config.Jellyfin) ([]Library, error) 
 	if err != nil {
 		return nil, failed("连接 Jellyfin 失败", err)
 	}
-	libs := make([]Library, 0, len(folders))
+	libs := make([]catalog.Library, 0, len(folders))
 	for _, f := range folders {
-		libs = append(libs, Library{
+		libs = append(libs, catalog.Library{
 			Name:           f.Name,
 			CollectionType: f.CollectionType,
 			Supported:      isSupportedCollectionType(f.CollectionType),
 		})
 	}
-	slices.SortFunc(libs, func(a, b Library) int {
+	slices.SortFunc(libs, func(a, b catalog.Library) int {
 		return cmp.Compare(a.Name, b.Name)
 	})
 	return libs, nil

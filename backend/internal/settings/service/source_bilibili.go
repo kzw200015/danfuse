@@ -36,13 +36,7 @@ func (s *Service) UpdateSourceBilibili(ctx context.Context, p UpdateSourceBilibi
 	var sessdata *string
 	if p.Sessdata != nil {
 		trimmed := strings.TrimSpace(*p.Sessdata)
-		if err := (config.Bilibili{
-			Sessdata:          trimmed,
-			RequestsPerSecond: 1,
-			Burst:             1,
-			FetchConcurrency:  1,
-			RequestTimeout:    time.Second,
-		}).Validate(); err != nil {
+		if err := config.ValidateBilibiliSessdata(trimmed); err != nil {
 			return apierr.ErrBadRequest.WithMessage(ErrInvalidBilibiliSessdataMessage)
 		}
 		sessdata = &trimmed
@@ -61,21 +55,24 @@ func (s *Service) UpdateSourceBilibili(ctx context.Context, p UpdateSourceBilibi
 	}
 
 	return s.updateLocked(func(next *Snapshot) error {
-		if err := s.q.UpdateSourceBilibiliSettings(ctx, dao.UpdateSourceBilibiliSettingsParams{
+		row, err := s.q.UpdateSourceBilibiliSettings(ctx, dao.UpdateSourceBilibiliSettingsParams{
 			Sessdata:          sessdata,
 			RequestsPerSecond: p.RequestsPerSecond,
 			Burst:             int32(p.Burst),
 			FetchConcurrency:  int32(p.FetchConcurrency),
 			RequestTimeoutMs:  p.RequestTimeout.Milliseconds(),
 			UpdatedAt:         time.Now(),
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("update source_bilibili_settings: %w", err)
 		}
-		updated, err := loadSourceBilibili(ctx, s.q)
-		if err != nil {
-			return err
+		next.Sources.Bilibili = config.Bilibili{
+			Sessdata:          row.Sessdata,
+			RequestsPerSecond: row.RequestsPerSecond,
+			Burst:             int(row.Burst),
+			FetchConcurrency:  int(row.FetchConcurrency),
+			RequestTimeout:    millisToDuration(row.RequestTimeoutMs),
 		}
-		next.Sources.Bilibili = updated
 		return nil
 	})
 }

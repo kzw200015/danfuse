@@ -35,7 +35,7 @@ func (d *Service) Comments(ctx context.Context, episodeID int64, requested *chco
 		return nil, nil
 	}
 	items := danmaku.Merge(tracks, blocklist)
-	mode := d.settings.Current().ChConvert.Resolve(requested)
+	mode := d.chConvert().Resolve(requested)
 	if mode != chconvert.ModeNone {
 		for i := range items {
 			items[i].Text = chconvert.Convert(mode, items[i].Text)

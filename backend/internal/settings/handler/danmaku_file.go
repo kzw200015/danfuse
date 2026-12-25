@@ -46,5 +46,5 @@ func (h *Handler) UpdateDanmakuFile(w http.ResponseWriter, r *http.Request) erro
 	if err := h.svc.UpdateDanmakuFile(r.Context(), req.cfg); err != nil {
 		return err
 	}
-	return h.respondSettings(w, r)
+	return h.respondCurrent(w)
 }

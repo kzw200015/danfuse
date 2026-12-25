@@ -25,8 +25,8 @@ const jellyfinSource = {
   url: 'http://jellyfin:8096',
   publicUrl: '',
   libraries: ['番剧'],
-  listTimeout: 120,
-  posterTimeout: 30,
+  listTimeoutMs: 120_000,
+  posterTimeoutMs: 30_000,
   apiKeyConfigured: true,
 }
 
@@ -40,13 +40,13 @@ describe('定时同步设置卡片', () => {
   it('支持开关定时同步、按小时数值输入与保留次数编辑，保存后同步页文案立即联动更新', async () => {
     let current: Settings = settings({
       catalogSource: jellyfinSource,
-      sync: { interval: 0, keepRuns: 20 },
+      sync: { intervalMs: 0, keepRuns: 20 },
     })
     vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
     vi.mocked(updateSyncSettings).mockImplementation(async (payload) => {
       current = settings({
         ...current,
-        sync: { interval: payload.interval, keepRuns: payload.keepRuns },
+        sync: { intervalMs: payload.intervalMs, keepRuns: payload.keepRuns },
       })
       return structuredClone(current)
     })
@@ -60,7 +60,7 @@ describe('定时同步设置卡片', () => {
     expect(within(card).getByLabelText('保留记录')).toHaveValue('20')
     expect(saveButton).toBeDisabled()
 
-    // 1. 开启定时同步，输入 1.5 小时并调整保留次数为 35，保存提交 5400 秒
+    // 1. 开启定时同步，输入 1.5 小时并调整保留次数为 35，保存提交 5400000 毫秒
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-checked', 'true')
     const intervalInput = within(card).getByLabelText('同步间隔')
@@ -72,7 +72,7 @@ describe('定时同步设置卡片', () => {
     fireEvent.click(saveButton)
 
     await waitFor(() =>
-      expect(updateSyncSettings).toHaveBeenCalledWith({ interval: 5400, keepRuns: 35 }),
+      expect(updateSyncSettings).toHaveBeenCalledWith({ intervalMs: 5_400_000, keepRuns: 35 }),
     )
     expect(await screen.findByText('定时同步设置已保存')).toBeInTheDocument()
 
@@ -80,7 +80,7 @@ describe('定时同步设置卡片', () => {
     fireEvent.click(screen.getByRole('link', { name: /^同步/ }))
     expect(await screen.findByText('每 1 小时 30 分钟自动同步一次')).toBeInTheDocument()
 
-    // 2. 返回设置页关闭定时同步并保存，提交 interval: 0
+    // 2. 返回设置页关闭定时同步并保存，提交 intervalMs: 0
     fireEvent.click(screen.getByRole('link', { name: /^设置/ }))
     const cardAgain = await screen.findByRole('region', { name: '定时同步' })
     expect(within(cardAgain).getByLabelText('同步间隔')).toHaveValue('1.5')
@@ -89,7 +89,7 @@ describe('定时同步设置卡片', () => {
     fireEvent.click(within(cardAgain).getByRole('switch', { name: '开启定时同步' }))
     fireEvent.click(within(cardAgain).getByRole('button', { name: '保存' }))
     await waitFor(() =>
-      expect(updateSyncSettings).toHaveBeenLastCalledWith({ interval: 0, keepRuns: 35 }),
+      expect(updateSyncSettings).toHaveBeenLastCalledWith({ intervalMs: 0, keepRuns: 35 }),
     )
 
     fireEvent.click(screen.getByRole('link', { name: /^同步/ }))
@@ -99,13 +99,13 @@ describe('定时同步设置卡片', () => {
   it('未配置目录源时仍允许独立保存非零定时同步间隔并展示休眠说明', async () => {
     let current: Settings = settings({
       catalogSource: null,
-      sync: { interval: 0, keepRuns: 20 },
+      sync: { intervalMs: 0, keepRuns: 20 },
     })
     vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
     vi.mocked(updateSyncSettings).mockImplementation(async (payload) => {
       current = settings({
         ...current,
-        sync: { interval: payload.interval, keepRuns: payload.keepRuns },
+        sync: { intervalMs: payload.intervalMs, keepRuns: payload.keepRuns },
       })
       return structuredClone(current)
     })
@@ -118,7 +118,7 @@ describe('定时同步设置卡片', () => {
     fireEvent.click(within(card).getByRole('button', { name: '保存' }))
 
     await waitFor(() =>
-      expect(updateSyncSettings).toHaveBeenCalledWith({ interval: 21600, keepRuns: 20 }),
+      expect(updateSyncSettings).toHaveBeenCalledWith({ intervalMs: 21_600_000, keepRuns: 20 }),
     )
     expect(await screen.findByText('定时同步设置已保存')).toBeInTheDocument()
   })
@@ -127,7 +127,7 @@ describe('定时同步设置卡片', () => {
     vi.mocked(getSettings).mockResolvedValue(
       settings({
         catalogSource: jellyfinSource,
-        sync: { interval: 3600, keepRuns: 20 },
+        sync: { intervalMs: 3_600_000, keepRuns: 20 },
       }),
     )
 
@@ -161,16 +161,16 @@ describe('定时同步设置卡片', () => {
     await waitFor(() => expect(within(card).queryByRole('alert')).not.toBeInTheDocument())
   })
 
-  it('非整小时或极小间隔下仅改保留记录时原精确秒数不被截断篡改，保存规整后值不变时同步重置草稿与 dirty', async () => {
+  it('非整小时或极小间隔下仅改保留记录时原精确毫秒不被截断篡改，保存规整后值不变时同步重置草稿与 dirty', async () => {
     let current: Settings = settings({
       catalogSource: jellyfinSource,
-      sync: { interval: 1200, keepRuns: 20 },
+      sync: { intervalMs: 1_200_000, keepRuns: 20 },
     })
     vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
     vi.mocked(updateSyncSettings).mockImplementation(async (payload) => {
       current = settings({
         ...current,
-        sync: { interval: payload.interval, keepRuns: payload.keepRuns },
+        sync: { intervalMs: payload.intervalMs, keepRuns: payload.keepRuns },
       })
       return structuredClone(current)
     })
@@ -180,19 +180,19 @@ describe('定时同步设置卡片', () => {
     const keepRunsInput = within(card).getByLabelText('保留记录')
     const saveButton = within(card).getByRole('button', { name: '保存' })
 
-    // 1. 库内 interval = 1200s（20 分钟，格式化后为 0.333333），仅改保留记录必须提交精确 1200
+    // 1. 库内 intervalMs = 1200000（20 分钟，格式化后为 0.333333），仅改保留记录必须提交精确 1200000
     fireEvent.change(keepRunsInput, { target: { value: '25' } })
     fireEvent.click(saveButton)
     await waitFor(() =>
-      expect(updateSyncSettings).toHaveBeenCalledWith({ interval: 1200, keepRuns: 25 }),
+      expect(updateSyncSettings).toHaveBeenCalledWith({ intervalMs: 1_200_000, keepRuns: 25 }),
     )
     expect(saveButton).toBeDisabled()
 
-    // 2. 改为 1 小时保存后，再输入等价文本 "1.0" 保存，后端规整值仍为 3600：草稿应重置回 "1" 且 dirty 归 false
+    // 2. 改为 1 小时保存后，再输入等价文本 "1.0" 保存，后端规整值仍为 3600000：草稿应重置回 "1" 且 dirty 归 false
     fireEvent.change(intervalInput, { target: { value: '1' } })
     fireEvent.click(saveButton)
     await waitFor(() =>
-      expect(updateSyncSettings).toHaveBeenLastCalledWith({ interval: 3600, keepRuns: 25 }),
+      expect(updateSyncSettings).toHaveBeenLastCalledWith({ intervalMs: 3_600_000, keepRuns: 25 }),
     )
     await waitFor(() => expect(saveButton).toBeDisabled())
 
@@ -200,7 +200,7 @@ describe('定时同步设置卡片', () => {
     expect(saveButton).toBeEnabled()
     fireEvent.click(saveButton)
     await waitFor(() =>
-      expect(updateSyncSettings).toHaveBeenLastCalledWith({ interval: 3600, keepRuns: 25 }),
+      expect(updateSyncSettings).toHaveBeenLastCalledWith({ intervalMs: 3_600_000, keepRuns: 25 }),
     )
     await waitFor(() => expect(intervalInput).toHaveValue('1'))
     expect(saveButton).toBeDisabled()

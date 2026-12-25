@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CopyIcon, Loader2Icon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -13,17 +13,16 @@ import { useCopyFeedback } from '@/hooks/use-copy'
 import { settingsKeys } from '@/hooks/use-settings'
 import { dandanUrl } from '@/lib/dandan-url'
 
+import { useSettingsDraft } from './use-settings-draft'
+
+const identity = (s: string) => s
+
 /** 弹弹 API 访问令牌在线编辑、独立保存与完整地址一键复制卡片 */
 export function DandanApiCard({ settings }: { settings: Settings }) {
   const queryClient = useQueryClient()
   const inputId = useId()
   const savedToken = settings.dandanplayToken ?? ''
-  const [draft, setDraft] = useState(savedToken)
-  const [prevSaved, setPrevSaved] = useState(savedToken)
-  if (savedToken !== prevSaved) {
-    setPrevSaved(savedToken)
-    setDraft(savedToken)
-  }
+  const { draft, setDraft, syncFromServer } = useSettingsDraft(savedToken, identity, savedToken)
 
   const url = dandanUrl(location.origin, settings.dandanplayToken)
   const {
@@ -36,6 +35,8 @@ export function DandanApiCard({ settings }: { settings: Settings }) {
     mutationFn: (token: string) => updateDandanplaySettings(token),
     onSuccess: (next) => {
       queryClient.setQueryData(settingsKeys.detail, next)
+      const nextToken = next.dandanplayToken ?? ''
+      syncFromServer(nextToken, nextToken)
       toast.success(next.dandanplayToken ? '弹弹 API 令牌已保存' : '已清空弹弹 API 令牌')
     },
   })

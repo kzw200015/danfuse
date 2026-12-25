@@ -14,7 +14,7 @@
 
 ### HTTP
 
-- 业务 HTTP 契约测试放在 `internal/apitest/`，通过 `helpers_test.go` 的 `newServer(app.Handlers{...}, log)` 经 `internal/infra/server.New` 装配完整的 HTTP 管道（`h.Mounts(cfg.MaxBodyBytes)` 与 `h.ServerOptions()`），再经 `httptest.NewRequestWithContext` + `srv.ServeHTTP` 发请求；`Handlers` 中未提供的字段为 nil 时自动跳过对应路由，每个测试只需组装自己要请求的 handler。HTTP 管道自身与前端托管测试留在 `internal/infra/server/*_test.go`（替换前端文件传 `Options{UI: fstest.MapFS{...}}`），不依赖业务包。
+- 业务 HTTP 契约测试放在 `internal/apitest/`，通过 `helpers_test.go` 的 `newServer(app.Handlers{...}, log)` / `newServerWithOptions` 经 `internal/infra/server.New` 装配完整的 HTTP 管道（`h.Mounts(cfg.MaxBodyBytes)` 与 `server.Options{SkipLogPaths: app.SkipLogPaths(), ...}`），再经 `httptest.NewRequestWithContext` + `srv.ServeHTTP` 发请求；`Handlers` 中未提供的字段为 nil 时自动跳过对应路由，每个测试只需组装自己要请求的 handler。HTTP 管道自身与前端托管测试留在 `internal/infra/server/*_test.go`（替换前端文件传 `Options{UI: fstest.MapFS{...}}`），不依赖业务包。
 - `internal/apitest/helpers_test.go` 提供共用辅助函数：`serve`、`call` 发请求并解出统一响应，`assertAPIErrors` 逐条检查失败请求的状态码和提示，`popTime` 取走取决于当前时间的字段，`newJSONLogger` 与 `decodeLogEntry` 检查 5xx 日志；handler 连的 service 用 `testenv.New(t, ...)` 组装，按语义比较 JSON 用 `testutil.AssertJSON`。
 - HTTP 测试只管路由、参数绑定与校验、状态码、响应结构和错误映射；业务规则（级联删除、计数、状态变化、进度）由 service 的测试覆盖，不在这里重复。
 

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const updateSourceBahamutSettings = `-- name: UpdateSourceBahamutSettings :exec
+const updateSourceBahamutSettings = `-- name: UpdateSourceBahamutSettings :one
 INSERT INTO source_bahamut_settings (
     id, requests_per_second, burst, request_timeout_ms, proxy, updated_at
 )
@@ -28,6 +28,7 @@ SET requests_per_second = EXCLUDED.requests_per_second,
     request_timeout_ms  = EXCLUDED.request_timeout_ms,
     proxy               = COALESCE($4, source_bahamut_settings.proxy),
     updated_at          = EXCLUDED.updated_at
+RETURNING requests_per_second, burst, request_timeout_ms, proxy
 `
 
 type UpdateSourceBahamutSettingsParams struct {
@@ -38,13 +39,27 @@ type UpdateSourceBahamutSettingsParams struct {
 	UpdatedAt         time.Time
 }
 
-func (q *Queries) UpdateSourceBahamutSettings(ctx context.Context, arg UpdateSourceBahamutSettingsParams) error {
-	_, err := q.db.Exec(ctx, updateSourceBahamutSettings,
+type UpdateSourceBahamutSettingsRow struct {
+	RequestsPerSecond float64
+	Burst             int32
+	RequestTimeoutMs  int64
+	Proxy             string
+}
+
+func (q *Queries) UpdateSourceBahamutSettings(ctx context.Context, arg UpdateSourceBahamutSettingsParams) (UpdateSourceBahamutSettingsRow, error) {
+	row := q.db.QueryRow(ctx, updateSourceBahamutSettings,
 		arg.RequestsPerSecond,
 		arg.Burst,
 		arg.RequestTimeoutMs,
 		arg.Proxy,
 		arg.UpdatedAt,
 	)
-	return err
+	var i UpdateSourceBahamutSettingsRow
+	err := row.Scan(
+		&i.RequestsPerSecond,
+		&i.Burst,
+		&i.RequestTimeoutMs,
+		&i.Proxy,
+	)
+	return i, err
 }

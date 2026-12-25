@@ -345,7 +345,7 @@ func TestAppNewBilibiliHotReload(t *testing.T) {
 
 	// 1. 在线写入 SESSDATA 与新参数
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/settings/sources/bilibili",
-		strings.NewReader(`{"sessdata":"hot-cookie%2C1","requestsPerSecond":4,"burst":15,"fetchConcurrency":8,"requestTimeout":12}`))
+		strings.NewReader(`{"sessdata":"hot-cookie%2C1","requestsPerSecond":4,"burst":15,"fetchConcurrency":8,"requestTimeoutMs":12000}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -365,13 +365,13 @@ func TestAppNewBilibiliHotReload(t *testing.T) {
 			"requestsPerSecond": 4,
 			"burst": 15,
 			"fetchConcurrency": 8,
-			"requestTimeout": 12
+			"requestTimeoutMs": 12000
 		}
 	}`)
 
 	// 2. 在线清空 SESSDATA，动态管理器原子重建后 auth.configured 立刻变回 false
 	clearReq := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/settings/sources/bilibili",
-		strings.NewReader(`{"sessdata":"","requestsPerSecond":4,"burst":15,"fetchConcurrency":8,"requestTimeout":12}`))
+		strings.NewReader(`{"sessdata":"","requestsPerSecond":4,"burst":15,"fetchConcurrency":8,"requestTimeoutMs":12000}`))
 	clearReq.Header.Set("Content-Type", "application/json")
 	clearRec := httptest.NewRecorder()
 	h.ServeHTTP(clearRec, clearReq)
@@ -388,7 +388,7 @@ func TestAppNewBilibiliHotReload(t *testing.T) {
 			"requestsPerSecond": 4,
 			"burst": 15,
 			"fetchConcurrency": 8,
-			"requestTimeout": 12
+			"requestTimeoutMs": 12000
 		}
 	}`)
 }
@@ -673,7 +673,7 @@ func TestAppNewBahamutAnimekoDandanplayHotReload(t *testing.T) {
 
 	// 1. 动画疯：保存含账密代理并验证脱敏，再省略 proxy 更新非代理字段不覆写
 	rec := doJSON(http.MethodPut, "/api/settings/sources/bahamut",
-		`{"requestsPerSecond":1.5,"burst":4,"requestTimeout":15,"proxy":"socks5h://bu:bp@127.0.0.1:1080"}`)
+		`{"requestsPerSecond":1.5,"burst":4,"requestTimeoutMs":15000,"proxy":"socks5h://bu:bp@127.0.0.1:1080"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT bahamut status = %d, body = %s", rec.Code, rec.Body)
 	}
@@ -688,7 +688,7 @@ func TestAppNewBahamutAnimekoDandanplayHotReload(t *testing.T) {
 		"bahamut": {
 			"requestsPerSecond": 1.5,
 			"burst": 4,
-			"requestTimeout": 15,
+			"requestTimeoutMs": 15000,
 			"proxy": "socks5h://***@127.0.0.1:1080",
 			"proxyHasCredentials": true
 		}

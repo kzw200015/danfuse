@@ -2,8 +2,8 @@
 // 进程内中心化只读快照缓存、单一周期刷新（settings:refresh）以及按组变更订阅通知（Subscribe）。
 //
 // 文件划分：
-//   - service.go：Group 枚举、Snapshot、Service 骨架、内存缓存、按组 diff 与订阅通知、定时刷新入口
-//   - settings.go：无锁同步读取当前快照、全量刷库同步（Snapshot / Refresh）与按组查库实现
+//   - service.go：Group 枚举、Snapshot、Service 骨架、内存缓存、按组 diff 与锁外通知、定时刷新入口
+//   - settings.go：无锁同步读取当前快照、单查询全量刷库同步（Snapshot / Refresh）与行映射
 //   - bootstrap.go：服务启动时逐组按行存在判定导入遗留配置或写入默认值，并返回初始完整快照
 //   - dandanplay.go：弹弹 API 访问令牌更新
 //   - ch_convert.go：简繁转换策略更新
@@ -71,7 +71,12 @@ type Snapshot struct {
 }
 
 // Service 管理全部系统设置表的内存快照缓存、按组订阅通知与数据库持久化。
-// 读路径通过 atomic.Pointer 完全无锁；写更新与刷库通过 updateMu 严格串行，防止定时 Refresh 用旧快照覆盖刚写入的新值。
+//
+// 并发与锁分层（严格不嵌套持有 IO 锁与通知锁，避免阻塞读请求或订阅回调重入死锁）：
+//   - 内存读路径（Current 及各组 getter）：通过 atomic.Pointer 完全无锁；
+//   - 查库读路径（Snapshot / Refresh）：完全在锁外执行单条 SQL，通过 writeGen 乐观校验避免旧读覆盖刚落库的新写；
+//   - 写路径（Update*）：writeMu 串行化本机写库，cacheMu 仅做微秒级内存快照替换与 writeGen 递增；
+//   - 通知路径：在释放 writeMu / cacheMu 之后，经 notifyMu 串行读取最新快照派发订阅回调，确保单组通知单调不回退。
 type Service struct {
 	pool           *pgxpool.Pool
 	q              *dao.Queries
@@ -80,7 +85,10 @@ type Service struct {
 	jellyfinTester JellyfinTester
 
 	cache    atomic.Pointer[Snapshot]
-	updateMu sync.Mutex
+	writeGen atomic.Uint64
+	writeMu  sync.Mutex
+	cacheMu  sync.Mutex
+	notifyMu sync.Mutex
 
 	subMu sync.RWMutex
 	subs  map[Group][]func(Snapshot)
@@ -138,36 +146,55 @@ func (s *Service) Current() Snapshot {
 	return cloneSnapshot(*s.cache.Load())
 }
 
-// updateLocked 在串行互斥锁下执行一次写库操作并按组 diff 更新内存快照与同步触发通知。
+// updateLocked 串行执行写库操作，在微秒级 cacheMu 下更新快照并递增 writeGen，随后在锁外同步派发变化组通知。
 func (s *Service) updateLocked(fn func(next *Snapshot) error) error {
-	s.updateMu.Lock()
-	defer s.updateMu.Unlock()
+	var changed []Group
 
+	s.writeMu.Lock()
 	next := cloneSnapshot(*s.cache.Load())
 	if err := fn(&next); err != nil {
+		s.writeMu.Unlock()
 		return err
 	}
-	s.applySnapshotLocked(next)
+	s.cacheMu.Lock()
+	s.writeGen.Add(1)
+	changed = s.storeSnapshotLocked(next)
+	s.cacheMu.Unlock()
+	s.writeMu.Unlock()
+
+	s.notifyGroups(changed)
 	return nil
 }
 
-// applySnapshotLocked 对比新旧快照，仅在存在变化组时原子替换缓存并同步触发变化组的全部订阅者。
-// 调用方必须持有 s.updateMu。
-func (s *Service) applySnapshotLocked(next Snapshot) {
+// storeSnapshotLocked 对比新旧快照，仅在存在变化组时原子替换内存缓存并返回变化组清单。
+// 调用方必须持有 s.cacheMu。
+func (s *Service) storeSnapshotLocked(next Snapshot) []Group {
 	prev := *s.cache.Load()
 	changed := diffGroups(prev, next)
 	if len(changed) == 0 {
-		return
+		return nil
 	}
 	stored := cloneSnapshot(next)
 	s.cache.Store(&stored)
+	return changed
+}
 
+// notifyGroups 在不持有 writeMu / cacheMu 的前提下，按 notifyMu 串行读取当前最新快照并派发变化组订阅者，
+// 保证同一配置组不会因并发通知乱序而用旧快照覆盖新快照，同时避免订阅回调重入读路径发生死锁。
+func (s *Service) notifyGroups(changed []Group) {
+	if len(changed) == 0 {
+		return
+	}
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
+
+	latest := *s.cache.Load()
 	for _, group := range changed {
 		s.subMu.RLock()
 		handlers := slices.Clone(s.subs[group])
 		s.subMu.RUnlock()
 		for _, fn := range handlers {
-			fn(cloneSnapshot(stored))
+			fn(cloneSnapshot(latest))
 		}
 	}
 }

@@ -1116,7 +1116,7 @@ func TestListLibraries(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListLibraries: %v", err)
 		}
-		want := []Library{
+		want := []catalog.Library{
 			{Name: "混合", CollectionType: "", Supported: true},
 			{Name: "电影", CollectionType: "movies", Supported: true},
 			{Name: "番剧", CollectionType: "tvshows", Supported: true},

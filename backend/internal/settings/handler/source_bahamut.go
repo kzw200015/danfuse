@@ -11,7 +11,7 @@ import (
 type updateSourceBahamutRequest struct {
 	RequestsPerSecond *float64 `json:"requestsPerSecond"`
 	Burst             *int     `json:"burst"`
-	RequestTimeout    *float64 `json:"requestTimeout"`
+	RequestTimeoutMs  *int64   `json:"requestTimeoutMs"`
 	Proxy             *string  `json:"proxy"`
 
 	timeout time.Duration
@@ -24,10 +24,10 @@ func (r *updateSourceBahamutRequest) Validate() error {
 	if r.Burst == nil {
 		return request.InvalidParam("缺少 burst 参数")
 	}
-	if r.RequestTimeout == nil {
-		return request.InvalidParam("缺少 requestTimeout 参数")
+	if r.RequestTimeoutMs == nil {
+		return request.InvalidParam("缺少 requestTimeoutMs 参数")
 	}
-	timeout, ok := parseSecondsDuration(*r.RequestTimeout, false)
+	timeout, ok := parseMillisDuration(*r.RequestTimeoutMs, false)
 	if !ok {
 		return request.InvalidParam(service.ErrInvalidRequestTimeoutMessage)
 	}
@@ -49,5 +49,5 @@ func (h *Handler) UpdateSourceBahamut(w http.ResponseWriter, r *http.Request) er
 	}); err != nil {
 		return err
 	}
-	return h.respondSettings(w, r)
+	return h.respondCurrent(w)
 }

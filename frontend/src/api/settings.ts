@@ -11,34 +11,34 @@ export interface CatalogSourceSettings {
   /** 浏览器访问的地址，空串表示沿用 url */
   publicUrl: string
   libraries: string[]
-  /** 列表请求超时，单位秒 */
-  listTimeout: number
-  /** 海报请求超时，单位秒 */
-  posterTimeout: number
+  /** 列表请求超时，单位毫秒 */
+  listTimeoutMs: number
+  /** 海报请求超时，单位毫秒 */
+  posterTimeoutMs: number
   /** 是否已配置 API key */
   apiKeyConfigured: boolean
 }
 
-/** 定时同步设置，interval 单位秒（0 表示关闭） */
+/** 定时同步设置，intervalMs 单位毫秒（0 表示关闭） */
 export interface SyncSettings {
-  interval: number
+  intervalMs: number
   keepRuns: number
 }
 
-/** 追更的时间规则，单位秒 */
+/** 追更的时间规则，单位毫秒 */
 export interface FollowSettings {
   /** 后台扫描的间隔：目录同步进来新的集后最迟多久补建 */
-  scanInterval: number
+  scanIntervalMs: number
   /** 检查合集的周期 */
-  checkInterval: number
+  checkIntervalMs: number
 }
 
-/** 定时拉取的时间规则，单位秒 */
+/** 定时拉取的时间规则，单位毫秒 */
 export interface ScheduledFetchSettings {
   /** 每个绑定两次定时拉取的最短间隔 */
-  interval: number
+  intervalMs: number
   /** 绑定建出后多久之内定时拉取，0 表示关闭 */
-  window: number
+  windowMs: number
 }
 
 /** 远端弹幕源支持的能力 */
@@ -66,16 +66,16 @@ export interface BilibiliSourceConfig {
   requestsPerSecond: number
   burst: number
   fetchConcurrency: number
-  /** 单次请求超时，单位秒 */
-  requestTimeout: number
+  /** 单次请求超时，单位毫秒 */
+  requestTimeoutMs: number
 }
 
 /** 动画疯源非敏感配置 */
 export interface BahamutSourceConfig {
   requestsPerSecond: number
   burst: number
-  /** 单次请求超时，单位秒 */
-  requestTimeout: number
+  /** 单次请求超时，单位毫秒 */
+  requestTimeoutMs: number
   /** 脱敏后的代理地址（含账密时 userinfo 显示为 ***） */
   proxy: string
   proxyHasCredentials: boolean
@@ -189,10 +189,10 @@ export interface UpdateCatalogSourceRequest {
   /** 三态：省略或 null 保持原值；空串显式清空（启用时校验返回 400）；非空覆盖 */
   apiKey?: string | null
   libraries?: string[]
-  /** 列表请求超时，单位秒 */
-  listTimeout?: number
-  /** 海报请求超时，单位秒 */
-  posterTimeout?: number
+  /** 列表请求超时，单位毫秒 */
+  listTimeoutMs?: number
+  /** 海报请求超时，单位毫秒 */
+  posterTimeoutMs?: number
 }
 
 export interface TestCatalogSourceRequest {
@@ -200,8 +200,8 @@ export interface TestCatalogSourceRequest {
   url: string
   /** 省略或 null 时复用数据库已保存的 API Key */
   apiKey?: string | null
-  /** 列表请求超时，单位秒 */
-  listTimeout?: number
+  /** 列表请求超时，单位毫秒 */
+  listTimeoutMs?: number
 }
 
 export interface CatalogSourceLibrary {
@@ -232,8 +232,8 @@ export function testCatalogSource(data: TestCatalogSourceRequest) {
 }
 
 export interface UpdateSyncSettingsRequest {
-  /** 定时同步间隔，单位秒（0 表示关闭） */
-  interval: number
+  /** 定时同步间隔，单位毫秒（0 表示关闭） */
+  intervalMs: number
   /** 同步记录保留次数，至少 1 */
   keepRuns: number
 }
@@ -263,8 +263,8 @@ export interface UpdateBilibiliSourceParams {
   requestsPerSecond: number
   burst: number
   fetchConcurrency: number
-  /** 单次请求超时，单位秒 */
-  requestTimeout: number
+  /** 单次请求超时，单位毫秒 */
+  requestTimeoutMs: number
 }
 
 export function updateBilibiliSourceSettings(params: UpdateBilibiliSourceParams) {
@@ -279,8 +279,8 @@ export function updateBilibiliSourceSettings(params: UpdateBilibiliSourceParams)
 export interface UpdateBahamutSourceParams {
   requestsPerSecond: number
   burst: number
-  /** 单次请求超时，单位秒 */
-  requestTimeout: number
+  /** 单次请求超时，单位毫秒 */
+  requestTimeoutMs: number
   proxy?: string | null
 }
 

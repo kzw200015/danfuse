@@ -13,13 +13,37 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { settingsKeys } from '@/hooks/use-settings'
 
+import { formatDurationUnit, MS_PER_SECOND, parseDurationMs } from './form-utils'
+import { isSecretDirty, resolveSecretPayload, SecretField } from './SecretField'
+import { useSettingsDraft } from './use-settings-draft'
+
+interface BilibiliDraft {
+  sessdata: string
+  clearSessdata: boolean
+  rps: string
+  burst: string
+  concurrency: string
+  timeout: string
+}
+
+function toDraft(config: BilibiliSourceConfig): BilibiliDraft {
+  return {
+    sessdata: '',
+    clearSessdata: false,
+    rps: String(config.requestsPerSecond),
+    burst: String(config.burst),
+    concurrency: String(config.fetchConcurrency),
+    timeout: formatDurationUnit(config.requestTimeoutMs, MS_PER_SECOND),
+  }
+}
+
 function configSignature(config: BilibiliSourceConfig): string {
   return [
     config.sessdataConfigured ? '1' : '0',
     config.requestsPerSecond,
     config.burst,
     config.fetchConcurrency,
-    config.requestTimeout,
+    config.requestTimeoutMs,
   ].join('|')
 }
 
@@ -32,26 +56,14 @@ export function BilibiliSourceForm({ config }: { config: BilibiliSourceConfig })
   const concurrencyId = useId()
   const timeoutId = useId()
 
-  const sig = configSignature(config)
-  const [prevSig, setPrevSig] = useState(sig)
-  const [sessdataDraft, setSessdataDraft] = useState('')
-  const [clearSessdata, setClearSessdata] = useState(false)
-  const [rpsDraft, setRpsDraft] = useState(String(config.requestsPerSecond))
-  const [burstDraft, setBurstDraft] = useState(String(config.burst))
-  const [concurrencyDraft, setConcurrencyDraft] = useState(String(config.fetchConcurrency))
-  const [timeoutDraft, setTimeoutDraft] = useState(String(config.requestTimeout))
+  const saved = toDraft(config)
   const [validationError, setValidationError] = useState<string | null>(null)
-
-  if (sig !== prevSig) {
-    setPrevSig(sig)
-    setSessdataDraft('')
-    setClearSessdata(false)
-    setRpsDraft(String(config.requestsPerSecond))
-    setBurstDraft(String(config.burst))
-    setConcurrencyDraft(String(config.fetchConcurrency))
-    setTimeoutDraft(String(config.requestTimeout))
-    setValidationError(null)
-  }
+  const { draft, patchDraft, syncFromServer } = useSettingsDraft(
+    config,
+    toDraft,
+    configSignature(config),
+    () => setValidationError(null),
+  )
 
   const save = useMutation({
     mutationFn: (params: UpdateBilibiliSourceParams) => updateBilibiliSourceSettings(params),
@@ -59,53 +71,53 @@ export function BilibiliSourceForm({ config }: { config: BilibiliSourceConfig })
       queryClient.setQueryData(settingsKeys.detail, next)
       const nextCfg = next.sources.find((s) => s.id === 'bilibili')?.bilibili
       if (nextCfg) {
-        setPrevSig(configSignature(nextCfg))
-        setRpsDraft(String(nextCfg.requestsPerSecond))
-        setBurstDraft(String(nextCfg.burst))
-        setConcurrencyDraft(String(nextCfg.fetchConcurrency))
-        setTimeoutDraft(String(nextCfg.requestTimeout))
+        syncFromServer(nextCfg, configSignature(nextCfg))
       }
-      setSessdataDraft('')
-      setClearSessdata(false)
-      setValidationError(null)
       toast.success('B 站设置已保存')
     },
   })
 
-  const clearErrors = () => {
+  function clearErrors() {
     if (validationError) setValidationError(null)
     if (save.error) save.reset()
   }
 
+  function updateDraft(patch: Partial<BilibiliDraft>) {
+    patchDraft(patch)
+    clearErrors()
+  }
+
   const dirty =
-    clearSessdata ||
-    sessdataDraft.trim() !== '' ||
-    rpsDraft !== String(config.requestsPerSecond) ||
-    burstDraft !== String(config.burst) ||
-    concurrencyDraft !== String(config.fetchConcurrency) ||
-    timeoutDraft !== String(config.requestTimeout)
+    isSecretDirty(draft.sessdata, draft.clearSessdata) ||
+    draft.rps !== saved.rps ||
+    draft.burst !== saved.burst ||
+    draft.concurrency !== saved.concurrency ||
+    draft.timeout !== saved.timeout
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (!dirty || save.isPending) return
 
-    const rps = Number(rpsDraft)
+    const rps = Number(draft.rps)
     if (!Number.isFinite(rps) || rps <= 0) {
       setValidationError('平均请求速率必须为大于 0 的数值')
       return
     }
-    const burst = Number(burstDraft)
+    const burst = Number(draft.burst)
     if (!Number.isInteger(burst) || burst < 1) {
       setValidationError('突发上限必须为不小于 1 的整数')
       return
     }
-    const fetchConcurrency = Number(concurrencyDraft)
+    const fetchConcurrency = Number(draft.concurrency)
     if (!Number.isInteger(fetchConcurrency) || fetchConcurrency < 1) {
       setValidationError('拉取并发数必须为不小于 1 的整数')
       return
     }
-    const requestTimeout = Number(timeoutDraft)
-    if (!Number.isFinite(requestTimeout) || requestTimeout <= 0) {
+    const requestTimeoutMs =
+      draft.timeout === saved.timeout
+        ? config.requestTimeoutMs
+        : parseDurationMs(draft.timeout, MS_PER_SECOND)
+    if (requestTimeoutMs === null || requestTimeoutMs < 1) {
       setValidationError('单次请求超时必须大于 0')
       return
     }
@@ -114,82 +126,47 @@ export function BilibiliSourceForm({ config }: { config: BilibiliSourceConfig })
       requestsPerSecond: rps,
       burst,
       fetchConcurrency,
-      requestTimeout,
+      requestTimeoutMs,
     }
-    const trimmedSessdata = sessdataDraft.trim()
-    if (clearSessdata) {
-      params.sessdata = ''
-    } else if (trimmedSessdata !== '') {
-      params.sessdata = trimmedSessdata
+    const sessdata = resolveSecretPayload(draft.sessdata, draft.clearSessdata)
+    if (sessdata !== undefined) {
+      params.sessdata = sessdata
     }
 
     setValidationError(null)
     save.mutate(params)
   }
 
-  const sessdataPlaceholder = clearSessdata
-    ? '保存后将清除已配置的 SESSDATA'
-    : config.sessdataConfigured
-      ? '已配置，留空保持不变'
-      : '未配置'
-
   const errorMessage = validationError ?? save.error?.message ?? null
 
   return (
     <form noValidate className="grid gap-3.5" onSubmit={handleSubmit}>
-      <div className="grid gap-1.5">
-        <label htmlFor={sessdataId} className="text-sm font-medium">
-          SESSDATA
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            id={sessdataId}
-            type="password"
-            autoComplete="off"
-            value={sessdataDraft}
-            onChange={(e) => {
-              setSessdataDraft(e.target.value)
-              if (clearSessdata && e.target.value !== '') setClearSessdata(false)
-              clearErrors()
-            }}
-            placeholder={sessdataPlaceholder}
-            className="min-w-0 flex-1 font-mono"
-          />
-          {config.sessdataConfigured && !clearSessdata && sessdataDraft === '' && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={save.isPending}
-              onClick={() => {
-                setClearSessdata(true)
-                clearErrors()
-              }}
-            >
-              清除凭据
-            </Button>
-          )}
-          {clearSessdata && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={save.isPending}
-              onClick={() => {
-                setClearSessdata(false)
-                clearErrors()
-              }}
-            >
-              撤销清除
-            </Button>
-          )}
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {clearSessdata
-            ? '保存后将清除已配置的 SESSDATA'
-            : '浏览器 Cookie 中的 SESSDATA 原值；留空保持不变，保存后将重置该源的凭据健康状态'}
-        </p>
-      </div>
+      <SecretField
+        id={sessdataId}
+        label="SESSDATA"
+        configured={config.sessdataConfigured}
+        value={draft.sessdata}
+        clearing={draft.clearSessdata}
+        disabled={save.isPending}
+        clearLabel="清除凭据"
+        undoLabel="撤销清除"
+        clearingPlaceholder="保存后将清除已配置的 SESSDATA"
+        helperText={
+          <p className="text-xs text-muted-foreground">
+            {draft.clearSessdata
+              ? '保存后将清除已配置的 SESSDATA'
+              : '浏览器 Cookie 中的 SESSDATA 原值；留空保持不变，保存后将重置该源的凭据健康状态'}
+          </p>
+        }
+        onValueChange={(next) =>
+          updateDraft({
+            sessdata: next,
+            clearSessdata: draft.clearSessdata && next !== '' ? false : draft.clearSessdata,
+          })
+        }
+        onClear={() => updateDraft({ clearSessdata: true })}
+        onUndoClear={() => updateDraft({ clearSessdata: false })}
+      />
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="grid gap-1.5">
@@ -203,11 +180,8 @@ export function BilibiliSourceForm({ config }: { config: BilibiliSourceConfig })
               inputMode="decimal"
               step="any"
               min="0"
-              value={rpsDraft}
-              onChange={(e) => {
-                setRpsDraft(e.target.value)
-                clearErrors()
-              }}
+              value={draft.rps}
+              onChange={(e) => updateDraft({ rps: e.target.value })}
               className="min-w-0 flex-1"
             />
             <span className="shrink-0 text-xs text-muted-foreground">次/秒</span>
@@ -225,11 +199,8 @@ export function BilibiliSourceForm({ config }: { config: BilibiliSourceConfig })
               inputMode="numeric"
               step="1"
               min="1"
-              value={burstDraft}
-              onChange={(e) => {
-                setBurstDraft(e.target.value)
-                clearErrors()
-              }}
+              value={draft.burst}
+              onChange={(e) => updateDraft({ burst: e.target.value })}
               className="min-w-0 flex-1"
             />
             <span className="shrink-0 text-xs text-muted-foreground">次</span>
@@ -247,11 +218,8 @@ export function BilibiliSourceForm({ config }: { config: BilibiliSourceConfig })
               inputMode="numeric"
               step="1"
               min="1"
-              value={concurrencyDraft}
-              onChange={(e) => {
-                setConcurrencyDraft(e.target.value)
-                clearErrors()
-              }}
+              value={draft.concurrency}
+              onChange={(e) => updateDraft({ concurrency: e.target.value })}
               className="min-w-0 flex-1"
             />
             <span className="shrink-0 text-xs text-muted-foreground">个</span>
@@ -269,11 +237,8 @@ export function BilibiliSourceForm({ config }: { config: BilibiliSourceConfig })
               inputMode="decimal"
               step="any"
               min="0"
-              value={timeoutDraft}
-              onChange={(e) => {
-                setTimeoutDraft(e.target.value)
-                clearErrors()
-              }}
+              value={draft.timeout}
+              onChange={(e) => updateDraft({ timeout: e.target.value })}
               className="min-w-0 flex-1"
             />
             <span className="shrink-0 text-xs text-muted-foreground">秒</span>

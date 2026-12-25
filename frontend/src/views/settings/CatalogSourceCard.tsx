@@ -23,8 +23,12 @@ import { useElapsed } from '@/hooks/use-elapsed'
 import { seriesKeys } from '@/hooks/use-series'
 import { settingsKeys } from '@/hooks/use-settings'
 
-const DEFAULT_LIST_TIMEOUT = 120
-const DEFAULT_POSTER_TIMEOUT = 30
+import { formatDurationUnit, MS_PER_SECOND, parseDurationMs } from './form-utils'
+import { isSecretDirty, resolveSecretPayload, SecretField } from './SecretField'
+import { useSettingsDraft } from './use-settings-draft'
+
+const DEFAULT_LIST_TIMEOUT_SEC = '120'
+const DEFAULT_POSTER_TIMEOUT_SEC = '30'
 
 const collectionTypeLabels: Record<string, string> = {
   tvshows: '剧集',
@@ -56,8 +60,8 @@ function draftFromSettings(source: CatalogSourceSettings | null): CatalogSourceD
       apiKeyInput: '',
       apiKeyCleared: false,
       libraries: [],
-      listTimeout: String(DEFAULT_LIST_TIMEOUT),
-      posterTimeout: String(DEFAULT_POSTER_TIMEOUT),
+      listTimeout: DEFAULT_LIST_TIMEOUT_SEC,
+      posterTimeout: DEFAULT_POSTER_TIMEOUT_SEC,
     }
   }
   return {
@@ -67,8 +71,8 @@ function draftFromSettings(source: CatalogSourceSettings | null): CatalogSourceD
     apiKeyInput: '',
     apiKeyCleared: false,
     libraries: [...source.libraries],
-    listTimeout: String(source.listTimeout),
-    posterTimeout: String(source.posterTimeout),
+    listTimeout: formatDurationUnit(source.listTimeoutMs, MS_PER_SECOND),
+    posterTimeout: formatDurationUnit(source.posterTimeoutMs, MS_PER_SECOND),
   }
 }
 
@@ -80,12 +84,10 @@ function sameList(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((item, i) => item === b[i])
 }
 
-function parsePositiveSeconds(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (trimmed === '') return null
-  const num = Number(trimmed)
-  if (!Number.isFinite(num) || num <= 0) return null
-  return num
+function parsePositiveTimeoutMs(raw: string): number | null {
+  const ms = parseDurationMs(raw, MS_PER_SECOND)
+  if (ms === null || ms < 1) return null
+  return ms
 }
 
 function libraryTypeLabel(lib: CatalogSourceLibrary): string {
@@ -106,19 +108,17 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
   const posterTimeoutId = useId()
 
   const saved = settings.catalogSource
-  const snapshotKey = sourceSnapshotKey(saved)
-
-  const [prevKey, setPrevKey] = useState(snapshotKey)
-  const [draft, setDraft] = useState<CatalogSourceDraft>(() => draftFromSettings(saved))
+  const savedDraft = draftFromSettings(saved)
   const [manualLibrary, setManualLibrary] = useState('')
   const [discovered, setDiscovered] = useState<CatalogSourceLibrary[] | null>(null)
   const [validationError, setValidationError] = useState<string | null>(null)
 
-  if (snapshotKey !== prevKey) {
-    setPrevKey(snapshotKey)
-    setDraft(draftFromSettings(saved))
-    setValidationError(null)
-  }
+  const { draft, setDraft, patchDraft, syncFromServer } = useSettingsDraft(
+    saved,
+    draftFromSettings,
+    sourceSnapshotKey(saved),
+    () => setValidationError(null),
+  )
 
   const save = useMutation({
     mutationFn: (payload: UpdateCatalogSourceRequest) => updateCatalogSourceSettings(payload),
@@ -126,9 +126,7 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
       queryClient.setQueryData(settingsKeys.detail, next)
       // 同步失效剧列表与已加载的剧详情，切回目录页立即刷新跳回 Jellyfin 的外链
       void queryClient.invalidateQueries({ queryKey: seriesKeys.list })
-      setPrevKey(sourceSnapshotKey(next.catalogSource))
-      setDraft(draftFromSettings(next.catalogSource))
-      setValidationError(null)
+      syncFromServer(next.catalogSource, sourceSnapshotKey(next.catalogSource))
       toast.success(next.catalogSource ? '目录源已保存' : '已停用目录源')
     },
   })
@@ -151,11 +149,10 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
       (!saved ||
         draft.url !== saved.url ||
         draft.publicUrl !== saved.publicUrl ||
-        draft.apiKeyInput.trim() !== '' ||
-        draft.apiKeyCleared ||
+        isSecretDirty(draft.apiKeyInput, draft.apiKeyCleared) ||
         !sameList(draft.libraries, saved.libraries) ||
-        draft.listTimeout !== String(saved.listTimeout) ||
-        draft.posterTimeout !== String(saved.posterTimeout)))
+        draft.listTimeout !== savedDraft.listTimeout ||
+        draft.posterTimeout !== savedDraft.posterTimeout))
 
   function clearSaveErrors() {
     if (validationError) setValidationError(null)
@@ -163,7 +160,7 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
   }
 
   function updateDraft(patch: Partial<CatalogSourceDraft>) {
-    setDraft((prev) => ({ ...prev, ...patch }))
+    patchDraft(patch)
     clearSaveErrors()
   }
 
@@ -204,15 +201,16 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
       kind: 'jellyfin',
       url: draft.url.trim(),
     }
-    const trimmedKey = draft.apiKeyInput.trim()
-    if (trimmedKey !== '') {
-      payload.apiKey = trimmedKey
-    } else if (draft.apiKeyCleared) {
-      payload.apiKey = ''
+    const apiKey = resolveSecretPayload(draft.apiKeyInput, draft.apiKeyCleared)
+    if (apiKey !== undefined) {
+      payload.apiKey = apiKey
     }
-    const timeoutSec = parsePositiveSeconds(draft.listTimeout)
-    if (timeoutSec !== null) {
-      payload.listTimeout = timeoutSec
+    const timeoutMs =
+      saved && draft.listTimeout === savedDraft.listTimeout
+        ? saved.listTimeoutMs
+        : parsePositiveTimeoutMs(draft.listTimeout)
+    if (timeoutMs !== null) {
+      payload.listTimeoutMs = timeoutMs
     }
     probe.mutate(payload)
   }
@@ -226,13 +224,19 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
       return
     }
 
-    const listTimeout = parsePositiveSeconds(draft.listTimeout)
-    if (listTimeout === null) {
+    const listTimeoutMs =
+      saved && draft.listTimeout === savedDraft.listTimeout
+        ? saved.listTimeoutMs
+        : parsePositiveTimeoutMs(draft.listTimeout)
+    if (listTimeoutMs === null) {
       setValidationError('列表超时必须为大于 0 的数字')
       return
     }
-    const posterTimeout = parsePositiveSeconds(draft.posterTimeout)
-    if (posterTimeout === null) {
+    const posterTimeoutMs =
+      saved && draft.posterTimeout === savedDraft.posterTimeout
+        ? saved.posterTimeoutMs
+        : parsePositiveTimeoutMs(draft.posterTimeout)
+    if (posterTimeoutMs === null) {
       setValidationError('海报超时必须为大于 0 的数字')
       return
     }
@@ -242,14 +246,12 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
       url: draft.url.trim(),
       publicUrl: draft.publicUrl.trim(),
       libraries: draft.libraries,
-      listTimeout,
-      posterTimeout,
+      listTimeoutMs,
+      posterTimeoutMs,
     }
-    const trimmedKey = draft.apiKeyInput.trim()
-    if (trimmedKey !== '') {
-      payload.apiKey = trimmedKey
-    } else if (draft.apiKeyCleared) {
-      payload.apiKey = ''
+    const apiKey = resolveSecretPayload(draft.apiKeyInput, draft.apiKeyCleared)
+    if (apiKey !== undefined) {
+      payload.apiKey = apiKey
     }
     save.mutate(payload)
   }
@@ -324,61 +326,25 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
                 </p>
               </div>
 
-              <div className="grid gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor={apiKeyId} className="text-sm font-medium">
-                    API Key
-                  </label>
-                  {hasSavedApiKey && !draft.apiKeyCleared && (
-                    <Badge variant="secondary">已配置</Badge>
-                  )}
-                  {hasSavedApiKey && draft.apiKeyCleared && (
-                    <Badge variant="outline">已标记清除</Badge>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    id={apiKeyId}
-                    type="password"
-                    autoComplete="off"
-                    value={draft.apiKeyInput}
-                    onChange={(e) =>
-                      updateDraft({
-                        apiKeyInput: e.target.value,
-                        apiKeyCleared: e.target.value.trim() !== '' ? false : draft.apiKeyCleared,
-                      })
-                    }
-                    placeholder={
-                      hasSavedApiKey
-                        ? draft.apiKeyCleared
-                          ? '已标记清除，请输入新的 API Key'
-                          : '已配置，留空保持不变'
-                        : '请输入 Jellyfin API Key'
-                    }
-                    className="min-w-0 flex-1 font-mono"
-                  />
-                  {hasSavedApiKey && !draft.apiKeyCleared && draft.apiKeyInput === '' && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={save.isPending}
-                      onClick={() => updateDraft({ apiKeyCleared: true, apiKeyInput: '' })}
-                    >
-                      清除
-                    </Button>
-                  )}
-                  {hasSavedApiKey && draft.apiKeyCleared && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={save.isPending}
-                      onClick={() => updateDraft({ apiKeyCleared: false })}
-                    >
-                      撤销
-                    </Button>
-                  )}
+              <SecretField
+                id={apiKeyId}
+                label="API Key"
+                configured={hasSavedApiKey}
+                value={draft.apiKeyInput}
+                clearing={draft.apiKeyCleared}
+                disabled={save.isPending}
+                clearingPlaceholder="已标记清除，请输入新的 API Key"
+                emptyPlaceholder="请输入 Jellyfin API Key"
+                headerRight={
+                  hasSavedApiKey ? (
+                    draft.apiKeyCleared ? (
+                      <Badge variant="outline">已标记清除</Badge>
+                    ) : (
+                      <Badge variant="secondary">已配置</Badge>
+                    )
+                  ) : null
+                }
+                extraActions={
                   <Button
                     type="button"
                     size="sm"
@@ -397,12 +363,26 @@ export function CatalogSourceCard({ settings }: { settings: Settings }) {
                         : '测试中…'
                       : '测试连接'}
                   </Button>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  仅作为请求头发送，不回传明文；测试连接可直接使用未保存的地址与密钥，留空时自动复用已保存密钥。
-                </p>
-                {probe.error && <ErrorNote onClose={probe.reset}>{probe.error.message}</ErrorNote>}
-              </div>
+                }
+                helperText={
+                  <>
+                    <p className="text-xs text-muted-foreground">
+                      仅作为请求头发送，不回传明文；测试连接可直接使用未保存的地址与密钥，留空时自动复用已保存密钥。
+                    </p>
+                    {probe.error && (
+                      <ErrorNote onClose={probe.reset}>{probe.error.message}</ErrorNote>
+                    )}
+                  </>
+                }
+                onValueChange={(next) =>
+                  updateDraft({
+                    apiKeyInput: next,
+                    apiKeyCleared: next.trim() !== '' ? false : draft.apiKeyCleared,
+                  })
+                }
+                onClear={() => updateDraft({ apiKeyCleared: true, apiKeyInput: '' })}
+                onUndoClear={() => updateDraft({ apiKeyCleared: false })}
+              />
 
               {discovered !== null && (
                 <div className="grid gap-2 rounded-lg border bg-muted/30 p-3">

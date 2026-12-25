@@ -4,8 +4,8 @@
 
 ## 动态目录源、连接测试与定时同步热生效
 
-- `catalog.Service` 与 `catalog.SyncService` 注入纯同步无错的 `catalog.SourceProvider`（`func() catalog.Source`，由 `app.NewCatalogSourceProvider` 装配）：底层由 `app` 层 `catalogSourceHolder`（`atomic.Pointer[catalog.Source]`）按启动期初始快照构造，并订阅 `settings.Service` 的 `GroupCatalogSource` 变更通知原地原子重建（`kind == "jellyfin"`）或置空（`kind == ""`），运行期零查库、零分配开销。单次同步在入口处取出并持有本次同步的 `catalog.Source` 实例贯穿全程，同步途中修改或停用目录源不影响在途同步；停用后手动触发同步立即返回 409 `"未配置目录源"`。
-- `POST /api/settings/catalog-source/test`（`settings/handler/catalog_source.go`）支持在保存前一键探测 Jellyfin 连通性与可用媒体库列表：接收表单当前 `url`、可选 `apiKey`（省略或 `null` 时自动复用数据库中已保存的 `api_key`）与可选 `listTimeout`，经 `app.NewJellyfinTester` 注入的回调调用 `jellyfin.ListLibraries` 请求 `/Library/VirtualFolders`，返回各媒体库的名称、类型与是否兼容（`tvshows` / `movies` / 混合类型 `""` 为适用）供前端勾选。
+- `catalog.Service` 与 `catalog.SyncService` 注入纯同步无错的 `catalog.SourceProvider`（`func() catalog.Source`，由 `internal/app/catalog_source.go` 的 `NewCatalogSourceProvider` 装配）：内部以 `atomic.Pointer[catalog.Source]` 按启动期初始快照构造，并订阅 `settings.Service` 的 `GroupCatalogSource` 变更通知原地原子重建（`kind == "jellyfin"`）或置空（`kind == ""`），运行期零查库、零分配开销。单次同步在入口处取出并持有本次同步的 `catalog.Source` 实例贯穿全程，同步途中修改或停用目录源不影响在途同步；停用后手动触发同步立即返回 409 `"未配置目录源"`。
+- `POST /api/settings/catalog-source/test`（`settings/handler/catalog_source.go`）支持在保存前一键探测 Jellyfin 连通性与可用媒体库列表：接收表单当前 `url`、可选 `apiKey`（省略或 `null` 时自动复用数据库中已保存的 `api_key`）与可选 `listTimeoutMs`，经 `app.NewJellyfinTester` 直接注入 `jellyfin.ListLibraries` 请求 `/Library/VirtualFolders`，返回 `[]catalog.Library`（各媒体库的名称、类型与是否兼容：`tvshows` / `movies` / 混合类型 `""` 为适用）供前端勾选。
 - `catalog.SyncService` 注入纯同步的 `SyncSettingsProvider`（`settings.Service.Sync`），`ListRuns`、`createRun` 与定时调度循环均无锁同步读取当前内存快照中的 `sync` 设置；允许在未配置或停用目录源时独立保存 `interval > 0`：调度循环启动先执行 `cleanupStale`，目录源停用或 `interval == 0` 时彻底休眠直到 `Wake()` 唤醒，启用且 `interval > 0` 时直接按 `untilDue` 等待并监听 `Wake()` 信号（通过订阅 `GroupCatalogSource` 与 `GroupSync`，本机保存即时重算到期时间，多实例经 `settings:refresh` 最迟 1 分钟自动收敛）。
 
 ## 同步与海报

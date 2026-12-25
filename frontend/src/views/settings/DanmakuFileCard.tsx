@@ -14,8 +14,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { settingsKeys } from '@/hooks/use-settings'
+
 import { CollapsibleSettingsCard } from './CollapsibleSettingsCard'
 import { parsePositiveInt } from './form-utils'
+import { useSettingsDraft } from './use-settings-draft'
 
 interface DraftLimits {
   maxFiles: string
@@ -33,6 +35,12 @@ function toDraft(df: DanmakuFileSettings): DraftLimits {
     seasonMaxFiles: String(df.seasonMaxFiles),
     seasonMaxUploadMb: String(df.seasonMaxUploadMb),
   }
+}
+
+function limitsSignature(df: DanmakuFileSettings): string {
+  return [df.maxFiles, df.maxFileMb, df.maxUploadMb, df.seasonMaxFiles, df.seasonMaxUploadMb].join(
+    '|',
+  )
 }
 
 function sameDraft(a: DraftLimits, b: DraftLimits): boolean {
@@ -69,23 +77,19 @@ export function DanmakuFileCard({ settings }: { settings: Settings }) {
   const df = settings.danmakuFile
   const saved = toDraft(df)
 
-  const [draft, setDraft] = useState<DraftLimits>(saved)
-  const [prevSaved, setPrevSaved] = useState<DraftLimits>(saved)
   const [validationError, setValidationError] = useState<string | null>(null)
-  if (!sameDraft(saved, prevSaved)) {
-    setPrevSaved(saved)
-    setDraft(saved)
-    setValidationError(null)
-  }
+  const { draft, patchDraft, syncFromServer } = useSettingsDraft(
+    df,
+    toDraft,
+    limitsSignature(df),
+    () => setValidationError(null),
+  )
 
   const save = useMutation({
     mutationFn: (input: UpdateDanmakuFileInput) => updateDanmakuFileSettings(input),
     onSuccess: (next) => {
       queryClient.setQueryData(settingsKeys.detail, next)
-      const nextDraft = toDraft(next.danmakuFile)
-      setPrevSaved(nextDraft)
-      setDraft(nextDraft)
-      setValidationError(null)
+      syncFromServer(next.danmakuFile, limitsSignature(next.danmakuFile))
       toast.success('弹幕文件上传上限已保存')
     },
   })
@@ -94,7 +98,7 @@ export function DanmakuFileCard({ settings }: { settings: Settings }) {
   const summary = `单次 ${df.maxFiles} 份 / ${df.maxUploadMb} MB`
 
   function updateField(key: keyof DraftLimits, value: string) {
-    setDraft((prev) => ({ ...prev, [key]: value }))
+    patchDraft({ [key]: value })
     if (validationError) setValidationError(null)
     if (save.error) save.reset()
   }

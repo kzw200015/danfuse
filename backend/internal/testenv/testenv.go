@@ -79,7 +79,7 @@ func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *
 		SeasonBindings: seasonBindings,
 		Catalog:        catalogsvc.NewService(pool, catalog.StaticSource(&FakeCatalog{}), bindings, seasonBindings),
 		BlockedWords:   blockedWords,
-		Dandan:         dandansvc.NewService(pool, bindings, blockedWords, settings),
+		Dandan:         dandansvc.NewService(pool, bindings, blockedWords, settings.ChConvert),
 		Export:         exportsvc.NewService(pool),
 	}
 }

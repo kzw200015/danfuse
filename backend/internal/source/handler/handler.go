@@ -1,3 +1,8 @@
+// Package handler 提供面向远端弹幕源的只读查询与凭据检测接口：
+//   - POST /api/sources/resolve-link：集面板统一只读链接解析
+//   - POST /api/sources/{id}/auth-check：按需检测指定源凭据健康状态
+//   - GET /api/sources/{id}/search：按关键词搜索可绑定的作品列表
+//   - GET /api/sources/{id}/search/{workId}/episodes：展开作品分集列表
 package handler
 
 import (
@@ -5,12 +10,43 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
+
+// Handler 远端弹幕源辅助接口（纯读注册表与上游探测，不访问数据库）。
+type Handler struct {
+	sources *source.Registry
+}
+
+func NewHandler(sources *source.Registry) *Handler {
+	return &Handler{sources: sources}
+}
+
+type authStatusResponse struct {
+	Configured bool       `json:"configured"`
+	Detail     string     `json:"detail,omitempty"`
+	Health     string     `json:"health,omitempty"`
+	CheckedAt  *time.Time `json:"checkedAt,omitempty"`
+	Checkable  bool       `json:"checkable,omitempty"`
+}
+
+func toAuthStatusResponse(auth *source.AuthStatus) *authStatusResponse {
+	if auth == nil {
+		return nil
+	}
+	return &authStatusResponse{
+		Configured: auth.Configured,
+		Detail:     auth.Detail,
+		Health:     string(auth.Health),
+		CheckedAt:  auth.CheckedAt,
+		Checkable:  auth.Checkable,
+	}
+}
 
 type searchWorkItem struct {
 	WorkID       string `json:"workId"`
@@ -86,9 +122,32 @@ type resolveCollectionResponse struct {
 	Groups      []resolveLinkGroupItem `json:"groups"`
 }
 
-// ResolveSourceLink POST /api/sources/resolve-link
+// CheckAuth POST /api/sources/{id}/auth-check
+// 按需检测指定源适配器的登录凭据是否有效（纯内存状态更新，不访问数据库）。
+func (h *Handler) CheckAuth(w http.ResponseWriter, r *http.Request) error {
+	id := request.PathParam(r, "id")
+	ctx, cancel := context.WithTimeout(r.Context(), source.FetchTimeout)
+	defer cancel()
+
+	status, err := h.sources.CheckAuth(ctx, id)
+	if err != nil {
+		switch {
+		case errors.Is(err, source.ErrAdapterNotFound):
+			return apierr.ErrNotFound.WithMessage("找不到这个弹幕源")
+		case errors.Is(err, source.ErrAuthCheckUnsupported):
+			return apierr.ErrBadRequest.WithMessage("该弹幕源不支持凭据检测")
+		}
+		if srcErr, ok := errors.AsType[*source.Error](err); ok {
+			return apierr.ErrBadGateway.WithMessage(srcErr.Message).Wrap(srcErr.Err)
+		}
+		return err
+	}
+	return response.OK(w, toAuthStatusResponse(status))
+}
+
+// ResolveLink POST /api/sources/resolve-link
 // 集面板统一只读链接解析：单集链接返回 episode、多源共享作品链接返回 adapters、单源作品/合集链接展开分集列表返回 collection。
-func (h *Handler) ResolveSourceLink(w http.ResponseWriter, r *http.Request) error {
+func (h *Handler) ResolveLink(w http.ResponseWriter, r *http.Request) error {
 	req, err := request.BindJSON[resolveLinkRequest](r)
 	if err != nil {
 		return err
@@ -141,9 +200,9 @@ func (h *Handler) ResolveSourceLink(w http.ResponseWriter, r *http.Request) erro
 	}
 }
 
-// SearchSources GET /api/sources/{id}/search?q=<keyword>
+// Search GET /api/sources/{id}/search?q=<keyword>
 // 调用指定源适配器的 Searcher 按关键词搜索可绑定的作品列表（只读，不访问数据库）。
-func (h *Handler) SearchSources(w http.ResponseWriter, r *http.Request) error {
+func (h *Handler) Search(w http.ResponseWriter, r *http.Request) error {
 	id := request.PathParam(r, "id")
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
@@ -169,9 +228,9 @@ func (h *Handler) SearchSources(w http.ResponseWriter, r *http.Request) error {
 	return response.OK(w, searchWorksResponse{Items: items})
 }
 
-// ListSourceWorkEpisodes GET /api/sources/{id}/search/{workId}/episodes
+// ListWorkEpisodes GET /api/sources/{id}/search/{workId}/episodes
 // 按作品标识展开指定源适配器的可选分集列表，供单集绑定点选目标（只读，不访问数据库）。
-func (h *Handler) ListSourceWorkEpisodes(w http.ResponseWriter, r *http.Request) error {
+func (h *Handler) ListWorkEpisodes(w http.ResponseWriter, r *http.Request) error {
 	id := request.PathParam(r, "id")
 	workID := strings.TrimSpace(request.PathParam(r, "workId"))
 	if workID == "" {
