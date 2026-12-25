@@ -47,17 +47,19 @@ type UpdateJellyfinInput struct {
 	PosterTimeout time.Duration
 }
 
-// UpdateCatalogSource 在目录源事务级咨询锁下原子保存目录源配置（停用或启用/更新 Jellyfin）。
-// 落库成功后调用已注册的 onCatalogSourceChanged 回调通知后台调度。
+// UpdateCatalogSource 在目录源事务级咨询锁下原子保存目录源配置（停用或启用/更新 Jellyfin），
+// 落库成功后同步更新内存快照并按 GroupCatalogSource 触发订阅通知。
 func (s *Service) UpdateCatalogSource(ctx context.Context, input UpdateCatalogSourceInput) error {
 	kind := strings.TrimSpace(input.Kind)
 	switch kind {
 	case "":
-		if err := s.disableCatalogSource(ctx); err != nil {
-			return err
-		}
-		s.notifyCatalogSourceChanged()
-		return nil
+		return s.updateLocked(func(next *Snapshot) error {
+			if err := s.disableCatalogSource(ctx); err != nil {
+				return err
+			}
+			next.CatalogSource = config.CatalogSource{}
+			return nil
+		})
 	case config.KindJellyfin:
 		if input.Jellyfin == nil {
 			return apierr.ErrBadRequest.WithMessage("启用 Jellyfin 目录源时必须提供配置信息")
@@ -66,11 +68,14 @@ func (s *Service) UpdateCatalogSource(ctx context.Context, input UpdateCatalogSo
 		if err != nil {
 			return err
 		}
-		if err := s.saveJellyfinCatalogSource(ctx, normalized, apiKeyInput); err != nil {
-			return err
-		}
-		s.notifyCatalogSourceChanged()
-		return nil
+		return s.updateLocked(func(next *Snapshot) error {
+			saved, err := s.saveJellyfinCatalogSource(ctx, normalized, apiKeyInput)
+			if err != nil {
+				return err
+			}
+			next.CatalogSource = saved
+			return nil
+		})
 	default:
 		return apierr.ErrBadRequest.WithMessage("不支持的目录源种类")
 	}
@@ -97,9 +102,10 @@ func (s *Service) disableCatalogSource(ctx context.Context) error {
 	})
 }
 
-func (s *Service) saveJellyfinCatalogSource(ctx context.Context, jf config.Jellyfin, apiKeyInput *string) error {
+func (s *Service) saveJellyfinCatalogSource(ctx context.Context, jf config.Jellyfin, apiKeyInput *string) (config.CatalogSource, error) {
 	now := time.Now()
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var saved config.CatalogSource
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockCatalogSource)); err != nil {
 			return err
 		}
@@ -120,7 +126,8 @@ func (s *Service) saveJellyfinCatalogSource(ctx context.Context, jf config.Jelly
 		}
 
 		// 最终再通过 config.CatalogSource.Validate 兜底，确保与启动期迁移规则完全一致。
-		if err := (config.CatalogSource{Kind: config.KindJellyfin, Jellyfin: resolved}).Validate(); err != nil {
+		candidate := config.CatalogSource{Kind: config.KindJellyfin, Jellyfin: resolved}
+		if err := candidate.Validate(); err != nil {
 			return apierr.ErrBadRequest.WithMessage("目录源配置不合法")
 		}
 
@@ -142,8 +149,10 @@ func (s *Service) saveJellyfinCatalogSource(ctx context.Context, jf config.Jelly
 		}); err != nil {
 			return fmt.Errorf("upsert catalog_source_jellyfin_settings: %w", err)
 		}
+		saved = candidate
 		return nil
 	})
+	return saved, err
 }
 
 // TestCatalogSourceInput 连接测试入参：支持使用未保存表单地址与 API Key，或在省略 apiKey 时复用库内已保存密钥。
@@ -189,7 +198,7 @@ func (s *Service) TestCatalogSource(ctx context.Context, input TestCatalogSource
 			return CatalogSourceTestResult{}, apierr.ErrBadRequest.WithMessage("请填写 Jellyfin API Key")
 		}
 	} else {
-		saved, err := s.CatalogSource(ctx)
+		saved, err := loadCatalogSource(ctx, s.q)
 		if err != nil {
 			return CatalogSourceTestResult{}, err
 		}
@@ -224,12 +233,6 @@ func (s *Service) TestCatalogSource(ctx context.Context, input TestCatalogSource
 		libs = []CatalogLibrary{}
 	}
 	return CatalogSourceTestResult{Libraries: libs}, nil
-}
-
-func (s *Service) notifyCatalogSourceChanged() {
-	for _, fn := range s.onCatalogSourceChanged {
-		fn()
-	}
 }
 
 func normalizeAndValidateJellyfinInput(in UpdateJellyfinInput) (config.Jellyfin, *string, error) {

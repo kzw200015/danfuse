@@ -20,22 +20,13 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
-func bootstrapDefaultSettings(t *testing.T, svc *settingssvc.Service) {
-	t.Helper()
-	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
-}
-
 func TestUpdateCatalogSource(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	bootstrapDefaultSettings(t, svc)
+	svc := newBootstrappedSettings(t, pool)
 
 	var changed atomic.Int32
-	svc.OnCatalogSourceChanged(func() { changed.Add(1) })
+	svc.Subscribe(settingssvc.GroupCatalogSource, func(settingssvc.Snapshot) { changed.Add(1) })
 
 	// 1. 首次启用 Jellyfin：省略 apiKey 必须返回 400，且不触发变更回调
 	err := svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{
@@ -73,10 +64,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 		t.Errorf("callback count = %d, want 1", changed.Load())
 	}
 
-	got, err := svc.CatalogSource(t.Context())
-	if err != nil {
-		t.Fatalf("CatalogSource: %v", err)
-	}
+	got := svc.CatalogSource()
 	want := config.CatalogSource{
 		Kind: config.KindJellyfin,
 		Jellyfin: config.Jellyfin{
@@ -107,10 +95,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("update keeping apiKey: %v", err)
 	}
-	got, err = svc.CatalogSource(t.Context())
-	if err != nil {
-		t.Fatalf("CatalogSource: %v", err)
-	}
+	got = svc.CatalogSource()
 	if got.Jellyfin.APIKey != "jf-secret-key-1" {
 		t.Errorf("APIKey = %q, want kept %q", got.Jellyfin.APIKey, "jf-secret-key-1")
 	}
@@ -148,10 +133,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("overwrite apiKey: %v", err)
 	}
-	got, err = svc.CatalogSource(t.Context())
-	if err != nil {
-		t.Fatalf("CatalogSource: %v", err)
-	}
+	got = svc.CatalogSource()
 	if got.Jellyfin.APIKey != "jf-secret-key-2" {
 		t.Errorf("APIKey = %q, want %q", got.Jellyfin.APIKey, "jf-secret-key-2")
 	}
@@ -160,10 +142,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 	if err := svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{Kind: ""}); err != nil {
 		t.Fatalf("disable catalog source: %v", err)
 	}
-	got, err = svc.CatalogSource(t.Context())
-	if err != nil {
-		t.Fatalf("CatalogSource after disable: %v", err)
-	}
+	got = svc.CatalogSource()
 	if got.Kind != "" {
 		t.Errorf("Kind after disable = %q, want empty", got.Kind)
 	}
@@ -190,8 +169,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 func TestUpdateCatalogSourceValidationErrors(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	bootstrapDefaultSettings(t, svc)
+	svc := newBootstrappedSettings(t, pool)
 
 	validKey := "valid-key"
 	valid := func() settingssvc.UpdateJellyfinInput {
@@ -277,13 +255,13 @@ func TestUpdateCatalogSourceValidationErrors(t *testing.T) {
 	}
 }
 
-// TestUpdateCatalogSourceConcurrentToggle 验证并发启用与停用经 LockCatalogSource 咨询锁串行化，
-// 不发生死锁或外键冲突，且结束时严格满足主子表 1:1 不变量。
+// TestUpdateCatalogSourceConcurrentToggle 验证跨实例并发启用与停用经 LockCatalogSource 咨询锁串行化，
+// 同实例经 updateMu 串行化，不发生死锁或外键冲突，且结束时严格满足主子表 1:1 不变量。
 func TestUpdateCatalogSourceConcurrentToggle(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	bootstrapDefaultSettings(t, svc)
+	svc1 := newBootstrappedSettings(t, pool)
+	svc2 := settingssvc.NewService(pool, nil, svc1.Current(), testenv.Logger(t))
 
 	key := "concurrent-key"
 	enableInput := settingssvc.UpdateCatalogSourceInput{
@@ -298,14 +276,14 @@ func TestUpdateCatalogSourceConcurrentToggle(t *testing.T) {
 	}
 	disableInput := settingssvc.UpdateCatalogSourceInput{Kind: ""}
 
-	// 1. 先持 LockCatalogSource 排他锁让启用和停用同时在锁上排队，释放后两者均成功且满足不变量
+	// 1. 先持 LockCatalogSource 排他锁让两个实例的启用和停用同时在数据库锁上排队，释放后两者均成功且满足不变量
 	tx := dbtest.BeginTx(t, pool)
 	if err := database.AdvisoryLock(t.Context(), tx, database.LockExclusive, database.NewLockKey(database.LockCatalogSource)); err != nil {
 		t.Fatalf("acquire LockCatalogSource: %v", err)
 	}
 	errCh := make(chan error, 2)
-	go func() { errCh <- svc.UpdateCatalogSource(t.Context(), enableInput) }()
-	go func() { errCh <- svc.UpdateCatalogSource(t.Context(), disableInput) }()
+	go func() { errCh <- svc1.UpdateCatalogSource(t.Context(), enableInput) }()
+	go func() { errCh <- svc2.UpdateCatalogSource(t.Context(), disableInput) }()
 	dbtest.WaitLockWaiters(t, pool, 2)
 	_ = tx.Rollback(context.Background())
 
@@ -316,17 +294,21 @@ func TestUpdateCatalogSourceConcurrentToggle(t *testing.T) {
 	}
 	testenv.AssertInvariants(t, pool)
 
-	// 2. 多轮并发交错启停压力测试
+	// 2. 多轮同实例 + 跨实例并发交错启停压力测试
 	var wg sync.WaitGroup
 	errs := make(chan error, 16)
 	for i := range 16 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
+			target := svc1
+			if i%4 >= 2 {
+				target = svc2
+			}
 			if i%2 == 0 {
-				errs <- svc.UpdateCatalogSource(t.Context(), enableInput)
+				errs <- target.UpdateCatalogSource(t.Context(), enableInput)
 			} else {
-				errs <- svc.UpdateCatalogSource(t.Context(), disableInput)
+				errs <- target.UpdateCatalogSource(t.Context(), disableInput)
 			}
 		}(i)
 	}
@@ -347,7 +329,7 @@ func TestTestCatalogSource(t *testing.T) {
 	var lastCfg config.Jellyfin
 	var testerErr error
 	var testerLibs []settingssvc.CatalogLibrary
-	svc := settingssvc.NewService(pool, testenv.Logger(t), settingssvc.WithJellyfinTester(
+	svc := newBootstrappedSettings(t, pool, settingssvc.WithJellyfinTester(
 		func(_ context.Context, cfg config.Jellyfin) ([]settingssvc.CatalogLibrary, error) {
 			lastCfg = cfg
 			if testerErr != nil {
@@ -356,7 +338,6 @@ func TestTestCatalogSource(t *testing.T) {
 			return testerLibs, nil
 		},
 	))
-	bootstrapDefaultSettings(t, svc)
 
 	// 1. 库里未配置且未传 apiKey：400
 	_, err := svc.TestCatalogSource(t.Context(), settingssvc.TestCatalogSourceInput{

@@ -6,21 +6,14 @@ import (
 	"testing"
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
-	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestUpdateChConvert(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
+	svc := newBootstrappedSettings(t, pool)
 
 	for _, policy := range []chconvert.Policy{
 		chconvert.PolicyNone,
@@ -31,11 +24,7 @@ func TestUpdateChConvert(t *testing.T) {
 		if err := svc.UpdateChConvert(t.Context(), policy); err != nil {
 			t.Fatalf("UpdateChConvert(%q) = %v", policy, err)
 		}
-		got, err := svc.ChConvertPolicy(t.Context())
-		if err != nil {
-			t.Fatalf("ChConvertPolicy: %v", err)
-		}
-		if got != policy {
+		if got := svc.ChConvertPolicy(); got != policy {
 			t.Errorf("ChConvertPolicy() = %q, want %q", got, policy)
 		}
 	}

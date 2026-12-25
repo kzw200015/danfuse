@@ -13,17 +13,12 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestUpdateSourceAnimeko(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
+	svc := newBootstrappedSettings(t, pool)
 
 	// 1. 写入新基地址（去首尾空白与末尾斜杠）、毫秒间隔与含账密代理
 	const initialProxy = "socks5://aniuser:anipass@proxy.example.com:1080"
@@ -35,10 +30,7 @@ func TestUpdateSourceAnimeko(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceAnimeko(set) = %v", err)
 	}
-	got, err := svc.SourceAnimeko(t.Context())
-	if err != nil {
-		t.Fatalf("SourceAnimeko: %v", err)
-	}
+	got := svc.SourceAnimeko()
 	want := config.Animeko{
 		BaseURL:   "https://mirror.animeko.org/api",
 		RateLimit: 350 * time.Millisecond,
@@ -56,10 +48,7 @@ func TestUpdateSourceAnimeko(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceAnimeko(keep) = %v", err)
 	}
-	got, err = svc.SourceAnimeko(t.Context())
-	if err != nil {
-		t.Fatalf("SourceAnimeko(keep): %v", err)
-	}
+	got = svc.SourceAnimeko()
 	want = config.Animeko{
 		BaseURL:   "http://127.0.0.1:9000",
 		RateLimit: 500 * time.Millisecond,
@@ -129,11 +118,7 @@ func TestUpdateSourceAnimeko(t *testing.T) {
 			}
 		})
 	}
-	gotAfterInvalid, err := svc.SourceAnimeko(t.Context())
-	if err != nil {
-		t.Fatalf("SourceAnimeko after invalid: %v", err)
-	}
-	if diff := cmp.Diff(want, gotAfterInvalid); diff != "" {
+	if diff := cmp.Diff(want, svc.SourceAnimeko()); diff != "" {
 		t.Fatalf("非法更新不应改动已存配置 (-want +got):\n%s", diff)
 	}
 
@@ -146,10 +131,7 @@ func TestUpdateSourceAnimeko(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceAnimeko(clear) = %v", err)
 	}
-	got, err = svc.SourceAnimeko(t.Context())
-	if err != nil {
-		t.Fatalf("SourceAnimeko(clear): %v", err)
-	}
+	got = svc.SourceAnimeko()
 	if got.Proxy != "" {
 		t.Errorf("清空后 Proxy = %q, want empty", got.Proxy)
 	}

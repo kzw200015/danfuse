@@ -24,24 +24,20 @@ func ValidateSync(cfg config.Sync) error {
 	return nil
 }
 
-// UpdateSync 独立保存定时同步间隔与同步记录保留次数，落库成功后触发已注册的 onSyncChanged 回调。
+// UpdateSync 独立保存定时同步间隔与同步记录保留次数，落库成功后同步更新内存快照并按 GroupSync 触发订阅通知。
 func (s *Service) UpdateSync(ctx context.Context, cfg config.Sync) error {
 	if err := ValidateSync(cfg); err != nil {
 		return err
 	}
-	if err := s.q.UpdateSyncSettings(ctx, dao.UpdateSyncSettingsParams{
-		IntervalMs: cfg.Interval.Milliseconds(),
-		KeepRuns:   cfg.KeepRuns,
-		UpdatedAt:  time.Now(),
-	}); err != nil {
-		return fmt.Errorf("update sync_settings: %w", err)
-	}
-	s.notifySyncChanged()
-	return nil
-}
-
-func (s *Service) notifySyncChanged() {
-	for _, fn := range s.onSyncChanged {
-		fn()
-	}
+	return s.updateLocked(func(next *Snapshot) error {
+		if err := s.q.UpdateSyncSettings(ctx, dao.UpdateSyncSettingsParams{
+			IntervalMs: cfg.Interval.Milliseconds(),
+			KeepRuns:   cfg.KeepRuns,
+			UpdatedAt:  time.Now(),
+		}); err != nil {
+			return fmt.Errorf("update sync_settings: %w", err)
+		}
+		next.Sync = cfg
+		return nil
+	})
 }

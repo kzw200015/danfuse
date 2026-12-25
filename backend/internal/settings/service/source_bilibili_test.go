@@ -14,17 +14,12 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestUpdateSourceBilibili(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
+	svc := newBootstrappedSettings(t, pool)
 
 	// 1. 首次写入非空 SESSDATA（带首尾空白时自动 trim）与新限流/超时参数
 	const initialCookie = "1a2b3c4d%2C1790000000%2Cabcde*a1"
@@ -38,10 +33,7 @@ func TestUpdateSourceBilibili(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBilibili(set) = %v", err)
 	}
-	got, err := svc.SourceBilibili(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBilibili: %v", err)
-	}
+	got := svc.SourceBilibili()
 	want := config.Bilibili{
 		Sessdata:          initialCookie,
 		RequestsPerSecond: 1.5,
@@ -63,10 +55,7 @@ func TestUpdateSourceBilibili(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBilibili(keep) = %v", err)
 	}
-	got, err = svc.SourceBilibili(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBilibili: %v", err)
-	}
+	got = svc.SourceBilibili()
 	want = config.Bilibili{
 		Sessdata:          initialCookie,
 		RequestsPerSecond: 2.5,
@@ -161,11 +150,7 @@ func TestUpdateSourceBilibili(t *testing.T) {
 			}
 		})
 	}
-	gotAfterInvalid, err := svc.SourceBilibili(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBilibili after invalid: %v", err)
-	}
-	if diff := cmp.Diff(want, gotAfterInvalid); diff != "" {
+	if diff := cmp.Diff(want, svc.SourceBilibili()); diff != "" {
 		t.Fatalf("非法更新不应改动已存配置 (-want +got):\n%s", diff)
 	}
 
@@ -180,10 +165,7 @@ func TestUpdateSourceBilibili(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBilibili(clear) = %v", err)
 	}
-	got, err = svc.SourceBilibili(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBilibili(clear): %v", err)
-	}
+	got = svc.SourceBilibili()
 	if got.Sessdata != "" {
 		t.Errorf("清空后 Sessdata = %q, want empty", got.Sessdata)
 	}

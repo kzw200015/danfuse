@@ -82,7 +82,7 @@ func TestErrorHandlerLogsServerErrors(t *testing.T) {
 				Register: func(r chi.Router, s *Server) {
 					r.Get("/items/{id}", s.Handle(tt.handler))
 				},
-			}}, nil, Options{})
+			}}, Options{})
 
 			rec := serve(t, srv, http.MethodGet, tt.target, "")
 
@@ -125,7 +125,7 @@ func TestErrorHandlerClientGone(t *testing.T) {
 				return fmt.Errorf("list items: %w", r.Context().Err())
 			}))
 		},
-	}}, nil, Options{})
+	}}, Options{})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/items/42", nil)
@@ -168,7 +168,7 @@ func TestErrorHandlerAbortsCommittedResponse(t *testing.T) {
 						return tt.err
 					}))
 				},
-			}}, nil, Options{})
+			}}, Options{})
 
 			defer func() {
 				r := recover()
@@ -213,7 +213,7 @@ func TestBodyLimitReturns413(t *testing.T) {
 				return err
 			}))
 		},
-	}}, nil, Options{})
+	}}, Options{})
 
 	body := `{"name":"this payload is way over 16 bytes"}`
 	for _, tt := range []struct {

@@ -50,17 +50,18 @@ func newFetchEnvWithRule(t *testing.T, pool *pgxpool.Pool, initial config.Schedu
 	testenv.SeedEpisodes(t, pool)
 	e := &fetchEnv{t: t, pool: pool}
 	logger := testenv.SlogTo(io.MultiWriter(t.Output(), &e.logs))
-	e.settings = settingssvc.NewService(pool, logger)
 	cfg := config.Defaults()
 	cfg.ScheduledFetch = initial
-	if err := e.settings.Bootstrap(t.Context(), &cfg); err != nil {
+	initialSnap, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, logger)
+	if err != nil {
 		t.Fatalf("Bootstrap settings: %v", err)
 	}
 	bg := background.NewManager()
+	e.settings = settingssvc.NewService(pool, bg, initialSnap, logger)
 	e.bindings = service.NewService(pool, source.NewRegistry(adapters...), bg, logger)
 	e.scheduledFetch = service.NewScheduledFetchService(pool, e.bindings, bg, e.settings.ScheduledFetch, logger)
-	e.settings.OnScheduledFetchUpdated(e.scheduledFetch.Wake)
-	testenv.StartBackground(t, bg, e.scheduledFetch)
+	e.settings.Subscribe(settingssvc.GroupScheduledFetch, func(settingssvc.Snapshot) { e.scheduledFetch.Wake() })
+	testenv.StartBackground(t, bg, e.settings, e.scheduledFetch)
 	return e
 }
 
@@ -283,17 +284,18 @@ func TestScheduledFetchHotReloadWindowAndInterval(t *testing.T) {
 		synctest.Wait()
 		assertFetched(t, "热关闭后超过原间隔也不拉取", src, "a")
 
-		// 多实例场景：另一实例改库（无本机 wake），缩短 interval 为 2h 并重新开启 window，最迟 1 分钟兜底生效
-		peerSettings := settingssvc.NewService(pool, testenv.Logger(t))
-		if err := peerSettings.UpdateScheduledFetch(t.Context(), config.ScheduledFetch{
-			Interval: 2 * time.Hour,
-			Window:   60 * 24 * time.Hour,
-		}); err != nil {
-			t.Fatalf("peer update scheduled fetch: %v", err)
+		// 多实例场景：另一实例直接 SQL 改库（无本机 PUT），缩短 interval 为 2h 并重新开启 window，经 settings:refresh 最迟 1 分钟自动收敛
+		if _, err := pool.Exec(t.Context(), `
+			UPDATE scheduled_fetch_settings
+			SET interval_ms = $1, window_ms = $2, updated_at = now()
+			WHERE id = 1`,
+			(2 * time.Hour).Milliseconds(), (60 * 24 * time.Hour).Milliseconds(),
+		); err != nil {
+			t.Fatalf("peer sql update scheduled fetch: %v", err)
 		}
-		time.Sleep(service.ScheduledFetchScanInterval)
+		time.Sleep(settingssvc.RefreshInterval)
 		synctest.Wait()
-		assertFetched(t, "多实例改库后 1 分钟兜底拉取", src, "a", "a")
+		assertFetched(t, "多实例改库后 1 分钟收敛拉取", src, "a", "a")
 
 		// 按新间隔 2 小时（此时绑定建出不到 3 天，属 1x 阶梯）再次拉取
 		time.Sleep(2 * time.Hour)

@@ -45,7 +45,7 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 	}
 	views := make(map[int64][]View) // 集 ID → 这一集的绑定
 	for _, r := range rows {
-		v, err := s.describe(ctx, dao.GetBindingRow(r))
+		v, err := s.describe(dao.GetBindingRow(r))
 		if err != nil {
 			return nil, err
 		}
@@ -60,12 +60,12 @@ func (s *Service) view(ctx context.Context, id int64) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	return s.describe(ctx, b)
+	return s.describe(b)
 }
 
 // describe 绑定的 JSON：远端绑定的链接和标签交给适配器生成（d.URL 为空串时 sourceUrl 为 null）；
 // 文件绑定 status 恒为 "active"，duration/sourceUrl 为 null，标签写明文件集的份数。
-func (s *Service) describe(ctx context.Context, r dao.GetBindingRow) (View, error) {
+func (s *Service) describe(r dao.GetBindingRow) (View, error) {
 	b := r.Binding
 	v := View{
 		ID:              b.ID,
@@ -92,7 +92,7 @@ func (s *Service) describe(ctx context.Context, r dao.GetBindingRow) (View, erro
 	v.FetchAttemptedAt = r.FetchAttemptedAt
 	v.LastError = r.LastError
 
-	adapter, err := s.remoteAdapter(ctx, b.ID, r.Adapter)
+	adapter, err := s.remoteAdapter(b.ID, r.Adapter)
 	if err != nil {
 		return View{}, err
 	}

@@ -5,31 +5,20 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
-	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestUpdateDandanplay(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
+	svc := newBootstrappedSettings(t, pool)
 
 	for _, token := range []string{"s3cret-._~1", "api", ""} {
 		if err := svc.UpdateDandanplay(t.Context(), token); err != nil {
 			t.Fatalf("UpdateDandanplay(%q) = %v", token, err)
 		}
-		got, err := svc.DandanplayToken(t.Context())
-		if err != nil {
-			t.Fatalf("DandanplayToken: %v", err)
-		}
-		if got != token {
+		if got := svc.DandanplayToken(); got != token {
 			t.Errorf("DandanplayToken() = %q, want %q", got, token)
 		}
 	}
@@ -45,11 +34,7 @@ func TestUpdateDandanplay(t *testing.T) {
 			t.Errorf("UpdateDandanplay(%q) err = %v, want 400 apierr", invalid, err)
 		}
 	}
-	got, err := svc.DandanplayToken(t.Context())
-	if err != nil {
-		t.Fatalf("DandanplayToken: %v", err)
-	}
-	if got != "keep_me" {
+	if got := svc.DandanplayToken(); got != "keep_me" {
 		t.Errorf("invalid updates mutated token to %q, want keep_me", got)
 	}
 }

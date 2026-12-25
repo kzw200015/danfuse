@@ -13,17 +13,12 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestUpdateSourceDandanplay(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
+	svc := newBootstrappedSettings(t, pool)
 
 	// 1. 首次写入 AppId、AppSecret、withRelated=false、自定义基地址、间隔与含账密代理
 	const (
@@ -41,10 +36,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceDandanplay(set) = %v", err)
 	}
-	got, err := svc.SourceDandanplay(t.Context())
-	if err != nil {
-		t.Fatalf("SourceDandanplay: %v", err)
-	}
+	got := svc.SourceDandanplay()
 	want := config.DandanplaySource{
 		AppID:       initialID,
 		AppSecret:   initialSecret,
@@ -68,10 +60,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceDandanplay(keep) = %v", err)
 	}
-	got, err = svc.SourceDandanplay(t.Context())
-	if err != nil {
-		t.Fatalf("SourceDandanplay(keep): %v", err)
-	}
+	got = svc.SourceDandanplay()
 	want = config.DandanplaySource{
 		AppID:       initialID,
 		AppSecret:   initialSecret,
@@ -94,11 +83,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 		t.Fatalf("UpdateSourceDandanplay(update secret only) = %v", err)
 	}
 	want.AppSecret = "dd-app-secret-2"
-	got, err = svc.SourceDandanplay(t.Context())
-	if err != nil {
-		t.Fatalf("SourceDandanplay(secret only): %v", err)
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
+	if diff := cmp.Diff(want, svc.SourceDandanplay()); diff != "" {
 		t.Fatalf("SourceDandanplay(secret only) (-want +got):\n%s", diff)
 	}
 
@@ -154,11 +139,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 			}
 		})
 	}
-	gotAfterInvalid, err := svc.SourceDandanplay(t.Context())
-	if err != nil {
-		t.Fatalf("SourceDandanplay after invalid: %v", err)
-	}
-	if diff := cmp.Diff(want, gotAfterInvalid); diff != "" {
+	if diff := cmp.Diff(want, svc.SourceDandanplay()); diff != "" {
 		t.Fatalf("非法更新不应改动已存配置 (-want +got):\n%s", diff)
 	}
 
@@ -173,10 +154,7 @@ func TestUpdateSourceDandanplay(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceDandanplay(clear) = %v", err)
 	}
-	got, err = svc.SourceDandanplay(t.Context())
-	if err != nil {
-		t.Fatalf("SourceDandanplay(clear): %v", err)
-	}
+	got = svc.SourceDandanplay()
 	if got.AppID != "" || got.AppSecret != "" || got.Proxy != "" || got.WithRelated {
 		t.Errorf("清空后 got = %+v, want empty creds/proxy and withRelated=false", got)
 	}

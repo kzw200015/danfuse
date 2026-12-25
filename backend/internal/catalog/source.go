@@ -26,13 +26,13 @@ type Source interface {
 	Link(sourceID string) Link
 }
 
-// SourceProvider 按调用上下文实时解析当前启用的目录源；未启用目录源时返回 (nil, nil)。
-type SourceProvider func(ctx context.Context) (Source, error)
+// SourceProvider 同步无锁返回当前启用的目录源；未启用目录源时返回 nil。
+type SourceProvider func() Source
 
 // StaticSource 构造始终返回固定目录源的 SourceProvider（供测试使用）。
 func StaticSource(src Source) SourceProvider {
-	return func(context.Context) (Source, error) {
-		return src, nil
+	return func() Source {
+		return src
 	}
 }
 

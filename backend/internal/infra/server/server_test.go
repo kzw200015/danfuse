@@ -52,7 +52,7 @@ func TestProbesSkipAPIMiddleware(t *testing.T) {
 	t.Parallel()
 	srv := New(config.Server{}, slog.New(slog.DiscardHandler), []Mount{
 		{Prefix: "/api", Register: registerAuthAndProbe},
-	}, nil, Options{})
+	}, Options{})
 	if rec := serve(t, srv, http.MethodGet, "/api/items", ""); rec.Code != http.StatusUnauthorized {
 		t.Errorf("业务 API status = %d, want %d", rec.Code, http.StatusUnauthorized)
 	}
@@ -104,7 +104,7 @@ func TestBodyLimitGroupIsolation(t *testing.T) {
 				}))
 			},
 		},
-	}, nil, Options{})
+	}, Options{})
 
 	large := strings.Repeat("x", 64)
 	if rec := serve(t, srv, http.MethodPost, "/api/upload", large); rec.Code != http.StatusOK {

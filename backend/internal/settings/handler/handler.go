@@ -188,10 +188,7 @@ func (h *Handler) respondSettings(w http.ResponseWriter, r *http.Request) error 
 
 	var descs []source.Descriptor
 	if h.sources != nil {
-		descs, err = h.sources.Descriptors(r.Context())
-		if err != nil {
-			return err
-		}
+		descs = h.sources.Descriptors()
 	}
 	sources := make([]sourceSettings, 0, len(descs))
 	for _, desc := range descs {

@@ -11,18 +11,12 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
-	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestUpdateDanmakuFile(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
+	svc := newBootstrappedSettings(t, pool)
 
 	want := config.DanmakuFile{
 		MaxFiles:          12,
@@ -34,11 +28,7 @@ func TestUpdateDanmakuFile(t *testing.T) {
 	if err := svc.UpdateDanmakuFile(t.Context(), want); err != nil {
 		t.Fatalf("UpdateDanmakuFile(%+v) = %v", want, err)
 	}
-	got, err := svc.DanmakuFile(t.Context())
-	if err != nil {
-		t.Fatalf("DanmakuFile: %v", err)
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
+	if diff := cmp.Diff(want, svc.DanmakuFile()); diff != "" {
 		t.Errorf("DanmakuFile() (-want +got):\n%s", diff)
 	}
 
@@ -67,11 +57,7 @@ func TestUpdateDanmakuFile(t *testing.T) {
 			}
 		})
 	}
-	after, err := svc.DanmakuFile(t.Context())
-	if err != nil {
-		t.Fatalf("DanmakuFile after invalid: %v", err)
-	}
-	if diff := cmp.Diff(want, after); diff != "" {
+	if diff := cmp.Diff(want, svc.DanmakuFile()); diff != "" {
 		t.Errorf("invalid updates mutated danmaku_file settings (-want +got):\n%s", diff)
 	}
 }

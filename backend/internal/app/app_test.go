@@ -138,10 +138,11 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 			cfg.Sources.Bilibili.Sessdata = tt.sessdata
 			cfg.Sources.Dandanplay.AppID = tt.dandanAppID
 			cfg.Sources.Dandanplay.AppSecret = tt.dandanSecret
-			if err := settingssvc.NewService(pool, discard).Bootstrap(t.Context(), &cfg); err != nil {
+			initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, discard)
+			if err != nil {
 				t.Fatalf("Bootstrap: %v", err)
 			}
-			a := New(&cfg, discard, nil, pool)
+			a := New(&cfg, discard, nil, pool, initial)
 			h, ok := a.server.(http.Handler)
 			if !ok {
 				t.Fatalf("a.server (%T) does not implement http.Handler", a.server)

@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -89,18 +88,19 @@ func (a *trackedFakeAdapter) CloseIdleConnections() {
 	a.closed.Add(1)
 }
 
-func TestSourceManagerLazyRebuildAndInflightSafety(t *testing.T) {
+func TestSourceManagerNotificationRebuildAndInflightSafety(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
-	settings := settingssvc.NewService(pool, discard)
 	defaults := config.Defaults()
 	defaults.Sources.Bilibili.Sessdata = "init-sessdata"
 	defaults.Sources.Dandanplay.AppID = "dd-id"
 	defaults.Sources.Dandanplay.AppSecret = "dd-secret"
-	if err := settings.Bootstrap(t.Context(), &defaults); err != nil {
+	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, discard)
+	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
+	settings := settingssvc.NewService(pool, nil, initial, discard)
 
 	var (
 		mu             sync.Mutex
@@ -165,13 +165,13 @@ func TestSourceManagerLazyRebuildAndInflightSafety(t *testing.T) {
 
 	reg := source.NewDynamicRegistry(newSourceManager(settings, discard, factory))
 
-	// 1. 构造阶段不做 IO，未创建任何适配器
-	if len(biliInstances) != 0 || len(bahaInstances) != 0 || len(aniInstances) != 0 || len(ddInstances) != 0 {
-		t.Fatalf("manager construction should be lazy, got counts=(%d,%d,%d,%d)",
+	// 1. 构造阶段直接用初始快照构造全部 4 个适配器（零数据库/网络 IO）
+	if len(biliInstances) != 1 || len(bahaInstances) != 1 || len(aniInstances) != 1 || len(ddInstances) != 1 {
+		t.Fatalf("manager construction should eagerly build all 4 adapters, got counts=(%d,%d,%d,%d)",
 			len(biliInstances), len(bahaInstances), len(aniInstances), len(ddInstances))
 	}
 
-	// 2. 首次读取后分别将 B 站与弹弹play 的健康态标为 valid
+	// 2. 分别将 B 站与弹弹play 的健康态标为 valid
 	stBili, err := reg.CheckAuth(t.Context(), "bilibili")
 	if err != nil || stBili == nil || stBili.Health != source.AuthHealthValid {
 		t.Fatalf("CheckAuth(bilibili) = (%+v, %v), want valid", stBili, err)
@@ -182,16 +182,13 @@ func TestSourceManagerLazyRebuildAndInflightSafety(t *testing.T) {
 	}
 
 	// 3. 配置未变时重复调用 Get / Descriptors / ResolveLink：全部复用原实例并保留健康态
-	if _, err := reg.Get(t.Context(), "bilibili"); err != nil {
+	if _, err := reg.Get("bilibili"); err != nil {
 		t.Fatalf("Get(bilibili): %v", err)
 	}
 	if _, err := reg.ResolveLink(t.Context(), "bilibili://ep1", ""); err != nil {
 		t.Fatalf("ResolveLink: %v", err)
 	}
-	descs, err := reg.Descriptors(t.Context())
-	if err != nil {
-		t.Fatalf("Descriptors: %v", err)
-	}
+	descs := reg.Descriptors()
 	if len(descs) != 4 || descs[0].Auth.Health != source.AuthHealthValid || descs[3].Auth.Health != source.AuthHealthValid {
 		t.Fatalf("unchanged config should preserve AuthTracker state, got descs = %+v", descs)
 	}
@@ -201,7 +198,7 @@ func TestSourceManagerLazyRebuildAndInflightSafety(t *testing.T) {
 	}
 
 	// 4. 启动一个持旧 B 站实例的在途 Fetch，在它阻塞期间修改 B 站配置
-	oldBili, err := reg.Get(t.Context(), "bilibili")
+	oldBili, err := reg.Get("bilibili")
 	if err != nil {
 		t.Fatalf("Get(bilibili) before update: %v", err)
 	}
@@ -217,7 +214,7 @@ func TestSourceManagerLazyRebuildAndInflightSafety(t *testing.T) {
 	}()
 	<-inflightEnter
 
-	// 仅修改 B 站配置（其余 3 个源不动）
+	// 仅修改 B 站配置（其余 3 个源不动）：通知驱动同步重建，无需等下次读请求
 	newCookie := "updated-sessdata"
 	if err := settings.UpdateSourceBilibili(t.Context(), settingssvc.UpdateSourceBilibiliParams{
 		Sessdata:          &newCookie,
@@ -229,11 +226,7 @@ func TestSourceManagerLazyRebuildAndInflightSafety(t *testing.T) {
 		t.Fatalf("UpdateSourceBilibili: %v", err)
 	}
 
-	// 新请求立刻拿到第 2 代 B 站实例，旧实例收到 CloseIdleConnections，其余 3 源零重建且弹弹play 保留健康态
-	descs, err = reg.Descriptors(t.Context())
-	if err != nil {
-		t.Fatalf("Descriptors after update: %v", err)
-	}
+	// 更新返回当下即已完成第 2 代 B 站重建与旧实例 CloseIdleConnections，其余 3 源零重建且弹弹play 保留健康态
 	if len(biliInstances) != 2 {
 		t.Fatalf("bilibili build count = %d, want 2", len(biliInstances))
 	}
@@ -247,6 +240,7 @@ func TestSourceManagerLazyRebuildAndInflightSafety(t *testing.T) {
 	if bahaInstances[0].closed.Load() != 0 || aniInstances[0].closed.Load() != 0 || ddInstances[0].closed.Load() != 0 {
 		t.Errorf("unchanged sources should not close idle connections")
 	}
+	descs = reg.Descriptors()
 	if descs[0].Auth == nil || !descs[0].Auth.Configured || descs[0].Auth.Health != "" {
 		t.Errorf("rebuilt bilibili auth = %+v, want configured=true and reset health", descs[0].Auth)
 	}
@@ -255,7 +249,7 @@ func TestSourceManagerLazyRebuildAndInflightSafety(t *testing.T) {
 	}
 
 	// 新发起的 Fetch 立刻走第 2 代实例
-	newBili, err := reg.Get(t.Context(), "bilibili")
+	newBili, err := reg.Get("bilibili")
 	if err != nil {
 		t.Fatalf("Get(bilibili) after update: %v", err)
 	}
@@ -274,31 +268,34 @@ func TestSourceManagerLazyRebuildAndInflightSafety(t *testing.T) {
 			t.Fatalf("inflight Fetch title = %q, want bili-gen-1", oldFetched.Title)
 		}
 	}
-}
 
-type failingSourceSettingsReader struct {
-	sourceSettingsReader
-	failBili atomic.Bool
-}
-
-func (r *failingSourceSettingsReader) SourceBilibili(ctx context.Context) (config.Bilibili, error) {
-	if r.failBili.Load() {
-		return config.Bilibili{}, errors.New("db temporarily unavailable")
+	// 5. 模拟另一实例直接 SQL 修改 B 站配置后经 Refresh 收敛：触发第 3 代重建并释放第 2 代空闲连接
+	if _, err := pool.Exec(t.Context(), `UPDATE source_bilibili_settings SET burst = 20, updated_at = now() WHERE id = 1`); err != nil {
+		t.Fatal(err)
 	}
-	return r.sourceSettingsReader.SourceBilibili(ctx)
+	if err := settings.Refresh(t.Context()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if len(biliInstances) != 3 || biliInstances[1].closed.Load() != 1 {
+		t.Errorf("after Refresh: biliInstances=%d gen2Closed=%d, want (3, 1)", len(biliInstances), biliInstances[1].closed.Load())
+	}
+	if len(bahaInstances) != 1 || len(aniInstances) != 1 || len(ddInstances) != 1 {
+		t.Errorf("Refresh rebuilt unchanged sources: (%d,%d,%d)", len(bahaInstances), len(aniInstances), len(ddInstances))
+	}
 }
 
-func TestSourceManagerPropagatesDBErrorWithoutCorruptingCache(t *testing.T) {
+func TestSourceManagerPreservesAdaptersWhenRefreshFails(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
-	settings := settingssvc.NewService(pool, discard)
 	defaults := config.Defaults()
-	if err := settings.Bootstrap(t.Context(), &defaults); err != nil {
+	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, discard)
+	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
 
-	reader := &failingSourceSettingsReader{sourceSettingsReader: settings}
+	closedPool := dbtest.Open(t, pool.Config())
+	settings := settingssvc.NewService(closedPool, nil, initial, discard)
 	var builds atomic.Int32
 	factory := SourceAdapterFactory{
 		NewBilibili: func(config.Bilibili, *slog.Logger) source.Adapter {
@@ -306,29 +303,28 @@ func TestSourceManagerPropagatesDBErrorWithoutCorruptingCache(t *testing.T) {
 			return &trackedFakeAdapter{id: "bilibili", name: "B 站"}
 		},
 	}
-	reg := source.NewDynamicRegistry(newSourceManager(reader, discard, factory))
+	reg := source.NewDynamicRegistry(newSourceManager(settings, discard, factory))
 
-	first, err := reg.Get(t.Context(), "bilibili")
+	first, err := reg.Get("bilibili")
 	if err != nil {
 		t.Fatalf("initial Get: %v", err)
 	}
 
-	reader.failBili.Store(true)
-	if _, err := reg.Get(t.Context(), "bilibili"); err == nil {
-		t.Fatal("Get during DB failure = nil, want error")
-	}
-	if _, err := reg.Descriptors(t.Context()); err == nil {
-		t.Fatal("Descriptors during DB failure = nil, want error")
+	// 数据库故障时 Refresh 报错，但不破坏已有内存快照与适配器实例
+	closedPool.Close()
+	if err := settings.Refresh(t.Context()); err == nil {
+		t.Fatal("Refresh during DB failure = nil, want error")
 	}
 
-	// 数据库恢复后配置未变，仍复用先前缓存的实例
-	reader.failBili.Store(false)
-	again, err := reg.Get(t.Context(), "bilibili")
+	again, err := reg.Get("bilibili")
 	if err != nil {
-		t.Fatalf("Get after recovery: %v", err)
+		t.Fatalf("Get during DB failure: %v", err)
 	}
 	if again != first || builds.Load() != 1 {
-		t.Errorf("recovery should reuse cached adapter: same=%v builds=%d", again == first, builds.Load())
+		t.Errorf("DB failure should preserve cached adapter: same=%v builds=%d", again == first, builds.Load())
+	}
+	if descs := reg.Descriptors(); len(descs) != 4 {
+		t.Errorf("Descriptors during DB failure len = %d, want 4", len(descs))
 	}
 }
 
@@ -339,11 +335,12 @@ func TestAppNewBilibiliHotReload(t *testing.T) {
 	pool := dbtest.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
 	cfg := config.Defaults()
-	if err := settingssvc.NewService(pool, discard).Bootstrap(t.Context(), &cfg); err != nil {
+	initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, discard)
+	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
 
-	a := New(&cfg, discard, nil, pool)
+	a := New(&cfg, discard, nil, pool, initial)
 	h := a.server.(http.Handler)
 
 	// 1. 在线写入 SESSDATA 与新参数
@@ -457,14 +454,15 @@ func TestSourceManagerRebuildsBahamutAnimekoDandanplayIndependently(t *testing.T
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
-	settings := settingssvc.NewService(pool, discard)
 	defaults := config.Defaults()
 	defaults.Sources.Bilibili.Sessdata = "bili-cookie"
 	defaults.Sources.Dandanplay.AppID = "dd-id"
 	defaults.Sources.Dandanplay.AppSecret = "dd-secret"
-	if err := settings.Bootstrap(t.Context(), &defaults); err != nil {
+	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, discard)
+	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
+	settings := settingssvc.NewService(pool, nil, initial, discard)
 
 	var (
 		mu            sync.Mutex
@@ -521,10 +519,7 @@ func TestSourceManagerRebuildsBahamutAnimekoDandanplayIndependently(t *testing.T
 
 	reg := source.NewDynamicRegistry(newSourceManager(settings, discard, factory))
 
-	// 初始：初始化全部 4 源，将 B 站与弹弹play 标为 valid
-	if _, err := reg.Descriptors(t.Context()); err != nil {
-		t.Fatalf("Descriptors: %v", err)
-	}
+	// 初始：将 B 站与弹弹play 标为 valid
 	if _, err := reg.CheckAuth(t.Context(), "bilibili"); err != nil {
 		t.Fatalf("CheckAuth(bilibili): %v", err)
 	}
@@ -541,10 +536,7 @@ func TestSourceManagerRebuildsBahamutAnimekoDandanplayIndependently(t *testing.T
 	}); err != nil {
 		t.Fatalf("UpdateSourceBahamut: %v", err)
 	}
-	descs, err := reg.Descriptors(t.Context())
-	if err != nil {
-		t.Fatalf("Descriptors after bahamut: %v", err)
-	}
+	descs := reg.Descriptors()
 	if len(biliInstances) != 1 || len(bahaInstances) != 2 || len(aniInstances) != 1 || len(ddInstances) != 1 {
 		t.Fatalf("counts after bahamut = (%d,%d,%d,%d), want (1,2,1,1)",
 			len(biliInstances), len(bahaInstances), len(aniInstances), len(ddInstances))
@@ -564,10 +556,7 @@ func TestSourceManagerRebuildsBahamutAnimekoDandanplayIndependently(t *testing.T
 	}); err != nil {
 		t.Fatalf("UpdateSourceAnimeko: %v", err)
 	}
-	descs, err = reg.Descriptors(t.Context())
-	if err != nil {
-		t.Fatalf("Descriptors after animeko: %v", err)
-	}
+	descs = reg.Descriptors()
 	if len(biliInstances) != 1 || len(bahaInstances) != 2 || len(aniInstances) != 2 || len(ddInstances) != 1 {
 		t.Fatalf("counts after animeko = (%d,%d,%d,%d), want (1,2,2,1)",
 			len(biliInstances), len(bahaInstances), len(aniInstances), len(ddInstances))
@@ -588,10 +577,7 @@ func TestSourceManagerRebuildsBahamutAnimekoDandanplayIndependently(t *testing.T
 	}); err != nil {
 		t.Fatalf("UpdateSourceDandanplay(baseUrl/proxy): %v", err)
 	}
-	descs, err = reg.Descriptors(t.Context())
-	if err != nil {
-		t.Fatalf("Descriptors after dandanplay: %v", err)
-	}
+	descs = reg.Descriptors()
 	if len(biliInstances) != 1 || len(bahaInstances) != 2 || len(aniInstances) != 2 || len(ddInstances) != 2 {
 		t.Fatalf("counts after dandanplay = (%d,%d,%d,%d), want (1,2,2,2)",
 			len(biliInstances), len(bahaInstances), len(aniInstances), len(ddInstances))
@@ -643,7 +629,8 @@ func TestAppNewBahamutAnimekoDandanplayHotReload(t *testing.T) {
 	pool := dbtest.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
 	cfg := config.Defaults()
-	if err := settingssvc.NewService(pool, discard).Bootstrap(t.Context(), &cfg); err != nil {
+	initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, discard)
+	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
 
@@ -672,7 +659,7 @@ func TestAppNewBahamutAnimekoDandanplayHotReload(t *testing.T) {
 	}))
 	defer dandanSrv.Close()
 
-	a := New(&cfg, discard, nil, pool)
+	a := New(&cfg, discard, nil, pool, initial)
 	h := a.server.(http.Handler)
 
 	doJSON := func(method, target, body string) *httptest.ResponseRecorder {

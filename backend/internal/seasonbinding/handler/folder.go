@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -150,11 +149,7 @@ func (h *Handler) CreateFolder(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	limits, err := h.folderLimits(r.Context())
-	if err != nil {
-		return err
-	}
-	files, fields, err := request.ReadFiles(w, r, limits)
+	files, fields, err := request.ReadFiles(w, r, h.folderLimits())
 	if err != nil {
 		return err
 	}
@@ -176,11 +171,7 @@ func (h *Handler) SaveFolder(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	limits, err := h.folderLimits(r.Context())
-	if err != nil {
-		return err
-	}
-	files, fields, err := request.ReadOptionalFiles(w, r, limits)
+	files, fields, err := request.ReadOptionalFiles(w, r, h.folderLimits())
 	if err != nil {
 		return err
 	}
@@ -195,13 +186,10 @@ func (h *Handler) SaveFolder(w http.ResponseWriter, r *http.Request) error {
 	return response.OK(w, detail)
 }
 
-// folderLimits 实时读取上传文件夹的上限：份数与合计大小用按季的那组，单份大小与单集上传的相同。
-func (h *Handler) folderLimits(ctx context.Context) (request.FileLimits, error) {
-	upload, err := h.uploadLimits(ctx)
-	if err != nil {
-		return request.FileLimits{}, err
-	}
-	return request.FileLimits{MaxFiles: upload.SeasonMaxFiles, MaxFileMB: upload.MaxFileMB, MaxUploadMB: upload.SeasonMaxUploadMB}, nil
+// folderLimits 同步读取上传文件夹的上限：份数与合计大小用按季的那组，单份大小与单集上传的相同。
+func (h *Handler) folderLimits() request.FileLimits {
+	upload := h.uploadLimits()
+	return request.FileLimits{MaxFiles: upload.SeasonMaxFiles, MaxFileMB: upload.MaxFileMB, MaxUploadMB: upload.SeasonMaxUploadMB}
 }
 
 // uploadedFiles 上传的文件，文件名保留相对路径。

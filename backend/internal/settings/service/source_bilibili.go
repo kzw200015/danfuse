@@ -60,15 +60,22 @@ func (s *Service) UpdateSourceBilibili(ctx context.Context, p UpdateSourceBilibi
 		return apierr.ErrBadRequest.WithMessage(ErrInvalidRequestTimeoutMessage)
 	}
 
-	if err := s.q.UpdateSourceBilibiliSettings(ctx, dao.UpdateSourceBilibiliSettingsParams{
-		Sessdata:          sessdata,
-		RequestsPerSecond: p.RequestsPerSecond,
-		Burst:             int32(p.Burst),
-		FetchConcurrency:  int32(p.FetchConcurrency),
-		RequestTimeoutMs:  p.RequestTimeout.Milliseconds(),
-		UpdatedAt:         time.Now(),
-	}); err != nil {
-		return fmt.Errorf("update source_bilibili_settings: %w", err)
-	}
-	return nil
+	return s.updateLocked(func(next *Snapshot) error {
+		if err := s.q.UpdateSourceBilibiliSettings(ctx, dao.UpdateSourceBilibiliSettingsParams{
+			Sessdata:          sessdata,
+			RequestsPerSecond: p.RequestsPerSecond,
+			Burst:             int32(p.Burst),
+			FetchConcurrency:  int32(p.FetchConcurrency),
+			RequestTimeoutMs:  p.RequestTimeout.Milliseconds(),
+			UpdatedAt:         time.Now(),
+		}); err != nil {
+			return fmt.Errorf("update source_bilibili_settings: %w", err)
+		}
+		updated, err := loadSourceBilibili(ctx, s.q)
+		if err != nil {
+			return err
+		}
+		next.Sources.Bilibili = updated
+		return nil
+	})
 }

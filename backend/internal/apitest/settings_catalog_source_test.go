@@ -31,11 +31,12 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 	pool := dbtest.Pool(t)
 	var logs testenv.LockedBuffer
 	log := newJSONLogger(&logs)
-	svc := settingssvc.NewService(pool, log, settingssvc.WithJellyfinTester(app.NewJellyfinTester()))
 	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
+	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, log)
+	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
+	svc := settingssvc.NewService(pool, nil, initial, log, settingssvc.WithJellyfinTester(app.NewJellyfinTester()))
 
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(svc, source.NewRegistry()),
@@ -83,10 +84,7 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 		"posterTimeout": 30,
 		"apiKeyConfigured": true
 	}`)
-	stored, err := svc.CatalogSource(t.Context())
-	if err != nil {
-		t.Fatalf("CatalogSource: %v", err)
-	}
+	stored := svc.CatalogSource()
 	if stored.Jellyfin.APIKey != apiKey1 {
 		t.Errorf("stored apiKey = %q, want kept %q", stored.Jellyfin.APIKey, apiKey1)
 	}
@@ -101,7 +99,7 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 		"listTimeout": 60,
 		"posterTimeout": 20
 	}`, http.StatusOK)
-	stored, _ = svc.CatalogSource(t.Context())
+	stored = svc.CatalogSource()
 	if stored.Jellyfin.APIKey != apiKey1 {
 		t.Errorf("stored apiKey after null = %q, want kept %q", stored.Jellyfin.APIKey, apiKey1)
 	}
@@ -118,7 +116,7 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 	if strings.Contains(string(data), apiKey2) {
 		t.Errorf("PUT 响应泄露了 apiKey2：%s", data)
 	}
-	stored, _ = svc.CatalogSource(t.Context())
+	stored = svc.CatalogSource()
 	if stored.Jellyfin.APIKey != apiKey2 {
 		t.Errorf("stored apiKey after overwrite = %q, want %q", stored.Jellyfin.APIKey, apiKey2)
 	}
@@ -197,11 +195,12 @@ func TestSettingsCatalogSourceTestAPI(t *testing.T) {
 	pool := dbtest.Pool(t)
 	var logs testenv.LockedBuffer
 	log := newJSONLogger(&logs)
-	svc := settingssvc.NewService(pool, log, settingssvc.WithJellyfinTester(app.NewJellyfinTester()))
 	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
+	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, log)
+	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
+	svc := settingssvc.NewService(pool, nil, initial, log, settingssvc.WithJellyfinTester(app.NewJellyfinTester()))
 
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(svc, source.NewRegistry()),

@@ -1,12 +1,12 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
-	"sync"
+	"sync/atomic"
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/source/animeko"
 	"github.com/kzw200015/danfuse/backend/internal/source/bahamut"
@@ -20,14 +20,6 @@ const (
 	sourceIDAnimeko    = "animeko"
 	sourceIDDandanplay = "dandanplay"
 )
-
-// sourceSettingsReader 动态源适配器管理器按源读取实时配置所需的最小接口（*settingssvc.Service 直接满足）。
-type sourceSettingsReader interface {
-	SourceBilibili(ctx context.Context) (config.Bilibili, error)
-	SourceBahamut(ctx context.Context) (config.Bahamut, error)
-	SourceAnimeko(ctx context.Context) (config.Animeko, error)
-	SourceDandanplay(ctx context.Context) (config.DandanplaySource, error)
-}
 
 // idleConnectionCloser 支持释放旧 HTTP 连接池空闲连接的源适配器（不影响在途请求）。
 type idleConnectionCloser interface {
@@ -75,130 +67,82 @@ func (f SourceAdapterFactory) withDefaults() SourceAdapterFactory {
 	return f
 }
 
-// managedSourceSlot 单个远端弹幕源的惰性重建槽位：
-// 每次使用时在锁外实时查库并与上次构造配置结构体值比较；配置未变复用原实例（保留令牌桶、连接池与 AuthTracker），
-// 配置变更时在写锁下原子重建并替换，锁外调用旧实例的 CloseIdleConnections() 释放空闲连接，在途请求持旧引用平稳完成。
-type managedSourceSlot[C comparable] struct {
-	mu      sync.RWMutex
-	ready   bool
-	gen     uint64
-	cfg     C
-	adapter source.Adapter
-	load    func(context.Context) (C, error)
-	build   func(C) source.Adapter
+// managedSourceSlot 单个远端弹幕源的无锁槽位：
+// 启动时由初始快照构造，配置变更通知到来时原地原子替换新实例（重置 AuthTracker 与限流器），
+// 并对旧实例调用 CloseIdleConnections() 释放空闲连接，在途请求持旧引用平稳完成。
+type managedSourceSlot struct {
+	current atomic.Pointer[source.Adapter]
 }
 
-func (s *managedSourceSlot[C]) get(ctx context.Context) (source.Adapter, error) {
-	for {
-		s.mu.RLock()
-		seenGen := s.gen
-		s.mu.RUnlock()
+func (s *managedSourceSlot) get() source.Adapter {
+	return *s.current.Load()
+}
 
-		cfg, err := s.load(ctx)
-		if err != nil {
-			return nil, err
+func (s *managedSourceSlot) swap(next source.Adapter) {
+	old := s.current.Swap(&next)
+	if old != nil && *old != nil {
+		if closer, ok := (*old).(idleConnectionCloser); ok {
+			closer.CloseIdleConnections()
 		}
-
-		s.mu.RLock()
-		if s.ready && s.cfg == cfg {
-			a := s.adapter
-			s.mu.RUnlock()
-			return a, nil
-		}
-		s.mu.RUnlock()
-
-		s.mu.Lock()
-		if s.ready && s.cfg == cfg {
-			a := s.adapter
-			s.mu.Unlock()
-			return a, nil
-		}
-		if s.gen != seenGen {
-			// 查库期间其他 goroutine 已完成一次重建，放弃本次可能陈旧的快照，重新读库比对
-			s.mu.Unlock()
-			continue
-		}
-		next := s.build(cfg)
-		old := s.adapter
-		s.cfg = cfg
-		s.adapter = next
-		s.ready = true
-		s.gen++
-		s.mu.Unlock()
-
-		if old != nil {
-			if closer, ok := old.(idleConnectionCloser); ok {
-				closer.CloseIdleConnections()
-			}
-		}
-		return next, nil
 	}
 }
 
 // sourceManager 按源独立管理四个远端弹幕源适配器的生命周期，实现 source.Provider 供 source.Registry 使用。
-// 构造时不执行任何数据库或网络 IO，首次访问时按需初始化。
+// 启动时用初始内存快照构造全部 4 个适配器（零数据库/网络 IO），并订阅各自配置组的变更通知原地原子重建。
 type sourceManager struct {
-	bilibili   managedSourceSlot[config.Bilibili]
-	bahamut    managedSourceSlot[config.Bahamut]
-	animeko    managedSourceSlot[config.Animeko]
-	dandanplay managedSourceSlot[config.DandanplaySource]
+	bilibili   managedSourceSlot
+	bahamut    managedSourceSlot
+	animeko    managedSourceSlot
+	dandanplay managedSourceSlot
 }
 
 var _ source.Provider = (*sourceManager)(nil)
 
-func newSourceManager(reader sourceSettingsReader, log *slog.Logger, factory SourceAdapterFactory) *sourceManager {
+func newSourceManager(settings *settingssvc.Service, log *slog.Logger, factory SourceAdapterFactory) *sourceManager {
 	f := factory.withDefaults()
-	return &sourceManager{
-		bilibili: managedSourceSlot[config.Bilibili]{
-			load:  reader.SourceBilibili,
-			build: func(cfg config.Bilibili) source.Adapter { return f.NewBilibili(cfg, log) },
-		},
-		bahamut: managedSourceSlot[config.Bahamut]{
-			load:  reader.SourceBahamut,
-			build: func(cfg config.Bahamut) source.Adapter { return f.NewBahamut(cfg, log) },
-		},
-		animeko: managedSourceSlot[config.Animeko]{
-			load:  reader.SourceAnimeko,
-			build: func(cfg config.Animeko) source.Adapter { return f.NewAnimeko(cfg, log) },
-		},
-		dandanplay: managedSourceSlot[config.DandanplaySource]{
-			load:  reader.SourceDandanplay,
-			build: func(cfg config.DandanplaySource) source.Adapter { return f.NewDandanplay(cfg, log) },
-		},
-	}
+	init := settings.Current().Sources
+
+	m := &sourceManager{}
+	m.bilibili.swap(f.NewBilibili(init.Bilibili, log))
+	m.bahamut.swap(f.NewBahamut(init.Bahamut, log))
+	m.animeko.swap(f.NewAnimeko(init.Animeko, log))
+	m.dandanplay.swap(f.NewDandanplay(init.Dandanplay, log))
+
+	settings.Subscribe(settingssvc.GroupSourceBilibili, func(snap settingssvc.Snapshot) {
+		m.bilibili.swap(f.NewBilibili(snap.Sources.Bilibili, log))
+	})
+	settings.Subscribe(settingssvc.GroupSourceBahamut, func(snap settingssvc.Snapshot) {
+		m.bahamut.swap(f.NewBahamut(snap.Sources.Bahamut, log))
+	})
+	settings.Subscribe(settingssvc.GroupSourceAnimeko, func(snap settingssvc.Snapshot) {
+		m.animeko.swap(f.NewAnimeko(snap.Sources.Animeko, log))
+	})
+	settings.Subscribe(settingssvc.GroupSourceDandanplay, func(snap settingssvc.Snapshot) {
+		m.dandanplay.swap(f.NewDandanplay(snap.Sources.Dandanplay, log))
+	})
+	return m
 }
 
-func (m *sourceManager) Get(ctx context.Context, id string) (source.Adapter, error) {
+func (m *sourceManager) Get(id string) (source.Adapter, error) {
 	switch id {
 	case sourceIDBilibili:
-		return m.bilibili.get(ctx)
+		return m.bilibili.get(), nil
 	case sourceIDBahamut:
-		return m.bahamut.get(ctx)
+		return m.bahamut.get(), nil
 	case sourceIDAnimeko:
-		return m.animeko.get(ctx)
+		return m.animeko.get(), nil
 	case sourceIDDandanplay:
-		return m.dandanplay.get(ctx)
+		return m.dandanplay.get(), nil
 	default:
 		return nil, fmt.Errorf("%w: %q", source.ErrAdapterNotFound, id)
 	}
 }
 
-func (m *sourceManager) All(ctx context.Context) ([]source.Adapter, error) {
-	bili, err := m.bilibili.get(ctx)
-	if err != nil {
-		return nil, err
+func (m *sourceManager) All() []source.Adapter {
+	return []source.Adapter{
+		m.bilibili.get(),
+		m.bahamut.get(),
+		m.animeko.get(),
+		m.dandanplay.get(),
 	}
-	baha, err := m.bahamut.get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ani, err := m.animeko.get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	dd, err := m.dandanplay.get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return []source.Adapter{bili, baha, ani, dd}, nil
 }

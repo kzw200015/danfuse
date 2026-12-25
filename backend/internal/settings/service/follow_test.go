@@ -11,20 +11,15 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestUpdateFollow(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
+	svc := newBootstrappedSettings(t, pool)
 
 	var wakes atomic.Int32
-	svc.OnFollowUpdated(func() { wakes.Add(1) })
+	svc.Subscribe(settingssvc.GroupFollow, func(settingssvc.Snapshot) { wakes.Add(1) })
 
 	for _, next := range []config.Follow{
 		{ScanInterval: 30 * time.Second, CheckInterval: 6 * time.Hour},
@@ -35,11 +30,7 @@ func TestUpdateFollow(t *testing.T) {
 		if err := svc.UpdateFollow(t.Context(), next); err != nil {
 			t.Fatalf("UpdateFollow(%+v) = %v", next, err)
 		}
-		got, err := svc.Follow(t.Context())
-		if err != nil {
-			t.Fatalf("Follow: %v", err)
-		}
-		if got != next {
+		if got := svc.Follow(); got != next {
 			t.Errorf("Follow() = %+v, want %+v", got, next)
 		}
 		if wakes.Load() != before+1 {
@@ -70,11 +61,7 @@ func TestUpdateFollow(t *testing.T) {
 	if wakes.Load() != wakesBeforeInvalid {
 		t.Errorf("invalid updates triggered wake: got %d, want %d", wakes.Load(), wakesBeforeInvalid)
 	}
-	got, err := svc.Follow(t.Context())
-	if err != nil {
-		t.Fatalf("Follow: %v", err)
-	}
-	if got != wantKeep {
+	if got := svc.Follow(); got != wantKeep {
 		t.Errorf("invalid updates mutated follow to %+v, want %+v", got, wantKeep)
 	}
 }

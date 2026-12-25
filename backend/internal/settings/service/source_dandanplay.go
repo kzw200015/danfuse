@@ -45,16 +45,23 @@ func (s *Service) UpdateSourceDandanplay(ctx context.Context, p UpdateSourceDand
 		appSecret = &trimmed
 	}
 
-	if err := s.q.UpdateSourceDandanplaySettings(ctx, dao.UpdateSourceDandanplaySettingsParams{
-		AppID:       appID,
-		AppSecret:   appSecret,
-		WithRelated: p.WithRelated,
-		BaseUrl:     baseURL,
-		RateLimitMs: p.RateLimit.Milliseconds(),
-		Proxy:       proxy,
-		UpdatedAt:   time.Now(),
-	}); err != nil {
-		return fmt.Errorf("update source_dandanplay_settings: %w", err)
-	}
-	return nil
+	return s.updateLocked(func(next *Snapshot) error {
+		if err := s.q.UpdateSourceDandanplaySettings(ctx, dao.UpdateSourceDandanplaySettingsParams{
+			AppID:       appID,
+			AppSecret:   appSecret,
+			WithRelated: p.WithRelated,
+			BaseUrl:     baseURL,
+			RateLimitMs: p.RateLimit.Milliseconds(),
+			Proxy:       proxy,
+			UpdatedAt:   time.Now(),
+		}); err != nil {
+			return fmt.Errorf("update source_dandanplay_settings: %w", err)
+		}
+		updated, err := loadSourceDandanplay(ctx, s.q)
+		if err != nil {
+			return err
+		}
+		next.Sources.Dandanplay = updated
+		return nil
+	})
 }

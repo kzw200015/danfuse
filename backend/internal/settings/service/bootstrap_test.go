@@ -56,16 +56,10 @@ func TestBootstrapEmptyDBWritesDefaults(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	var logBuf testenv.LockedBuffer
-	svc := settingssvc.NewService(pool, testenv.SlogTo(&logBuf))
-
 	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap() error = %v", err)
-	}
-
-	got, err := svc.Snapshot(t.Context())
+	got, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.SlogTo(&logBuf))
 	if err != nil {
-		t.Fatalf("Snapshot() error = %v", err)
+		t.Fatalf("Bootstrap() error = %v", err)
 	}
 	want := settingssvc.Snapshot{
 		ChConvert:      chconvert.PolicyFollow,
@@ -157,14 +151,9 @@ danmaku_file:
 	}
 
 	var logBuf testenv.LockedBuffer
-	svc := settingssvc.NewService(pool, testenv.SlogTo(&logBuf))
-	if err := svc.Bootstrap(t.Context(), cfg); err != nil {
-		t.Fatalf("Bootstrap() error = %v", err)
-	}
-
-	got, err := svc.Snapshot(t.Context())
+	got, err := settingssvc.Bootstrap(t.Context(), pool, cfg, testenv.SlogTo(&logBuf))
 	if err != nil {
-		t.Fatalf("Snapshot() error = %v", err)
+		t.Fatalf("Bootstrap() error = %v", err)
 	}
 	want := settingssvc.Snapshot{
 		ChConvert:  chconvert.PolicySimplified,
@@ -213,28 +202,20 @@ danmaku_file:
 func TestBootstrapSyncIntervalDecoupledFromCatalogSource(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
 
 	cfg := config.Defaults()
 	cfg.CatalogSource.Kind = ""
 	cfg.Sync.Interval = 12 * time.Hour
 
-	if err := svc.Bootstrap(t.Context(), &cfg); err != nil {
+	snap, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testenv.Logger(t))
+	if err != nil {
 		t.Fatalf("Bootstrap() error = %v", err)
 	}
-	syncCfg, err := svc.Sync(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	if snap.Sync.Interval != 12*time.Hour {
+		t.Errorf("sync.interval = %v, want 12h", snap.Sync.Interval)
 	}
-	if syncCfg.Interval != 12*time.Hour {
-		t.Errorf("sync.interval = %v, want 12h", syncCfg.Interval)
-	}
-	cs, err := svc.CatalogSource(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cs.Kind != "" {
-		t.Errorf("catalog_source.kind = %q, want empty", cs.Kind)
+	if snap.CatalogSource.Kind != "" {
+		t.Errorf("catalog_source.kind = %q, want empty", snap.CatalogSource.Kind)
 	}
 	testenv.AssertInvariants(t, pool)
 }
@@ -242,13 +223,12 @@ func TestBootstrapSyncIntervalDecoupledFromCatalogSource(t *testing.T) {
 func TestBootstrapFirstRunFailsFastOnInvalidLegacyConfig(t *testing.T) {
 	t.Run("残缺 Jellyfin 配置首次迁库 fail-fast", func(t *testing.T) {
 		pool := dbtest.Pool(t)
-		svc := settingssvc.NewService(pool, testenv.Logger(t))
 
 		cfg := config.Defaults()
 		cfg.CatalogSource.Kind = config.KindJellyfin
 		// 缺少 url / api_key / libraries
 
-		err := svc.Bootstrap(t.Context(), &cfg)
+		_, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testenv.Logger(t))
 		if err == nil || !strings.Contains(err.Error(), "catalog_source.jellyfin.url") {
 			t.Fatalf("Bootstrap() err = %v, want containing catalog_source.jellyfin.url", err)
 		}
@@ -267,8 +247,7 @@ func TestBootstrapFirstRunFailsFastOnInvalidLegacyConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load() unexpected error = %v", err)
 		}
-		svc := settingssvc.NewService(pool, testenv.Logger(t))
-		if err := svc.Bootstrap(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "sync") {
+		if _, err := settingssvc.Bootstrap(t.Context(), pool, cfg, testenv.Logger(t)); err == nil || !strings.Contains(err.Error(), "sync") {
 			t.Fatalf("Bootstrap() err = %v, want sync decode error", err)
 		}
 	})
@@ -283,8 +262,7 @@ func TestBootstrapFirstRunFailsFastOnInvalidLegacyConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load() unexpected error = %v", err)
 		}
-		svc := settingssvc.NewService(pool, testenv.Logger(t))
-		err = svc.Bootstrap(t.Context(), cfg)
+		_, err = settingssvc.Bootstrap(t.Context(), pool, cfg, testenv.Logger(t))
 		if err == nil || !strings.Contains(err.Error(), "sources.bahamut.proxy") {
 			t.Fatalf("Bootstrap() err = %v, want sources.bahamut.proxy error", err)
 		}
@@ -315,12 +293,9 @@ func TestBootstrapExistingRowsIgnoreBrokenLegacyAndWarnOnceWithoutSecrets(t *tes
 		},
 	}
 	initial.Sync = config.Sync{Interval: 24 * time.Hour, KeepRuns: 20}
-	if err := settingssvc.NewService(pool, testenv.Logger(t)).Bootstrap(t.Context(), &initial); err != nil {
-		t.Fatalf("initial Bootstrap() error = %v", err)
-	}
-	wantSnapshot, err := settingssvc.NewService(pool, testenv.Logger(t)).Snapshot(t.Context())
+	wantSnapshot, err := settingssvc.Bootstrap(t.Context(), pool, &initial, testenv.Logger(t))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("initial Bootstrap() error = %v", err)
 	}
 
 	// 第二次重启：环境变量残留残缺/非法的旧配置及新敏感凭据，以及一个空占位环境变量
@@ -346,16 +321,12 @@ func TestBootstrapExistingRowsIgnoreBrokenLegacyAndWarnOnceWithoutSecrets(t *tes
 
 	var logBuf testenv.LockedBuffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	svc := settingssvc.NewService(pool, logger)
-	if err := svc.Bootstrap(t.Context(), reloadedCfg); err != nil {
+	gotSnapshot, err := settingssvc.Bootstrap(t.Context(), pool, reloadedCfg, logger)
+	if err != nil {
 		t.Fatalf("second Bootstrap() should ignore residual broken legacy config, got %v", err)
 	}
 
 	// 数据库值必须原封不动
-	gotSnapshot, err := svc.Snapshot(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
 	if diff := cmp.Diff(wantSnapshot, gotSnapshot); diff != "" {
 		t.Errorf("DB snapshot changed on restart (-want +got):\n%s", diff)
 	}
@@ -397,13 +368,12 @@ func TestBootstrapExistingRowsIgnoreBrokenLegacyAndWarnOnceWithoutSecrets(t *tes
 func TestBootstrapPerTableIndependenceAndChConvertFallback(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
 
 	// 先初始化自定义设置
 	custom := config.Defaults()
 	custom.Sync.KeepRuns = 42
 	custom.Sources.Animeko.RateLimit = 750 * time.Millisecond
-	if err := svc.Bootstrap(t.Context(), &custom); err != nil {
+	if _, err := settingssvc.Bootstrap(t.Context(), pool, &custom, testenv.Logger(t)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -413,32 +383,21 @@ func TestBootstrapPerTableIndependenceAndChConvertFallback(t *testing.T) {
 	}
 
 	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
+	snap, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.Logger(t))
+	if err != nil {
 		t.Fatalf("Bootstrap() error = %v", err)
 	}
 
 	// 已有表保持原值
-	syncCfg, err := svc.Sync(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if syncCfg.KeepRuns != 42 {
-		t.Errorf("sync.keep_runs = %d, want 42 (unchanged)", syncCfg.KeepRuns)
+	if snap.Sync.KeepRuns != 42 {
+		t.Errorf("sync.keep_runs = %d, want 42 (unchanged)", snap.Sync.KeepRuns)
 	}
 	// 缺失表补写入默认值
-	animeko, err := svc.SourceAnimeko(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	if snap.Sources.Animeko.RateLimit != defaults.Sources.Animeko.RateLimit {
+		t.Errorf("animeko.rate_limit = %v, want default %v", snap.Sources.Animeko.RateLimit, defaults.Sources.Animeko.RateLimit)
 	}
-	if animeko.RateLimit != defaults.Sources.Animeko.RateLimit {
-		t.Errorf("animeko.rate_limit = %v, want default %v", animeko.RateLimit, defaults.Sources.Animeko.RateLimit)
-	}
-	policy, err := svc.ChConvertPolicy(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if policy != chconvert.PolicyFollow {
-		t.Errorf("ch_convert policy = %q, want %q", policy, chconvert.PolicyFollow)
+	if snap.ChConvert != chconvert.PolicyFollow {
+		t.Errorf("ch_convert policy = %q, want %q", snap.ChConvert, chconvert.PolicyFollow)
 	}
 	testenv.AssertInvariants(t, pool)
 }
@@ -472,9 +431,9 @@ func TestBootstrapConcurrentIdempotent(t *testing.T) {
 			}
 			cfg.Sync.KeepRuns = int32(10 + idx)
 
-			svc := settingssvc.NewService(pool, testenv.Logger(t))
 			<-ready
-			errs <- svc.Bootstrap(context.Background(), &cfg)
+			_, err := settingssvc.Bootstrap(context.Background(), pool, &cfg, testenv.Logger(t))
+			errs <- err
 		}(i)
 	}
 	close(ready)
@@ -488,9 +447,9 @@ func TestBootstrapConcurrentIdempotent(t *testing.T) {
 	}
 
 	// 验证最终数据库完整可读且严格满足目录源主子表 1:1 不变量
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	if _, err := svc.Snapshot(t.Context()); err != nil {
-		t.Fatalf("Snapshot() after concurrent bootstrap error = %v", err)
+	defaults := config.Defaults()
+	if _, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.Logger(t)); err != nil {
+		t.Fatalf("Bootstrap() after concurrent bootstrap error = %v", err)
 	}
 	testenv.AssertInvariants(t, pool)
 }

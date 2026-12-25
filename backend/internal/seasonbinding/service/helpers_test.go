@@ -92,10 +92,9 @@ func newSeasonEnvWithFollow(t *testing.T, pool *pgxpool.Pool, initialFollow conf
 	}
 	e := &seasonEnv{t: t, pool: pool, adapters: adapters}
 	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
-	e.settings = settingssvc.NewService(pool, logger)
 	cfg := config.Defaults()
 	cfg.Follow = initialFollow
-	if err := e.settings.Bootstrap(t.Context(), &cfg); err != nil {
+	if _, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, logger); err != nil {
 		t.Fatalf("Bootstrap settings: %v", err)
 	}
 	for _, n := range episodes {
@@ -105,16 +104,22 @@ func newSeasonEnvWithFollow(t *testing.T, pool *pgxpool.Pool, initialFollow conf
 	return e
 }
 
-// start 构造新的 seasonbinding.Service 并在后台运行，像重启了服务。
+// start 构造新的 settings.Service 与 seasonbinding.Service 并在后台运行，像重启了服务。
 func (e *seasonEnv) start() {
 	sources := source.NewRegistry(e.adapters...)
 	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
+	defaults := config.Defaults()
+	snap, err := settingssvc.Bootstrap(e.t.Context(), e.pool, &defaults, logger)
+	if err != nil {
+		e.t.Fatalf("Bootstrap settings on start: %v", err)
+	}
 	bg := background.NewManager()
+	e.settings = settingssvc.NewService(e.pool, bg, snap, logger)
 	e.bindingSvc = bindingsvc.NewService(e.pool, sources, bg, logger)
 	e.svc = service.NewService(e.pool, sources, e.bindingSvc, bg, e.settings.Follow, logger)
-	e.settings.OnFollowUpdated(e.svc.WakeFollow)
+	e.settings.Subscribe(settingssvc.GroupFollow, func(settingssvc.Snapshot) { e.svc.WakeFollow() })
 	e.catalogSvc = catalogsvc.NewService(e.pool, nil, e.bindingSvc, e.svc)
-	e.stop = testenv.StartBackground(e.t, bg, e.svc)
+	e.stop = testenv.StartBackground(e.t, bg, e.settings, e.svc)
 }
 
 // addEpisode 在第 1 季里新建一集，建出时间为现在（假时间），返回集 ID。

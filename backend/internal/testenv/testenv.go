@@ -58,17 +58,18 @@ func New(t testing.TB, adapters ...source.Adapter) *Env {
 func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *Env {
 	t.Helper()
 	logger := Logger(t)
-	settings := settingssvc.NewService(pool, logger)
 	defaults := config.Defaults()
-	if err := settings.Bootstrap(t.Context(), &defaults); err != nil {
+	initialSettings, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, logger)
+	if err != nil {
 		t.Fatalf("bootstrap default settings: %v", err)
 	}
 	sources := source.NewRegistry(adapters...)
 	bg := background.NewManager()
 	t.Cleanup(bg.Shutdown) // 在关闭连接池之前停掉在途后台任务
+	settings := settingssvc.NewService(pool, bg, initialSettings, logger)
 	bindings := bindingsvc.NewService(pool, sources, bg, logger)
 	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, settings.Follow, logger)
-	settings.OnFollowUpdated(seasonBindings.WakeFollow)
+	settings.Subscribe(settingssvc.GroupFollow, func(settingssvc.Snapshot) { seasonBindings.WakeFollow() })
 	blockedWords := blockwordsvc.NewService(pool)
 	return &Env{
 		Pool:           pool,

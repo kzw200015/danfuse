@@ -745,18 +745,19 @@ func TestFollowHotReloadScanAndCheckInterval(t *testing.T) {
 			t.Fatalf("2h < 12h 不应检查合集：got %d, want %d", got, listsBeforePeer)
 		}
 
-		peerSettings := settingssvc.NewService(pool, testenv.Logger(t))
-		if err := peerSettings.UpdateFollow(t.Context(), config.Follow{
-			ScanInterval:  30 * time.Second,
-			CheckInterval: time.Hour,
-		}); err != nil {
-			t.Fatalf("peer update follow: %v", err)
+		if _, err := pool.Exec(t.Context(), `
+			UPDATE follow_settings
+			SET scan_interval_ms = $1, check_interval_ms = $2, updated_at = now()
+			WHERE id = 1`,
+			(30 * time.Second).Milliseconds(), time.Hour.Milliseconds(),
+		); err != nil {
+			t.Fatalf("peer sql update follow: %v", err)
 		}
-		// 最迟 1 分钟兜底检测到新配置并检查合集
-		time.Sleep(time.Minute)
+		// 经 settings:refresh 最迟 1 分钟自动感知新配置并检查合集
+		time.Sleep(settingssvc.RefreshInterval)
 		synctest.Wait()
 		if got := src.ListCount(); got != listsBeforePeer+1 {
-			t.Fatalf("多实例改库后 1 分钟兜底应触发检查：got %d, want %d", got, listsBeforePeer+1)
+			t.Fatalf("多实例改库后 1 分钟收敛应触发检查：got %d, want %d", got, listsBeforePeer+1)
 		}
 
 		// 兜底切换为 30s 扫描间隔后，新集在 30s 内补建

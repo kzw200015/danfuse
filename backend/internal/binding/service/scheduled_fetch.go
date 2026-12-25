@@ -15,7 +15,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 )
 
-// scheduledFetchScanInterval 定时拉取的扫描与配置兜底间隔：到期的绑定或多实例配置变更最迟过这么久生效。
+// scheduledFetchScanInterval 定时拉取开启时的到期扫描间隔：到期的绑定最迟过这么久被拉取。
 // 不设配置项：与 scheduled_fetch.interval 相比只是一点延迟，没有调它的理由。
 const scheduledFetchScanInterval = time.Minute
 
@@ -29,16 +29,16 @@ const (
 // ScheduledFetchService 定时拉取：能重新拉取的绑定，建出后 scheduled_fetch.window 之内，
 // 距上次尝试拉取满 scheduled_fetch.interval 时自动重新拉取，不论绑定是手动建的还是补建出的，与追更无关。
 //
-// Start 向中心后台任务管理器注册常驻调度循环：结合本机 Wake 信号与最长 scheduledFetchScanInterval 兜底
-// 实时读取最新规则。window == 0 时跳过拉取保持休眠；window > 0 时将单轮实际拉取投递为固定 ID 的独立子任务
-// （同实例由 Manager 防重入不重叠、多实例继续由 database.LeaseScheduledFetch 互斥），配置热重载不打断在途拉取；
-// 服务关闭时 Manager 取消全部子任务并等待收尾。
+// Start 向中心后台任务管理器注册常驻调度循环：同步读取内存中的最新规则，并订阅配置变更经 Wake 立即唤醒。
+// window == 0 时彻底休眠不启定时器；window > 0 时每隔 scheduledFetchScanInterval 扫描到期绑定，
+// 将单轮实际拉取投递为固定 ID 的独立子任务（同实例由 Manager 防重入不重叠、多实例继续由 database.LeaseScheduledFetch 互斥），
+// 配置热重载不打断在途拉取；服务关闭时 Manager 取消全部子任务并等待收尾。
 type ScheduledFetchService struct {
 	pool     *pgxpool.Pool // 拿定时拉取的租约
 	q        *dao.Queries
 	bindings *Service // 复用它的 refetch
 	bg       *background.Manager
-	loadRule func(context.Context) (config.ScheduledFetch, error)
+	loadRule func() config.ScheduledFetch
 	wake     chan struct{}
 	logger   *slog.Logger
 }
@@ -47,7 +47,7 @@ func NewScheduledFetchService(
 	pool *pgxpool.Pool,
 	bindings *Service,
 	bg *background.Manager,
-	loadRule func(context.Context) (config.ScheduledFetch, error),
+	loadRule func() config.ScheduledFetch,
 	logger *slog.Logger,
 ) *ScheduledFetchService {
 	if loadRule == nil {
@@ -78,44 +78,55 @@ func (s *ScheduledFetchService) Wake() {
 }
 
 func (s *ScheduledFetchService) run(ctx context.Context) {
-	timer := time.NewTimer(scheduledFetchScanInterval)
-	defer timer.Stop()
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+		if s.loadRule().Window == 0 {
+			// 定时拉取关闭时彻底休眠，等待配置变更经 Wake 唤醒或服务退出
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.wake:
+				if ctx.Err() != nil {
+					return
+				}
+				s.triggerScan(ctx)
+			}
+			continue
+		}
+
+		if timer == nil {
+			timer = time.NewTimer(scheduledFetchScanInterval)
+		} else {
+			timer.Reset(scheduledFetchScanInterval)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
 		case <-s.wake:
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
+			timer.Stop()
 		}
 		if ctx.Err() != nil {
 			return
 		}
 		s.triggerScan(ctx)
-		if ctx.Err() != nil {
-			return
-		}
-		timer.Reset(scheduledFetchScanInterval)
 	}
 }
 
 func (s *ScheduledFetchService) triggerScan(ctx context.Context) {
-	rule, err := s.loadRule(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.logger.ErrorContext(ctx, "load scheduled fetch settings failed", "error", err)
-		}
-		return
-	}
+	rule := s.loadRule()
 	if rule.Window == 0 || ctx.Err() != nil {
 		return
 	}
-	err = s.bg.Add(scheduledFetchRunTaskID, func(taskCtx context.Context) {
+	err := s.bg.Add(scheduledFetchRunTaskID, func(taskCtx context.Context) {
 		s.scan(taskCtx, rule)
 	})
 	if err != nil && !errors.Is(err, background.ErrTaskExists) && !errors.Is(err, background.ErrStopped) && ctx.Err() == nil {
