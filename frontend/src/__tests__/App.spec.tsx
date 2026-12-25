@@ -347,8 +347,13 @@ describe('设置页', () => {
     expect(within(catalogCard).getByText('番剧')).toBeInTheDocument()
     expect(within(catalogCard).getByText('电影')).toBeInTheDocument()
     expect(within(catalogCard).getByText('已配置')).toBeInTheDocument()
-    expect(await settingValue(page, '同步间隔')).toBe('每 24 小时')
-    expect(await settingValue(page, '保留记录')).toBe('20 次')
+    const syncCard = await within(page).findByRole('region', { name: '定时同步' })
+    expect(within(syncCard).getByRole('switch', { name: '开启定时同步' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(within(syncCard).getByLabelText('同步间隔')).toHaveValue('24')
+    expect(within(syncCard).getByLabelText('保留记录')).toHaveValue('20')
 
     const bili = await within(page).findByRole('region', { name: 'B 站' })
     expect(await settingValue(bili, '支持')).toBe('单集链接、合集链接')
