@@ -49,7 +49,7 @@ func (s *Service) Create(ctx context.Context, episodeID int64, link string) (Vie
 // CreateFromTarget 通过不透明分集目标创建绑定（搜索源与作品链接展开共用）：校验适配器与目标并还原规范化 Ref，
 // 随后复用存在性校验（404）、同源查重（409）、拉取与事务写入流程。
 func (s *Service) CreateFromTarget(ctx context.Context, episodeID int64, adapterID, target string) (View, error) {
-	adapter, err := s.sources.Get(adapterID)
+	adapter, err := s.sources.Get(ctx, adapterID)
 	if err != nil {
 		if errors.Is(err, source.ErrAdapterNotFound) {
 			return View{}, apierr.ErrBadRequest.WithMessage("找不到指定的弹幕源")
@@ -242,7 +242,7 @@ func (s *Service) refetch(ctx context.Context, lease *database.Lease, id int64, 
 	if b.Binding.Kind != KindRemote {
 		return 0, errNotRemoteBinding
 	}
-	adapter, err := s.remoteAdapter(b.Binding.ID, b.Adapter)
+	adapter, err := s.remoteAdapter(ctx, b.Binding.ID, b.Adapter)
 	if err != nil {
 		return 0, err
 	}
@@ -392,11 +392,11 @@ func durationInt32(d *int) *int32 {
 }
 
 // remoteAdapter 取远端绑定的适配器；适配器没有注册时返回错误，调用方按服务器内部错误处理。
-func (s *Service) remoteAdapter(bindingID int64, adapterID *string) (source.Adapter, error) {
+func (s *Service) remoteAdapter(ctx context.Context, bindingID int64, adapterID *string) (source.Adapter, error) {
 	if adapterID == nil {
 		return nil, fmt.Errorf("binding %d: remote binding has no adapter", bindingID)
 	}
-	adapter, err := s.sources.Get(*adapterID)
+	adapter, err := s.sources.Get(ctx, *adapterID)
 	if err != nil {
 		return nil, fmt.Errorf("binding %d: %w", bindingID, err)
 	}

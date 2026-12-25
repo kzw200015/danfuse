@@ -1,9 +1,11 @@
 package apitest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -18,10 +20,12 @@ import (
 	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -478,7 +482,7 @@ func TestChConvertHotEffectOnDandanAndMergedExport(t *testing.T) {
 
 	srv := newServer(app.Handlers{
 		Settings:  settingshandler.NewHandler(env.Settings, source.NewRegistry(bahaAdapter, biliAdapter)),
-		Binding:   bindinghandler.NewHandler(env.Bindings, config.Defaults().DanmakuFile),
+		Binding:   bindinghandler.NewHandler(env.Bindings, env.Settings.DanmakuFile),
 		BlockWord: blockwordhandler.NewHandler(env.BlockedWords),
 		Export:    exporthandler.NewHandler(env.Export),
 		Dandan:    dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, slog.New(slog.DiscardHandler)),
@@ -826,4 +830,297 @@ func TestResolveSourceLink(t *testing.T) {
 			{http.MethodPost, "/api/sources/resolve-link", `{"link":"list/x","adapter":"broken"}`, http.StatusBadGateway, "上游异常"},
 		})
 	})
+}
+
+func TestSettingsSourceBilibiliAPI(t *testing.T) {
+	t.Parallel()
+	const secretCookie = "9f8e7d6c%2C1799999999%2C12345*b2"
+	env := testenv.New(t)
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry(
+			fakeAuthAdapter{id: "bilibili", name: "B 站", auth: &source.AuthStatus{Configured: false}},
+		)),
+	}, nil)
+
+	// 1. 设置新 SESSDATA 与参数：返回完整最新系统设置且绝不回传明文
+	_, _, data := call(t, srv, http.MethodPut, "/api/settings/sources/bilibili",
+		`{"sessdata":"`+secretCookie+`","requestsPerSecond":1.5,"burst":4,"fetchConcurrency":6,"requestTimeout":12.5}`,
+		http.StatusOK)
+	if strings.Contains(string(data), secretCookie) {
+		t.Fatalf("PUT /api/settings/sources/bilibili 响应泄露了 SESSDATA：%s", string(data))
+	}
+	wantBili := `[{
+		"id": "bilibili",
+		"name": "B 站",
+		"capabilities": {"link": false, "collectionLink": false, "search": false},
+		"auth": {"configured": false, "checkable": true},
+		"bilibili": {
+			"sessdataConfigured": true,
+			"requestsPerSecond": 1.5,
+			"burst": 4,
+			"fetchConcurrency": 6,
+			"requestTimeout": 12.5
+		}
+	}]`
+	testutil.AssertJSON(t, decodeObject(t, data)["sources"], wantBili)
+
+	// 2. 省略 sessdata 与传 sessdata: null 均保持已保存的 SESSDATA 不变
+	for _, body := range []string{
+		`{"requestsPerSecond":2,"burst":5,"fetchConcurrency":8,"requestTimeout":15}`,
+		`{"sessdata":null,"requestsPerSecond":2.5,"burst":6,"fetchConcurrency":9,"requestTimeout":20}`,
+	} {
+		_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bilibili", body, http.StatusOK)
+		if !strings.Contains(string(decodeObject(t, data)["sources"]), `"sessdataConfigured":true`) {
+			t.Fatalf("保持原值更新后 sessdataConfigured 不为 true：%s", data)
+		}
+	}
+	stored, err := env.Settings.SourceBilibili(t.Context())
+	if err != nil {
+		t.Fatalf("SourceBilibili: %v", err)
+	}
+	if stored.Sessdata != secretCookie {
+		t.Fatalf("省略/null 更新不应改动库内 sessdata，got %q", stored.Sessdata)
+	}
+
+	// 3. 传空串显式清空 SESSDATA
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bilibili",
+		`{"sessdata":"","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`,
+		http.StatusOK)
+	if !strings.Contains(string(decodeObject(t, data)["sources"]), `"sessdataConfigured":false`) {
+		t.Fatalf("清空后 sessdataConfigured 不为 false：%s", data)
+	}
+	stored, err = env.Settings.SourceBilibili(t.Context())
+	if err != nil {
+		t.Fatalf("SourceBilibili: %v", err)
+	}
+	if stored.Sessdata != "" {
+		t.Fatalf("清空后库内 sessdata 应为空，got %q", stored.Sessdata)
+	}
+
+	// 4. 参数边界校验返回 400 且错误消息绝不回显非法 SESSDATA 值
+	const badSecret = "bad-secret;value=1"
+	badRec := serve(t, srv, http.MethodPut, "/api/settings/sources/bilibili",
+		`{"sessdata":"`+badSecret+`","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("bad sessdata status = %d, want 400, body = %s", badRec.Code, badRec.Body)
+	}
+	if strings.Contains(badRec.Body.String(), badSecret) {
+		t.Errorf("错误响应泄露了非法 SESSDATA：%s", badRec.Body.String())
+	}
+
+	assertAPIErrors(t, srv, []apiError{
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"sessdata":"a b","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidBilibiliSessdataMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, "缺少 requestsPerSecond 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":0,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":-1,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, "缺少 burst 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":0,"fetchConcurrency":10,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidBurstMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"requestTimeout":10}`, http.StatusBadRequest, "缺少 fetchConcurrency 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":0,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidFetchConcurrencyMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10}`, http.StatusBadRequest, "缺少 requestTimeout 参数"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":-5}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":0.0001}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":"fast"}`, http.StatusBadRequest, "请求参数错误"},
+	})
+}
+
+func TestSettingsDanmakuFileAPI(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry()),
+	}, nil)
+
+	// 正常保存返回最新完整 Settings
+	_, _, data := call(t, srv, http.MethodPut, "/api/settings/danmaku-file", `{
+		"maxFiles": 12,
+		"maxFileMb": 3,
+		"maxUploadMb": 24,
+		"seasonMaxFiles": 120,
+		"seasonMaxUploadMb": 180
+	}`, http.StatusOK)
+	obj := decodeObject(t, data)
+	testutil.AssertJSON(t, obj["danmakuFile"], `{
+		"extensions": [".xml", ".json"],
+		"maxFiles": 12,
+		"maxFileMb": 3,
+		"maxUploadMb": 24,
+		"seasonMaxFiles": 120,
+		"seasonMaxUploadMb": 180
+	}`)
+	testutil.AssertJSON(t, obj["chConvert"], `"follow"`)
+
+	// GET /api/settings 同样读到最新落库值
+	_, _, got := call(t, srv, http.MethodGet, "/api/settings", "", http.StatusOK)
+	testutil.AssertJSON(t, decodeObject(t, got)["danmakuFile"], `{
+		"extensions": [".xml", ".json"],
+		"maxFiles": 12,
+		"maxFileMb": 3,
+		"maxUploadMb": 24,
+		"seasonMaxFiles": 120,
+		"seasonMaxUploadMb": 180
+	}`)
+
+	// 校验边界：缺字段、0、负数、小数、字符串、超大值、非法 JSON 均返回 400
+	assertAPIErrors(t, srv, []apiError{
+		{http.MethodPut, "/api/settings/danmaku-file", `{}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":0,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":0,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":0,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":0,"seasonMaxUploadMb":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":-5}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":2147483648,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1.5,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, "请求参数错误"},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":"1","maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, "请求参数错误"},
+		{http.MethodPut, "/api/settings/danmaku-file", `{`, http.StatusBadRequest, "请求参数错误"},
+	})
+}
+
+// TestDanmakuFileLimitsHotEffect 验证通过 PUT /api/settings/danmaku-file 修改上传上限后，
+// 单集上传（CreateFromFiles）、追加文件（AppendFiles）、新建文件夹季绑定（CreateFolder）
+// 与保存文件夹季绑定（SaveFolder）四个接口无需重启即刻按最新上限放行或拒绝。
+func TestDanmakuFileLimitsHotEffect(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	seedCatalog(t, env.Pool)
+
+	srv := newServer(app.Handlers{
+		Settings:      settingshandler.NewHandler(env.Settings, source.NewRegistry()),
+		Binding:       bindinghandler.NewHandler(env.Bindings, env.Settings.DanmakuFile),
+		SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, env.Settings.DanmakuFile),
+	}, nil)
+
+	setLimits := func(maxFiles int, maxFileMB, maxUploadMB int64, seasonMaxFiles int, seasonMaxUploadMB int64) {
+		t.Helper()
+		body := fmt.Sprintf(
+			`{"maxFiles":%d,"maxFileMb":%d,"maxUploadMb":%d,"seasonMaxFiles":%d,"seasonMaxUploadMb":%d}`,
+			maxFiles, maxFileMB, maxUploadMB, seasonMaxFiles, seasonMaxUploadMB,
+		)
+		call(t, srv, http.MethodPut, "/api/settings/danmaku-file", body, http.StatusOK)
+	}
+
+	// 约 700 KiB 的合法 XML 文件：单份 <= 1 MB，2 份合计 > 1 MB（约 1.4 MB）
+	xmlOfSize := func(name string, approxBytes int, dmid string) danmakufile.File {
+		base := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><i><d p="1.5,1,25,16777215,1700000000,0,u1,%s">`, dmid)
+		tail := `</d></i>`
+		padLen := max(approxBytes-len(base)-len(tail), 1)
+		return danmakufile.File{
+			Name: name,
+			Data: append(append([]byte(base), bytes.Repeat([]byte("a"), padLen)...), []byte(tail)...),
+		}
+	}
+
+	// 1. 单集上传（CreateFromFiles）：调小为最多 1 份 / 单份 1 MB / 合计 1 MB
+	setLimits(1, 1, 1, 1, 1)
+	if msg, _ := upload(t, srv, "/api/episodes/2/file-bindings",
+		[]danmakufile.File{danmakuXML("a.xml", "1"), danmakuXML("b.xml", "2")},
+		http.StatusBadRequest); msg != "一次最多上传 1 份文件" {
+		t.Errorf("CreateFromFiles 份数超限 message = %q", msg)
+	}
+	over1MB := xmlOfSize("over1mb.xml", 1<<20+128, "10")
+	if msg, _ := upload(t, srv, "/api/episodes/2/file-bindings",
+		[]danmakufile.File{over1MB},
+		http.StatusBadRequest); msg != "「over1mb.xml」超过 1 MB" {
+		t.Errorf("CreateFromFiles 单份超限 message = %q", msg)
+	}
+
+	// 调大份数到 2 份但合计仍 1 MB：两份各 700 KiB 触发 413 合计超限
+	setLimits(2, 1, 1, 2, 1)
+	partA := xmlOfSize("partA.xml", 700<<10, "11")
+	partB := xmlOfSize("partB.xml", 700<<10, "12")
+	if msg, _ := upload(t, srv, "/api/episodes/2/file-bindings",
+		[]danmakufile.File{partA, partB},
+		http.StatusRequestEntityTooLarge); msg != "一次上传的文件合计不能超过 1 MB" {
+		t.Errorf("CreateFromFiles 合计超限 message = %q", msg)
+	}
+
+	// 调大合计到 2 MB：同一批两份 700 KiB 文件立即放行 201
+	setLimits(2, 1, 2, 2, 1)
+	_, createdData := upload(t, srv, "/api/episodes/2/file-bindings",
+		[]danmakufile.File{partA, partB},
+		http.StatusCreated)
+	var createdBinding struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(createdData, &createdBinding); err != nil || createdBinding.ID == 0 {
+		t.Fatalf("CreateFromFiles decode: %s (%v)", createdData, err)
+	}
+	appendURL := fmt.Sprintf("/api/bindings/%d/files", createdBinding.ID)
+
+	// 2. 追加文件（AppendFiles）：再次调小为 1 份 / 1 MB，立即拒绝 2 份和超 1 MB 合计
+	setLimits(1, 1, 1, 1, 1)
+	if msg, _ := upload(t, srv, appendURL,
+		[]danmakufile.File{danmakuXML("c.xml", "13"), danmakuXML("d.xml", "14")},
+		http.StatusBadRequest); msg != "一次最多上传 1 份文件" {
+		t.Errorf("AppendFiles 份数超限 message = %q", msg)
+	}
+	setLimits(2, 1, 1, 1, 1)
+	if msg, _ := upload(t, srv, appendURL,
+		[]danmakufile.File{xmlOfSize("c.xml", 700<<10, "15"), xmlOfSize("d.xml", 700<<10, "16")},
+		http.StatusRequestEntityTooLarge); msg != "一次上传的文件合计不能超过 1 MB" {
+		t.Errorf("AppendFiles 合计超限 message = %q", msg)
+	}
+	// 调大合计到 2 MB：追加放行 200
+	setLimits(2, 1, 2, 1, 1)
+	upload(t, srv, appendURL,
+		[]danmakufile.File{xmlOfSize("c.xml", 700<<10, "15"), xmlOfSize("d.xml", 700<<10, "16")},
+		http.StatusOK)
+
+	// 3. 新建文件夹季绑定（CreateFolder）：按季上限 1 份 / 单份 1 MB / 合计 1 MB
+	form := map[string]string{"form": `{` + folderRules(1) + `}`}
+	setLimits(50, 1, 50, 1, 1)
+	if msg, _ := sendMultipart(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/folder",
+		[]danmakufile.File{danmakuXML("星海旅人/01.xml", "21"), danmakuXML("星海旅人/02.xml", "22")},
+		form, http.StatusBadRequest); msg != "一次最多上传 1 份文件" {
+		t.Errorf("CreateFolder 份数超限 message = %q", msg)
+	}
+	if msg, _ := sendMultipart(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/folder",
+		[]danmakufile.File{xmlOfSize("星海旅人/01.xml", 1<<20+128, "23")},
+		form, http.StatusBadRequest); msg != "「星海旅人/01.xml」超过 1 MB" {
+		t.Errorf("CreateFolder 单份超限 message = %q", msg)
+	}
+
+	setLimits(50, 1, 50, 2, 1)
+	folderA := xmlOfSize("星海旅人/01.xml", 700<<10, "24")
+	folderB := xmlOfSize("星海旅人/02.xml", 700<<10, "25")
+	if msg, _ := sendMultipart(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/folder",
+		[]danmakufile.File{folderA, folderB},
+		form, http.StatusRequestEntityTooLarge); msg != "一次上传的文件合计不能超过 1 MB" {
+		t.Errorf("CreateFolder 合计超限 message = %q", msg)
+	}
+
+	// 调大按季合计到 2 MB：新建文件夹季绑定立即放行 201
+	setLimits(50, 1, 50, 2, 2)
+	_, folderCreated := sendMultipart(t, srv, http.MethodPost, "/api/seasons/1/season-bindings/folder",
+		[]danmakufile.File{folderA, folderB},
+		form, http.StatusCreated)
+	var createdSB struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(folderCreated, &createdSB); err != nil || createdSB.ID == 0 {
+		t.Fatalf("CreateFolder decode: %s (%v)", folderCreated, err)
+	}
+	saveFolderURL := fmt.Sprintf("/api/season-bindings/%d/folder", createdSB.ID)
+
+	// 4. 保存文件夹季绑定（SaveFolder）：调小按季上限后立即拒绝，调大后放行 200
+	setLimits(50, 1, 50, 1, 1)
+	if msg, _ := sendMultipart(t, srv, http.MethodPut, saveFolderURL,
+		[]danmakufile.File{danmakuXML("星海旅人 BD/01.xml", "31"), danmakuXML("星海旅人 BD/02.xml", "32")},
+		form, http.StatusBadRequest); msg != "一次最多上传 1 份文件" {
+		t.Errorf("SaveFolder 份数超限 message = %q", msg)
+	}
+	setLimits(50, 1, 50, 2, 1)
+	bdA := xmlOfSize("星海旅人 BD/01.xml", 700<<10, "33")
+	bdB := xmlOfSize("星海旅人 BD/02.xml", 700<<10, "34")
+	if msg, _ := sendMultipart(t, srv, http.MethodPut, saveFolderURL,
+		[]danmakufile.File{bdA, bdB},
+		form, http.StatusRequestEntityTooLarge); msg != "一次上传的文件合计不能超过 1 MB" {
+		t.Errorf("SaveFolder 合计超限 message = %q", msg)
+	}
+	setLimits(50, 1, 50, 2, 2)
+	sendMultipart(t, srv, http.MethodPut, saveFolderURL,
+		[]danmakufile.File{bdA, bdB},
+		form, http.StatusOK)
 }

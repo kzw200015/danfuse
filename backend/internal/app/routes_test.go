@@ -120,8 +120,8 @@ func TestBodyLimitAndUploadBypass(t *testing.T) {
 	discard := slog.New(slog.DiscardHandler)
 	h := Handlers{
 		BlockWord:     blockwordhandler.NewHandler(nil),
-		SeasonBinding: seasonbindinghandler.NewHandler(nil, config.Defaults().DanmakuFile),
-		Binding:       bindinghandler.NewHandler(nil, config.Defaults().DanmakuFile),
+		SeasonBinding: seasonbindinghandler.NewHandler(nil, seasonbindinghandler.StaticUploadLimits(config.Defaults().DanmakuFile)),
+		Binding:       bindinghandler.NewHandler(nil, bindinghandler.StaticUploadLimits(config.Defaults().DanmakuFile)),
 		Dandan:        dandanhandler.NewHandler(nil, dandanhandler.StaticToken(""), discard),
 	}
 	srv := server.New(config.Server{}, discard, h.Mounts(16), nil, h.ServerOptions())

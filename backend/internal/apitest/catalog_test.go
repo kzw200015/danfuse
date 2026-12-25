@@ -31,8 +31,8 @@ func catalogServer(t *testing.T, pool *pgxpool.Pool) *server.Server {
 	env := testenv.NewWithPool(t, pool, &fakeAdapter{})
 	return newServer(app.Handlers{
 		Catalog:       cataloghandler.NewHandler(env.Catalog),
-		Binding:       bindinghandler.NewHandler(env.Bindings, uploadLimits),
-		SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, uploadLimits),
+		Binding:       bindinghandler.NewHandler(env.Bindings, bindinghandler.StaticUploadLimits(uploadLimits)),
+		SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, seasonbindinghandler.StaticUploadLimits(uploadLimits)),
 	}, nil)
 }
 

@@ -94,6 +94,11 @@ func (a *Adapter) ID() string { return "bilibili" }
 // Name 展示给用户的来源名称。
 func (a *Adapter) Name() string { return "B 站" }
 
+// CloseIdleConnections 释放底层 HTTP 连接池中的空闲连接（不影响在途请求）。
+func (a *Adapter) CloseIdleConnections() {
+	a.client.http.CloseIdleConnections()
+}
+
 // AuthStatus 上报 SESSDATA 凭据是否配置及内存态健康状态；未配置时适配器仍正常工作，只是弹幕可能不全。
 func (a *Adapter) AuthStatus() *source.AuthStatus {
 	return a.auth.Status(a.client.sessdata != "", "以未登录的身份拉取，弹幕可能不全")

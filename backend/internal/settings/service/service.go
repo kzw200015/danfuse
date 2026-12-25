@@ -7,6 +7,8 @@
 //   - dandanplay.go：弹弹 API 访问令牌更新
 //   - ch_convert.go：简繁转换策略更新
 //   - catalog_source.go：目录源（Jellyfin）保存与连接测试
+//   - danmaku_file.go：弹幕文件上传上限更新
+//   - source_bilibili.go：B 站远端弹幕源配置更新
 package service
 
 import (

@@ -32,10 +32,6 @@ import (
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
-	"github.com/kzw200015/danfuse/backend/internal/source/animeko"
-	"github.com/kzw200015/danfuse/backend/internal/source/bahamut"
-	"github.com/kzw200015/danfuse/backend/internal/source/bilibili"
-	"github.com/kzw200015/danfuse/backend/internal/source/dandanplay"
 	"github.com/kzw200015/danfuse/backend/web"
 )
 
@@ -58,15 +54,10 @@ type App struct {
 // 领域之间的依赖：catalog → seasonbinding → binding，dandan → binding、blockword、settings；同步（catalog.SyncService）与导出独立。
 func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxpool.Pool) *App {
 	// 适配器子包只由 app 引用，业务代码只依赖领域包的接口。
-	// 各源适配器里有全局令牌桶，整个进程只构造这一个。
-	sources := source.NewRegistry(
-		bilibili.New(cfg.Sources.Bilibili, log),
-		bahamut.New(cfg.Sources.Bahamut, log),
-		animeko.New(cfg.Sources.Animeko, log),
-		dandanplay.New(cfg.Sources.Dandanplay, log),
-	)
+	// 各远端源适配器由动态管理器按源实时查库比对、配置未变复用原实例（保留令牌桶、连接池与健康态）。
 	bg := background.NewManager()
 	settings := settingssvc.NewService(pool, log, settingssvc.WithJellyfinTester(NewJellyfinTester()))
+	sources := source.NewDynamicRegistry(newSourceManager(settings, log, defaultSourceAdapterFactory()))
 	catalogSource := NewCatalogSourceProvider(settings)
 	bindings := bindingsvc.NewService(pool, sources, bg, log)
 	scheduledFetch := bindingsvc.NewScheduledFetchService(pool, bindings, bg, cfg.ScheduledFetch, log)
@@ -82,8 +73,8 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 		Catalog:       cataloghandler.NewHandler(catalogs),
 		Sync:          cataloghandler.NewSyncHandler(syncs),
 		BlockWord:     blockwordhandler.NewHandler(blockedWords),
-		SeasonBinding: seasonbindinghandler.NewHandler(seasonBindings, cfg.DanmakuFile),
-		Binding:       bindinghandler.NewHandler(bindings, cfg.DanmakuFile),
+		SeasonBinding: seasonbindinghandler.NewHandler(seasonBindings, settings.DanmakuFile),
+		Binding:       bindinghandler.NewHandler(bindings, settings.DanmakuFile),
 		Export:        exporthandler.NewHandler(exportsvc.NewService(pool)),
 		Dandan:        dandanhandler.NewHandler(dandans, settings.DandanplayToken, log),
 	}

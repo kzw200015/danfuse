@@ -150,7 +150,7 @@ func (h *Handler) SearchSources(w http.ResponseWriter, r *http.Request) error {
 		return request.InvalidParam("请输入搜索关键词")
 	}
 
-	searcher, err := h.getSearcher(id)
+	searcher, err := h.getSearcher(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -178,7 +178,7 @@ func (h *Handler) ListSourceWorkEpisodes(w http.ResponseWriter, r *http.Request)
 		return request.InvalidParam("作品标识不能为空")
 	}
 
-	searcher, err := h.getSearcher(id)
+	searcher, err := h.getSearcher(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -197,8 +197,8 @@ func (h *Handler) ListSourceWorkEpisodes(w http.ResponseWriter, r *http.Request)
 	return response.OK(w, searchWorkEpisodesResponse{Items: items})
 }
 
-func (h *Handler) getSearcher(id string) (source.Searcher, error) {
-	searcher, err := h.sources.GetSearcher(id)
+func (h *Handler) getSearcher(ctx context.Context, id string) (source.Searcher, error) {
+	searcher, err := h.sources.GetSearcher(ctx, id)
 	if err != nil {
 		return nil, mapSourceError(err)
 	}

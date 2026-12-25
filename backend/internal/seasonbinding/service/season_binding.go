@@ -30,7 +30,7 @@ func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
 	if err != nil {
 		return Detail{}, err
 	}
-	view, err := s.view(row, overrides)
+	view, err := s.view(ctx, row, overrides)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -115,7 +115,7 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 	var collectionRows []dao.GetSeasonBindingSummaryRow
 	for _, row := range rows {
 		summaryRow := dao.GetSeasonBindingSummaryRow(row)
-		v, err := s.view(summaryRow, overridesBySB[row.SeasonBinding.ID])
+		v, err := s.view(ctx, summaryRow, overridesBySB[row.SeasonBinding.ID])
 		if err != nil {
 			return nil, err
 		}

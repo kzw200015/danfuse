@@ -291,7 +291,7 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *
 	if row.Adapter == nil {
 		return fmt.Errorf("season binding %d: missing collection adapter", r.id)
 	}
-	adapter, err := s.sources.GetCollector(*row.Adapter)
+	adapter, err := s.sources.GetCollector(ctx, *row.Adapter)
 	if err != nil {
 		return err
 	}
