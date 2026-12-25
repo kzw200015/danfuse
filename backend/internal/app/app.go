@@ -56,9 +56,9 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 	// 适配器子包只由 app 引用，业务代码只依赖领域包的接口。
 	// 各远端源适配器由动态管理器按源实时查库比对、配置未变复用原实例（保留令牌桶、连接池与健康态）。
 	bg := background.NewManager()
-	settings := settingssvc.NewService(pool, log)
+	settings := settingssvc.NewService(pool, log, settingssvc.WithJellyfinTester(NewJellyfinTester()))
 	sources := source.NewDynamicRegistry(newSourceManager(settings, log, defaultSourceAdapterFactory()))
-	catalogSource := newCatalogSource(cfg.CatalogSource)
+	catalogSource := NewCatalogSourceProvider(settings)
 	bindings := bindingsvc.NewService(pool, sources, bg, log)
 	scheduledFetch := bindingsvc.NewScheduledFetchService(pool, bindings, bg, cfg.ScheduledFetch, log)
 	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, cfg.Follow, log)
@@ -85,6 +85,37 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 		server:     server.New(cfg.Server, log, handlers.Mounts(cfg.Server.MaxBodyBytes), web.FS(), handlers.ServerOptions()),
 		bg:         bg,
 		startTasks: []func() error{syncs.Start, seasonBindings.Start, scheduledFetch.Start},
+	}
+}
+
+// NewCatalogSourceProvider 返回按请求实时读库并构造轻量无状态目录源实例的提供器；
+// 未启用目录源时返回 (nil, nil)。外部适配器仅在此装配层引用。
+func NewCatalogSourceProvider(settings *settingssvc.Service) catalog.SourceProvider {
+	return func(ctx context.Context) (catalog.Source, error) {
+		cfg, err := settings.CatalogSource(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return newCatalogSource(cfg), nil
+	}
+}
+
+// NewJellyfinTester 返回经 Jellyfin 适配器探测连通性与媒体库列表的测试函数，注入给 settings.Service。
+func NewJellyfinTester() settingssvc.JellyfinTester {
+	return func(ctx context.Context, cfg config.Jellyfin) ([]settingssvc.CatalogLibrary, error) {
+		libs, err := jellyfin.ListLibraries(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]settingssvc.CatalogLibrary, len(libs))
+		for i, lib := range libs {
+			out[i] = settingssvc.CatalogLibrary{
+				Name:           lib.Name,
+				CollectionType: lib.CollectionType,
+				Supported:      lib.Supported,
+			}
+		}
+		return out, nil
 	}
 }
 

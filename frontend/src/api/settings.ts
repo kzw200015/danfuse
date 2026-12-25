@@ -166,6 +166,55 @@ export function updateChConvertSettings(mode: ChConvertMode) {
   })
 }
 
+export interface UpdateCatalogSourceRequest {
+  kind: '' | 'jellyfin'
+  url?: string
+  publicUrl?: string
+  /** 三态：省略或 null 保持原值；空串显式清空（启用时校验返回 400）；非空覆盖 */
+  apiKey?: string | null
+  libraries?: string[]
+  /** 列表请求超时，单位秒 */
+  listTimeout?: number
+  /** 海报请求超时，单位秒 */
+  posterTimeout?: number
+}
+
+export interface TestCatalogSourceRequest {
+  kind?: 'jellyfin'
+  url: string
+  /** 省略或 null 时复用数据库已保存的 API Key */
+  apiKey?: string | null
+  /** 列表请求超时，单位秒 */
+  listTimeout?: number
+}
+
+export interface CatalogSourceLibrary {
+  name: string
+  collectionType: string
+  supported: boolean
+}
+
+export interface TestCatalogSourceResponse {
+  libraries: CatalogSourceLibrary[]
+}
+
+export function updateCatalogSourceSettings(data: UpdateCatalogSourceRequest) {
+  return request<Settings>({
+    url: '/settings/catalog-source',
+    method: 'PUT',
+    data,
+  })
+}
+
+export function testCatalogSource(data: TestCatalogSourceRequest) {
+  return request<TestCatalogSourceResponse>({
+    url: '/settings/catalog-source/test',
+    method: 'POST',
+    data,
+    timeout: slowRequestTimeout,
+  })
+}
+
 /** 更新弹幕文件上传上限请求参数（五项均须 >= 1） */
 export type UpdateDanmakuFileInput = Omit<DanmakuFileSettings, 'extensions'>
 

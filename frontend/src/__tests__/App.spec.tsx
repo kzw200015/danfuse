@@ -336,11 +336,17 @@ describe('设置页', () => {
     const page = await openSettings()
 
     // 常用展开区直接可见
-    expect(await settingValue(page, '种类')).toBe('Jellyfin')
-    expect(await settingValue(page, '接口地址')).toBe('http://jellyfin:8096')
-    expect(await settingValue(page, '公网地址')).toBe('https://media.example.com/jellyfin')
-    expect(await settingValue(page, '媒体库')).toBe('番剧电影')
-    expect(await settingValue(page, 'API key')).toBe('已配置')
+    const catalogCard = await within(page).findByRole('region', { name: '目录源' })
+    expect(
+      within(catalogCard).getByRole('switch', { name: '启用 Jellyfin 目录源' }),
+    ).toHaveAttribute('aria-checked', 'true')
+    expect(within(catalogCard).getByLabelText('接口地址')).toHaveValue('http://jellyfin:8096')
+    expect(within(catalogCard).getByLabelText('公网地址')).toHaveValue(
+      'https://media.example.com/jellyfin',
+    )
+    expect(within(catalogCard).getByText('番剧')).toBeInTheDocument()
+    expect(within(catalogCard).getByText('电影')).toBeInTheDocument()
+    expect(within(catalogCard).getByText('已配置')).toBeInTheDocument()
     expect(await settingValue(page, '同步间隔')).toBe('每 24 小时')
     expect(await settingValue(page, '保留记录')).toBe('20 次')
 
@@ -426,7 +432,7 @@ describe('设置页', () => {
     expect(await settingValue(unauthedPlain, '凭据')).toBe('未配置')
   })
 
-  it('未配置公网地址时，提示访问时使用接口地址', async () => {
+  it('未配置公网地址时，公网地址输入框留空并提示沿用接口地址', async () => {
     vi.mocked(getSettings).mockResolvedValue(
       settings({
         catalogSource: {
@@ -443,8 +449,11 @@ describe('设置页', () => {
     renderRoutes('/catalog')
 
     const page = await openSettings()
+    const catalogCard = await within(page).findByRole('region', { name: '目录源' })
 
-    expect(await settingValue(page, '公网地址')).toBe('未配置，访问时使用接口地址')
+    const publicUrlInput = within(catalogCard).getByLabelText('公网地址')
+    expect(publicUrlInput).toHaveValue('')
+    expect(publicUrlInput).toHaveAttribute('placeholder', '留空则访问时使用接口地址')
   })
 
   it('未配置目录源、源凭据，关闭定时拉取', async () => {
@@ -455,7 +464,7 @@ describe('设置页', () => {
 
     const page = await openSettings()
 
-    expect(await within(page).findByText('未配置目录源')).toBeInTheDocument()
+    expect(await within(page).findByText(/未配置目录源/)).toBeInTheDocument()
     expect(await settingValue(page, '凭据')).toBe('未配置，以未登录的身份拉取，弹幕可能不全')
     const scheduledFetchToggle = within(page).getByRole('button', { name: /定时拉取/ })
     fireEvent.click(scheduledFetchToggle)

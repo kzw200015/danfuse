@@ -26,6 +26,19 @@ type Source interface {
 	Link(sourceID string) Link
 }
 
+// SourceProvider 按调用上下文实时解析当前启用的目录源；未启用目录源时返回 (nil, nil)。
+type SourceProvider func(ctx context.Context) (Source, error)
+
+// StaticSource 构造始终返回固定目录源的 SourceProvider（供测试使用）。
+func StaticSource(src Source) SourceProvider {
+	return func(context.Context) (Source, error) {
+		return src, nil
+	}
+}
+
+// ErrUnauthorized 标记目录源上游拒绝鉴权（如 HTTP 401/403），供调用方区分凭据错误（400）与连通性/上游故障（502）。
+var ErrUnauthorized = errors.New("catalog source unauthorized")
+
 // Link 目录源里一部剧的页面，管理界面上的链接。
 type Link struct {
 	URL   string // 例如 http://192.168.1.10:8096/web/#/details?id=…

@@ -73,6 +73,43 @@ func (s *Source) Link(sourceID string) catalog.Link {
 	return catalog.Link{URL: s.webURL + "/web/#/details?id=" + url.QueryEscape(sourceID), Label: "Jellyfin"}
 }
 
+// Library Jellyfin 虚拟目录接口返回的一个媒体库及其同步适用性。
+type Library struct {
+	Name           string
+	CollectionType string
+	Supported      bool
+}
+
+// ListLibraries 探测 Jellyfin 连通性并返回全部媒体库（按名称排序，标注类型是否适用于同步）。
+func ListLibraries(ctx context.Context, cfg config.Jellyfin) ([]Library, error) {
+	c := &client{
+		baseURL:       cfg.URL,
+		apiKey:        cfg.APIKey,
+		listTimeout:   cfg.ListTimeout,
+		posterTimeout: cfg.PosterTimeout,
+	}
+	folders, err := c.virtualFolders(ctx)
+	if err != nil {
+		return nil, failed("连接 Jellyfin 失败", err)
+	}
+	libs := make([]Library, 0, len(folders))
+	for _, f := range folders {
+		libs = append(libs, Library{
+			Name:           f.Name,
+			CollectionType: f.CollectionType,
+			Supported:      isSupportedCollectionType(f.CollectionType),
+		})
+	}
+	slices.SortFunc(libs, func(a, b Library) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
+	return libs, nil
+}
+
+func isSupportedCollectionType(collectionType string) bool {
+	return collectionType == "tvshows" || collectionType == "movies" || collectionType == ""
+}
+
 // pickLibraries 按名字找到配置的媒体库（去重并按名称排序）；找不到的、类型不是剧集或电影的跳过，返回跳过的原因。
 func pickLibraries(names []string, folders []virtualFolder) (libraries []virtualFolder, skipped []string) {
 	names = slices.Compact(slices.Sorted(slices.Values(names)))
@@ -81,7 +118,7 @@ func pickLibraries(names []string, folders []virtualFolder) (libraries []virtual
 		switch {
 		case i < 0:
 			skipped = append(skipped, fmt.Sprintf("找不到媒体库「%s」", name))
-		case folders[i].CollectionType != "tvshows" && folders[i].CollectionType != "movies" && folders[i].CollectionType != "":
+		case !isSupportedCollectionType(folders[i].CollectionType):
 			skipped = append(skipped, fmt.Sprintf("媒体库「%s」的类型不是剧集、电影或混合内容", name))
 		default:
 			libraries = append(libraries, folders[i])
