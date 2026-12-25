@@ -23,7 +23,7 @@ func (r *updateScheduledFetchRequest) Validate() error {
 		return request.InvalidParam("缺少 window 参数")
 	}
 	interval, ok := parseSecondsDuration(*r.Interval, false)
-	if !ok {
+	if !ok || interval > service.MaxScheduledFetchInterval {
 		return request.InvalidParam(service.ErrInvalidScheduledFetchIntervalMessage)
 	}
 	window, ok := parseSecondsDuration(*r.Window, true)

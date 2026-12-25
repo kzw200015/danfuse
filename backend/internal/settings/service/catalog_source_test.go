@@ -64,7 +64,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 		t.Errorf("callback count = %d, want 1", changed.Load())
 	}
 
-	got := svc.CatalogSource()
+	got := svc.Current().CatalogSource
 	want := config.CatalogSource{
 		Kind: config.KindJellyfin,
 		Jellyfin: config.Jellyfin{
@@ -95,7 +95,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("update keeping apiKey: %v", err)
 	}
-	got = svc.CatalogSource()
+	got = svc.Current().CatalogSource
 	if got.Jellyfin.APIKey != "jf-secret-key-1" {
 		t.Errorf("APIKey = %q, want kept %q", got.Jellyfin.APIKey, "jf-secret-key-1")
 	}
@@ -133,7 +133,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("overwrite apiKey: %v", err)
 	}
-	got = svc.CatalogSource()
+	got = svc.Current().CatalogSource
 	if got.Jellyfin.APIKey != "jf-secret-key-2" {
 		t.Errorf("APIKey = %q, want %q", got.Jellyfin.APIKey, "jf-secret-key-2")
 	}
@@ -142,7 +142,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 	if err := svc.UpdateCatalogSource(t.Context(), settingssvc.UpdateCatalogSourceInput{Kind: ""}); err != nil {
 		t.Fatalf("disable catalog source: %v", err)
 	}
-	got = svc.CatalogSource()
+	got = svc.Current().CatalogSource
 	if got.Kind != "" {
 		t.Errorf("Kind after disable = %q, want empty", got.Kind)
 	}

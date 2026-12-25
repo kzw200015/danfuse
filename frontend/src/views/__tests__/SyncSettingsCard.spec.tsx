@@ -160,4 +160,49 @@ describe('定时同步设置卡片', () => {
     fireEvent.click(within(alert).getByRole('button', { name: '关闭' }))
     await waitFor(() => expect(within(card).queryByRole('alert')).not.toBeInTheDocument())
   })
+
+  it('非整小时或极小间隔下仅改保留记录时原精确秒数不被截断篡改，保存规整后值不变时同步重置草稿与 dirty', async () => {
+    let current: Settings = settings({
+      catalogSource: jellyfinSource,
+      sync: { interval: 1200, keepRuns: 20 },
+    })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateSyncSettings).mockImplementation(async (payload) => {
+      current = settings({
+        ...current,
+        sync: { interval: payload.interval, keepRuns: payload.keepRuns },
+      })
+      return structuredClone(current)
+    })
+
+    const { card } = await openSyncSettingsCard()
+    const intervalInput = within(card).getByLabelText('同步间隔')
+    const keepRunsInput = within(card).getByLabelText('保留记录')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+
+    // 1. 库内 interval = 1200s（20 分钟，格式化后为 0.333333），仅改保留记录必须提交精确 1200
+    fireEvent.change(keepRunsInput, { target: { value: '25' } })
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateSyncSettings).toHaveBeenCalledWith({ interval: 1200, keepRuns: 25 }),
+    )
+    expect(saveButton).toBeDisabled()
+
+    // 2. 改为 1 小时保存后，再输入等价文本 "1.0" 保存，后端规整值仍为 3600：草稿应重置回 "1" 且 dirty 归 false
+    fireEvent.change(intervalInput, { target: { value: '1' } })
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateSyncSettings).toHaveBeenLastCalledWith({ interval: 3600, keepRuns: 25 }),
+    )
+    await waitFor(() => expect(saveButton).toBeDisabled())
+
+    fireEvent.change(intervalInput, { target: { value: '1.0' } })
+    expect(saveButton).toBeEnabled()
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateSyncSettings).toHaveBeenLastCalledWith({ interval: 3600, keepRuns: 25 }),
+    )
+    await waitFor(() => expect(intervalInput).toHaveValue('1'))
+    expect(saveButton).toBeDisabled()
+  })
 })

@@ -60,6 +60,9 @@ export function AnimekoSourceForm({ config }: { config: AnimekoSourceConfig }) {
       queryClient.setQueryData(settingsKeys.detail, next)
       const nextCfg = next.sources.find((s) => s.id === 'animeko')?.animeko
       if (nextCfg) {
+        setPrevSig(configSignature(nextCfg))
+        setBaseUrlDraft(nextCfg.baseUrl)
+        setRateLimitDraft(String(nextCfg.rateLimitMs))
         setProxyDraft(initialProxyDraft(nextCfg.proxy, nextCfg.proxyHasCredentials))
       }
       setClearProxy(false)

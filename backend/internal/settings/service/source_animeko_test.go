@@ -30,7 +30,7 @@ func TestUpdateSourceAnimeko(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceAnimeko(set) = %v", err)
 	}
-	got := svc.SourceAnimeko()
+	got := svc.Current().Sources.Animeko
 	want := config.Animeko{
 		BaseURL:   "https://mirror.animeko.org/api",
 		RateLimit: 350 * time.Millisecond,
@@ -48,7 +48,7 @@ func TestUpdateSourceAnimeko(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceAnimeko(keep) = %v", err)
 	}
-	got = svc.SourceAnimeko()
+	got = svc.Current().Sources.Animeko
 	want = config.Animeko{
 		BaseURL:   "http://127.0.0.1:9000",
 		RateLimit: 500 * time.Millisecond,
@@ -118,7 +118,7 @@ func TestUpdateSourceAnimeko(t *testing.T) {
 			}
 		})
 	}
-	if diff := cmp.Diff(want, svc.SourceAnimeko()); diff != "" {
+	if diff := cmp.Diff(want, svc.Current().Sources.Animeko); diff != "" {
 		t.Fatalf("非法更新不应改动已存配置 (-want +got):\n%s", diff)
 	}
 
@@ -131,7 +131,7 @@ func TestUpdateSourceAnimeko(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceAnimeko(clear) = %v", err)
 	}
-	got = svc.SourceAnimeko()
+	got = svc.Current().Sources.Animeko
 	if got.Proxy != "" {
 		t.Errorf("清空后 Proxy = %q, want empty", got.Proxy)
 	}

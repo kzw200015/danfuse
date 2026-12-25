@@ -32,7 +32,7 @@ func TestUpdateSourceBahamut(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBahamut(set) = %v", err)
 	}
-	got := svc.SourceBahamut()
+	got := svc.Current().Sources.Bahamut
 	want := config.Bahamut{
 		RequestsPerSecond: 1.5,
 		Burst:             4,
@@ -52,7 +52,7 @@ func TestUpdateSourceBahamut(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBahamut(keep) = %v", err)
 	}
-	got = svc.SourceBahamut()
+	got = svc.Current().Sources.Bahamut
 	want = config.Bahamut{
 		RequestsPerSecond: 2.5,
 		Burst:             8,
@@ -161,7 +161,7 @@ func TestUpdateSourceBahamut(t *testing.T) {
 			}
 		})
 	}
-	if diff := cmp.Diff(want, svc.SourceBahamut()); diff != "" {
+	if diff := cmp.Diff(want, svc.Current().Sources.Bahamut); diff != "" {
 		t.Fatalf("非法更新不应改动已存配置 (-want +got):\n%s", diff)
 	}
 
@@ -175,7 +175,7 @@ func TestUpdateSourceBahamut(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBahamut(clear) = %v", err)
 	}
-	got = svc.SourceBahamut()
+	got = svc.Current().Sources.Bahamut
 	if got.Proxy != "" {
 		t.Errorf("清空后 Proxy = %q, want empty", got.Proxy)
 	}

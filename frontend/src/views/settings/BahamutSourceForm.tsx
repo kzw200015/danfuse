@@ -64,6 +64,10 @@ export function BahamutSourceForm({ config }: { config: BahamutSourceConfig }) {
       queryClient.setQueryData(settingsKeys.detail, next)
       const nextCfg = next.sources.find((s) => s.id === 'bahamut')?.bahamut
       if (nextCfg) {
+        setPrevSig(configSignature(nextCfg))
+        setRpsDraft(String(nextCfg.requestsPerSecond))
+        setBurstDraft(String(nextCfg.burst))
+        setTimeoutDraft(String(nextCfg.requestTimeout))
         setProxyDraft(initialProxyDraft(nextCfg.proxy, nextCfg.proxyHasCredentials))
       }
       setClearProxy(false)
@@ -137,7 +141,7 @@ export function BahamutSourceForm({ config }: { config: BahamutSourceConfig }) {
               type="number"
               inputMode="decimal"
               step="any"
-              min="0.01"
+              min="0"
               value={rpsDraft}
               onChange={(e) => {
                 setRpsDraft(e.target.value)
@@ -181,7 +185,7 @@ export function BahamutSourceForm({ config }: { config: BahamutSourceConfig }) {
               type="number"
               inputMode="decimal"
               step="any"
-              min="0.001"
+              min="0"
               value={timeoutDraft}
               onChange={(e) => {
                 setTimeoutDraft(e.target.value)

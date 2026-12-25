@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -11,8 +10,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 	"github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
-
-const maxTimeoutSeconds = 365 * 24 * 3600 // 防止极端大数在浮点转 time.Duration 时溢出
 
 type updateCatalogSourceRequest struct {
 	Kind          string   `json:"kind"`
@@ -33,11 +30,11 @@ func (r *updateCatalogSourceRequest) Validate() error {
 		r.input = service.UpdateCatalogSourceInput{Kind: ""}
 		return nil
 	case config.KindJellyfin:
-		listTimeout, ok := secondsToPositiveDuration(r.ListTimeout)
+		listTimeout, ok := parseSecondsDuration(r.ListTimeout, false)
 		if !ok {
 			return request.InvalidParam("列表超时必须大于 0")
 		}
-		posterTimeout, ok := secondsToPositiveDuration(r.PosterTimeout)
+		posterTimeout, ok := parseSecondsDuration(r.PosterTimeout, false)
 		if !ok {
 			return request.InvalidParam("海报超时必须大于 0")
 		}
@@ -74,7 +71,7 @@ func (r *testCatalogSourceRequest) Validate() error {
 	}
 	var listTimeout *time.Duration
 	if r.ListTimeout != nil {
-		d, ok := secondsToPositiveDuration(*r.ListTimeout)
+		d, ok := parseSecondsDuration(*r.ListTimeout, false)
 		if !ok {
 			return request.InvalidParam("列表超时必须大于 0")
 		}
@@ -112,16 +109,4 @@ func (h *Handler) TestCatalogSource(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	return response.OK(w, res)
-}
-
-// secondsToPositiveDuration 把 JSON 中的秒数转为至少 1ms 的 time.Duration，拒绝 NaN/Inf/非正/超范围值。
-func secondsToPositiveDuration(sec float64) (time.Duration, bool) {
-	if math.IsNaN(sec) || math.IsInf(sec, 0) || sec <= 0 || sec > maxTimeoutSeconds {
-		return 0, false
-	}
-	ms := math.Round(sec * 1000)
-	if ms < 1 {
-		return 0, false
-	}
-	return time.Duration(int64(ms)) * time.Millisecond, true
 }

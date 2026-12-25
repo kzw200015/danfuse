@@ -16,21 +16,7 @@ import { scheduledFetchRuleText } from '@/lib/follow'
 import { formatSeconds } from '@/lib/time'
 
 import { CollapsibleSettingsCard } from './CollapsibleSettingsCard'
-
-const SECONDS_PER_HOUR = 3600
-const SECONDS_PER_DAY = 86400
-
-function formatUnit(seconds: number, unitSeconds: number) {
-  return String(Number((seconds / unitSeconds).toFixed(4)))
-}
-
-function parseSeconds(raw: string, unitSeconds: number): number | null {
-  const trimmed = raw.trim()
-  if (trimmed === '') return null
-  const value = Number(trimmed)
-  if (!Number.isFinite(value)) return null
-  return Math.round(value * unitSeconds * 1000) / 1000
-}
+import { formatUnit, parseSeconds, SECONDS_PER_DAY, SECONDS_PER_HOUR } from './form-utils'
 
 /** 定时拉取调优卡片（默认折叠，支持小时/天数值编辑与独立保存，窗口设为 0 关闭） */
 export function ScheduledFetchCard({ settings }: { settings: Settings }) {
@@ -44,19 +30,25 @@ export function ScheduledFetchCard({ settings }: { settings: Settings }) {
 
   const [intervalDraft, setIntervalDraft] = useState(savedInterval)
   const [windowDraft, setWindowDraft] = useState(savedWindow)
-  const [prevSaved, setPrevSaved] = useState({ interval: savedInterval, window: savedWindow })
+  const [prevSaved, setPrevSaved] = useState({ interval: sf.interval, window: sf.window })
   const [validationError, setValidationError] = useState<string | null>(null)
 
-  if (savedInterval !== prevSaved.interval || savedWindow !== prevSaved.window) {
-    setPrevSaved({ interval: savedInterval, window: savedWindow })
+  if (sf.interval !== prevSaved.interval || sf.window !== prevSaved.window) {
+    setPrevSaved({ interval: sf.interval, window: sf.window })
     setIntervalDraft(savedInterval)
     setWindowDraft(savedWindow)
+    setValidationError(null)
   }
 
   const save = useMutation({
     mutationFn: (next: ScheduledFetchSettings) => updateScheduledFetchSettings(next),
     onSuccess: (next) => {
       queryClient.setQueryData(settingsKeys.detail, next)
+      const nextSf = next.scheduledFetch
+      setPrevSaved({ interval: nextSf.interval, window: nextSf.window })
+      setIntervalDraft(formatUnit(nextSf.interval, SECONDS_PER_HOUR))
+      setWindowDraft(formatUnit(nextSf.window, SECONDS_PER_DAY))
+      setValidationError(null)
       toast.success('定时拉取设置已保存')
     },
   })
@@ -74,15 +66,29 @@ export function ScheduledFetchCard({ settings }: { settings: Settings }) {
     e.preventDefault()
     if (!dirty || save.isPending) return
 
-    const interval = parseSeconds(intervalDraft, SECONDS_PER_HOUR)
-    if (interval === null || interval < 0.001) {
-      setValidationError('定时拉取间隔必须大于 0')
-      return
+    // 未改动输入框时直接提交后端原始精确秒数，避免展示位截断篡改未编辑字段
+    let interval: number
+    if (intervalDraft === savedInterval) {
+      interval = sf.interval
+    } else {
+      const parsed = parseSeconds(intervalDraft, SECONDS_PER_HOUR)
+      if (parsed === null || parsed < 0.001) {
+        setValidationError('定时拉取间隔必须大于 0')
+        return
+      }
+      interval = parsed
     }
-    const window = parseSeconds(windowDraft, SECONDS_PER_DAY)
-    if (window === null || window < 0 || (window > 0 && window < 0.001)) {
-      setValidationError('定时拉取有效窗口不能为负数（设为 0 关闭）')
-      return
+
+    let window: number
+    if (windowDraft === savedWindow) {
+      window = sf.window
+    } else {
+      const parsed = parseSeconds(windowDraft, SECONDS_PER_DAY)
+      if (parsed === null || parsed < 0 || (parsed > 0 && parsed < 0.001)) {
+        setValidationError('定时拉取有效窗口不能为负数（设为 0 关闭）')
+        return
+      }
+      window = parsed
     }
 
     setValidationError(null)

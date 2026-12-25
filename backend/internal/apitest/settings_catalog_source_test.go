@@ -84,7 +84,7 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 		"posterTimeout": 30,
 		"apiKeyConfigured": true
 	}`)
-	stored := svc.CatalogSource()
+	stored := svc.Current().CatalogSource
 	if stored.Jellyfin.APIKey != apiKey1 {
 		t.Errorf("stored apiKey = %q, want kept %q", stored.Jellyfin.APIKey, apiKey1)
 	}
@@ -99,7 +99,7 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 		"listTimeout": 60,
 		"posterTimeout": 20
 	}`, http.StatusOK)
-	stored = svc.CatalogSource()
+	stored = svc.Current().CatalogSource
 	if stored.Jellyfin.APIKey != apiKey1 {
 		t.Errorf("stored apiKey after null = %q, want kept %q", stored.Jellyfin.APIKey, apiKey1)
 	}
@@ -116,7 +116,7 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 	if strings.Contains(string(data), apiKey2) {
 		t.Errorf("PUT 响应泄露了 apiKey2：%s", data)
 	}
-	stored = svc.CatalogSource()
+	stored = svc.Current().CatalogSource
 	if stored.Jellyfin.APIKey != apiKey2 {
 		t.Errorf("stored apiKey after overwrite = %q, want %q", stored.Jellyfin.APIKey, apiKey2)
 	}

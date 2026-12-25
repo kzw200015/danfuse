@@ -25,6 +25,7 @@ func TestUpdateScheduledFetch(t *testing.T) {
 		{Interval: 6 * time.Hour, Window: 30 * 24 * time.Hour},
 		{Interval: 2 * time.Hour, Window: 0},
 		{Interval: 1500 * time.Millisecond, Window: 500 * time.Millisecond},
+		{Interval: settingssvc.MaxScheduledFetchInterval, Window: 24 * time.Hour},
 	} {
 		before := wakes.Load()
 		if err := svc.UpdateScheduledFetch(t.Context(), next); err != nil {
@@ -48,6 +49,7 @@ func TestUpdateScheduledFetch(t *testing.T) {
 		{Interval: 0, Window: 24 * time.Hour},
 		{Interval: -time.Hour, Window: 24 * time.Hour},
 		{Interval: 500 * time.Microsecond, Window: 24 * time.Hour},
+		{Interval: settingssvc.MaxScheduledFetchInterval + time.Millisecond, Window: 24 * time.Hour},
 		{Interval: time.Hour, Window: -time.Second},
 		{Interval: time.Hour, Window: 500 * time.Microsecond},
 	} {

@@ -180,7 +180,7 @@ DANFUSE_SOURCES_DANDANPLAY_APP_ID=... DANFUSE_SOURCES_DANDANPLAY_APP_SECRET=... 
 
 ## 文档
 
-- README 面向使用者，只写中文。新增或修改启动配置项时，同步更新 README 的启动配置项表、`backend/configs/config.example.yaml`（`config_test` 校验它与代码启动配置默认值同步），需要时还有 `compose.yaml`。新增启动配置项还要在 `backend/internal/infra/config` 的 `setDefaults` 里登记默认值并在 `validate` 做校验（`config.Load` 使用 `UnmarshalExact` 拒绝未知键）；业务系统设置归 `settings` 领域分表持久化并在管理界面在线编辑（见 ADR 0018）。
+- README 面向使用者，只写中文。新增或修改启动配置项时，同步更新 README 的启动配置项表、`backend/configs/config.example.yaml`（`config_test` 校验它与代码启动配置默认值同步），需要时还有 `compose.yaml`。新增启动配置项还要在 `backend/internal/infra/config` 的 `setDefaults` 里登记默认值并在 `validate` 做校验（`config.Load` 通过 `validateKnownYAMLKeys` 拒绝未知 YAML 键并兼容解码遗留 7 组业务配置）；业务系统设置归 `settings` 领域分表持久化并在管理界面在线编辑（见 ADR 0018）。
 - README 和其他文档里不写 B 站的接口地址和参数，只说"贴 B 站链接"。
 
 ## 提交约定

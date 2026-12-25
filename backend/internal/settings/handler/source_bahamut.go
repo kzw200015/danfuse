@@ -27,7 +27,7 @@ func (r *updateSourceBahamutRequest) Validate() error {
 	if r.RequestTimeout == nil {
 		return request.InvalidParam("缺少 requestTimeout 参数")
 	}
-	timeout, ok := secondsToDuration(*r.RequestTimeout)
+	timeout, ok := parseSecondsDuration(*r.RequestTimeout, false)
 	if !ok {
 		return request.InvalidParam(service.ErrInvalidRequestTimeoutMessage)
 	}

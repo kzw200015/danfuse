@@ -10,23 +10,9 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
 
-// ChConvertPolicy 无锁同步读取当前简繁转换策略。
-func (s *Service) ChConvertPolicy() chconvert.Policy {
-	return s.cache.Load().ChConvert
-}
-
 // DandanplayToken 无锁同步读取当前弹弹 API 访问令牌（空串表示未启用令牌）。
 func (s *Service) DandanplayToken() string {
 	return s.cache.Load().Dandanplay.Token
-}
-
-// CatalogSource 无锁同步读取当前目录源配置（Kind 为空串表示未启用目录源）。
-func (s *Service) CatalogSource() config.CatalogSource {
-	cs := s.cache.Load().CatalogSource
-	if cs.Kind == config.KindJellyfin {
-		cs.Jellyfin.Libraries = slices.Clone(cs.Jellyfin.Libraries)
-	}
-	return cs
 }
 
 // Sync 无锁同步读取当前定时同步设置。
@@ -47,26 +33,6 @@ func (s *Service) ScheduledFetch() config.ScheduledFetch {
 // DanmakuFile 无锁同步读取当前弹幕文件上传上限设置。
 func (s *Service) DanmakuFile() config.DanmakuFile {
 	return s.cache.Load().DanmakuFile
-}
-
-// SourceBilibili 无锁同步读取 B 站远端弹幕源设置。
-func (s *Service) SourceBilibili() config.Bilibili {
-	return s.cache.Load().Sources.Bilibili
-}
-
-// SourceBahamut 无锁同步读取动画疯远端弹幕源设置。
-func (s *Service) SourceBahamut() config.Bahamut {
-	return s.cache.Load().Sources.Bahamut
-}
-
-// SourceAnimeko 无锁同步读取 Animeko 远端弹幕源设置。
-func (s *Service) SourceAnimeko() config.Animeko {
-	return s.cache.Load().Sources.Animeko
-}
-
-// SourceDandanplay 无锁同步读取弹弹play 远端弹幕源设置。
-func (s *Service) SourceDandanplay() config.DandanplaySource {
-	return s.cache.Load().Sources.Dandanplay
 }
 
 // Refresh 重读数据库并按组 diff 更新内存快照、同步触发变化组通知。
