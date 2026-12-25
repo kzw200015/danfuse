@@ -3,18 +3,24 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { listBlockedWords } from '@/api/blocked-words'
 import { listLogs } from '@/api/logs'
-import { listSeries } from '@/api/series'
+import { getDefaultEpisodePatterns } from '@/api/season-bindings'
+import { getSeries, listSeries, type SeriesDetail } from '@/api/series'
 import {
   checkSourceAuth,
   getSettings,
+  updateAnimekoSourceSettings,
+  updateBahamutSourceSettings,
   updateBilibiliSourceSettings,
   updateChConvertSettings,
   updateDandanplaySettings,
+  updateDandanplaySourceSettings,
   updateDanmakuFileSettings,
   type ChConvertMode,
 } from '@/api/settings'
 import { getLatestSyncRun, getSyncRun, listSyncRuns, type SyncRunDetail } from '@/api/sync'
 import {
+  defaultPatterns,
+  mockCatalog,
   mockClipboard,
   mockRootLayout,
   mockViewport,
@@ -25,14 +31,54 @@ import {
 
 vi.mock('@/api/blocked-words')
 vi.mock('@/api/logs')
+vi.mock('@/api/season-bindings')
 vi.mock('@/api/series')
 vi.mock('@/api/settings')
 vi.mock('@/api/sync')
 
+/** 构造仅含 Animeko 与弹弹play 的系统设置，供设置页与目录页联动测试切换凭据状态 */
+function makeDandanLinkageSettings(dandanConfigured: boolean) {
+  return settings({
+    sources: [
+      {
+        id: 'animeko',
+        name: 'Animeko',
+        capabilities: { link: true, collectionLink: true, search: false },
+        auth: null,
+        animeko: {
+          baseUrl: 'https://api.animeko.org',
+          rateLimitMs: 200,
+          proxy: '',
+          proxyHasCredentials: false,
+        },
+      },
+      {
+        id: 'dandanplay',
+        name: '弹弹play',
+        capabilities: { link: false, collectionLink: true, search: true },
+        auth: dandanConfigured
+          ? { configured: true, checkable: true }
+          : { configured: false, detail: '需要配置 AppId 和 AppSecret', checkable: true },
+        dandanplay: {
+          appIdConfigured: dandanConfigured,
+          appSecretConfigured: dandanConfigured,
+          withRelated: true,
+          baseUrl: 'https://api.dandanplay.net',
+          rateLimitMs: 200,
+          proxy: '',
+          proxyHasCredentials: false,
+        },
+      },
+    ],
+  })
+}
+
 beforeEach(() => {
   vi.mocked(listBlockedWords).mockResolvedValue([])
   vi.mocked(listLogs).mockResolvedValue({ capacity: 1000, level: 'info', dropped: 0, entries: [] })
+  vi.mocked(getDefaultEpisodePatterns).mockResolvedValue({ episodePatterns: defaultPatterns })
   vi.mocked(listSeries).mockResolvedValue([])
+  vi.mocked(getSeries).mockReset()
   mockRootLayout()
   vi.mocked(updateDandanplaySettings).mockImplementation(async (token) =>
     settings({ dandanplayToken: token || null }),
@@ -855,5 +901,452 @@ describe('设置页', () => {
     fireEvent.change(sessdataInput, { target: { value: 'bad;cookie' } })
     fireEvent.click(saveButton)
     expect(await within(card).findByRole('alert')).toHaveTextContent('SESSDATA 格式非法')
+  })
+
+  it('动画疯卡片支持速率/突发/秒级超时与代理脱敏回显及三态编辑/清除，不误提交脱敏占位', async () => {
+    let current = settings({
+      sources: [
+        {
+          id: 'bahamut',
+          name: '动画疯',
+          capabilities: { link: true, collectionLink: true, search: true },
+          auth: null,
+          bahamut: {
+            requestsPerSecond: 2,
+            burst: 5,
+            requestTimeout: 10,
+            proxy: 'socks5h://***@proxy.example.com:1080',
+            proxyHasCredentials: true,
+          },
+        },
+      ],
+    })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateBahamutSourceSettings).mockImplementation(async (params) => {
+      const prev = current.sources[0]!.bahamut!
+      let nextProxy = prev.proxy
+      let nextHasCreds = prev.proxyHasCredentials
+      if (params.proxy !== undefined && params.proxy !== null) {
+        if (params.proxy === '') {
+          nextProxy = ''
+          nextHasCreds = false
+        } else if (params.proxy.includes('@')) {
+          nextProxy = params.proxy.replace(/:\/\/[^@]+@/, '://***@')
+          nextHasCreds = true
+        } else {
+          nextProxy = params.proxy
+          nextHasCreds = false
+        }
+      }
+      current = settings({
+        ...current,
+        sources: [
+          {
+            ...current.sources[0]!,
+            bahamut: {
+              requestsPerSecond: params.requestsPerSecond,
+              burst: params.burst,
+              requestTimeout: params.requestTimeout,
+              proxy: nextProxy,
+              proxyHasCredentials: nextHasCreds,
+            },
+          },
+        ],
+      })
+      return structuredClone(current)
+    })
+
+    renderRoutes('/catalog')
+    const page = await openSettings()
+    const card = await within(page).findByRole('region', { name: '动画疯' })
+
+    const rpsInput = within(card).getByLabelText('平均请求速率')
+    const burstInput = within(card).getByLabelText('突发上限')
+    const timeoutInput = within(card).getByLabelText('单次请求超时')
+    const proxyInput = within(card).getByLabelText('独立代理')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+
+    expect(rpsInput).toHaveValue(2)
+    expect(burstInput).toHaveValue(5)
+    expect(timeoutInput).toHaveValue(10)
+    // 含账密代理：输入框留空防止误写回脱敏占位，正文展示脱敏地址
+    expect(proxyInput).toHaveValue('')
+    expect(
+      within(card).getByText(/socks5h:\/\/\*\*\*@proxy\.example\.com:1080/),
+    ).toBeInTheDocument()
+    expect(saveButton).toBeDisabled()
+
+    // 1. 仅改速率、突发与秒级超时，不触碰代理：请求体必须省略 proxy 字段
+    fireEvent.change(rpsInput, { target: { value: '1.5' } })
+    fireEvent.change(burstInput, { target: { value: '4' } })
+    fireEvent.change(timeoutInput, { target: { value: '15' } })
+    fireEvent.click(saveButton)
+
+    await waitFor(() =>
+      expect(updateBahamutSourceSettings).toHaveBeenCalledWith({
+        requestsPerSecond: 1.5,
+        burst: 4,
+        requestTimeout: 15,
+      }),
+    )
+    expect('proxy' in vi.mocked(updateBahamutSourceSettings).mock.calls[0]![0]).toBe(false)
+    expect(await screen.findByText('动画疯设置已保存')).toBeInTheDocument()
+
+    // 2. 更新为不含账密的明文代理：响应原样回显到输入框
+    fireEvent.change(proxyInput, { target: { value: ' http://127.0.0.1:7890 ' } })
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateBahamutSourceSettings).toHaveBeenCalledWith({
+        requestsPerSecond: 1.5,
+        burst: 4,
+        requestTimeout: 15,
+        proxy: 'http://127.0.0.1:7890',
+      }),
+    )
+    await waitFor(() => expect(proxyInput).toHaveValue('http://127.0.0.1:7890'))
+
+    // 3. 点击清除代理并保存：发送空串
+    fireEvent.click(within(card).getByRole('button', { name: '清除代理' }))
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateBahamutSourceSettings).toHaveBeenCalledWith({
+        requestsPerSecond: 1.5,
+        burst: 4,
+        requestTimeout: 15,
+        proxy: '',
+      }),
+    )
+    await waitFor(() => expect(proxyInput).toHaveValue(''))
+
+    // 4. 接口校验失败时就地显示错误
+    vi.mocked(updateBahamutSourceSettings).mockRejectedValueOnce(new Error('代理地址格式无效'))
+    fireEvent.change(proxyInput, { target: { value: 'ftp://bad' } })
+    fireEvent.click(saveButton)
+    expect(await within(card).findByRole('alert')).toHaveTextContent('代理地址格式无效')
+  })
+
+  it('Animeko 卡片支持服务端地址、毫秒最小间隔与代理三态保存', async () => {
+    let current = settings({
+      sources: [
+        {
+          id: 'animeko',
+          name: 'Animeko',
+          capabilities: { link: true, collectionLink: true, search: false },
+          auth: null,
+          animeko: {
+            baseUrl: 'https://api.animeko.org',
+            rateLimitMs: 200,
+            proxy: 'socks5://***@ani-proxy.example.com:1080',
+            proxyHasCredentials: true,
+          },
+        },
+      ],
+    })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateAnimekoSourceSettings).mockImplementation(async (params) => {
+      const prev = current.sources[0]!.animeko!
+      const nextProxy =
+        params.proxy === undefined || params.proxy === null ? prev.proxy : params.proxy
+      const nextHasCreds =
+        params.proxy === undefined || params.proxy === null
+          ? prev.proxyHasCredentials
+          : params.proxy.includes('@')
+      current = settings({
+        ...current,
+        sources: [
+          {
+            ...current.sources[0]!,
+            animeko: {
+              baseUrl: params.baseUrl,
+              rateLimitMs: params.rateLimitMs,
+              proxy: nextProxy,
+              proxyHasCredentials: nextHasCreds,
+            },
+          },
+        ],
+      })
+      return structuredClone(current)
+    })
+
+    renderRoutes('/catalog')
+    const page = await openSettings()
+    const card = await within(page).findByRole('region', { name: 'Animeko' })
+
+    const baseUrlInput = within(card).getByLabelText('服务端地址')
+    const rateLimitInput = within(card).getByLabelText('最小请求间隔')
+    const proxyInput = within(card).getByLabelText('独立代理')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+
+    expect(baseUrlInput).toHaveValue('https://api.animeko.org')
+    expect(rateLimitInput).toHaveValue(200)
+    expect(proxyInput).toHaveValue('')
+    expect(
+      within(card).getByText(/socks5:\/\/\*\*\*@ani-proxy\.example\.com:1080/),
+    ).toBeInTheDocument()
+    expect(within(card).getByText('毫秒')).toBeInTheDocument()
+    expect(saveButton).toBeDisabled()
+
+    // 本地校验：毫秒间隔为 0 时拒绝提交
+    fireEvent.change(rateLimitInput, { target: { value: '0' } })
+    fireEvent.click(saveButton)
+    expect(await within(card).findByRole('alert')).toHaveTextContent(/最小请求间隔/)
+    expect(updateAnimekoSourceSettings).not.toHaveBeenCalled()
+
+    // 修改地址与毫秒间隔且不改代理：请求体省略 proxy
+    fireEvent.change(baseUrlInput, { target: { value: 'https://mirror.animeko.org' } })
+    fireEvent.change(rateLimitInput, { target: { value: '350' } })
+    fireEvent.click(saveButton)
+
+    await waitFor(() =>
+      expect(updateAnimekoSourceSettings).toHaveBeenCalledWith({
+        baseUrl: 'https://mirror.animeko.org',
+        rateLimitMs: 350,
+      }),
+    )
+    expect('proxy' in vi.mocked(updateAnimekoSourceSettings).mock.calls[0]![0]).toBe(false)
+    expect(await screen.findByText('Animeko 设置已保存')).toBeInTheDocument()
+
+    // 显式清除代理
+    fireEvent.click(within(card).getByRole('button', { name: '清除代理' }))
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateAnimekoSourceSettings).toHaveBeenCalledWith({
+        baseUrl: 'https://mirror.animeko.org',
+        rateLimitMs: 350,
+        proxy: '',
+      }),
+    )
+  })
+
+  it('弹弹play 卡片支持 AppId/AppSecret/代理三态编辑与清除、withRelated 开关及凭据检测', async () => {
+    let current = settings({
+      sources: [
+        {
+          id: 'dandanplay',
+          name: '弹弹play',
+          capabilities: { link: false, collectionLink: true, search: true },
+          auth: {
+            configured: true,
+            health: 'invalid',
+            detail: '最近请求返回鉴权失败',
+            checkable: true,
+          },
+          dandanplay: {
+            appIdConfigured: true,
+            appSecretConfigured: true,
+            withRelated: true,
+            baseUrl: 'https://api.dandanplay.net',
+            rateLimitMs: 200,
+            proxy: 'http://***@dd-proxy.example.com:8080',
+            proxyHasCredentials: true,
+          },
+        },
+      ],
+    })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateDandanplaySourceSettings).mockImplementation(async (params) => {
+      const prev = current.sources[0]!.dandanplay!
+      const nextAppId =
+        params.appId === undefined || params.appId === null
+          ? prev.appIdConfigured
+          : params.appId !== ''
+      const nextAppSecret =
+        params.appSecret === undefined || params.appSecret === null
+          ? prev.appSecretConfigured
+          : params.appSecret !== ''
+      const nextProxy =
+        params.proxy === undefined || params.proxy === null ? prev.proxy : params.proxy
+      const nextHasCreds =
+        params.proxy === undefined || params.proxy === null
+          ? prev.proxyHasCredentials
+          : params.proxy.includes('@')
+      const configured = nextAppId && nextAppSecret
+      current = settings({
+        ...current,
+        sources: [
+          {
+            ...current.sources[0]!,
+            auth: configured
+              ? { configured: true, checkable: true }
+              : { configured: false, detail: '需要配置 AppId 和 AppSecret', checkable: true },
+            dandanplay: {
+              appIdConfigured: nextAppId,
+              appSecretConfigured: nextAppSecret,
+              withRelated: params.withRelated,
+              baseUrl: params.baseUrl,
+              rateLimitMs: params.rateLimitMs,
+              proxy: nextProxy,
+              proxyHasCredentials: nextHasCreds,
+            },
+          },
+        ],
+      })
+      return structuredClone(current)
+    })
+
+    renderRoutes('/catalog')
+    const page = await openSettings()
+    const card = await within(page).findByRole('region', { name: '弹弹play' })
+
+    expect(within(card).getByText('疑似失效')).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '检测凭据' })).toBeInTheDocument()
+
+    const appIdInput = within(card).getByLabelText('AppId')
+    const appSecretInput = within(card).getByLabelText('AppSecret')
+    const withRelatedSwitch = within(card).getByRole('switch', { name: '拉取关联第三方弹幕' })
+    const baseUrlInput = within(card).getByLabelText('服务端地址')
+    const rateLimitInput = within(card).getByLabelText('最小请求间隔')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+
+    expect(appIdInput).toHaveAttribute('placeholder', '已配置，留空保持不变')
+    expect(appSecretInput).toHaveAttribute('placeholder', '已配置，留空保持不变')
+    expect(withRelatedSwitch).toBeChecked()
+    expect(baseUrlInput).toHaveValue('https://api.dandanplay.net')
+    expect(rateLimitInput).toHaveValue(200)
+    expect(
+      within(card).getByText(/http:\/\/\*\*\*@dd-proxy\.example\.com:8080/),
+    ).toBeInTheDocument()
+    expect(saveButton).toBeDisabled()
+
+    // 1. 仅切换 withRelated 与修改毫秒间隔：省略 appId、appSecret 与 proxy
+    fireEvent.click(withRelatedSwitch)
+    fireEvent.change(rateLimitInput, { target: { value: '300' } })
+    fireEvent.click(saveButton)
+
+    await waitFor(() =>
+      expect(updateDandanplaySourceSettings).toHaveBeenCalledWith({
+        withRelated: false,
+        baseUrl: 'https://api.dandanplay.net',
+        rateLimitMs: 300,
+      }),
+    )
+    const firstArg = vi.mocked(updateDandanplaySourceSettings).mock.calls[0]![0]
+    expect('appId' in firstArg).toBe(false)
+    expect('appSecret' in firstArg).toBe(false)
+    expect('proxy' in firstArg).toBe(false)
+    expect(await screen.findByText('弹弹play 设置已保存')).toBeInTheDocument()
+    // 重建后清除了过时的「疑似失效」徽标
+    expect(within(card).queryByText('疑似失效')).not.toBeInTheDocument()
+
+    // 2. 清除 AppId 与 AppSecret 后保存：发送空串且隐藏「检测凭据」按钮
+    fireEvent.click(within(card).getByRole('button', { name: '清除 AppId' }))
+    fireEvent.click(within(card).getByRole('button', { name: '清除 AppSecret' }))
+    fireEvent.click(saveButton)
+
+    await waitFor(() =>
+      expect(updateDandanplaySourceSettings).toHaveBeenCalledWith({
+        appId: '',
+        appSecret: '',
+        withRelated: false,
+        baseUrl: 'https://api.dandanplay.net',
+        rateLimitMs: 300,
+      }),
+    )
+    await waitFor(() => expect(appIdInput).toHaveAttribute('placeholder', '未配置'))
+    expect(appSecretInput).toHaveAttribute('placeholder', '未配置')
+    expect(within(card).queryByRole('button', { name: '检测凭据' })).not.toBeInTheDocument()
+  })
+
+  it('在设置页更新或清空弹弹play 凭据后，目录页季面板与集面板「搜索源」入口及 Bangumi 多源消歧菜单实时显隐', async () => {
+    const frieren: SeriesDetail = {
+      id: 1,
+      type: 'tv',
+      title: '葬送的芙莉莲',
+      originalTitle: '葬送のフリーレン',
+      year: 2023,
+      premiereDate: '2023-09-29',
+      tmdbId: 209867,
+      posterHash: null,
+      sourceLink: null,
+      seasons: [
+        {
+          id: 11,
+          number: 1,
+          title: null,
+          bangumiSubjectId: 400602,
+          seasonBindings: [],
+          episodes: [
+            {
+              id: 110,
+              number: 1,
+              title: '冒险的终点',
+              duration: 1420,
+              bangumiEpisodeId: 1227087,
+              bindings: [],
+            },
+          ],
+        },
+      ],
+    }
+    mockCatalog(() => [frieren])
+
+    let current = makeDandanLinkageSettings(false)
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateDandanplaySourceSettings).mockImplementation(async (params) => {
+      const configured = Boolean(params.appId && params.appSecret)
+      current = makeDandanLinkageSettings(configured)
+      return structuredClone(current)
+    })
+
+    // 1. 初始未配置弹弹play 凭据：目录季面板无「搜索源」且 Bangumi 为单源直达按钮（非下拉菜单）
+    const { router } = renderRoutes('/catalog/1/11')
+    const bgmBtnBefore = await screen.findByRole('button', { name: '从 Bangumi 绑定' })
+    expect(bgmBtnBefore).not.toHaveAttribute('aria-haspopup', 'menu')
+    fireEvent.click(screen.getByRole('button', { name: '绑定合集' }))
+    expect(screen.queryByRole('tab', { name: '搜索源' })).not.toBeInTheDocument()
+
+    // 集面板同样无「搜索源」
+    await router.navigate('/catalog/1/11/110')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定链接' }))
+    expect(screen.queryByRole('tab', { name: '搜索源' })).not.toBeInTheDocument()
+
+    // 2. 前往设置页配置弹弹play AppId + AppSecret 并保存
+    const settingsPage = await openSettings()
+    const ddCard = await within(settingsPage).findByRole('region', { name: '弹弹play' })
+    fireEvent.change(within(ddCard).getByLabelText('AppId'), { target: { value: 'live-app-id' } })
+    fireEvent.change(within(ddCard).getByLabelText('AppSecret'), {
+      target: { value: 'live-app-secret' },
+    })
+    fireEvent.click(within(ddCard).getByRole('button', { name: '保存' }))
+    expect(await screen.findByText('弹弹play 设置已保存')).toBeInTheDocument()
+
+    // 3. 切回目录页季面板与集面板：无需刷新，立即出现「搜索源」入口与 Bangumi 多源消歧菜单
+    await router.navigate('/catalog/1/11')
+    const bgmBtnAfter = await screen.findByRole('button', { name: '从 Bangumi 绑定' })
+    expect(bgmBtnAfter).toHaveAttribute('aria-haspopup', 'menu')
+
+    fireEvent.click(screen.getByRole('button', { name: '绑定合集' }))
+    expect(await screen.findByRole('tab', { name: '搜索源' })).toBeInTheDocument()
+
+    // 打开 Bangumi 多源消歧菜单，同时展示 Animeko 与弹弹play
+    fireEvent.click(bgmBtnAfter)
+    expect(await screen.findByRole('menuitem', { name: 'Animeko' })).toBeInTheDocument()
+    const ddItem = screen.getByRole('menuitem', { name: '弹弹play' })
+    expect(ddItem).toBeInTheDocument()
+    fireEvent.keyDown(ddItem, { key: 'Escape' })
+
+    await router.navigate('/catalog/1/11/110')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定链接' }))
+    expect(await screen.findByRole('tab', { name: '搜索源' })).toBeInTheDocument()
+
+    // 4. 回到设置页清空弹弹play 凭据并保存，目录页入口与多源消歧菜单立即隐藏
+    const settingsPageAgain = await openSettings()
+    const ddCardAgain = await within(settingsPageAgain).findByRole('region', { name: '弹弹play' })
+    fireEvent.click(within(ddCardAgain).getByRole('button', { name: '清除 AppId' }))
+    fireEvent.click(within(ddCardAgain).getByRole('button', { name: '清除 AppSecret' }))
+    fireEvent.click(within(ddCardAgain).getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(within(ddCardAgain).getByLabelText('AppId')).toHaveAttribute('placeholder', '未配置'),
+    )
+
+    await router.navigate('/catalog/1/11')
+    const bgmBtnCleared = await screen.findByRole('button', { name: '从 Bangumi 绑定' })
+    expect(bgmBtnCleared).not.toHaveAttribute('aria-haspopup', 'menu')
+    fireEvent.click(screen.getByRole('button', { name: '绑定合集' }))
+    expect(screen.queryByRole('tab', { name: '搜索源' })).not.toBeInTheDocument()
+
+    await router.navigate('/catalog/1/11/110')
+    fireEvent.click(await screen.findByRole('button', { name: '绑定链接' }))
+    expect(screen.queryByRole('tab', { name: '搜索源' })).not.toBeInTheDocument()
   })
 })

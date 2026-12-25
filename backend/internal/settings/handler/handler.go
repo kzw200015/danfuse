@@ -8,6 +8,9 @@
 //   - ch_convert.go：PUT /api/settings/ch-convert
 //   - danmaku_file.go：PUT /api/settings/danmaku-file
 //   - source_bilibili.go：PUT /api/settings/sources/bilibili
+//   - source_bahamut.go：PUT /api/settings/sources/bahamut
+//   - source_animeko.go：PUT /api/settings/sources/animeko
+//   - source_dandanplay.go：PUT /api/settings/sources/dandanplay
 //   - sources.go：远端弹幕源链接解析与作品搜索辅助接口
 package handler
 

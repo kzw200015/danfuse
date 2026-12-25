@@ -8,6 +8,9 @@
 //   - ch_convert.go：简繁转换策略更新
 //   - danmaku_file.go：弹幕文件上传上限更新
 //   - source_bilibili.go：B 站远端弹幕源配置更新
+//   - source_bahamut.go：动画疯远端弹幕源配置更新
+//   - source_animeko.go：Animeko 远端弹幕源配置更新
+//   - source_dandanplay.go：弹弹play 远端弹幕源配置更新
 package service
 
 import (

@@ -17,7 +17,10 @@ import { Separator } from '@/components/ui/separator'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { settingsKeys } from '@/hooks/use-settings'
 import { formatAgo, formatDateTime } from '@/lib/time'
+import { AnimekoSourceForm } from '@/views/settings/AnimekoSourceForm'
+import { BahamutSourceForm } from '@/views/settings/BahamutSourceForm'
 import { BilibiliSourceForm } from '@/views/settings/BilibiliSourceForm'
+import { DandanplaySourceForm } from '@/views/settings/DandanplaySourceForm'
 
 function formatSourceAuth(auth: SourceAuth): string {
   const status = auth.configured ? '已配置' : '未配置'
@@ -43,6 +46,12 @@ function renderSourceForm(source: SourceSettings) {
   switch (source.id) {
     case 'bilibili':
       return source.bilibili ? <BilibiliSourceForm config={source.bilibili} /> : null
+    case 'bahamut':
+      return source.bahamut ? <BahamutSourceForm config={source.bahamut} /> : null
+    case 'animeko':
+      return source.animeko ? <AnimekoSourceForm config={source.animeko} /> : null
+    case 'dandanplay':
+      return source.dandanplay ? <DandanplaySourceForm config={source.dandanplay} /> : null
     default:
       return null
   }

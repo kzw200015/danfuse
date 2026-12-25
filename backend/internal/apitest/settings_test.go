@@ -925,6 +925,305 @@ func TestSettingsSourceBilibiliAPI(t *testing.T) {
 	})
 }
 
+func TestSettingsSourceBahamutAPI(t *testing.T) {
+	t.Parallel()
+	const (
+		proxyUser = "bahauser"
+		proxyPass = "bahapass-secret"
+		credProxy = "socks5h://" + proxyUser + ":" + proxyPass + "@proxy.example.com:1080"
+	)
+	env := testenv.New(t)
+	var logs testenv.LockedBuffer
+	log := newJSONLogger(&logs)
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry(
+			&testenv.FakeCollector{AdapterID: "bahamut", DisplayName: "动画疯"},
+		)),
+	}, log)
+
+	// 1. 写入含账密代理与限流/超时参数：响应仅回显脱敏占位，不泄露账密
+	_, _, data := call(t, srv, http.MethodPut, "/api/settings/sources/bahamut",
+		`{"requestsPerSecond":1.5,"burst":4,"requestTimeout":12.5,"proxy":"`+credProxy+`"}`,
+		http.StatusOK)
+	for _, secret := range []string{proxyUser, proxyPass} {
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("PUT /api/settings/sources/bahamut 响应泄露了代理凭据 %q：%s", secret, string(data))
+		}
+	}
+	testutil.AssertJSON(t, decodeObject(t, data)["sources"], `[{
+		"id": "bahamut",
+		"name": "动画疯",
+		"capabilities": {"link": false, "collectionLink": true, "search": false},
+		"auth": null,
+		"bahamut": {
+			"requestsPerSecond": 1.5,
+			"burst": 4,
+			"requestTimeout": 12.5,
+			"proxy": "socks5h://***@proxy.example.com:1080",
+			"proxyHasCredentials": true
+		}
+	}]`)
+
+	// 2. 省略 proxy 与 proxy: null 均保留原含账密代理，不被脱敏占位覆写
+	for _, body := range []string{
+		`{"requestsPerSecond":2,"burst":6,"requestTimeout":15}`,
+		`{"requestsPerSecond":2.5,"burst":7,"requestTimeout":20,"proxy":null}`,
+	} {
+		_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bahamut", body, http.StatusOK)
+		if !strings.Contains(string(decodeObject(t, data)["sources"]), `"proxyHasCredentials":true`) {
+			t.Fatalf("省略/null 更新不应清除代理：%s", data)
+		}
+	}
+	stored, err := env.Settings.SourceBahamut(t.Context())
+	if err != nil {
+		t.Fatalf("SourceBahamut: %v", err)
+	}
+	if stored.Proxy != credProxy {
+		t.Fatalf("省略/null 更新不应改动库内代理，got %q", stored.Proxy)
+	}
+
+	// 3. 写入不含账密代理时原样回显且 proxyHasCredentials=false
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bahamut",
+		`{"requestsPerSecond":2,"burst":5,"requestTimeout":10,"proxy":"http://127.0.0.1:7890"}`,
+		http.StatusOK)
+	testutil.AssertJSON(t, decodeObject(t, data)["sources"], `[{
+		"id": "bahamut",
+		"name": "动画疯",
+		"capabilities": {"link": false, "collectionLink": true, "search": false},
+		"auth": null,
+		"bahamut": {
+			"requestsPerSecond": 2,
+			"burst": 5,
+			"requestTimeout": 10,
+			"proxy": "http://127.0.0.1:7890",
+			"proxyHasCredentials": false
+		}
+	}]`)
+
+	// 4. 传空串显式清空代理
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/bahamut",
+		`{"requestsPerSecond":2,"burst":5,"requestTimeout":10,"proxy":""}`,
+		http.StatusOK)
+	if !strings.Contains(string(decodeObject(t, data)["sources"]), `"proxy":""`) {
+		t.Fatalf("清空后 proxy 应为空串：%s", data)
+	}
+	stored, err = env.Settings.SourceBahamut(t.Context())
+	if err != nil {
+		t.Fatalf("SourceBahamut(clear): %v", err)
+	}
+	if stored.Proxy != "" {
+		t.Fatalf("清空后库内 proxy 应为空，got %q", stored.Proxy)
+	}
+
+	// 5. 非法代理报错与日志绝不泄露账密
+	const badPass = "bad-baha-pass-999"
+	badRec := serve(t, srv, http.MethodPut, "/api/settings/sources/bahamut",
+		`{"requestsPerSecond":2,"burst":5,"requestTimeout":10,"proxy":"ftp://u:`+badPass+`@proxy.example.com:21"}`)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("bad proxy status = %d, want 400, body = %s", badRec.Code, badRec.Body)
+	}
+	if strings.Contains(badRec.Body.String(), badPass) || strings.Contains(logs.String(), badPass) {
+		t.Errorf("错误响应或日志泄露了代理账密：body=%s logs=%s", badRec.Body.String(), logs.String())
+	}
+
+	assertAPIErrors(t, srv, []apiError{
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"burst":5,"requestTimeout":10}`, http.StatusBadRequest, "缺少 requestsPerSecond 参数"},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":0,"burst":5,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"requestTimeout":10}`, http.StatusBadRequest, "缺少 burst 参数"},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":0,"requestTimeout":10}`, http.StatusBadRequest, settingssvc.ErrInvalidBurstMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5}`, http.StatusBadRequest, "缺少 requestTimeout 参数"},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeout":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeout":0.0001}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeout":10,"proxy":"ftp://proxy.example.com:21"}`, http.StatusBadRequest, settingssvc.ErrInvalidProxyMessage},
+	})
+}
+
+func TestSettingsSourceAnimekoAPI(t *testing.T) {
+	t.Parallel()
+	const (
+		proxyUser = "aniuser"
+		proxyPass = "anipass-secret"
+		credProxy = "socks5://" + proxyUser + ":" + proxyPass + "@proxy.example.com:1080"
+	)
+	env := testenv.New(t)
+	var logs testenv.LockedBuffer
+	log := newJSONLogger(&logs)
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry(
+			&testenv.FakeLinkAdapter{AdapterID: "animeko", DisplayName: "Animeko"},
+		)),
+	}, log)
+
+	// 1. 写入新基地址（去末尾斜杠）、毫秒间隔与含账密代理
+	_, _, data := call(t, srv, http.MethodPut, "/api/settings/sources/animeko",
+		`{"baseUrl":"https://mirror.animeko.org/api/","rateLimitMs":350,"proxy":"`+credProxy+`"}`,
+		http.StatusOK)
+	for _, secret := range []string{proxyUser, proxyPass} {
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("PUT /api/settings/sources/animeko 响应泄露了代理凭据 %q：%s", secret, string(data))
+		}
+	}
+	testutil.AssertJSON(t, decodeObject(t, data)["sources"], `[{
+		"id": "animeko",
+		"name": "Animeko",
+		"capabilities": {"link": true, "collectionLink": false, "search": false},
+		"auth": null,
+		"animeko": {
+			"baseUrl": "https://mirror.animeko.org/api",
+			"rateLimitMs": 350,
+			"proxy": "socks5://***@proxy.example.com:1080",
+			"proxyHasCredentials": true
+		}
+	}]`)
+
+	// 2. 省略 proxy 与 proxy: null 均保留原含账密代理
+	for _, body := range []string{
+		`{"baseUrl":"https://api.animeko.org","rateLimitMs":500}`,
+		`{"baseUrl":"https://api.animeko.org","rateLimitMs":600,"proxy":null}`,
+	} {
+		call(t, srv, http.MethodPut, "/api/settings/sources/animeko", body, http.StatusOK)
+	}
+	stored, err := env.Settings.SourceAnimeko(t.Context())
+	if err != nil {
+		t.Fatalf("SourceAnimeko: %v", err)
+	}
+	if stored.Proxy != credProxy {
+		t.Fatalf("省略/null 更新不应改动库内代理，got %q", stored.Proxy)
+	}
+
+	// 3. 传空串显式清空代理
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/animeko",
+		`{"baseUrl":"https://api.animeko.org","rateLimitMs":200,"proxy":""}`,
+		http.StatusOK)
+	if !strings.Contains(string(decodeObject(t, data)["sources"]), `"proxyHasCredentials":false`) {
+		t.Fatalf("清空后 proxyHasCredentials 应为 false：%s", data)
+	}
+
+	// 4. 非法输入校验与账密防泄露
+	const badPass = "bad-ani-pass-888"
+	badRec := serve(t, srv, http.MethodPut, "/api/settings/sources/animeko",
+		`{"baseUrl":"https://api.animeko.org","rateLimitMs":200,"proxy":"socks4://u:`+badPass+`@proxy.example.com:1080"}`)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("bad proxy status = %d, want 400, body = %s", badRec.Code, badRec.Body)
+	}
+	if strings.Contains(badRec.Body.String(), badPass) || strings.Contains(logs.String(), badPass) {
+		t.Errorf("错误响应或日志泄露了代理账密：body=%s logs=%s", badRec.Body.String(), logs.String())
+	}
+
+	assertAPIErrors(t, srv, []apiError{
+		{http.MethodPut, "/api/settings/sources/animeko", `{"rateLimitMs":200}`, http.StatusBadRequest, "缺少 baseUrl 参数"},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"ftp://api.animeko.org","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org?a=1","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org#x","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org"}`, http.StatusBadRequest, "缺少 rateLimitMs 参数"},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org","rateLimitMs":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRateLimitMessage},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org","rateLimitMs":-10}`, http.StatusBadRequest, settingssvc.ErrInvalidRateLimitMessage},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org","rateLimitMs":1.5}`, http.StatusBadRequest, "请求参数错误"},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org","rateLimitMs":200,"proxy":"not-a-url"}`, http.StatusBadRequest, settingssvc.ErrInvalidProxyMessage},
+	})
+}
+
+func TestSettingsSourceDandanplayAPI(t *testing.T) {
+	t.Parallel()
+	const (
+		secretAppID  = "dd-secret-app-id"
+		secretAppKey = "dd-secret-app-key"
+		proxyUser    = "dduser"
+		proxyPass    = "ddpass-secret"
+		credProxy    = "http://" + proxyUser + ":" + proxyPass + "@dd-proxy.example.com:8080"
+	)
+	env := testenv.New(t)
+	var logs testenv.LockedBuffer
+	log := newJSONLogger(&logs)
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry(
+			fakeSearchAdapter{fakeAuthAdapter{id: "dandanplay", name: "弹弹play", auth: &source.AuthStatus{Configured: false}}},
+		)),
+	}, log)
+
+	// 1. 写入 AppId、AppSecret、withRelated=false、自定义基地址、毫秒间隔与含账密代理：绝不回传明文
+	_, _, data := call(t, srv, http.MethodPut, "/api/settings/sources/dandanplay",
+		`{"appId":"`+secretAppID+`","appSecret":"`+secretAppKey+`","withRelated":false,"baseUrl":"https://dd.example.com/api/","rateLimitMs":450,"proxy":"`+credProxy+`"}`,
+		http.StatusOK)
+	for _, secret := range []string{secretAppID, secretAppKey, proxyUser, proxyPass} {
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("PUT /api/settings/sources/dandanplay 响应泄露了敏感值 %q：%s", secret, string(data))
+		}
+	}
+	testutil.AssertJSON(t, decodeObject(t, data)["sources"], `[{
+		"id": "dandanplay",
+		"name": "弹弹play",
+		"capabilities": {"link": false, "collectionLink": false, "search": true},
+		"auth": {"configured": false, "checkable": true},
+		"dandanplay": {
+			"appIdConfigured": true,
+			"appSecretConfigured": true,
+			"withRelated": false,
+			"baseUrl": "https://dd.example.com/api",
+			"rateLimitMs": 450,
+			"proxy": "http://***@dd-proxy.example.com:8080",
+			"proxyHasCredentials": true
+		}
+	}]`)
+
+	// 2. 省略与 null 均保持原 AppId、AppSecret 与含账密 Proxy 不变
+	for _, body := range []string{
+		`{"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":200}`,
+		`{"appId":null,"appSecret":null,"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":300,"proxy":null}`,
+	} {
+		call(t, srv, http.MethodPut, "/api/settings/sources/dandanplay", body, http.StatusOK)
+	}
+	stored, err := env.Settings.SourceDandanplay(t.Context())
+	if err != nil {
+		t.Fatalf("SourceDandanplay: %v", err)
+	}
+	if stored.AppID != secretAppID || stored.AppSecret != secretAppKey || stored.Proxy != credProxy {
+		t.Fatalf("省略/null 更新不应改动库内敏感字段，got %+v", stored)
+	}
+
+	// 3. 显式空串清空 AppId、AppSecret 与 Proxy
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/sources/dandanplay",
+		`{"appId":"","appSecret":"","withRelated":false,"baseUrl":"https://api.dandanplay.net","rateLimitMs":200,"proxy":""}`,
+		http.StatusOK)
+	testutil.AssertJSON(t, decodeObject(t, data)["sources"], `[{
+		"id": "dandanplay",
+		"name": "弹弹play",
+		"capabilities": {"link": false, "collectionLink": false, "search": true},
+		"auth": {"configured": false, "checkable": true},
+		"dandanplay": {
+			"appIdConfigured": false,
+			"appSecretConfigured": false,
+			"withRelated": false,
+			"baseUrl": "https://api.dandanplay.net",
+			"rateLimitMs": 200,
+			"proxy": "",
+			"proxyHasCredentials": false
+		}
+	}]`)
+
+	// 4. 参数边界校验与代理账密防泄露
+	const badPass = "bad-dd-pass-777"
+	badRec := serve(t, srv, http.MethodPut, "/api/settings/sources/dandanplay",
+		`{"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":200,"proxy":"ftp://u:`+badPass+`@proxy.example.com:21"}`)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("bad proxy status = %d, want 400, body = %s", badRec.Code, badRec.Body)
+	}
+	if strings.Contains(badRec.Body.String(), badPass) || strings.Contains(logs.String(), badPass) {
+		t.Errorf("错误响应或日志泄露了代理账密：body=%s logs=%s", badRec.Body.String(), logs.String())
+	}
+
+	assertAPIErrors(t, srv, []apiError{
+		{http.MethodPut, "/api/settings/sources/dandanplay", `{"baseUrl":"https://api.dandanplay.net","rateLimitMs":200}`, http.StatusBadRequest, "缺少 withRelated 参数"},
+		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"rateLimitMs":200}`, http.StatusBadRequest, "缺少 baseUrl 参数"},
+		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net?q=1","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
+		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net#f","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
+		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net"}`, http.StatusBadRequest, "缺少 rateLimitMs 参数"},
+		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRateLimitMessage},
+		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":200,"proxy":"invalid"}`, http.StatusBadRequest, settingssvc.ErrInvalidProxyMessage},
+	})
+}
+
 func TestSettingsDanmakuFileAPI(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
