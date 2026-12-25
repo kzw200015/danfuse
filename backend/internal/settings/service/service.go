@@ -86,33 +86,25 @@ type Service struct {
 	subs  map[Group][]func(Snapshot)
 }
 
-// Option 构造 Service 时的可选装配项（例如注入外部适配器探测接口）。
-type Option func(*Service)
-
-// WithJellyfinTester 注入 Jellyfin 连接测试函数（由 internal/app 装配，遵守外部适配器边界）。
-func WithJellyfinTester(tester JellyfinTester) Option {
-	return func(s *Service) {
-		s.jellyfinTester = tester
-	}
-}
-
 // NewService 使用 Bootstrap 准备好的初始快照构造 Service（构造期零 IO）。
-// bg 用于 Start 注册定时刷新任务；不调用 Start 的测试可传 nil。
-func NewService(pool *pgxpool.Pool, bg *background.Manager, initial Snapshot, log *slog.Logger, opts ...Option) *Service {
+// bg 用于 Start 注册定时刷新任务，jellyfinTester 用于目录源连接测试；不需要对应能力的测试可传 nil。
+func NewService(
+	pool *pgxpool.Pool,
+	bg *background.Manager,
+	initial Snapshot,
+	jellyfinTester JellyfinTester,
+	log *slog.Logger,
+) *Service {
 	s := &Service{
-		pool: pool,
-		q:    dao.New(pool),
-		bg:   bg,
-		log:  log,
-		subs: make(map[Group][]func(Snapshot)),
+		pool:           pool,
+		q:              dao.New(pool),
+		bg:             bg,
+		log:            log,
+		jellyfinTester: jellyfinTester,
+		subs:           make(map[Group][]func(Snapshot)),
 	}
 	stored := cloneSnapshot(initial)
 	s.cache.Store(&stored)
-	for _, opt := range opts {
-		if opt != nil {
-			opt(s)
-		}
-	}
 	return s
 }
 

@@ -18,7 +18,7 @@ func TestDandanPathRedactor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	settings := settingssvc.NewService(pool, nil, initial, discard)
+	settings := settingssvc.NewService(pool, nil, initial, nil, discard)
 	redactor := NewDandanPathRedactor(settings)
 
 	// 1. 空令牌时不脱敏任何路径

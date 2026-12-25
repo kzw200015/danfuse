@@ -100,7 +100,7 @@ func TestSourceManagerNotificationRebuildAndInflightSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	settings := settingssvc.NewService(pool, nil, initial, discard)
+	settings := settingssvc.NewService(pool, nil, initial, nil, discard)
 
 	var (
 		mu             sync.Mutex
@@ -295,7 +295,7 @@ func TestSourceManagerPreservesAdaptersWhenRefreshFails(t *testing.T) {
 	}
 
 	closedPool := dbtest.Open(t, pool.Config())
-	settings := settingssvc.NewService(closedPool, nil, initial, discard)
+	settings := settingssvc.NewService(closedPool, nil, initial, nil, discard)
 	var builds atomic.Int32
 	factory := SourceAdapterFactory{
 		NewBilibili: func(config.Bilibili, *slog.Logger) source.Adapter {
@@ -462,7 +462,7 @@ func TestSourceManagerRebuildsBahamutAnimekoDandanplayIndependently(t *testing.T
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	settings := settingssvc.NewService(pool, nil, initial, discard)
+	settings := settingssvc.NewService(pool, nil, initial, nil, discard)
 
 	var (
 		mu            sync.Mutex

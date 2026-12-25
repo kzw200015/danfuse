@@ -36,7 +36,7 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	svc := settingssvc.NewService(pool, nil, initial, log, settingssvc.WithJellyfinTester(app.NewJellyfinTester()))
+	svc := settingssvc.NewService(pool, nil, initial, app.NewJellyfinTester(), log)
 
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(svc, source.NewRegistry()),
@@ -200,7 +200,7 @@ func TestSettingsCatalogSourceTestAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	svc := settingssvc.NewService(pool, nil, initial, log, settingssvc.WithJellyfinTester(app.NewJellyfinTester()))
+	svc := settingssvc.NewService(pool, nil, initial, app.NewJellyfinTester(), log)
 
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(svc, source.NewRegistry()),

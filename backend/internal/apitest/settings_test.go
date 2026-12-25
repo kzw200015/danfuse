@@ -103,7 +103,7 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Bootstrap: %v", err)
 		}
-		svc := settingssvc.NewService(pool, nil, initial, testenv.Logger(t))
+		svc := settingssvc.NewService(pool, nil, initial, nil, testenv.Logger(t))
 
 		srv := newServer(app.Handlers{
 			Settings: settingshandler.NewHandler(svc, source.NewRegistry(
@@ -224,7 +224,7 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Bootstrap: %v", err)
 		}
-		svc := settingssvc.NewService(pool, nil, initial, testenv.Logger(t))
+		svc := settingssvc.NewService(pool, nil, initial, nil, testenv.Logger(t))
 
 		srv := newServer(app.Handlers{
 			Settings: settingshandler.NewHandler(svc, source.NewRegistry()),

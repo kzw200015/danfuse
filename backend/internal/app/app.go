@@ -57,7 +57,7 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 	// 适配器子包只由 app 引用，业务代码只依赖领域包的接口。
 	// 各远端源适配器与目录源均由初始快照构造，并订阅 settings 变更通知原地原子重建。
 	bg := background.NewManager()
-	settings := settingssvc.NewService(pool, bg, initialSettings, log, settingssvc.WithJellyfinTester(NewJellyfinTester()))
+	settings := settingssvc.NewService(pool, bg, initialSettings, NewJellyfinTester(), log)
 	sources := source.NewDynamicRegistry(newSourceManager(settings, log, defaultSourceAdapterFactory()))
 	catalogSource := NewCatalogSourceProvider(settings)
 

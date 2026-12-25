@@ -261,7 +261,7 @@ func TestUpdateCatalogSourceConcurrentToggle(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	svc1 := newBootstrappedSettings(t, pool)
-	svc2 := settingssvc.NewService(pool, nil, svc1.Current(), testenv.Logger(t))
+	svc2 := settingssvc.NewService(pool, nil, svc1.Current(), nil, testenv.Logger(t))
 
 	key := "concurrent-key"
 	enableInput := settingssvc.UpdateCatalogSourceInput{
@@ -329,7 +329,12 @@ func TestTestCatalogSource(t *testing.T) {
 	var lastCfg config.Jellyfin
 	var testerErr error
 	var testerLibs []settingssvc.CatalogLibrary
-	svc := newBootstrappedSettings(t, pool, settingssvc.WithJellyfinTester(
+	defaults := config.Defaults()
+	snap, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.Logger(t))
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	svc := settingssvc.NewService(pool, nil, snap,
 		func(_ context.Context, cfg config.Jellyfin) ([]settingssvc.CatalogLibrary, error) {
 			lastCfg = cfg
 			if testerErr != nil {
@@ -337,10 +342,11 @@ func TestTestCatalogSource(t *testing.T) {
 			}
 			return testerLibs, nil
 		},
-	))
+		testenv.Logger(t),
+	)
 
 	// 1. 库里未配置且未传 apiKey：400
-	_, err := svc.TestCatalogSource(t.Context(), settingssvc.TestCatalogSourceInput{
+	_, err = svc.TestCatalogSource(t.Context(), settingssvc.TestCatalogSourceInput{
 		URL: "http://jellyfin:8096",
 	})
 	if appErr, ok := errors.AsType[*apierr.Error](err); !ok || appErr.HTTPStatus != http.StatusBadRequest {

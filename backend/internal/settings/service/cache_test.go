@@ -141,7 +141,7 @@ func TestPeriodicRefreshConvergesAndPreservesCacheOnError(t *testing.T) {
 			t.Fatalf("Bootstrap: %v", err)
 		}
 		bg := background.NewManager()
-		svc := settingssvc.NewService(pool, bg, initial, logger)
+		svc := settingssvc.NewService(pool, bg, initial, nil, logger)
 
 		var tokenNotifies, chNotifies, syncNotifies atomic.Int32
 		svc.Subscribe(settingssvc.GroupDandanplay, func(settingssvc.Snapshot) { tokenNotifies.Add(1) })
@@ -198,11 +198,11 @@ func TestPeriodicRefreshConvergesAndPreservesCacheOnError(t *testing.T) {
 
 		// 4. 模拟查库失败（传入已取消/损坏场景：用另一指向已关闭连接池的 Service 测试 Refresh 容错）
 		closedPool := dbtest.Open(t, pool.Config())
-		errSvc := settingssvc.NewService(closedPool, nil, svc.Current(), logger)
+		errSvc := settingssvc.NewService(closedPool, nil, svc.Current(), nil, logger)
 		closedPool.Close()
 
 		bg2 := background.NewManager()
-		errSvc2 := settingssvc.NewService(closedPool, bg2, svc.Current(), logger)
+		errSvc2 := settingssvc.NewService(closedPool, bg2, svc.Current(), nil, logger)
 		testenv.StartBackground(t, bg2, errSvc2)
 
 		time.Sleep(settingssvc.RefreshInterval)

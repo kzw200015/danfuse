@@ -57,7 +57,7 @@ func newFetchEnvWithRule(t *testing.T, pool *pgxpool.Pool, initial config.Schedu
 		t.Fatalf("Bootstrap settings: %v", err)
 	}
 	bg := background.NewManager()
-	e.settings = settingssvc.NewService(pool, bg, initialSnap, logger)
+	e.settings = settingssvc.NewService(pool, bg, initialSnap, nil, logger)
 	e.bindings = service.NewService(pool, source.NewRegistry(adapters...), bg, logger)
 	e.scheduledFetch = service.NewScheduledFetchService(pool, e.bindings, bg, e.settings.ScheduledFetch, logger)
 	e.settings.Subscribe(settingssvc.GroupScheduledFetch, func(settingssvc.Snapshot) { e.scheduledFetch.Wake() })
