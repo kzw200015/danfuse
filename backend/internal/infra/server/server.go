@@ -22,7 +22,7 @@ type Options struct {
 	// SkipLogPaths 不记录请求日志的完整路径（例如健康探针 /api/livez、/api/readyz）。
 	SkipLogPaths []string
 	// PathRedactor 请求日志写入 path 字段前的脱敏函数（例如隐藏路径中的访问令牌），不影响路由匹配。
-	PathRedactor func(string) string
+	PathRedactor func(context.Context, string) string
 }
 
 // Server 一个已经装配好路由与中间件的 HTTP 服务；Start 负责监听与优雅退出。
@@ -62,7 +62,7 @@ func New(cfg config.Server, logger *slog.Logger, mounts []Mount, ui fs.FS, opts 
 	s := &Server{cfg: cfg, logger: logger, router: r}
 
 	r.Use(
-		requestID(logger),
+		requestID(logger, opts.PathRedactor != nil),
 		// 放在 recoverMiddleware 外层，发生 panic 的请求也能记录状态码 500
 		requestLogger(logger, backendPrefixes, opts.SkipLogPaths, opts.PathRedactor),
 		s.recoverMiddleware(),

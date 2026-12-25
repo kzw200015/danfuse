@@ -2,15 +2,28 @@ package apitest
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/kzw200015/danfuse/backend/internal/app"
+	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
+	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
+	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
+	"github.com/kzw200015/danfuse/backend/internal/danmaku"
+	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -64,115 +77,514 @@ func (a fakeSearchAdapter) WorkEpisodes(context.Context, string) ([]source.WorkE
 	return nil, nil
 }
 
-func TestSettings(t *testing.T) {
-	defaults := config.Defaults()
+func TestSettingsGetAndRedaction(t *testing.T) {
+	t.Parallel()
 	const apiKey = "0123456789abcdef-api-key"
 	const sessdata = "1a2b3c4d%2C1790000000%2Cabcde*a1"
 	const dandanAppID = "dandan-test-app-id"
 	const dandanAppSecret = "dandan-test-app-secret"
-	const defaultDanmakuFile = `,"danmakuFile":{"extensions":[".xml",".json"]}`
+	const proxyUser = "proxyuser"
+	const proxyPass = "proxypass-secret"
 
-	tests := []struct {
-		name       string
-		dandanplay config.Dandanplay
-		catalog    config.CatalogSource
-		sync       config.Sync
-		bilibili   config.Bilibili
-		registry   *source.Registry
-		wantData   string // 不含 danmakuFile、follow、scheduledFetch
-	}{
-		{
-			name: "kind 为空时不读 Jellyfin 的设置块，空注册表返回空数组",
-			catalog: config.CatalogSource{Jellyfin: config.Jellyfin{
-				URL: "http://192.168.1.10:8096", PublicURL: "https://media.example.com", APIKey: apiKey, Libraries: []string{"番剧"},
-			}},
-			registry: source.NewRegistry(),
-			wantData: `{"dandanplayToken":null,"catalogSource":null,"syncInterval":0,"sources":[]}`,
-		},
-		{
-			name:       "Jellyfin",
-			dandanplay: config.Dandanplay{Token: "s3cret"},
-			catalog: config.CatalogSource{Kind: config.KindJellyfin, Jellyfin: config.Jellyfin{
-				URL: "http://192.168.1.10:8096/jellyfin", APIKey: apiKey, Libraries: []string{"番剧", "电影"},
-			}},
-			sync:     config.Sync{Interval: 24 * time.Hour},
-			registry: source.NewRegistry(),
-			wantData: `{"dandanplayToken":"s3cret","catalogSource":{"kind":"jellyfin","url":"http://192.168.1.10:8096/jellyfin","publicUrl":"","libraries":["番剧","电影"]},"syncInterval":86400,"sources":[]}`,
-		},
-		{
-			name: "Jellyfin 内外网地址不同",
-			catalog: config.CatalogSource{Kind: config.KindJellyfin, Jellyfin: config.Jellyfin{
-				URL: "http://jellyfin:8096", PublicURL: "https://media.example.com/jellyfin", APIKey: apiKey, Libraries: []string{"番剧"},
-			}},
-			registry: source.NewRegistry(),
-			wantData: `{"dandanplayToken":null,"catalogSource":{"kind":"jellyfin","url":"http://jellyfin:8096","publicUrl":"https://media.example.com/jellyfin","libraries":["番剧"]},"syncInterval":0,"sources":[]}`,
-		},
-		{
-			name: "定时间隔不是整秒",
-			catalog: config.CatalogSource{Kind: config.KindJellyfin, Jellyfin: config.Jellyfin{
-				URL: "http://jellyfin:8096", APIKey: apiKey, Libraries: []string{"番剧"},
-			}},
-			sync:     config.Sync{Interval: 1500 * time.Millisecond},
-			registry: source.NewRegistry(),
-			wantData: `{"dandanplayToken":null,"catalogSource":{"kind":"jellyfin","url":"http://jellyfin:8096","publicUrl":"","libraries":["番剧"]},"syncInterval":1.5,"sources":[]}`,
-		},
-		{
-			name:     "源能力与三态凭据状态",
-			bilibili: config.Bilibili{Sessdata: sessdata},
-			registry: source.NewRegistry(
-				&testenv.FakeCollector{DisplayName: "合集假源"},
-				&testenv.FakeLinkAdapter{AdapterID: "linkonly", DisplayName: "仅单集假源"},
-				fakeSearchAdapter{id: "searcher", name: "搜索假源", auth: &source.AuthStatus{Configured: true}},
-				fakeAuthAdapter{id: "unauthed", name: "未配置凭据源", auth: &source.AuthStatus{Configured: false, Detail: "可能受限"}},
-			),
-			wantData: `{"dandanplayToken":null,"catalogSource":null,"syncInterval":0,"sources":[` +
-				`{"id":"fake","name":"合集假源","capabilities":{"link":false,"collectionLink":true,"search":false},"auth":null},` +
-				`{"id":"linkonly","name":"仅单集假源","capabilities":{"link":true,"collectionLink":false,"search":false},"auth":null},` +
-				`{"id":"searcher","name":"搜索假源","capabilities":{"link":false,"collectionLink":false,"search":true},"auth":{"configured":true,"checkable":true}},` +
-				`{"id":"unauthed","name":"未配置凭据源","capabilities":{"link":false,"collectionLink":false,"search":false},"auth":{"configured":false,"detail":"可能受限","checkable":true}}` +
-				`]}`,
+	t.Run("默认空库完整结构化返回与源配置字段对齐", func(t *testing.T) {
+		t.Parallel()
+		pool := dbtest.Pool(t)
+		svc := settingssvc.NewService(pool, testenv.Logger(t))
+		cfg := config.Defaults()
+		cfg.Sources.Bilibili.Sessdata = sessdata
+		cfg.Sources.Bahamut.Proxy = "http://127.0.0.1:7890"
+		cfg.Sources.Animeko.Proxy = "socks5://" + proxyUser + ":" + proxyPass + "@proxy.example.com:1080"
+		cfg.Sources.Dandanplay.AppID = dandanAppID
+		cfg.Sources.Dandanplay.AppSecret = dandanAppSecret
+		cfg.Sources.Dandanplay.Proxy = "http://" + proxyUser + ":" + proxyPass + "@dd-proxy.example.com:8080"
+		if err := svc.Bootstrap(t.Context(), &cfg); err != nil {
+			t.Fatalf("Bootstrap: %v", err)
+		}
+
+		srv := newServer(app.Handlers{
+			Settings: settingshandler.NewHandler(svc, source.NewRegistry(
+				fakeAuthAdapter{id: "bilibili", name: "B 站", auth: &source.AuthStatus{Configured: true}},
+				&testenv.FakeCollector{AdapterID: "bahamut", DisplayName: "动画疯"},
+				&testenv.FakeLinkAdapter{AdapterID: "animeko", DisplayName: "Animeko"},
+				fakeSearchAdapter{fakeAuthAdapter{id: "dandanplay", name: "弹弹play", auth: &source.AuthStatus{Configured: true}}},
+			)),
+		}, nil)
+
+		rec := serve(t, srv, http.MethodGet, "/api/settings", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200, body = %s", rec.Code, rec.Body)
+		}
+		want := `{
+			"code": 0,
+			"message": "ok",
+			"data": {
+				"dandanplayToken": null,
+				"chConvert": "follow",
+				"catalogSource": null,
+				"sync": {"interval": 0, "keepRuns": 20},
+				"follow": {"scanInterval": 60, "checkInterval": 43200},
+				"scheduledFetch": {"interval": 43200, "window": 5184000},
+				"danmakuFile": {
+					"extensions": [".xml", ".json"],
+					"maxFiles": 50,
+					"maxFileMb": 10,
+					"maxUploadMb": 50,
+					"seasonMaxFiles": 500,
+					"seasonMaxUploadMb": 200
+				},
+				"sources": [
+					{
+						"id": "bilibili",
+						"name": "B 站",
+						"capabilities": {"link": false, "collectionLink": false, "search": false},
+						"auth": {"configured": true, "checkable": true},
+						"bilibili": {
+							"sessdataConfigured": true,
+							"requestsPerSecond": 3,
+							"burst": 10,
+							"fetchConcurrency": 10,
+							"requestTimeout": 10
+						}
+					},
+					{
+						"id": "bahamut",
+						"name": "动画疯",
+						"capabilities": {"link": false, "collectionLink": true, "search": false},
+						"auth": null,
+						"bahamut": {
+							"requestsPerSecond": 2,
+							"burst": 5,
+							"requestTimeout": 10,
+							"proxy": "http://127.0.0.1:7890",
+							"proxyHasCredentials": false
+						}
+					},
+					{
+						"id": "animeko",
+						"name": "Animeko",
+						"capabilities": {"link": true, "collectionLink": false, "search": false},
+						"auth": null,
+						"animeko": {
+							"baseUrl": "https://api.animeko.org",
+							"rateLimitMs": 200,
+							"proxy": "socks5://***@proxy.example.com:1080",
+							"proxyHasCredentials": true
+						}
+					},
+					{
+						"id": "dandanplay",
+						"name": "弹弹play",
+						"capabilities": {"link": false, "collectionLink": false, "search": true},
+						"auth": {"configured": true, "checkable": true},
+						"dandanplay": {
+							"appIdConfigured": true,
+							"appSecretConfigured": true,
+							"withRelated": true,
+							"baseUrl": "https://api.dandanplay.net",
+							"rateLimitMs": 200,
+							"proxy": "http://***@dd-proxy.example.com:8080",
+							"proxyHasCredentials": true
+						}
+					}
+				]
+			}
+		}`
+		testutil.AssertJSON(t, rec.Body.Bytes(), want)
+
+		body := rec.Body.String()
+		for _, secret := range []string{sessdata, dandanAppID, dandanAppSecret, proxyUser, proxyPass} {
+			if strings.Contains(body, secret) {
+				t.Errorf("GET /api/settings 泄露了敏感值 %q：%s", secret, body)
+			}
+		}
+	})
+
+	t.Run("启用 Jellyfin 目录源与非整秒同步间隔时不泄露 API Key", func(t *testing.T) {
+		t.Parallel()
+		pool := dbtest.Pool(t)
+		svc := settingssvc.NewService(pool, testenv.Logger(t))
+		cfg := config.Defaults()
+		cfg.Dandanplay.Token = "s3cret"
+		cfg.CatalogSource = config.CatalogSource{
+			Kind: config.KindJellyfin,
+			Jellyfin: config.Jellyfin{
+				URL:           "http://jellyfin:8096",
+				PublicURL:     "https://media.example.com/jellyfin",
+				APIKey:        apiKey,
+				Libraries:     []string{"番剧", "电影"},
+				ListTimeout:   90 * time.Second,
+				PosterTimeout: 15 * time.Second,
+			},
+		}
+		cfg.Sync = config.Sync{Interval: 1500 * time.Millisecond, KeepRuns: 35}
+		if err := svc.Bootstrap(t.Context(), &cfg); err != nil {
+			t.Fatalf("Bootstrap: %v", err)
+		}
+
+		srv := newServer(app.Handlers{
+			Settings: settingshandler.NewHandler(svc, source.NewRegistry()),
+		}, nil)
+
+		rec := serve(t, srv, http.MethodGet, "/api/settings", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200, body = %s", rec.Code, rec.Body)
+		}
+		want := `{
+			"code": 0,
+			"message": "ok",
+			"data": {
+				"dandanplayToken": "s3cret",
+				"chConvert": "follow",
+				"catalogSource": {
+					"kind": "jellyfin",
+					"url": "http://jellyfin:8096",
+					"publicUrl": "https://media.example.com/jellyfin",
+					"libraries": ["番剧", "电影"],
+					"listTimeout": 90,
+					"posterTimeout": 15,
+					"apiKeyConfigured": true
+				},
+				"sync": {"interval": 1.5, "keepRuns": 35},
+				"follow": {"scanInterval": 60, "checkInterval": 43200},
+				"scheduledFetch": {"interval": 43200, "window": 5184000},
+				"danmakuFile": {
+					"extensions": [".xml", ".json"],
+					"maxFiles": 50,
+					"maxFileMb": 10,
+					"maxUploadMb": 50,
+					"seasonMaxFiles": 500,
+					"seasonMaxUploadMb": 200
+				},
+				"sources": []
+			}
+		}`
+		testutil.AssertJSON(t, rec.Body.Bytes(), want)
+		if strings.Contains(rec.Body.String(), apiKey) {
+			t.Errorf("GET /api/settings 泄露了 API Key：%s", rec.Body.String())
+		}
+	})
+}
+
+func TestSettingsDandanplayAndChConvertAPI(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry()),
+	}, nil)
+
+	// 旧的 /api/ch-convert 独立端点已下线，返回 404
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		rec := serve(t, srv, method, "/api/ch-convert", `{"mode":"simplified"}`)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s /api/ch-convert status = %d, want 404", method, rec.Code)
+		}
+	}
+
+	// PUT /api/settings/dandanplay：设置、修改、清空，均返回完整最新设置
+	_, _, data := call(t, srv, http.MethodPut, "/api/settings/dandanplay", `{"token":"s3cret-._~1"}`, http.StatusOK)
+	obj := decodeObject(t, data)
+	testutil.AssertJSON(t, obj["dandanplayToken"], `"s3cret-._~1"`)
+	testutil.AssertJSON(t, obj["chConvert"], `"follow"`)
+
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/dandanplay", `{"token":""}`, http.StatusOK)
+	testutil.AssertJSON(t, decodeObject(t, data)["dandanplayToken"], `null`)
+
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/dandanplay", `{"token":"temp"}`, http.StatusOK)
+	testutil.AssertJSON(t, decodeObject(t, data)["dandanplayToken"], `"temp"`)
+	_, _, data = call(t, srv, http.MethodPut, "/api/settings/dandanplay", `{"token":null}`, http.StatusOK)
+	testutil.AssertJSON(t, decodeObject(t, data)["dandanplayToken"], `null`)
+
+	// PUT /api/settings/ch-convert：切换全部 4 种策略并返回完整设置
+	for _, mode := range []string{"none", "simplified", "traditional", "follow"} {
+		_, _, data = call(t, srv, http.MethodPut, "/api/settings/ch-convert", `{"mode":"`+mode+`"}`, http.StatusOK)
+		testutil.AssertJSON(t, decodeObject(t, data)["chConvert"], `"`+mode+`"`)
+	}
+
+	assertAPIErrors(t, srv, []apiError{
+		{http.MethodPut, "/api/settings/dandanplay", `{"token":"."}`, http.StatusBadRequest, settingssvc.ErrInvalidDandanplayTokenMessage},
+		{http.MethodPut, "/api/settings/dandanplay", `{"token":".."}`, http.StatusBadRequest, settingssvc.ErrInvalidDandanplayTokenMessage},
+		{http.MethodPut, "/api/settings/dandanplay", `{"token":"bad token"}`, http.StatusBadRequest, settingssvc.ErrInvalidDandanplayTokenMessage},
+		{http.MethodPut, "/api/settings/dandanplay", `{"token":"a/b"}`, http.StatusBadRequest, settingssvc.ErrInvalidDandanplayTokenMessage},
+		{http.MethodPut, "/api/settings/dandanplay", `{"token":123}`, http.StatusBadRequest, "请求参数错误"},
+		{http.MethodPut, "/api/settings/ch-convert", `{}`, http.StatusBadRequest, "缺少 mode 参数"},
+		{http.MethodPut, "/api/settings/ch-convert", `{"mode":""}`, http.StatusBadRequest, settingssvc.ErrInvalidChConvertModeMessage},
+		{http.MethodPut, "/api/settings/ch-convert", `{"mode":"invalid"}`, http.StatusBadRequest, settingssvc.ErrInvalidChConvertModeMessage},
+		{http.MethodPut, "/api/settings/ch-convert", `{"mode":1}`, http.StatusBadRequest, "请求参数错误"},
+		{http.MethodPut, "/api/settings/ch-convert", `{`, http.StatusBadRequest, "请求参数错误"},
+	})
+}
+
+// TestDandanTokenHotSwitchAndLogRedaction 验证：
+//  1. 令牌无 → 有 → 换 → "api" → 清空免重启实时切换，不匹配路径一律返回 404 且携带 CORS 头；
+//  2. 请求日志实时脱敏且绝不泄露真实令牌（含未经过前置中间件的 /dandanplay/* 路径与故障兜底）；
+//  3. 非 /dandanplay/ 路径零额外查库开销，经过中间件的 /dandanplay/ 路径单次请求只读一次令牌。
+func TestDandanTokenHotSwitchAndLogRedaction(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	testenv.SeedEpisodes(t, env.Pool)
+
+	var tokenLookups atomic.Int32
+	tokenGetter := func(ctx context.Context) (string, error) {
+		tokenLookups.Add(1)
+		return env.Settings.DandanplayToken(ctx)
+	}
+
+	var logs testenv.LockedBuffer
+	log := newJSONLogger(&logs)
+	srv := newServer(app.Handlers{
+		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry()),
+		Dandan:   dandanhandler.NewHandler(env.Dandan, tokenGetter, log),
+	}, log)
+
+	assertStatusAndCORS := func(target string, wantStatus int) {
+		t.Helper()
+		rec, _ := pluginGet(t, srv, target, nil)
+		if rec.Code != wantStatus {
+			t.Errorf("GET %s status = %d, want %d, body = %s", target, rec.Code, wantStatus, rec.Body)
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+			t.Errorf("GET %s Access-Control-Allow-Origin = %q, want *", target, got)
+		}
+	}
+
+	// 0. 非 /dandanplay/ 路径触发请求日志脱敏回调时零查库开销
+	call(t, srv, http.MethodGet, "/api/settings", "", http.StatusOK)
+	if n := tokenLookups.Load(); n != 0 {
+		t.Fatalf("GET /api/settings 不应触发令牌查库，got %d 次", n)
+	}
+
+	// 1. 初始空令牌：无令牌路径 200，带令牌路径 404 + CORS，且单次请求只查一次库
+	assertStatusAndCORS("/dandanplay/api/v2/related/1", http.StatusOK)
+	if n := tokenLookups.Load(); n != 1 {
+		t.Errorf("空令牌单次请求应只查 1 次库（日志脱敏复用快照），got %d 次", n)
+	}
+	assertStatusAndCORS("/dandanplay/unused/api/v2/related/1", http.StatusNotFound)
+
+	// 2. 在线设置令牌 "s3cret"：新路径 200，无令牌与错令牌路径均 404 + CORS
+	call(t, srv, http.MethodPut, "/api/settings/dandanplay", `{"token":"s3cret"}`, http.StatusOK)
+	tokenLookups.Store(0)
+	assertStatusAndCORS("/dandanplay/s3cret/api/v2/related/1", http.StatusOK)
+	if n := tokenLookups.Load(); n != 1 {
+		t.Errorf("有令牌单次请求应只查 1 次库（日志脱敏复用快照），got %d 次", n)
+	}
+	assertStatusAndCORS("/dandanplay/api/v2/related/1", http.StatusNotFound)
+	assertStatusAndCORS("/dandanplay/wrong/api/v2/related/1", http.StatusNotFound)
+	// 未经过 /api/v2 前置中间件的 /dandanplay/* 路径同样 404 + CORS 且按需查库脱敏
+	assertStatusAndCORS("/dandanplay/s3cret/unregistered", http.StatusNotFound)
+
+	// 3. 在线更换令牌为 "n3w_tok"：旧路径立即 404 + CORS，新路径 200
+	call(t, srv, http.MethodPut, "/api/settings/dandanplay", `{"token":"n3w_tok"}`, http.StatusOK)
+	assertStatusAndCORS("/dandanplay/s3cret/api/v2/related/1", http.StatusNotFound)
+	assertStatusAndCORS("/dandanplay/n3w_tok/api/v2/related/1", http.StatusOK)
+
+	// 4. 在线更换令牌为字面量 "api"：/dandanplay/api/api/v2/* 放行，/dandanplay/api/v2/* 404
+	call(t, srv, http.MethodPut, "/api/settings/dandanplay", `{"token":"api"}`, http.StatusOK)
+	assertStatusAndCORS("/dandanplay/api/api/v2/related/1", http.StatusOK)
+	assertStatusAndCORS("/dandanplay/api/v2/related/1", http.StatusNotFound)
+
+	// 5. 在线清空令牌：无令牌路径恢复 200，带令牌路径 404 + CORS
+	call(t, srv, http.MethodPut, "/api/settings/dandanplay", `{"token":""}`, http.StatusOK)
+	assertStatusAndCORS("/dandanplay/api/v2/related/1", http.StatusOK)
+	assertStatusAndCORS("/dandanplay/unused/api/v2/related/1", http.StatusNotFound)
+
+	// 日志中绝不泄露任何有效期间的真实令牌值
+	rawLogs := logs.String()
+	for _, secret := range []string{"s3cret", "n3w_tok"} {
+		if strings.Contains(rawLogs, secret) {
+			t.Errorf("请求日志泄露了令牌 %q：\n%s", secret, rawLogs)
+		}
+	}
+	if !strings.Contains(rawLogs, `"/dandanplay/{token}/api/v2/related/1"`) {
+		t.Errorf("请求日志缺少脱敏后的有效路径：\n%s", rawLogs)
+	}
+	if !strings.Contains(rawLogs, `"/dandanplay/{token}/unregistered"`) {
+		t.Errorf("请求日志缺少未匹配路径的脱敏记录：\n%s", rawLogs)
+	}
+}
+
+// TestDandanTokenDBErrorFailClosed 验证数据库不可用时令牌校验 fail-closed 返回 500 + CORS，
+// 且请求日志按保守策略脱敏路径，绝不泄露真实令牌。
+func TestDandanTokenDBErrorFailClosed(t *testing.T) {
+	t.Parallel()
+	const token = "db_down_secret"
+	var logs testenv.LockedBuffer
+	log := newJSONLogger(&logs)
+	srv := newServer(app.Handlers{
+		Dandan: dandanhandler.NewHandler(nil, func(context.Context) (string, error) {
+			return "", errors.New("db unavailable")
+		}, log),
+	}, log)
+
+	rec, body := pluginGet(t, srv, "/dandanplay/"+token+"/api/v2/related/1", nil)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500, body = %s", rec.Code, body)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want *", got)
+	}
+	if strings.Contains(logs.String(), token) {
+		t.Errorf("数据库故障期间日志泄露了令牌：%s", logs.String())
+	}
+	if !strings.Contains(logs.String(), `"/dandanplay/{token}/api/v2/related/1"`) {
+		t.Errorf("数据库故障期间日志未脱敏路径：%s", logs.String())
+	}
+}
+
+// TestChConvertHotEffectOnDandanAndMergedExport 验证通过 PUT /api/settings/ch-convert 切换策略后：
+//  1. 弹弹 API 输出（含动画疯 [Gamer] 前缀、跨源去重后转换）立即按新策略生效；
+//  2. 合并导出（?merged=true）立即按新策略生效；
+//  3. 管理界面查看弹幕与原始导出始终保留原字形。
+func TestChConvertHotEffectOnDandanAndMergedExport(t *testing.T) {
+	t.Parallel()
+	bahaAdapter := &testenv.FakeLinkAdapter{
+		AdapterID:   "bahamut",
+		DisplayName: "动画疯",
+		Prefix:      "bahamut://",
+		Videos: map[string]source.Fetched{
+			"ep1": {
+				Title: "動畫瘋 [1]",
+				Danmaku: []danmaku.Danmaku{
+					{Platform: danmaku.PlatformBahamut, SourceID: "101", TimeMs: 1000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "動畫瘋簽到"},
+					{Platform: danmaku.PlatformBahamut, SourceID: "102", TimeMs: 2000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "劇透警告"},
+				},
+			},
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			srv := newServer(app.Handlers{
-				Settings: settingshandler.NewHandler(&config.Config{
-					Dandanplay:     tt.dandanplay,
-					CatalogSource:  tt.catalog,
-					Sync:           tt.sync,
-					Follow:         defaults.Follow,
-					ScheduledFetch: defaults.ScheduledFetch,
-					Sources: config.Sources{
-						Bilibili: tt.bilibili,
-						Dandanplay: config.DandanplaySource{
-							AppID:     dandanAppID,
-							AppSecret: dandanAppSecret,
-						},
-					},
-				}, tt.registry),
-			}, nil)
+	biliAdapter := &testenv.FakeLinkAdapter{
+		AdapterID:   "bilibili",
+		DisplayName: "B 站",
+		Prefix:      "bilibili://",
+		Videos: map[string]source.Fetched{
+			"ep1": {
+				Title: "B 站 [1]",
+				Danmaku: []danmaku.Danmaku{
+					{Platform: danmaku.PlatformBilibili, SourceID: "201", TimeMs: 1000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "动画疯签到"},
+					{Platform: danmaku.PlatformBilibili, SourceID: "202", TimeMs: 1500, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "B站弹幕"},
+					{Platform: danmaku.PlatformBilibili, SourceID: "203", TimeMs: 3000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "剧透警告"},
+				},
+			},
+		},
+	}
+	env := testenv.New(t, bahaAdapter, biliAdapter)
+	testenv.SeedEpisodes(t, env.Pool)
 
-			rec := serve(t, srv, http.MethodGet, "/api/settings", "")
+	bahaBinding, err := env.Bindings.Create(t.Context(), 1, "bahamut://ep1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Bindings.Create(t.Context(), 1, "bilibili://ep1"); err != nil {
+		t.Fatal(err)
+	}
 
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status = %d, want 200, body %s", rec.Code, rec.Body)
-			}
-			body := rec.Body.String()
-			// 弹幕文件扩展名、追更与定时拉取的时间规则接在 wantData 字段后面
-			const timing = `,"follow":{"scanInterval":60,"checkInterval":43200},"scheduledFetch":{"interval":43200,"window":5184000}`
-			want := `{"code":0,"message":"ok","data":` + strings.TrimSuffix(tt.wantData, "}") + defaultDanmakuFile + timing + `}}`
-			testutil.AssertJSON(t, rec.Body.Bytes(), want)
-			if strings.Contains(body, apiKey) {
-				t.Errorf("响应里出现了 API key：%s", body)
-			}
-			if strings.Contains(body, sessdata) {
-				t.Errorf("响应里出现了 SESSDATA：%s", body)
-			}
-			if strings.Contains(body, dandanAppID) || strings.Contains(body, dandanAppSecret) {
-				t.Errorf("响应里出现了弹弹play 凭据：%s", body)
-			}
-		})
+	srv := newServer(app.Handlers{
+		Settings:  settingshandler.NewHandler(env.Settings, source.NewRegistry(bahaAdapter, biliAdapter)),
+		Binding:   bindinghandler.NewHandler(env.Bindings, config.Defaults().DanmakuFile),
+		BlockWord: blockwordhandler.NewHandler(env.BlockedWords),
+		Export:    exporthandler.NewHandler(env.Export),
+		Dandan:    dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, slog.New(slog.DiscardHandler)),
+	}, nil)
+
+	call(t, srv, http.MethodPost, "/api/blocked-words", `{"kind":"keyword","pattern":"剧透"}`, http.StatusCreated)
+
+	fetchComments := func(query string) ([]string, []string) {
+		t.Helper()
+		rec, body := pluginGet(t, srv, "/dandanplay/api/v2/comment/1"+query, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET comment%s: status %d, body %s", query, rec.Code, body)
+		}
+		var resp struct {
+			Count    int `json:"count"`
+			Comments []struct {
+				P string `json:"p"`
+				M string `json:"m"`
+			} `json:"comments"`
+		}
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Count != len(resp.Comments) {
+			t.Errorf("count = %d, len = %d", resp.Count, len(resp.Comments))
+		}
+		ms := make([]string, len(resp.Comments))
+		prefixes := make([]string, len(resp.Comments))
+		for i, c := range resp.Comments {
+			ms[i] = c.M
+			prefixes[i] = strings.Split(c.P, ",")[3]
+		}
+		return ms, prefixes
+	}
+
+	orig := []string{"動畫瘋簽到", "B站弹幕", "劇透警告"}
+	simp := []string{"动画疯签到", "B站弹幕", "剧透警告"}
+	trad := []string{"動畫瘋簽到", "B站彈幕", "劇透警告"}
+
+	// 1. 默认 follow
+	gotM, gotP := fetchComments("")
+	if diff := cmp.Diff(orig, gotM); diff != "" {
+		t.Errorf("follow + empty texts (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"[Gamer]", "[BiliBili]", "[Gamer]"}, gotP); diff != "" {
+		t.Errorf("prefixes (-want +got):\n%s", diff)
+	}
+	for _, q := range []string{"?chConvert=0", "?chConvert=", "?chConvert=abc"} {
+		gotM, _ = fetchComments(q)
+		if diff := cmp.Diff(orig, gotM); diff != "" {
+			t.Errorf("follow query=%q texts (-want +got):\n%s", q, diff)
+		}
+	}
+	gotM, _ = fetchComments("?chConvert=1")
+	if diff := cmp.Diff(simp, gotM); diff != "" {
+		t.Errorf("follow + chConvert=1 texts (-want +got):\n%s", diff)
+	}
+	gotM, _ = fetchComments("?chConvert=2")
+	if diff := cmp.Diff(trad, gotM); diff != "" {
+		t.Errorf("follow + chConvert=2 texts (-want +got):\n%s", diff)
+	}
+
+	// 2. simplified：弹弹 API 与合并导出均立即转简体
+	call(t, srv, http.MethodPut, "/api/settings/ch-convert", `{"mode":"simplified"}`, http.StatusOK)
+	for _, q := range []string{"", "?chConvert=0", "?chConvert=1", "?chConvert=2", "?chConvert=", "?chConvert=abc"} {
+		gotM, _ = fetchComments(q)
+		if diff := cmp.Diff(simp, gotM); diff != "" {
+			t.Errorf("simplified query=%q texts (-want +got):\n%s", q, diff)
+		}
+	}
+	mergedSimp := serve(t, srv, http.MethodGet, "/api/episodes/1/export?merged=true", "")
+	if mergedSimp.Code != http.StatusOK || !strings.Contains(mergedSimp.Body.String(), "动画疯签到") {
+		t.Errorf("merged export under simplified = (%d, %s), want 简体", mergedSimp.Code, mergedSimp.Body)
+	}
+
+	// 3. none：一律原文
+	call(t, srv, http.MethodPut, "/api/settings/ch-convert", `{"mode":"none"}`, http.StatusOK)
+	for _, q := range []string{"", "?chConvert=0", "?chConvert=1", "?chConvert=2"} {
+		gotM, _ = fetchComments(q)
+		if diff := cmp.Diff(orig, gotM); diff != "" {
+			t.Errorf("none query=%q texts (-want +got):\n%s", q, diff)
+		}
+	}
+
+	// 4. traditional：弹弹 API 与合并导出均立即转繁体
+	call(t, srv, http.MethodPut, "/api/settings/ch-convert", `{"mode":"traditional"}`, http.StatusOK)
+	for _, q := range []string{"", "?chConvert=0", "?chConvert=1", "?chConvert=2"} {
+		gotM, _ = fetchComments(q)
+		if diff := cmp.Diff(trad, gotM); diff != "" {
+			t.Errorf("traditional query=%q texts (-want +got):\n%s", q, diff)
+		}
+	}
+	mergedTrad := serve(t, srv, http.MethodGet, "/api/episodes/1/export?merged=true", "")
+	if mergedTrad.Code != http.StatusOK || !strings.Contains(mergedTrad.Body.String(), "B站彈幕") {
+		t.Errorf("merged export under traditional = (%d, %s), want 繁体", mergedTrad.Code, mergedTrad.Body)
+	}
+
+	// 5. 管理界面查看弹幕与原始导出保留原文
+	call(t, srv, http.MethodPut, "/api/settings/ch-convert", `{"mode":"simplified"}`, http.StatusOK)
+	_, _, viewData := call(t, srv, http.MethodGet, "/api/bindings/1/danmaku", "", http.StatusOK)
+	if !strings.Contains(string(viewData), "動畫瘋簽到") {
+		t.Errorf("GET /api/bindings/%d/danmaku should keep original Traditional text, got: %s", bahaBinding.ID, viewData)
+	}
+	rec := serve(t, srv, http.MethodGet, "/api/bindings/1/export", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "動畫瘋簽到") {
+		t.Errorf("GET /api/bindings/1/export status=%d body=%s, want original Traditional text", rec.Code, rec.Body.String())
 	}
 }
 
@@ -180,7 +592,7 @@ func TestSourceAuthCheck(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	srv := newServer(app.Handlers{
-		Settings: settingshandler.NewHandler(&config.Config{}, source.NewRegistry(
+		Settings: settingshandler.NewHandler(nil, source.NewRegistry(
 			&testenv.FakeCollector{AdapterID: "plain", DisplayName: "不支持检测"},
 			fakeAuthAdapter{
 				id: "bili", name: "B 站", auth: &source.AuthStatus{Configured: true},
@@ -230,7 +642,7 @@ func TestSourceSearch(t *testing.T) {
 	}
 
 	srv := newServer(app.Handlers{
-		Settings: settingshandler.NewHandler(&config.Config{}, source.NewRegistry(
+		Settings: settingshandler.NewHandler(nil, source.NewRegistry(
 			&testenv.FakeCollector{AdapterID: "nosearch", DisplayName: "不支持搜索"},
 			searcher,
 			errSearcher,
@@ -353,7 +765,7 @@ func TestResolveSourceLink(t *testing.T) {
 	}
 
 	srv := newServer(app.Handlers{
-		Settings: settingshandler.NewHandler(&config.Config{}, source.NewRegistry(
+		Settings: settingshandler.NewHandler(nil, source.NewRegistry(
 			linkOnly,
 			&fakeAdapter{},
 			animeko,

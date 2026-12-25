@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -19,8 +21,34 @@ import (
 
 const headerRequestID = "X-Request-Id"
 
+type redactionHintKey struct{}
+
+// redactionSlot 供下游中间件把本请求已读取的脱敏上下文值回传给外层 requestLogger，
+// 避免 r.WithContext 生成副本后外层中间件看不到下游写入的上下文值。
+type redactionSlot struct {
+	val atomic.Pointer[any]
+}
+
+// SetRedactionHint 在当前请求上下文记录供 PathRedactor 复用的脱敏上下文值；未挂载 PathRedactor 时为空操作。
+func SetRedactionHint(ctx context.Context, v any) {
+	if slot, ok := ctx.Value(redactionHintKey{}).(*redactionSlot); ok {
+		slot.val.Store(&v)
+	}
+}
+
+// RedactionHint 读取当前请求上下文经 SetRedactionHint 记录的脱敏上下文值。
+func RedactionHint(ctx context.Context) (any, bool) {
+	if slot, ok := ctx.Value(redactionHintKey{}).(*redactionSlot); ok {
+		if p := slot.val.Load(); p != nil {
+			return *p, true
+		}
+	}
+	return nil, false
+}
+
 // requestID 生成或复用请求 ID，将 request_id 放进 context 供日志 handler 输出，并用 statusResponseWriter 包装响应。
-func requestID(log *slog.Logger) func(http.Handler) http.Handler {
+// withRedaction 为 true 时同步在同一副本上挂载 redactionSlot，避免下游中间件再做 WithContext 副本导致 MultipartForm 清理失效。
+func requestID(log *slog.Logger, withRedaction bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			id := r.Header.Get(headerRequestID)
@@ -30,6 +58,9 @@ func requestID(log *slog.Logger) func(http.Handler) http.Handler {
 			w.Header().Set(headerRequestID, id)
 
 			ctx := logger.WithAttrs(r.Context(), slog.String("request_id", id))
+			if withRedaction {
+				ctx = context.WithValue(ctx, redactionHintKey{}, &redactionSlot{})
+			}
 			req := r.WithContext(ctx)
 
 			// net/http 在请求结束时只清理原请求上的 MultipartForm。下游在 WithContext 的副本上
@@ -58,7 +89,7 @@ func newRequestID() string {
 // requestLogger 在后端请求结束时记一条 info 日志，前端静态资源和 skipPaths 中的路径不记。
 // 命中已注册路由（route != ""）或落在已挂载后端前缀下的未命中路径均会记录；
 // 只记路径不记查询串：查询串可能带有敏感参数；配置了 redactPath 时在写日志前脱敏路径。
-func requestLogger(log *slog.Logger, backendPrefixes, skipPaths []string, redactPath func(string) string) func(http.Handler) http.Handler {
+func requestLogger(log *slog.Logger, backendPrefixes, skipPaths []string, redactPath func(context.Context, string) string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
@@ -80,7 +111,7 @@ func requestLogger(log *slog.Logger, backendPrefixes, skipPaths []string, redact
 			}
 			path := r.URL.Path
 			if redactPath != nil {
-				path = redactPath(path)
+				path = redactPath(r.Context(), path)
 			}
 			log.LogAttrs(r.Context(), slog.LevelInfo, "request",
 				slog.String("method", r.Method),

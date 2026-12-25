@@ -29,7 +29,6 @@ import {
   listBlockedWords,
   testBlockedWord,
 } from '@/api/blocked-words'
-import { getChConvert } from '@/api/ch-convert'
 import {
   getDefaultEpisodePatterns,
   getSeasonBinding,
@@ -43,7 +42,6 @@ import { triggerSync } from '@/api/sync'
 
 vi.mock('@/api/bindings')
 vi.mock('@/api/blocked-words')
-vi.mock('@/api/ch-convert')
 vi.mock('@/api/season-bindings')
 vi.mock('@/api/series')
 vi.mock('@/api/settings')
@@ -111,7 +109,6 @@ beforeEach(() => {
   mockCatalog(() => all)
   vi.mocked(getDefaultEpisodePatterns).mockResolvedValue({ episodePatterns: defaultPatterns })
   vi.mocked(listBlockedWords).mockResolvedValue([])
-  vi.mocked(getChConvert).mockResolvedValue({ mode: 'follow' })
 })
 
 describe('体验优化端到端交互', () => {
@@ -457,6 +454,9 @@ describe('体验优化端到端交互', () => {
           url: 'http://jf:8096',
           publicUrl: '',
           libraries: ['番剧'],
+          listTimeout: 120,
+          posterTimeout: 30,
+          apiKeyConfigured: true,
         },
       }),
     )

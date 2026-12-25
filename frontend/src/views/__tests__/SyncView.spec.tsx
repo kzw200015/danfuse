@@ -24,8 +24,11 @@ const jellyfin = settings({
     url: 'http://192.168.1.10:8096',
     publicUrl: '',
     libraries: ['番剧'],
+    listTimeout: 120,
+    posterTimeout: 30,
+    apiKeyConfigured: true,
   },
-  syncInterval: 86400,
+  sync: { interval: 86400, keepRuns: 20 },
 })
 
 let server: ReturnType<typeof mockSyncRuns>

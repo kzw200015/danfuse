@@ -16,8 +16,6 @@ import (
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/jellyfin"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
-	chconverthandler "github.com/kzw200015/danfuse/backend/internal/chconvert/handler"
-	chconvertsvc "github.com/kzw200015/danfuse/backend/internal/chconvert/service"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	dandansvc "github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
@@ -32,6 +30,7 @@ import (
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/source/animeko"
 	"github.com/kzw200015/danfuse/backend/internal/source/bahamut"
@@ -56,7 +55,7 @@ type App struct {
 
 // New 组装各领域的 service 和 handler。pool 已连通、已迁移，由调用方在 Run 返回之后关闭；
 // logBuf 为 nil 时不挂载 /api/logs 路由（供不关注日志的测试使用）。
-// 领域之间的依赖：catalog → seasonbinding → binding，dandan → binding、blockword、chconvert；同步（catalog.SyncService）与导出独立。
+// 领域之间的依赖：catalog → seasonbinding → binding，dandan → binding、blockword、settings；同步（catalog.SyncService）与导出独立。
 func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxpool.Pool) *App {
 	// 适配器子包只由 app 引用，业务代码只依赖领域包的接口。
 	// 各源适配器里有全局令牌桶，整个进程只构造这一个。
@@ -69,26 +68,25 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 	catalogSource := newCatalogSource(cfg.CatalogSource)
 
 	bg := background.NewManager()
+	settings := settingssvc.NewService(pool, log)
 	bindings := bindingsvc.NewService(pool, sources, bg, log)
 	scheduledFetch := bindingsvc.NewScheduledFetchService(pool, bindings, bg, cfg.ScheduledFetch, log)
 	seasonBindings := seasonbindingsvc.NewService(pool, sources, bindings, bg, cfg.Follow, log)
 	catalogs := catalogsvc.NewService(pool, catalogSource, bindings, seasonBindings)
 	syncs := catalogsvc.NewSyncService(pool, catalogSource, bg, cfg.Sync, log)
 	blockedWords := blockwordsvc.NewService(pool)
-	chConverts := chconvertsvc.NewService(pool)
-	dandans := dandansvc.NewService(pool, bindings, blockedWords, chConverts)
+	dandans := dandansvc.NewService(pool, bindings, blockedWords, settings)
 
 	handlers := Handlers{
 		Health:        healthhandler.NewHandler(healthsvc.NewService(pool), log),
-		Settings:      settingshandler.NewHandler(cfg, sources),
+		Settings:      settingshandler.NewHandler(settings, sources),
 		Catalog:       cataloghandler.NewHandler(catalogs),
 		Sync:          cataloghandler.NewSyncHandler(syncs),
 		BlockWord:     blockwordhandler.NewHandler(blockedWords),
-		ChConvert:     chconverthandler.NewHandler(chConverts),
 		SeasonBinding: seasonbindinghandler.NewHandler(seasonBindings, cfg.DanmakuFile),
 		Binding:       bindinghandler.NewHandler(bindings, cfg.DanmakuFile),
 		Export:        exporthandler.NewHandler(exportsvc.NewService(pool)),
-		Dandan:        dandanhandler.NewHandler(dandans, cfg.Dandanplay, log),
+		Dandan:        dandanhandler.NewHandler(dandans, settings.DandanplayToken, log),
 	}
 	if logBuf != nil {
 		handlers.Logs = logshandler.NewHandler(logBuf)

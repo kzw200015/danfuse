@@ -13,7 +13,7 @@ export const settingsKeys = {
   detail: ['settings'] as const,
 }
 
-/** 只读的配置。改配置要重启服务，页面打开期间不会变，取一次就够了（凭据检测后由前端局部刷新） */
+/** 全局系统设置查询；任一设置卡片保存成功后直接通过 setQueryData 更新全站缓存 */
 export function useSettings(options?: { refetchOnMount?: boolean | 'always' }) {
   return useQuery({
     queryKey: settingsKeys.detail,

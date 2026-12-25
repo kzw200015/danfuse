@@ -20,13 +20,14 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
-	chconverthandler "github.com/kzw200015/danfuse/backend/internal/chconvert/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku/bilifmt"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/server"
+	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
+	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
@@ -287,12 +288,12 @@ func TestExportMerged(t *testing.T) {
 	}
 	srv := newServer(app.Handlers{
 		BlockWord: blockwordhandler.NewHandler(env.BlockedWords),
-		ChConvert: chconverthandler.NewHandler(env.ChConvert),
+		Settings:  settingshandler.NewHandler(env.Settings, source.NewRegistry()),
 		Export:    exporthandler.NewHandler(env.Export),
 	}, nil)
 
 	call(t, srv, http.MethodPost, "/api/blocked-words", `{"kind":"keyword","pattern":"廣告"}`, http.StatusCreated)
-	call(t, srv, http.MethodPut, "/api/ch-convert", `{"mode":"simplified"}`, http.StatusOK)
+	call(t, srv, http.MethodPut, "/api/settings/ch-convert", `{"mode":"simplified"}`, http.StatusOK)
 
 	rec := serve(t, srv, http.MethodGet, "/api/episodes/1/export?merged=true", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "application/xml") {

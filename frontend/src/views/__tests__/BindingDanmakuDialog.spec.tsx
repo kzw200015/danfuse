@@ -12,12 +12,10 @@ import {
 } from '@/__tests__/utils'
 import { listBindingDanmaku, updateBinding } from '@/api/bindings'
 import { createBlockedWord, listBlockedWords } from '@/api/blocked-words'
-import { getChConvert } from '@/api/ch-convert'
 import type { SeriesDetail } from '@/api/series'
 
 vi.mock('@/api/bindings')
 vi.mock('@/api/blocked-words')
-vi.mock('@/api/ch-convert')
 vi.mock('@/api/series')
 vi.mock('@/api/settings')
 vi.mock('@/api/sync')
@@ -62,7 +60,6 @@ beforeEach(() => {
   mockRootLayout()
   mockCatalog(() => all)
   vi.mocked(listBlockedWords).mockResolvedValue([])
-  vi.mocked(getChConvert).mockResolvedValue({ mode: 'follow' })
   vi.mocked(createBlockedWord).mockResolvedValue({
     id: 99,
     kind: 'keyword',

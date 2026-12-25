@@ -13,8 +13,14 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
+
+func TestMain(m *testing.M) {
+	dbtest.Main(m)
+}
 
 type fakeServer struct {
 	start func(ctx context.Context) error
@@ -126,11 +132,16 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			pool := dbtest.Pool(t)
+			discard := slog.New(slog.DiscardHandler)
 			cfg := config.Defaults()
 			cfg.Sources.Bilibili.Sessdata = tt.sessdata
 			cfg.Sources.Dandanplay.AppID = tt.dandanAppID
 			cfg.Sources.Dandanplay.AppSecret = tt.dandanSecret
-			a := New(&cfg, slog.New(slog.DiscardHandler), nil, nil)
+			if err := settingssvc.NewService(pool, discard).Bootstrap(t.Context(), &cfg); err != nil {
+				t.Fatalf("Bootstrap: %v", err)
+			}
+			a := New(&cfg, discard, nil, pool)
 			h, ok := a.server.(http.Handler)
 			if !ok {
 				t.Fatalf("a.server (%T) does not implement http.Handler", a.server)
@@ -141,35 +152,57 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET /api/settings status = %d, body = %s", rec.Code, rec.Body)
 			}
+			wantBiliConfigured := tt.sessdata != ""
+			wantDandanConfigured := tt.dandanAppID != ""
+			wantBiliCfg := `{"sessdataConfigured":false,"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`
+			if wantBiliConfigured {
+				wantBiliCfg = `{"sessdataConfigured":true,"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeout":10}`
+			}
+			wantDandanCfg := `{"appIdConfigured":false,"appSecretConfigured":false,"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":200,"proxy":"","proxyHasCredentials":false}`
+			if wantDandanConfigured {
+				wantDandanCfg = `{"appIdConfigured":true,"appSecretConfigured":true,"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":200,"proxy":"","proxyHasCredentials":false}`
+			}
 			want := `{
 				"code": 0,
 				"message": "ok",
 				"data": {
 					"dandanplayToken": null,
+					"chConvert": "follow",
 					"catalogSource": null,
-					"syncInterval": 0,
+					"sync": {"interval": 0, "keepRuns": 20},
 					"sources": [{
 						"id": "bilibili",
 						"name": "B 站",
 						"capabilities": {"link": true, "collectionLink": true, "search": false},
-						"auth": ` + tt.wantBiliAuth + `
+						"auth": ` + tt.wantBiliAuth + `,
+						"bilibili": ` + wantBiliCfg + `
 					}, {
 						"id": "bahamut",
 						"name": "动画疯",
 						"capabilities": {"link": true, "collectionLink": true, "search": true},
-						"auth": null
+						"auth": null,
+						"bahamut": {"requestsPerSecond": 2, "burst": 5, "requestTimeout": 10, "proxy": "", "proxyHasCredentials": false}
 					}, {
 						"id": "animeko",
 						"name": "Animeko",
 						"capabilities": {"link": true, "collectionLink": true, "search": false},
-						"auth": null
+						"auth": null,
+						"animeko": {"baseUrl": "https://api.animeko.org", "rateLimitMs": 200, "proxy": "", "proxyHasCredentials": false}
 					}, {
 						"id": "dandanplay",
 						"name": "弹弹play",
 						"capabilities": {"link": false, "collectionLink": true, "search": true},
-						"auth": ` + tt.wantDandanAuth + `
+						"auth": ` + tt.wantDandanAuth + `,
+						"dandanplay": ` + wantDandanCfg + `
 					}],
-					"danmakuFile": {"extensions": [".xml", ".json"]},
+					"danmakuFile": {
+						"extensions": [".xml", ".json"],
+						"maxFiles": 50,
+						"maxFileMb": 10,
+						"maxUploadMb": 50,
+						"seasonMaxFiles": 500,
+						"seasonMaxUploadMb": 200
+					},
 					"follow": {"scanInterval": 60, "checkInterval": 43200},
 					"scheduledFetch": {"interval": 43200, "window": 5184000}
 				}

@@ -2,10 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { listBlockedWords } from '@/api/blocked-words'
-import { getChConvert, updateChConvert, type ChConvertMode } from '@/api/ch-convert'
 import { listLogs } from '@/api/logs'
 import { listSeries } from '@/api/series'
-import { checkSourceAuth, getSettings } from '@/api/settings'
+import {
+  checkSourceAuth,
+  getSettings,
+  updateChConvertSettings,
+  updateDandanplaySettings,
+  type ChConvertMode,
+} from '@/api/settings'
 import { getLatestSyncRun, getSyncRun, listSyncRuns, type SyncRunDetail } from '@/api/sync'
 import {
   mockClipboard,
@@ -17,7 +22,6 @@ import {
 } from './utils'
 
 vi.mock('@/api/blocked-words')
-vi.mock('@/api/ch-convert')
 vi.mock('@/api/logs')
 vi.mock('@/api/series')
 vi.mock('@/api/settings')
@@ -25,11 +29,15 @@ vi.mock('@/api/sync')
 
 beforeEach(() => {
   vi.mocked(listBlockedWords).mockResolvedValue([])
-  vi.mocked(getChConvert).mockResolvedValue({ mode: 'follow' })
-  vi.mocked(updateChConvert).mockImplementation(async (mode) => ({ mode }))
   vi.mocked(listLogs).mockResolvedValue({ capacity: 1000, level: 'info', dropped: 0, entries: [] })
   vi.mocked(listSeries).mockResolvedValue([])
   mockRootLayout()
+  vi.mocked(updateDandanplaySettings).mockImplementation(async (token) =>
+    settings({ dandanplayToken: token || null }),
+  )
+  vi.mocked(updateChConvertSettings).mockImplementation(async (mode) =>
+    settings({ chConvert: mode }),
+  )
   vi.mocked(listSyncRuns).mockResolvedValue([])
 })
 
@@ -295,7 +303,7 @@ async function settingValue(container: HTMLElement, term: string) {
 }
 
 describe('设置页', () => {
-  it('只读显示配置，API key、源凭据只显示状态', async () => {
+  it('常用设置默认展开，底部调优卡片默认折叠且可按需展开，不泄露凭据明文', async () => {
     vi.mocked(getSettings).mockResolvedValue(
       settings({
         catalogSource: {
@@ -303,8 +311,11 @@ describe('设置页', () => {
           url: 'http://jellyfin:8096',
           publicUrl: 'https://media.example.com/jellyfin',
           libraries: ['番剧', '电影'],
+          listTimeout: 120,
+          posterTimeout: 30,
+          apiKeyConfigured: true,
         },
-        syncInterval: 86400,
+        sync: { interval: 86400, keepRuns: 20 },
         sources: [
           {
             id: 'bilibili',
@@ -319,18 +330,44 @@ describe('设置页', () => {
 
     const page = await openSettings()
 
+    // 常用展开区直接可见
     expect(await settingValue(page, '种类')).toBe('Jellyfin')
     expect(await settingValue(page, '接口地址')).toBe('http://jellyfin:8096')
     expect(await settingValue(page, '公网地址')).toBe('https://media.example.com/jellyfin')
     expect(await settingValue(page, '媒体库')).toBe('番剧电影')
-    expect(await settingValue(page, '定时同步')).toBe('每 24 小时')
     expect(await settingValue(page, 'API key')).toBe('已配置')
-    expect(await settingValue(page, '定时拉取')).toBe(
-      '绑定建出后 60 天内按前密后疏阶梯拉取（0–3 天每 12 小时、3–7 天每 24 小时、7–14 天每 48 小时、14 天后每 96 小时），连续 3 次无新增自动停止',
-    )
+    expect(await settingValue(page, '同步间隔')).toBe('每 24 小时')
+    expect(await settingValue(page, '保留记录')).toBe('20 次')
+
     const bili = await within(page).findByRole('region', { name: 'B 站' })
     expect(await settingValue(bili, '支持')).toBe('单集链接、合集链接')
     expect(await settingValue(bili, '凭据')).toBe('已配置')
+
+    // 底部 3 张调优卡片默认折叠
+    const scheduledFetchToggle = within(page).getByRole('button', { name: /定时拉取/ })
+    const followToggle = within(page).getByRole('button', { name: /季绑定追更/ })
+    const uploadToggle = within(page).getByRole('button', { name: /弹幕文件上传上限/ })
+    expect(scheduledFetchToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(followToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(uploadToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(page).queryByText(/连续 3 次无新增自动停止/)).not.toBeInTheDocument()
+
+    // 展开后可见对应配置内容
+    fireEvent.click(scheduledFetchToggle)
+    expect(scheduledFetchToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(
+      within(page).getByText(
+        '绑定建出后 60 天内按前密后疏阶梯拉取（0–3 天每 12 小时、3–7 天每 24 小时、7–14 天每 48 小时、14 天后每 96 小时），连续 3 次无新增自动停止',
+      ),
+    ).toBeInTheDocument()
+
+    fireEvent.click(followToggle)
+    expect(followToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(await settingValue(page, '后台扫描间隔')).toBe('1 分钟')
+
+    fireEvent.click(uploadToggle)
+    expect(uploadToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(await settingValue(page, '单次最多文件数')).toBe('50 份')
   })
 
   it('动态渲染多个远端源及三态凭据状态（auth 为 null 时不显示凭据行）', async () => {
@@ -392,6 +429,9 @@ describe('设置页', () => {
           url: 'http://192.168.1.10:8096/jellyfin',
           publicUrl: '',
           libraries: ['番剧'],
+          listTimeout: 120,
+          posterTimeout: 30,
+          apiKeyConfigured: true,
         },
       }),
     )
@@ -411,23 +451,59 @@ describe('设置页', () => {
     const page = await openSettings()
 
     expect(await within(page).findByText('未配置目录源')).toBeInTheDocument()
-    expect(await settingValue(page, '定时拉取')).toBe('关闭')
     expect(await settingValue(page, '凭据')).toBe('未配置，以未登录的身份拉取，弹幕可能不全')
+    const scheduledFetchToggle = within(page).getByRole('button', { name: /定时拉取/ })
+    fireEvent.click(scheduledFetchToggle)
+    expect(await settingValue(page, '拉取规则')).toBe('关闭')
   })
 
-  it('弹弹 API 地址按当前页面的地址拼出，可以复制', async () => {
-    vi.mocked(getSettings).mockResolvedValue(settings({ dandanplayToken: 's3cret' }))
+  it('弹弹 API 卡片支持编辑、清空、独立保存访问令牌，并实时更新可复制的完整地址', async () => {
+    let current = settings({ dandanplayToken: null })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateDandanplaySettings).mockImplementation(async (token) => {
+      current = settings({ ...current, dandanplayToken: token || null })
+      return structuredClone(current)
+    })
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
     mockClipboard({ writeText })
     renderRoutes('/catalog')
 
     const page = await openSettings()
-    const url = `${location.origin}/dandanplay/s3cret`
-    expect(await within(page).findByText(url)).toBeInTheDocument()
+    const card = await within(page).findByRole('region', { name: '弹弹 API' })
+    expect(within(card).getByText(`${location.origin}/dandanplay`)).toBeInTheDocument()
 
-    fireEvent.click(within(page).getByRole('button', { name: '复制' }))
+    const tokenInput = within(card).getByLabelText('访问令牌')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+    expect(saveButton).toBeDisabled()
+
+    // 填写新令牌并保存
+    fireEvent.change(tokenInput, { target: { value: 's3cret' } })
+    expect(saveButton).toBeEnabled()
+    fireEvent.click(saveButton)
+
+    await waitFor(() => expect(updateDandanplaySettings).toHaveBeenCalledWith('s3cret'))
+    expect(await screen.findByText('弹弹 API 令牌已保存')).toBeInTheDocument()
+    const nextUrl = `${location.origin}/dandanplay/s3cret`
+    expect(within(card).getByText(nextUrl)).toBeInTheDocument()
+
+    // 一键复制最新完整地址
+    fireEvent.click(within(card).getByRole('button', { name: '复制' }))
     expect(await screen.findByText('已复制弹弹 API 地址')).toBeInTheDocument()
-    expect(writeText).toHaveBeenCalledWith(url)
+    expect(writeText).toHaveBeenCalledWith(nextUrl)
+
+    // 点击清空并保存，地址恢复为无令牌形式
+    fireEvent.click(within(card).getByRole('button', { name: '清空' }))
+    expect(tokenInput).toHaveValue('')
+    fireEvent.click(within(card).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(updateDandanplaySettings).toHaveBeenCalledWith(''))
+    expect(await screen.findByText('已清空弹弹 API 令牌')).toBeInTheDocument()
+    expect(within(card).getByText(`${location.origin}/dandanplay`)).toBeInTheDocument()
+
+    // 保存失败显示错误提示
+    vi.mocked(updateDandanplaySettings).mockRejectedValueOnce(new Error('访问令牌非法'))
+    fireEvent.change(tokenInput, { target: { value: '..' } })
+    fireEvent.click(within(card).getByRole('button', { name: '保存' }))
+    expect(await within(card).findByRole('alert')).toHaveTextContent('访问令牌非法')
   })
 
   it('没有 navigator.clipboard 时经 execCommand 降级复制成功', async () => {
@@ -454,22 +530,16 @@ describe('设置页', () => {
     expect(await within(page).findByRole('alert')).toHaveTextContent('手动复制')
   })
 
-  it('在设置页读取并切换简繁转换策略，失败时显示错误提示', async () => {
-    let current: ChConvertMode = 'follow'
-    vi.mocked(getChConvert).mockImplementation(async () => ({ mode: current }))
-    vi.mocked(updateChConvert).mockImplementation(async (mode) => {
-      current = mode
-      return { mode }
+  it('在设置页读取并切换简繁转换策略，立即更新全站设置缓存，失败时显示错误提示', async () => {
+    let current = settings({ chConvert: 'follow' })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateChConvertSettings).mockImplementation(async (mode: ChConvertMode) => {
+      current = settings({ ...current, chConvert: mode })
+      return structuredClone(current)
     })
     renderRoutes('/catalog')
 
     const page = await openSettings()
-    expect(
-      await within(page).findByText(
-        '外观、简繁转换与屏蔽词立即生效；其余设置来自配置，只读，修改后重启服务生效',
-      ),
-    ).toBeInTheDocument()
-    expect(within(page).queryByRole('button', { name: '管理' })).not.toBeInTheDocument()
     const group = await within(page).findByRole('group', { name: '简繁转换' })
     await waitFor(() =>
       expect(within(group).getByRole('button', { name: '遵循客户端' })).toHaveAttribute(
@@ -480,7 +550,7 @@ describe('设置页', () => {
 
     fireEvent.click(within(group).getByRole('button', { name: '转简体' }))
     expect(await screen.findByText('简繁转换已改为转简体')).toBeInTheDocument()
-    expect(updateChConvert).toHaveBeenCalledWith('simplified')
+    expect(updateChConvertSettings).toHaveBeenCalledWith('simplified')
     await waitFor(() =>
       expect(within(group).getByRole('button', { name: '转简体' })).toHaveAttribute(
         'aria-pressed',
@@ -490,9 +560,9 @@ describe('设置页', () => {
 
     fireEvent.click(within(group).getByRole('button', { name: '不转换' }))
     expect(await screen.findByText('简繁转换已改为不转换')).toBeInTheDocument()
-    expect(updateChConvert).toHaveBeenCalledWith('none')
+    expect(updateChConvertSettings).toHaveBeenCalledWith('none')
 
-    vi.mocked(updateChConvert).mockRejectedValueOnce(new Error('保存失败'))
+    vi.mocked(updateChConvertSettings).mockRejectedValueOnce(new Error('保存失败'))
     fireEvent.click(within(group).getByRole('button', { name: '转繁体' }))
     expect(await within(page).findByRole('alert')).toHaveTextContent('保存失败')
   })

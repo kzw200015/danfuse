@@ -31,7 +31,7 @@ func TestRoutesRegistration(t *testing.T) {
 	discard := slog.New(slog.DiscardHandler)
 	h := Handlers{
 		Health:    healthhandler.NewHandler(nil, discard),
-		Settings:  settingshandler.NewHandler(&config.Config{}, nil),
+		Settings:  settingshandler.NewHandler(nil, nil),
 		Catalog:   cataloghandler.NewHandler(nil),
 		BlockWord: blockwordhandler.NewHandler(nil),
 	}
@@ -122,7 +122,7 @@ func TestBodyLimitAndUploadBypass(t *testing.T) {
 		BlockWord:     blockwordhandler.NewHandler(nil),
 		SeasonBinding: seasonbindinghandler.NewHandler(nil, config.Defaults().DanmakuFile),
 		Binding:       bindinghandler.NewHandler(nil, config.Defaults().DanmakuFile),
-		Dandan:        dandanhandler.NewHandler(nil, config.Dandanplay{}, discard),
+		Dandan:        dandanhandler.NewHandler(nil, dandanhandler.StaticToken(""), discard),
 	}
 	srv := server.New(config.Server{}, discard, h.Mounts(16), nil, h.ServerOptions())
 
@@ -174,7 +174,7 @@ func TestBackendPrefixesAutoDetectedWithFrontend(t *testing.T) {
 	discard := slog.New(slog.DiscardHandler)
 	h := Handlers{
 		Health: healthhandler.NewHandler(nil, discard),
-		Dandan: dandanhandler.NewHandler(nil, config.Dandanplay{}, discard),
+		Dandan: dandanhandler.NewHandler(nil, dandanhandler.StaticToken(""), discard),
 	}
 	srv := server.New(config.Server{}, discard, h.Mounts(0), ui, h.ServerOptions())
 
@@ -201,7 +201,7 @@ func TestDandanServerOptionsTokenAndRedaction(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(logger.NewContextHandler(slog.NewJSONHandler(&logs, nil)))
 	h := Handlers{
-		Dandan: dandanhandler.NewHandler(nil, config.Dandanplay{Token: token}, log),
+		Dandan: dandanhandler.NewHandler(nil, dandanhandler.StaticToken(token), log),
 	}
 	srv := server.New(config.Server{}, log, h.Mounts(0), nil, h.ServerOptions())
 
@@ -241,11 +241,11 @@ func TestDandanServerOptionsTokenAndRedaction(t *testing.T) {
 	}
 
 	// 字面量 token 为 "api" 时同样脱敏首段，防止 /dandanplay/api/api/v2/... 泄露 token
-	apiTokenHandler := dandanhandler.NewHandler(nil, config.Dandanplay{Token: "api"}, log)
-	if got := apiTokenHandler.RedactPath("/dandanplay/api/api/v2/match"); got != "/dandanplay/{token}/api/v2/match" {
+	apiTokenHandler := dandanhandler.NewHandler(nil, dandanhandler.StaticToken("api"), log)
+	if got := apiTokenHandler.RedactPath(t.Context(), "/dandanplay/api/api/v2/match"); got != "/dandanplay/{token}/api/v2/match" {
 		t.Errorf("RedactPath(token=api) = %q, want /dandanplay/{token}/api/v2/match", got)
 	}
-	if got := apiTokenHandler.RedactPath("/dandanplay/api"); got != "/dandanplay/{token}" {
+	if got := apiTokenHandler.RedactPath(t.Context(), "/dandanplay/api"); got != "/dandanplay/{token}" {
 		t.Errorf("RedactPath(token=api, bare) = %q, want /dandanplay/{token}", got)
 	}
 }

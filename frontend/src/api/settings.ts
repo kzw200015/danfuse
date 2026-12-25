@@ -1,6 +1,9 @@
 import { request, slowRequestTimeout } from './request'
 
-/** 目录源的配置，不含 API key */
+/** 简繁转换策略：follow 遵循客户端 chConvert，其余三项强制覆盖客户端参数 */
+export type ChConvertMode = 'follow' | 'none' | 'simplified' | 'traditional'
+
+/** 目录源的配置，不含 API key 明文 */
 export interface CatalogSourceSettings {
   kind: string
   /** 同步和下载海报的地址 */
@@ -8,6 +11,18 @@ export interface CatalogSourceSettings {
   /** 浏览器访问的地址，空串表示沿用 url */
   publicUrl: string
   libraries: string[]
+  /** 列表请求超时，单位秒 */
+  listTimeout: number
+  /** 海报请求超时，单位秒 */
+  posterTimeout: number
+  /** 是否已配置 API key */
+  apiKeyConfigured: boolean
+}
+
+/** 定时同步设置，interval 单位秒（0 表示关闭） */
+export interface SyncSettings {
+  interval: number
+  keepRuns: number
 }
 
 /** 追更的时间规则，单位秒 */
@@ -45,37 +60,110 @@ export interface SourceAuth {
   checkable?: boolean
 }
 
+/** B 站源非敏感配置 */
+export interface BilibiliSourceConfig {
+  sessdataConfigured: boolean
+  requestsPerSecond: number
+  burst: number
+  fetchConcurrency: number
+  /** 单次请求超时，单位秒 */
+  requestTimeout: number
+}
+
+/** 动画疯源非敏感配置 */
+export interface BahamutSourceConfig {
+  requestsPerSecond: number
+  burst: number
+  /** 单次请求超时，单位秒 */
+  requestTimeout: number
+  /** 脱敏后的代理地址（含账密时 userinfo 显示为 ***） */
+  proxy: string
+  proxyHasCredentials: boolean
+}
+
+/** Animeko 源非敏感配置 */
+export interface AnimekoSourceConfig {
+  baseUrl: string
+  /** 全局最小请求间隔，单位毫秒 */
+  rateLimitMs: number
+  /** 脱敏后的代理地址（含账密时 userinfo 显示为 ***） */
+  proxy: string
+  proxyHasCredentials: boolean
+}
+
+/** 弹弹play 源非敏感配置 */
+export interface DandanplaySourceConfig {
+  appIdConfigured: boolean
+  appSecretConfigured: boolean
+  withRelated: boolean
+  baseUrl: string
+  /** 全局最小请求间隔，单位毫秒 */
+  rateLimitMs: number
+  /** 脱敏后的代理地址（含账密时 userinfo 显示为 ***） */
+  proxy: string
+  proxyHasCredentials: boolean
+}
+
 /** 已注册的远端弹幕源设置 */
 export interface SourceSettings {
   id: string
   name: string
   capabilities: SourceCapabilities
   auth: SourceAuth | null
+  bilibili?: BilibiliSourceConfig
+  bahamut?: BahamutSourceConfig
+  animeko?: AnimekoSourceConfig
+  dandanplay?: DandanplaySourceConfig
 }
 
-/** 弹幕文件设置 */
+/** 弹幕文件设置（扩展名与上传上限） */
 export interface DanmakuFileSettings {
   extensions: string[]
+  maxFiles: number
+  maxFileMb: number
+  maxUploadMb: number
+  seasonMaxFiles: number
+  seasonMaxUploadMb: number
 }
 
-/** 只读的配置，对应后端 GET /api/settings */
+/** 系统设置，对应后端 GET /api/settings */
 export interface Settings {
   /** 弹弹 API 的 token，null 表示没有设置 */
   dandanplayToken: string | null
+  /** 弹弹 API 默认简繁转换策略 */
+  chConvert: ChConvertMode
   /** null 表示未配置目录源 */
   catalogSource: CatalogSourceSettings | null
-  /** 定时同步的间隔，单位秒，0 表示关闭 */
-  syncInterval: number
-  /** 已注册的远端弹幕源及其能力、凭据配置状态（不含凭据原值） */
-  sources: SourceSettings[]
-  /** 当前支持的弹幕文件扩展名清单（小写、带前导点） */
-  danmakuFile: DanmakuFileSettings
+  /** 定时同步配置 */
+  sync: SyncSettings
+  /** 追更的时间规则 */
   follow: FollowSettings
+  /** 定时拉取的时间规则 */
   scheduledFetch: ScheduledFetchSettings
+  /** 弹幕文件扩展名清单及上传上限 */
+  danmakuFile: DanmakuFileSettings
+  /** 已注册的远端弹幕源及其能力、凭据健康状态与非敏感配置（不含凭据明文与代理账密） */
+  sources: SourceSettings[]
 }
 
 export function getSettings() {
   return request<Settings>({ url: '/settings' })
+}
+
+export function updateDandanplaySettings(token: string) {
+  return request<Settings>({
+    url: '/settings/dandanplay',
+    method: 'PUT',
+    data: { token },
+  })
+}
+
+export function updateChConvertSettings(mode: ChConvertMode) {
+  return request<Settings>({
+    url: '/settings/ch-convert',
+    method: 'PUT',
+    data: { mode },
+  })
 }
 
 /** 按需检测指定源适配器的登录凭据是否有效（纯内存更新，不触碰数据库） */

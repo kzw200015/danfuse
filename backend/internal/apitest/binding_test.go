@@ -18,7 +18,6 @@ import (
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -497,7 +496,7 @@ func TestCreateAnimekoBindingAndDandanPrefix(t *testing.T) {
 	env := testenv.NewWithPool(t, pool, adapter)
 	srv := newServer(app.Handlers{
 		Binding: bindinghandler.NewHandler(env.Bindings, uploadLimits),
-		Dandan:  dandanhandler.NewHandler(env.Dandan, config.Dandanplay{}, slog.New(slog.DiscardHandler)),
+		Dandan:  dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, slog.New(slog.DiscardHandler)),
 	}, nil)
 
 	call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": "https://bgm.tv/ep/1227087"}`, http.StatusCreated)

@@ -9,7 +9,6 @@ import (
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
-	chconverthandler "github.com/kzw200015/danfuse/backend/internal/chconvert/handler"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
@@ -35,7 +34,6 @@ type Handlers struct {
 	Catalog       *cataloghandler.Handler
 	Sync          *cataloghandler.SyncHandler
 	BlockWord     *blockwordhandler.Handler
-	ChConvert     *chconverthandler.Handler
 	SeasonBinding *seasonbindinghandler.Handler
 	Binding       *bindinghandler.Handler
 	Export        *exporthandler.Handler
@@ -81,6 +79,8 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 
 			if h.Settings != nil {
 				g.Get("/settings", s.Handle(h.Settings.Get))
+				g.Put("/settings/dandanplay", s.Handle(h.Settings.UpdateDandanplay))
+				g.Put("/settings/ch-convert", s.Handle(h.Settings.UpdateChConvert))
 				g.Post("/sources/resolve-link", s.Handle(h.Settings.ResolveSourceLink))
 				g.Post("/sources/{id}/auth-check", s.Handle(h.Settings.CheckSourceAuth))
 				g.Get("/sources/{id}/search", s.Handle(h.Settings.SearchSources))
@@ -114,11 +114,6 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 				g.Post("/blocked-words/batch", s.Handle(h.BlockWord.BatchCreate))
 				g.Post("/blocked-words/test", s.Handle(h.BlockWord.Test))
 				g.Delete("/blocked-words/{id}", s.Handle(h.BlockWord.Delete))
-			}
-
-			if h.ChConvert != nil {
-				g.Get("/ch-convert", s.Handle(h.ChConvert.Get))
-				g.Put("/ch-convert", s.Handle(h.ChConvert.Update))
 			}
 
 			if h.SeasonBinding != nil {
@@ -159,7 +154,7 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 
 // ServerOptions 返回传给 server.New 的日志过滤与路径脱敏选项：
 // 跳过健康探针与高频轮询接口（日志查询、最新同步状态）的请求日志，避免冲空内存日志缓冲；
-// 在弹弹 API 配置了 token 时对请求日志里的路径脱敏。
+// 挂载弹弹 API 时常驻启用实时路径脱敏回调（非 /dandanplay/ 路径零开销）。
 func (h Handlers) ServerOptions() server.Options {
 	opts := server.Options{
 		SkipLogPaths: []string{
@@ -169,36 +164,39 @@ func (h Handlers) ServerOptions() server.Options {
 			apiPrefix + syncLatestPath,
 		},
 	}
-	if h.Dandan != nil && h.Dandan.HasToken() {
+	if h.Dandan != nil {
 		opts.PathRedactor = h.Dandan.RedactPath
 	}
 	return opts
 }
 
-// registerDandan 挂载 /dandanplay[/<token>]/api/v2 下的弹弹 API，独立配置 BodyLimit、token 校验、CORS 与 Gzip 压缩。
+// registerDandan 挂载 /dandanplay[/<token>]/api/v2 下的弹弹 API，独立配置 BodyLimit、CORS、实时 token 校验与 Gzip 压缩。
+// 同时承接无令牌与带令牌两条路径，每次请求按数据库最新令牌放行或返回 404，并确保不匹配路径的 404 响应均携带 CORS 头。
 func (h Handlers) registerDandan(maxBodyBytes int64) server.RegisterFunc {
 	return func(r chi.Router, s *server.Server) {
-		r.Use(s.BodyLimit(maxBodyBytes))
+		r.Use(
+			s.BodyLimit(maxBodyBytes),
+			h.Dandan.CORS,
+		)
 
-		prefix := "/api/v2"
-		if h.Dandan.HasToken() {
-			prefix = "/{token}/api/v2"
+		mountV2 := func(sub chi.Router) {
+			sub.Use(chimiddleware.Compress(5))
+			sub.Post("/match", s.Handle(h.Dandan.Match))
+			sub.Get("/search/episodes", s.Handle(h.Dandan.SearchEpisodes))
+			sub.Get("/search/anime", s.Handle(h.Dandan.SearchAnime))
+			sub.Get("/bangumi/{bangumiId}", s.Handle(h.Dandan.Bangumi))
+			sub.Get("/comment/{episodeId}", s.Handle(h.Dandan.Comment))
+			sub.Get("/related/{episodeId}", s.Handle(h.Dandan.Related))
 		}
-		r.Route(prefix, func(r chi.Router) {
-			if h.Dandan.HasToken() {
-				r.Use(h.Dandan.CheckToken(http.HandlerFunc(s.NotFound)))
-			}
-			// CheckToken 未通过返回 404；CORS 故意挂在 r.Route 上而非内层 r.Group，确保未命中子路径的 404 响应同样携带 CORS 头。
-			r.Use(
-				h.Dandan.CORS,
-				chimiddleware.Compress(5),
-			)
-			r.Post("/match", s.Handle(h.Dandan.Match))
-			r.Get("/search/episodes", s.Handle(h.Dandan.SearchEpisodes))
-			r.Get("/search/anime", s.Handle(h.Dandan.SearchAnime))
-			r.Get("/bangumi/{bangumiId}", s.Handle(h.Dandan.Bangumi))
-			r.Get("/comment/{episodeId}", s.Handle(h.Dandan.Comment))
-			r.Get("/related/{episodeId}", s.Handle(h.Dandan.Related))
+
+		notFound := http.HandlerFunc(s.NotFound)
+		r.Route("/api/v2", func(sub chi.Router) {
+			sub.Use(h.Dandan.RequireNoToken(notFound))
+			mountV2(sub)
+		})
+		r.Route("/{token}/api/v2", func(sub chi.Router) {
+			sub.Use(h.Dandan.RequireToken(notFound))
+			mountV2(sub)
 		})
 	}
 }
