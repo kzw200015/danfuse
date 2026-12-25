@@ -15,8 +15,8 @@
 - **屏蔽词与简繁转换**：按关键词或正则屏蔽弹幕（支持批量粘贴导入、按集试测与误删撤销），支持弹弹 API 与合并导出的字形简繁转换（遵循客户端 `chConvert` 参数，或强制覆盖为不转换、转简体、转繁体）。
 - **导出弹幕**：支持原始导出（按绑定拆分的 B 站 XML，已按偏移校正）与合并导出（经过偏移校正、屏蔽词过滤、跨源去重及简繁转换的单份成品 XML，单集直接导出 XML、整季导出每集单 XML 的 zip），可直接外挂到本地播放器。
 - **兼容弹弹play 协议**：实现了从识别、搜索（支持简繁互搜、`tmdbId` 精确筛选与有绑定优先排序）到取弹幕的接口，jellyfin-danmaku 插件、支持自定义弹幕 API 的播放器填一个地址即可使用。B 站弹幕标为 `[BiliBili]`、动画疯弹幕标为 `[Gamer]`、Animeko 弹幕标为 `[Animeko]`，弹弹play 源与弹幕文件归入"弹弹"，按来源过滤的功能照常可用。可以设置 token，把弹弹 API 藏在一段路径后面。
-- **部署简单**：一个 Docker 镜像（内嵌浅色/深色自适应的响应式管理界面，桌面端支持可折叠三栏与独立页面，移动端支持底部导航栏与全功能操作）加一个 PostgreSQL，支持 amd64 和 arm64；升级时数据库迁移自动执行。所有配置都可以用环境变量设置。
-- **可选登录 B 站**：配置 SESSDATA 后以登录身份拉取，弹幕更全，管理界面「设置」页支持按需检测凭据健康状态（凭据疑似失效时导航入口自动红点提醒）。
+- **部署简单，在线配置免重启**：一个 Docker 镜像（内嵌浅色/深色自适应的响应式管理界面，桌面端支持可折叠三栏与独立页面，移动端支持底部导航栏与全功能操作）加一个 PostgreSQL，支持 amd64 和 arm64；仅需配置数据库连接即可启动，Jellyfin 目录源（支持一键测试连接并勾选媒体库）、弹弹 API 令牌、远端弹幕源凭据/代理与后台任务规则全部在管理界面「设置」页分组在线修改、免重启生效，升级时数据库迁移自动执行。
+- **可选登录 B 站**：在「设置」页配置 SESSDATA 后即可免重启以登录身份拉取，弹幕更全，支持按需检测凭据健康状态（凭据疑似失效时导航入口自动红点提醒）。
 
 ## 工作原理
 
@@ -42,43 +42,31 @@ flowchart LR
 
 ### 方式一：docker compose
 
-1. 下载仓库根目录的 [`compose.yaml`](compose.yaml)，放进一个单独的目录。
-2. 在 Jellyfin 的"控制台 → API 密钥"里新建一个 API key。
-3. 按实际情况修改 `compose.yaml` 里 danfuse 的 `environment`：
-   - `DANFUSE_CATALOG_SOURCE_JELLYFIN_URL`：容器里能访问到的 Jellyfin 地址，例如 `http://192.168.1.10:8096`。容器里的 `localhost` 是容器自己，不是宿主机。
-   - `DANFUSE_CATALOG_SOURCE_JELLYFIN_PUBLIC_URL`：浏览器访问地址与接口地址不同时填写，见[配置](#配置)。
-   - `DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES`：要同步的媒体库名，用逗号分隔，例如 `番剧,电影`。
-   - 其他配置项见[配置](#配置)。
-4. 在 `compose.yaml` 旁边新建 `.env`，写入敏感值（不要提交进仓库）：
-
-   ```sh
-   # 第 2 步生成的 API key
-   JELLYFIN_API_KEY=xxxxxxxxxxxxxxxx
-   # 可选：B 站登录 Cookie 里的 SESSDATA，见"配置"
-   BILIBILI_SESSDATA=
-   # 可选：设置后弹弹 API 挂在 /dandanplay/<token>/api/v2，见"设置播放器"
-   DANDANPLAY_TOKEN=
-   ```
-
-5. 启动：
+1. 下载仓库根目录的 [`compose.yaml`](compose.yaml)，放进一个单独的目录。示例文件已内置 PostgreSQL 18 与数据库连接，无需在宿主机提前填写任何业务环境变量。
+2. 启动：
 
    ```sh
    docker compose up -d
    ```
 
-6. 打开 `http://<本机地址>:8080`，在"同步"页点"立即同步"，同步完成后在"目录"页就能看到剧了。
+3. 打开 `http://<本机地址>:8080/settings`，在「目录源」卡片中启用 Jellyfin，填入容器内可访问的 Jellyfin 地址（例如 `http://192.168.1.10:8096`，注意容器里的 `localhost` 是容器自己，不是宿主机）和在 Jellyfin「控制台 → API 密钥」新建的 API key，点击**测试连接**直接勾选要同步的媒体库并保存；浏览器访问地址与接口地址不同时一并填写公网地址。
+4. 前往「同步」页点「立即同步」，同步完成后在「目录」页就能看到剧了。弹弹 API 令牌、定时同步、B 站 `SESSDATA`、弹弹play 凭据及代理等其余设置，随时在「设置」页在线调整并免重启生效。
 
 镜像是 `ghcr.io/kzw200015/danfuse:latest`，包含 linux/amd64 和 linux/arm64；每次发布还有一个 `sha-<短哈希>` 标签，可以用来固定版本。想用本地源码构建镜像，按 `compose.yaml` 里的注释把 `image` 换成 `build`。
 
 管理界面没有登录，不要把 8080 端口直接暴露到公网；外网播放的做法见[反向代理](#反向代理)。
 
-**升级**：拉取新镜像后重启即可，数据库迁移在启动时自动执行：
+**升级与老用户自动迁移**：拉取新镜像后直接重启即可，数据库迁移在启动时自动执行：
 
 ```sh
 docker compose pull && docker compose up -d
 ```
 
-**数据**：目录、绑定和弹幕都保存在 PostgreSQL 里，也就是 compose 的数据卷 `postgres-data`；danfuse 自己不在磁盘上存任何文件。`docker compose down -v` 会连同这个数据卷一起删除。
+- **从旧版本升级无需手工重填配置**：如果你此前通过配置文件或 `DANFUSE_*` 环境变量配置了 Jellyfin、定时同步、弹弹 API 令牌或各弹幕源，直接升级重启即可。服务首次正常启动时会逐组把原有业务配置自动迁入数据库（此前保存过的简繁转换策略原样保留）。
+- **迁库完成后以数据库为准**：后续重启时，即使宿主机编排文件或配置文件里仍留着旧的业务环境变量/配置段，也不会再覆盖数据库设置或阻断启动，启动日志会打印 `WARN` 提醒清理，你可以随时从 `compose.yaml` / `.env` / `config.yaml` 中删掉它们。
+- **使用独立迁移容器（`-migrate-only`）**：`-migrate-only` 只加载数据库配置并执行表结构迁移后退出，不会提前写入默认系统设置行；随后带着旧环境变量启动的主容器仍能顺利完成老用户自动迁移。
+
+**数据**：目录、绑定、弹幕和全部系统设置都保存在 PostgreSQL 里，也就是 compose 的数据卷 `postgres-data`；danfuse 自己不在磁盘上存任何文件。`docker compose down -v` 会连同这个数据卷一起删除。
 
 ### 方式二：自行编译
 
@@ -101,26 +89,27 @@ go run ./cmd/dev build
 
 不构建管理界面也能编译和运行，只是打开管理界面时只显示"前端未构建"。
 
-运行时可以只用环境变量（完整列表见[配置](#配置)）：
+运行时仅需提供数据库连接即可启动（其余启动配置均有默认值，完整列表见[配置](#配置)）：
 
 ```sh
 export DANFUSE_DATABASE_DSN="postgres://danfuse:password@localhost:5432/danfuse?sslmode=disable"
-export DANFUSE_CATALOG_SOURCE_KIND=jellyfin
-export DANFUSE_CATALOG_SOURCE_JELLYFIN_URL=http://192.168.1.10:8096
-export DANFUSE_CATALOG_SOURCE_JELLYFIN_API_KEY=xxxxxxxxxxxxxxxx
-export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 ./bin/server
 ```
 
-也可以把 [`backend/configs/config.example.yaml`](backend/configs/config.example.yaml) 复制一份改好，用 `./bin/server -config <配置文件路径>` 启动。服务默认监听 `:8080`，启动时按 `database.auto_migrate`（默认开启）自动执行数据库迁移；传入 `-migrate-only` 可只执行迁移并退出。
+也可以把 [`backend/configs/config.example.yaml`](backend/configs/config.example.yaml) 复制一份改好，用 `./bin/server -config <配置文件路径>` 启动。服务默认监听 `:8080`，启动后在管理界面「设置」页在线配置目录源与各弹幕源；启动时按 `database.auto_migrate`（默认开启）自动执行数据库迁移；传入 `-migrate-only` 可只执行表结构迁移并退出（不会提前写入默认系统设置行）。
 
 也可以在仓库根目录用 `docker build -t danfuse .` 构建镜像，与发布的镜像使用同一份 Dockerfile。
 
 ## 配置
 
-配置项可以写在 YAML 配置文件里（启动时用 `-config <路径>` 指定，模板是 [`config.example.yaml`](backend/configs/config.example.yaml)），也可以用环境变量设置：前缀 `DANFUSE_`，层级之间用下划线连接，环境变量优先。不传 `-config` 时只用默认值和环境变量，Docker 镜像就是这样运行的。
+danfuse 将配置分为两层：
 
-时长写成 `30s`、`90m`、`24h` 这样的格式。
+1. **启动配置**（服务监听、日志、数据库连接）：通过 YAML 配置文件（启动时用 `-config <路径>` 指定，模板是 [`config.example.yaml`](backend/configs/config.example.yaml)）或 `DANFUSE_*` 环境变量设置，修改后需重启服务。不传 `-config` 时只用默认值和环境变量，Docker 镜像就是这样运行的。
+2. **系统设置**（弹弹 API 令牌、简繁转换、目录源、定时同步、远端弹幕源、定时拉取、季绑定追更、弹幕文件上传上限）：统一保存在 PostgreSQL 中，在管理界面的「设置」页分组在线编辑，保存即免重启生效，多实例部署下自动同步生效。
+
+### 启动配置项
+
+时长写成 `30s`、`90m`、`24h` 这样的格式；环境变量前缀为 `DANFUSE_`，层级之间用下划线连接，环境变量优先于配置文件。
 
 | YAML 键 | 环境变量 | 默认值 | 说明 |
 |---|---|---|---|
@@ -130,7 +119,7 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 | `server.read_header_timeout` | `DANFUSE_SERVER_READ_HEADER_TIMEOUT` | `5s` | 读取请求头的超时 |
 | `server.write_timeout` | `DANFUSE_SERVER_WRITE_TIMEOUT` | `0` | 写回响应的超时；`0` 表示不限（适配耗时较长的拉取与流式导出） |
 | `server.idle_timeout` | `DANFUSE_SERVER_IDLE_TIMEOUT` | `2m` | keep-alive 空闲连接超时 |
-| `server.max_body_bytes` | `DANFUSE_SERVER_MAX_BODY_BYTES` | `1048576` | 普通接口请求体上限（默认 1 MiB，`0` 表示不限；弹幕文件上传接口由 `danmaku_file.*` 单独限额） |
+| `server.max_body_bytes` | `DANFUSE_SERVER_MAX_BODY_BYTES` | `1048576` | 普通接口请求体上限（默认 1 MiB，`0` 表示不限；弹幕文件上传接口由在线设置中的上传上限单独控制） |
 | `log.level` | `DANFUSE_LOG_LEVEL` | `info` | 日志级别：`debug`、`info`、`warn`、`error` |
 | `log.format` | `DANFUSE_LOG_FORMAT` | `json` | 日志格式：`text`、`json` |
 | `log.buffer_size` | `DANFUSE_LOG_BUFFER_SIZE` | `1000` | 内存中保留的最近日志条数上限（供管理界面「日志」页查看，超出自动覆盖最早日志，重启后清空），至少 `1` |
@@ -142,50 +131,30 @@ export DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES=番剧,电影
 | `database.connect_timeout` | `DANFUSE_DATABASE_CONNECT_TIMEOUT` | `10s` | 启动时连接数据库的超时，超时后服务退出 |
 | `database.auto_migrate` | `DANFUSE_DATABASE_AUTO_MIGRATE` | `true` | 启动时是否自动执行未应用的数据库迁移 |
 | `database.migrate_timeout` | `DANFUSE_DATABASE_MIGRATE_TIMEOUT` | `5m` | 执行数据库迁移的超时上限 |
-| `dandanplay.token` | `DANFUSE_DANDANPLAY_TOKEN` | 空 | 可选。设置后弹弹 API 挂在 `/dandanplay/<token>/api/v2`，否则为 `/dandanplay/api/v2`。只能含字母、数字和 `-` `.` `_` `~`，不能是 `.` 或 `..` |
-| `catalog_source.kind` | `DANFUSE_CATALOG_SOURCE_KIND` | 空 | 目录源的种类。为空表示不启用同步；目前只支持 `jellyfin` |
-| `catalog_source.jellyfin.url` | `DANFUSE_CATALOG_SOURCE_JELLYFIN_URL` | 空 | Jellyfin 的接口地址，供 danfuse 同步目录和下载海报。`http://` 或 `https://` 开头，可以带子路径，不能带查询串或片段；首尾空白和末尾的 `/` 会被去掉 |
-| `catalog_source.jellyfin.public_url` | `DANFUSE_CATALOG_SOURCE_JELLYFIN_PUBLIC_URL` | 空 | 可选。浏览器访问 Jellyfin 的地址，用于剧详情里的"Jellyfin"链接；为空时沿用 `url`。支持独立子路径，地址格式与 `url` 相同。修改后重启生效，已有目录源 ID 的剧无需重新同步 |
-| `catalog_source.jellyfin.api_key` | `DANFUSE_CATALOG_SOURCE_JELLYFIN_API_KEY` | 空 | Jellyfin 的 API key，在"控制台 → API 密钥"里生成 |
-| `catalog_source.jellyfin.libraries` | `DANFUSE_CATALOG_SOURCE_JELLYFIN_LIBRARIES` | 空 | 要同步的媒体库名。YAML 里写成列表，环境变量里用逗号分隔，例如 `番剧,电影`。支持节目、电影与混合内容媒体库，其他类型的会被跳过 |
-| `catalog_source.jellyfin.list_timeout` | `DANFUSE_CATALOG_SOURCE_JELLYFIN_LIST_TIMEOUT` | `2m` | 同步时列出媒体库、剧和电影、季和集，每个请求的超时。媒体库很大或 Jellyfin 很慢、同步提示"请求 Jellyfin 超时"时调大 |
-| `catalog_source.jellyfin.poster_timeout` | `DANFUSE_CATALOG_SOURCE_JELLYFIN_POSTER_TIMEOUT` | `30s` | 同步时下载一张海报的超时 |
-| `sync.interval` | `DANFUSE_SYNC_INTERVAL` | `0` | 定时同步的间隔，例如 `24h`；`0` 表示关闭，只手动同步。按最近一次同步（含手动的）的开始时间算，重启不会推迟；启动时已经到期就立即同步 |
-| `sync.keep_runs` | `DANFUSE_SYNC_KEEP_RUNS` | `20` | 同步记录保留最近几次，至少 `1` |
-| `follow.scan_interval` | `DANFUSE_FOLLOW_SCAN_INTERVAL` | `1m` | 追更的后台扫描间隔：目录同步进来新的集后，最迟过这么久补建 |
-| `follow.check_interval` | `DANFUSE_FOLLOW_CHECK_INTERVAL` | `12h` | 追更检查合集的周期 |
-| `scheduled_fetch.interval` | `DANFUSE_SCHEDULED_FETCH_INTERVAL` | `12h` | 定时拉取的基准间隔（0–3 天 1×、3–7 天 2×、7–14 天 4×、14 天后 8×） |
-| `scheduled_fetch.window` | `DANFUSE_SCHEDULED_FETCH_WINDOW` | `1440h` | 绑定在建出后多久之内定时拉取（默认 60 天，连续 3 次无新增自动停止）；`0` 表示关闭定时拉取。见[定时拉取](#定时拉取) |
-| `sources.bilibili.sessdata` | `DANFUSE_SOURCES_BILIBILI_SESSDATA` | 空 | 可选。B 站登录 Cookie 里 SESSDATA 的值，配置后以登录身份拉取，弹幕更全 |
-| `sources.bilibili.requests_per_second` | `DANFUSE_SOURCES_BILIBILI_REQUESTS_PER_SECOND` | `3` | 平均每秒最多请求 B 站几次，所有绑定、季绑定共用（空闲之后允许一次连发几个请求），可以是小数（例如 `0.5`）。经常提示"B 站限流"时调小；调小后拉取变慢，弹幕多的视频可能超过约 25 秒的拉取时限 |
-| `sources.bilibili.burst` | `DANFUSE_SOURCES_BILIBILI_BURST` | `10` | 空闲之后最多连发几个请求，不受 `requests_per_second` 限制，贴链接、重新拉取时开头的几个请求不排队。至少 `1` |
-| `sources.bilibili.fetch_concurrency` | `DANFUSE_SOURCES_BILIBILI_FETCH_CONCURRENCY` | `10` | 拉取一个视频的弹幕时同时进行的请求数，至少 `1`。总速率仍受 `requests_per_second` 限制 |
-| `sources.bilibili.request_timeout` | `DANFUSE_SOURCES_BILIBILI_REQUEST_TIMEOUT` | `10s` | 请求 B 站时单个请求的超时，超时后照常重试；整次拉取另有约 25 秒的总时限 |
-| `sources.bahamut.requests_per_second` | `DANFUSE_SOURCES_BAHAMUT_REQUESTS_PER_SECOND` | `2` | 平均每秒最多请求动画疯几次，所有动画疯绑定、季绑定共用，可以是小数 |
-| `sources.bahamut.burst` | `DANFUSE_SOURCES_BAHAMUT_BURST` | `5` | 空闲之后最多连发几个动画疯请求，不受 `requests_per_second` 限制，至少 `1` |
-| `sources.bahamut.request_timeout` | `DANFUSE_SOURCES_BAHAMUT_REQUEST_TIMEOUT` | `10s` | 请求动画疯时单个请求的超时，超时后照常重试；整次拉取另有约 25 秒的总时限 |
-| `sources.bahamut.proxy` | `DANFUSE_SOURCES_BAHAMUT_PROXY` | 空 | 可选。动画疯独立代理地址，支持 `http://`、`https://`、`socks5://`、`socks5h://`；留空时沿用系统代理环境变量；不写日志 |
-| `sources.animeko.base_url` | `DANFUSE_SOURCES_ANIMEKO_BASE_URL` | `https://api.animeko.org` | Animeko 服务端基地址（可切换镜像或自建服务端），`http://` 或 `https://` 开头，不能带查询串或片段；末尾的 `/` 会被去掉 |
-| `sources.animeko.rate_limit` | `DANFUSE_SOURCES_ANIMEKO_RATE_LIMIT` | `200ms` | 请求 Animeko 的全局最小间隔，所有 Animeko 绑定、季绑定共用，必须大于 0 |
-| `sources.animeko.proxy` | `DANFUSE_SOURCES_ANIMEKO_PROXY` | 空 | 可选。Animeko 独立代理地址，支持 `http://`、`https://`、`socks5://`、`socks5h://`；留空时沿用系统代理环境变量；不写日志 |
-| `sources.dandanplay.app_id` | `DANFUSE_SOURCES_DANDANPLAY_APP_ID` | 空 | 可选。弹弹play 开放平台 AppId；与 `app_secret` 同时配置后启用弹弹play 搜索、Bangumi 反查与拉取，未配置时不影响启动与历史绑定浏览 |
-| `sources.dandanplay.app_secret` | `DANFUSE_SOURCES_DANDANPLAY_APP_SECRET` | 空 | 可选。弹弹play 开放平台 AppSecret（签名模式鉴权），不写日志、不入库 |
-| `sources.dandanplay.with_related` | `DANFUSE_SOURCES_DANDANPLAY_WITH_RELATED` | `true` | 拉取弹弹play 弹幕时是否一并拉取关联第三方弹幕（`withRelated` 参数）；已单独绑定 B 站/动画疯时可设为 `false` 仅拉取弹弹play 原生弹幕 |
-| `sources.dandanplay.base_url` | `DANFUSE_SOURCES_DANDANPLAY_BASE_URL` | `https://api.dandanplay.net` | 弹弹play Open API 基地址（可切换镜像或反代），`http://` 或 `https://` 开头，不能带查询串或片段；末尾的 `/` 会被去掉 |
-| `sources.dandanplay.rate_limit` | `DANFUSE_SOURCES_DANDANPLAY_RATE_LIMIT` | `200ms` | 请求弹弹play 的全局最小间隔，所有弹弹play 绑定、季绑定与搜索共用，必须大于 0 |
-| `sources.dandanplay.proxy` | `DANFUSE_SOURCES_DANDANPLAY_PROXY` | 空 | 可选。弹弹play 独立代理地址，支持 `http://`、`https://`、`socks5://`、`socks5h://`；留空时沿用系统代理环境变量；不写日志 |
-| `danmaku_file.max_files` | `DANFUSE_DANMAKU_FILE_MAX_FILES` | `50` | 上传弹幕文件时一次最多几份 |
-| `danmaku_file.max_file_mb` | `DANFUSE_DANMAKU_FILE_MAX_FILE_MB` | `10` | 上传弹幕文件时单份的上限，单位 MB |
-| `danmaku_file.max_upload_mb` | `DANFUSE_DANMAKU_FILE_MAX_UPLOAD_MB` | `50` | 上传弹幕文件时一次合计的上限，单位 MB。调大时注意反向代理的请求体上限（例如 nginx 的 `client_max_body_size`） |
-| `danmaku_file.season_max_files` | `DANFUSE_DANMAKU_FILE_SEASON_MAX_FILES` | `500` | [按季上传](#按季上传)时一次最多几份 |
-| `danmaku_file.season_max_upload_mb` | `DANFUSE_DANMAKU_FILE_SEASON_MAX_UPLOAD_MB` | `200` | 按季上传时一次合计的上限，单位 MB；单份仍受 `max_file_mb` 限制。同样注意反向代理的请求体上限；管理界面不限这个请求的时长 |
 
-- `catalog_source.kind` 为 `jellyfin` 时，`url`、`api_key`、`libraries` 都必须填写；`sync.interval` 大于 0 时必须配置目录源。
-- 例如，`url` 填 `http://jellyfin:8096`，`public_url` 填 `https://media.example.com/jellyfin`。
-- 配置含未识别的键（或保留旧版 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法，`log.buffer_size` 小于 1；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池参数非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0；目录源的种类不认识；选了 `jellyfin` 但必填项缺失、地址格式不符合表中要求，或 `list_timeout`、`poster_timeout` 不大于 0；同步间隔为负，或大于 0 但没有配置目录源；`sync.keep_runs` 小于 1；`follow.scan_interval`、`follow.check_interval`、`scheduled_fetch.interval` 不大于 0，或 `scheduled_fetch.window` 为负；token 或 SESSDATA 含不允许的字符；`sources.bilibili.requests_per_second`、`sources.bilibili.request_timeout`、`sources.bahamut.requests_per_second`、`sources.bahamut.request_timeout` 不大于 0，`sources.bilibili.burst`、`sources.bilibili.fetch_concurrency`、`sources.bahamut.burst` 小于 1，`sources.bahamut.proxy`、`sources.animeko.proxy` 或 `sources.dandanplay.proxy` 不是合法的 `http(s)`/`socks5` 代理地址，`sources.animeko.base_url` 或 `sources.dandanplay.base_url` 不是合法的 `http(s)` 地址（或含查询串/片段），`sources.animeko.rate_limit` 或 `sources.dandanplay.rate_limit` 不大于 0；上传弹幕文件的五个上限有小于 1 的。
-- 启动时不连接 Jellyfin，两个服务的启动顺序互不影响；媒体库存不存在、类型对不对在每次同步时检查，有问题的会出现在同步记录的警告里。
-- **SESSDATA**：在浏览器里登录 B 站，从开发者工具的 Cookie 里找到 `SESSDATA`，原样复制它的值（里面的逗号显示为 `%2C`，不要还原），不能含空格、逗号、分号、引号和反斜杠。它可能会过期，可在「设置」页点击"检测凭据"查看登录态是否有效（拉取遇到登录失效时也会自动标为疑似失效并在导航入口显示红点提醒），换上新值后重启生效。没有配置时以未登录的身份拉取，弹幕可能不全。
-- Jellyfin 的 API key、SESSDATA、弹弹play AppId/AppSecret 和 token 都不会写进日志；凭据均不入库，「设置」页仅显示凭据配置与内存态健康状态（B 站与弹弹play 均支持按需点击"检测凭据"，运行期遇鉴权失效会自动标为疑似失效并在导航入口显示红点提醒）。
+- 启动配置含未识别的键（或保留更早版本的 `DANFUSE_BILIBILI_*` 环境变量）或写错时服务拒绝启动，并说明是哪一项：`server.addr` 为空或超时/请求体上限为负；`log.level` 或 `log.format` 非法，`log.buffer_size` 小于 1；`database.dsn` 为空；`database.max_conns`/`min_conns` 等连接池参数非法，或 `database.connect_timeout`/`migrate_timeout` 不大于 0。
+- 启动时不连接 Jellyfin 与远端弹幕源，依赖服务的启动顺序互不影响。
+- 老用户从静态配置版本升级时，服务仍兼容读取旧的业务配置段和环境变量并在首次正常启动时自动迁入数据库；若首次迁移时某组旧业务配置有拼写或格式错误，服务会立即报错退出以免静默丢失。完成迁库后再次启动时，残留的旧业务配置将被忽略并在日志中记一条 `WARN` 提醒清理。
+
+### 在线系统设置（「设置」页）
+
+打开管理界面「设置」页（`/settings`），按卡片独立编辑并保存，全部免重启生效（时长项均使用带明确单位的数值输入框）：
+
+- **弹弹 API**：设置、更换或清空访问令牌（只能含字母、数字和 `-` `.` `_` `~`，不能是 `.` 或 `..`），保存后新地址立即生效、旧地址立即返回 404，页面同步展示可直接复制的完整弹弹 API 地址。
+- **简繁转换**：在「遵循客户端」「不转换」「转简体」「转繁体」之间一键切换保存，立即作用于弹弹 API 与合并导出。
+- **目录源**：启用或停用 Jellyfin，配置接口地址（`http://` 或 `https://`，可带子路径，不含查询串或片段）、可选公网地址（用于剧详情页跳回 Jellyfin 的外链，修改保存后立即生效、无需重新同步）、API key、媒体库列表以及列表/海报请求超时（默认 `2m` / `30s`）。点击**测试连接**可直接校验当前表单地址与密钥（未改密钥时自动复用已保存的 API key）并拉取可选媒体库供勾选，同时也支持手动增删媒体库名称。停用目录源不影响已同步的本地目录、绑定与弹幕。
+- **定时同步**：配置定时同步间隔（默认关闭；按最近一次同步开始时间计算，设为 0 关闭，停用目录源时也能独立保存）与同步记录保留次数（默认 `20` 次）。修改间隔后后台调度及时重算，无需等待原周期结束。
+- **远端弹幕源**（B 站、动画疯、Animeko、弹弹play 四张独立卡片）：
+  - **B 站**：配置或清除登录 Cookie 里的 `SESSDATA`（原样复制，里面的逗号保持 `%2C`，不含空白、逗号、分号、引号和反斜杠），调整平均请求速率（默认 `3` 次/秒）、突发上限（默认 `10`）、拉取并发数（默认 `10`）与单次请求超时（默认 `10s`），支持按需「检测凭据」。
+  - **动画疯**：配置或清除独立代理（支持 `http://`、`https://`、`socks5://`、`socks5h://`，留空沿用系统代理环境变量），调整平均请求速率（默认 `2` 次/秒）、突发上限（默认 `5`）与单次请求超时（默认 `10s`）。
+  - **Animeko**：修改服务端基地址（默认 `https://api.animeko.org`）、全局最小请求间隔（默认 `200ms`）与独立代理。
+  - **弹弹play**：配置或清除开放平台 `AppId` 与 `AppSecret`（配置后季面板与集面板的「搜索源」入口及 Bangumi 多源消歧立即显示），切换是否拉取关联第三方弹幕（`withRelated`，默认开启），调整基地址（默认 `https://api.dandanplay.net`）、全局最小请求间隔（默认 `200ms`）与独立代理，支持按需「检测凭据」。
+- **高级调优**（默认折叠在页面底部，按需展开保存）：
+  - **定时拉取**：基准拉取间隔（默认 `12` 小时）与有效窗口（默认 `60` 天，设为 0 关闭），见[定时拉取](#定时拉取)。
+  - **季绑定追更**：后台扫描间隔（默认 `1` 分钟）与合集检查周期（默认 `12` 小时），见[追更](#追更)。
+  - **弹幕文件上传上限**：单次上传份数/单份 MB/合计 MB 上限（默认 `50` 份 / `10` MB / `50` MB）以及按季上传份数/合计 MB 上限（默认 `500` 份 / `200` MB）。调大时注意同步放宽反向代理的请求体上限（如 nginx 的 `client_max_body_size`）。
+
+**凭据安全与脱敏**：管理 API 读取设置时绝不返回 Jellyfin API key、B 站 `SESSDATA`、弹弹play `AppId`/`AppSecret` 的明文（仅显示是否已配置），含账号密码的代理地址仅展示隐藏账密后的脱敏地址；仅调整速率或超时等非凭据项时凭据框留空即保持原值不变，需要移除时使用清除操作。各类凭据、代理账密与弹弹 API 令牌均不会写入请求或错误日志。修改任一弹幕源的凭据、代理或地址保存后，该源的内存态凭据健康标记自动重置，其余未变动源的连接池、限流器与健康态不受影响。
 
 ## 设置播放器
 
@@ -229,7 +198,7 @@ jellyfin-danmaku 是注入到 Jellyfin Web 页面里的脚本，不是 Jellyfin 
 
 匹配不上时，在播放器里手动搜索弹幕：按剧名搜到对应的季（结果显示为"剧名""剧名 第N季""剧名 特别篇"），再选择集。
 
-**token 的作用**：弹弹 API 暴露到公网时，任何人都能搜索你的目录、取走你保存的弹幕。设置 `dandanplay.token` 后，只有路径里带对了 token 的请求才能访问，其他请求一律 404。插件不能加自定义请求头，所以 token 只能放在路径里。它不是登录：token 会出现在弹弹 API 地址和播放器的请求里，能用这个地址播放的人都看得到，只用来挡住随意的调用。可以用 `openssl rand -hex 16` 生成一个。改了 token 之后，每个浏览器、每个播放器里填的地址都要跟着改。
+**token 的作用**：弹弹 API 暴露到公网时，任何人都能搜索你的目录、取走你保存的弹幕。在「设置」页的「弹弹 API」卡片配置访问令牌并保存后，只有路径里带对了 token 的请求才能访问，其他请求一律 404（保存即生效，无需重启）。插件不能加自定义请求头，所以 token 只能放在路径里。它不是登录：token 会出现在弹弹 API 地址和播放器的请求里，能用这个地址播放的人都看得到，只用来挡住随意的调用。可以用 `openssl rand -hex 16` 生成一个。改了 token 之后，每个浏览器、每个播放器里填的地址都要跟着改。
 
 ## 反向代理
 
@@ -349,7 +318,7 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 
 ### 同步
 
-在"同步"页点"立即同步"，同步在后台进行，导航栏里的"同步"入口会持续显示进度（已完成/总数）；失败、中断或有警告时也显示在那里。配置了 `sync.interval` 时按间隔自动同步。同步页列出最近 20 次同步（`sync.keep_runs`），桌面端在右侧常驻查看选中那次同步的进度与警告，手机与平板端点击列表项进入详情子视图查看，可以看到新增了多少剧、季、集，以及跳过了哪些条目（媒体库不存在或类型不对、剧或电影没有刮削元数据、季号或集号缺失、多集文件的集号范围异常、海报下载失败）。
+在"同步"页点"立即同步"，同步在后台进行，导航栏里的"同步"入口会持续显示进度（已完成/总数）；失败、中断或有警告时也显示在那里。在「设置」页的「定时同步」卡片配置了同步间隔时按间隔自动同步。同步页默认列出最近 20 次同步（可在「定时同步」卡片调整保留次数），桌面端在右侧常驻查看选中那次同步的进度与警告，手机与平板端点击列表项进入详情子视图查看，可以看到新增了多少剧、季、集，以及跳过了哪些条目（媒体库不存在或类型不对、剧或电影没有刮削元数据、季号或集号缺失、多集文件的集号范围异常、海报下载失败）。
 
 - 同步是单向的：剧按 TMDB ID（没有时按类型、标题、年份）、季按季号、集按集号与目录里已有的对应，对上的更新标题、年份、原名、季和集的标题、时长、海报，对不上的新增，**从不删除**。
 - 所以在 Jellyfin 里改文件名、换片源、补高清版本，都不会产生新的集，集上的绑定和插件、播放器缓存的 ID 一直有效。
@@ -378,7 +347,7 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 点集面板顶部的"上传弹幕文件"，在展开的上传区点击选择、或把文件拖进来，选好就上传。一次上传的几份文件合起来是一个弹幕源，建出一个绑定，例如同一个视频不同日期的几份历史快照；快照之间重复的弹幕只留一条。一整季的存档见[按季上传](#按季上传)。
 
 - 目前支持 B 站的 XML 弹幕文件（`.xml`，`<d p="...">` 格式，旧版导出的也可以）和弹弹play JSON 弹幕文件（`.json`）。有一份认不出或文件不完整时，整次上传不创建绑定，提示写明是哪一份。
-- 默认一次最多 50 份，单份不超过 10 MB，合计不超过 50 MB，可以用 `danmaku_file` 下的[配置项](#配置)调整。
+- 默认一次最多 50 份，单份不超过 10 MB，合计不超过 50 MB，可在「设置」页底部折叠的「弹幕文件上传上限」卡片中在线调整并立即生效。
 - 绑定的标题是第一份文件的文件名。文件里没有视频时长，卡片上不显示时长对比，需要时自己调[偏移](#偏移)。
 - 上传的弹幕不属于任何平台：插件里显示为"弹弹"来源，不是 BiliBili。同一集同时绑了在线弹幕源时，两边按文本与位置做 1 对 1 跨源去重（短弹幕 2.5 秒、常规弹幕 5 秒，简繁同句也会合并，并优先保留在线弹幕源：原生平台优先于弹弹play，均优先于弹幕文件）。
 - 卡片上的标签（"弹幕文件 · N 份"）点开能看到文件列表。**追加文件**往这个绑定里再加入文件，只增不删；已经在里面的文件（内容相同）跳过。**重新解析**按保存的全部文件重新解析一遍、替换现有弹幕，danfuse 升级改进了解析规则之后可以用它。上传的原文件保存在数据库里，删除绑定时一起删除。
@@ -408,7 +377,7 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 - 目录里还没有的集（例如还没下载）同步进来之后不会自动补上：在卡片上点"立即补建"，或者下次保存时补上。文件夹的立即补建当场完成，和合集的补建一样只新建、替换，不删除。
 - **换文件夹**：卡片上的"编辑"除了改集号规则、集号对应，还可以重新选一个文件夹（不换就只改集号规则、集号对应）。名称相同、文件内容也完全相同的条目算同一个条目，仍对到同一集时原来的绑定不动、偏移保留，文件夹改了名也一样对得上；其余的条目按新的文件重新建出绑定，旧的文件不再保留。季绑定的名称改为新的文件夹名。
 - 建出的是用弹幕文件建的绑定，偏移、重新解析、查看弹幕和在集面板上传的一样；点开"弹幕文件 · N 份"看到的是这个条目的文件，只读。它不能追加文件，也不能单独删除，见[季绑定](#季绑定)里的"建出的绑定"。
-- 默认一次最多 500 份，合计不超过 200 MB，单份不超过 10 MB，可以用 `danmaku_file` 下的[配置项](#配置)调整，与集面板上传的上限分开。
+- 默认一次最多 500 份，合计不超过 200 MB，单份不超过 10 MB，可在「设置」页底部折叠的「弹幕文件上传上限」卡片中在线调整，与集面板上传的上限分开。
 - 管理界面和服务端都不限这个请求的时长（例如 200 MB 按 10 Mbps 上传约需 3 分钟）。经反向代理访问时，要放宽它的请求体上限和超时，否则可能出现已经保存、结果却没能发回来的情况，重传之前先看看季面板上是不是已经有了这个季绑定。
 
 ### 季绑定
@@ -473,7 +442,7 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 
 ### 追更
 
-季绑定上的"追更"开关，新建时默认打开，不需要任何配置。下面写的时间是默认值，可以用 `follow` 下的[配置项](#配置)调整，管理界面上追更开关的说明按实际配置显示。开着时：
+季绑定上的"追更"开关，新建时默认打开，不需要任何配置。下面写的时间是默认值，可在「设置」页底部折叠的「季绑定追更」卡片中在线调整并免重启生效，管理界面上追更开关的说明按实际设置显示。开着时：
 
 - danfuse 每隔 12 小时（按每个季绑定上次检查的时间算，服务重启不会推迟，也不会多检查）检查一次合集，为新出的集补建绑定；
 - 目录同步进来新的集后一分钟内，这一季开着追更的季绑定会去合集里找这一集，刚下载好的新集很快就有弹幕。
@@ -484,9 +453,9 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 
 ### 定时拉取
 
-所有能重新拉取的绑定（贴链接建的、季绑定补建出的都算，用弹幕文件建的除外），默认在建出后 60 天（`scheduled_fetch.window: 1440h`）内按“前密后疏” 4 段阶梯间隔自动重新拉取，只增不删，并在连续 3 次无新增弹幕后自动停止。不需要任何配置，时间可以用 `scheduled_fetch` 下的[配置项](#配置)调整，「设置」页里显示实际的规则。
+所有能重新拉取的绑定（贴链接建的、季绑定补建出的都算，用弹幕文件建的除外），默认在建出后 60 天内按“前密后疏” 4 段阶梯间隔自动重新拉取，只增不删，并在连续 3 次无新增弹幕后自动停止。不需要任何配置，时间可在「设置」页底部折叠的「定时拉取」卡片中在线调整并免重启生效。
 
-- 阶梯间隔以 `scheduled_fetch.interval`（默认 12 小时）为基准：建出 `0–3 天` 每 `1×`（12 小时）、`3–7 天` 每 `2×`（24 小时）、`7–14 天` 每 `4×`（48 小时）、`14 天` 至窗口结束每 `8×`（96 小时）。
+- 阶梯间隔以基准拉取间隔（默认 12 小时）为基准：建出 `0–3 天` 每 `1×`（12 小时）、`3–7 天` 每 `2×`（24 小时）、`7–14 天` 每 `4×`（48 小时）、`14 天` 至窗口结束每 `8×`（96 小时）。
 - 连续 3 次定时拉取成功且无新增弹幕时自动退出定时拉取，避免导入老番或长篇后无效空转；若之后手动重新拉取到新弹幕，计数清零（仍在窗口内时恢复定时拉取）。
 - danfuse 每分钟看一次哪些绑定到期了，一个接一个地拉，不并发；某个平台触发限流时只跳过该平台本轮剩余的绑定，并对触发限流的绑定应用约 20 分钟短退避后尽快重试（不递增空拉计数）。
 - 弹幕源已经不存在的绑定按最长阶梯退避并计入收敛，视频恢复后手动或定时拉取成功即恢复正常。
@@ -523,7 +492,7 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 - **遵循客户端**（默认）：播放器请求弹弹 API 时传了 `chConvert=0/1/2` 按播放器要求输出，未传、为空或非法时不转换。
 - **不转换** / **转简体** / **转繁体**：强制覆盖播放器传入的 `chConvert` 参数，统一按服务端设定输出（适合默认传 `chConvert=0` 或不提供转换选项的播放器）。
 - 转换在屏蔽词和跨源去重之后执行，只做字形转换（不替换地区习惯用语），对所有平台和上传文件的弹幕生效。
-- 仅作用于弹弹 API 输出，保存的弹幕、"查看弹幕"和导出 XML 始终保留原文。
+- 作用于弹弹 API 输出与合并导出（`merged=true`）；保存的弹幕、"查看弹幕"和默认原始导出始终保留原文。
 
 ### 导出
 
@@ -569,7 +538,6 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 
 ### 目录与同步
 
-- 环境变量里的媒体库名不能含逗号（逗号是分隔符）。媒体库名含逗号时，改用配置文件。
 - 季号取自集本身。季文件夹用了 Jellyfin 认不出季号的名字（例如 `第1季`），文件名里又没有 `S01E01` 这样的季号时，这些集没有季号，同步时被跳过并记警告。季文件夹请用 `Season 01` 这样的名字，或者在文件名里写上季号。
 - 在 Jellyfin 里把一部剧重新识别成 TMDB 上的另一个条目（例如一开始识别错了），以及没有 TMDB ID 的剧标题或年份变化后（换了元数据提供者、改了元数据语言），同步会新增一部剧。新的那部没有绑定；旧的那部连同绑定和弹幕保留在目录里。先在新的那部上重新贴链接，再删除旧的（删除会连同它的弹幕一起删掉）。
 - 目前只支持 Jellyfin 一种目录源，同一时间只能配置一个。
@@ -585,14 +553,14 @@ Jellyfin 和 danfuse 都用内网的 http 地址访问，不需要反向代理�
 
 ### 动画疯
 
-- 无需登录即可搜索动画疯作品与分集、拉取剧集列表与弹幕（简体中文关键词会自动转为繁体匹配，同时兼容日文原名）；如部署环境出口 IP 被上游拦截，可配置 `sources.bahamut.proxy`（或 `DANFUSE_SOURCES_BAHAMUT_PROXY`）为动画疯单独指定代理，不影响其他平台。
+- 无需登录即可搜索动画疯作品与分集、拉取剧集列表与弹幕（简体中文关键词会自动转为繁体匹配，同时兼容日文原名）；如部署环境出口 IP 被上游拦截，可在「设置」页的「动画疯」卡片中为其单独指定代理，不影响其他平台。
 - 动画疯不提供秒级视频时长，绑定卡片会省略时长对比，需要时手动调[偏移](#偏移)。
 - 动画疯合集的集号由平台直接给出；遇到 `12.5`、`OVA`、`SP` 这类非整数条目时显示为"对不上"，需要时可在季绑定预览里手动指定集号，或在对应集的集面板直接搜索/贴单集链接绑定。
 - 动画疯弹幕多为繁体中文，可在「设置」页里切换[简繁转换](#简繁转换)（可遵循客户端 `chConvert` 参数，也可强制转简体）。
 
 ### Animeko
 
-- 无需登录即可通过 Bangumi 链接（`bgm.tv`、`bangumi.tv`、`chii.in` 的 `/ep/{id}` 与 `/subject/{id}`）拉取 Animeko 社区自有弹幕（不拉取第三方弹弹play 聚合池）；可通过 `sources.animeko.base_url` 切换镜像或自建服务端，通过 `sources.animeko.proxy` 单独指定代理。
+- 无需登录即可通过 Bangumi 链接（`bgm.tv`、`bangumi.tv`、`chii.in` 的 `/ep/{id}` 与 `/subject/{id}`）拉取 Animeko 社区自有弹幕（不拉取第三方弹弹play 聚合池）；可在「设置」页的「Animeko」卡片中切换镜像/自建服务端基地址或单独指定代理。
 - 季面板粘贴作品链接会自动拆出非空的本篇与特别篇候选（第 0 季默认选中特别篇、正片季默认选中本篇），粘贴单集链接优先选中该集所属分组；续季番剧默认按本季内集号对齐本地集号。
 - 弹弹 API 输出 Animeko 弹幕时附带 `[Animeko]` 来源前缀。
 

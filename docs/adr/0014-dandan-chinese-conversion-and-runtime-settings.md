@@ -10,7 +10,7 @@
      - `follow`（遵循客户端）：按请求的 `chConvert` 参数决定（`0` 不转换、`1` 转简体、`2` 转繁体），未传、为空或非法时不转换；
      - `none`（不转换）、`simplified`（转简体）、`traditional`（转繁体）：**强制覆盖**客户端传入的 `chConvert` 参数。
    - 转换发生在 `danmaku.Merge`（屏蔽词与跨源去重）之后，对全部平台弹幕生效；采用纯 Go OpenCC 仅字形映射（`t2s` / `s2t`），保持 `CGO_ENABLED=0` 静态二进制且不替换地区习惯用词。
-2. **简繁转换策略由独立的 `chconvert` 领域存库管理，不混入只读 `/api/settings`**：
+2. **简繁转换策略由独立的 `chconvert` 领域存库管理，不混入只读 `/api/settings`**（**已由 [ADR 0018](0018-database-backed-system-settings.md) 替代**：后续全部业务配置迁入数据库，改为统一由升级为完整三层的 `settings` 领域管理 `ch_convert_settings` 与 `/api/settings/ch-convert`，`chconvert` 回归纯计算包，下线 `/api/ch-convert`；上方第 1 条输出期字形简繁转换管线决定继续有效）：
    - 保持 `settings` 领域纯内存只读（`GET /api/settings` 不访问数据库），`blockword` 路由 `/api/blocked-words` 不变。
    - 新增与 `blockword` 对称的轻量领域 `internal/chconvert`（单行表 + `GET` / `PUT /api/ch-convert`，字段 `mode`），由 `dandan.Service.Comments` 在 `errgroup` 中与弹幕、屏蔽词并发读取（多实例改完即生效，无需重启），也不放进静态 YAML 配置，避免与数据库真值源冲突。
 
@@ -26,4 +26,4 @@
 
 - 同一句简繁不同的弹幕跨源不会互去重（**后续已由 ADR 0017 修订**：跨源去重改为在比较键中固定做字形 `t2s` 归一化、不改写输出正文，继续保持 `Merge` 与转换策略无关），简体屏蔽词仍不跨简繁命中繁体弹幕。
 - 纯 Go OpenCC 内嵌词典会略微增加编译后的二进制体积，但不引入 CGO 或运行时外部依赖。
-- 未来若新增其他仅影响运行期行为的可变全局设置，延续“静态配置归只读 `/api/settings`，可变资源按领域独立存库与路由”的边界。
+- 未来若新增其他仅影响运行期行为的可变全局设置，延续“静态配置归只读 `/api/settings`，可变资源按领域独立存库与路由”的边界。（**已由 [ADR 0018](0018-database-backed-system-settings.md) 修订**：边界已调整为“启动配置留配置文件与环境变量，业务系统设置统一归 `settings` 领域分表存库与在线管理”。）

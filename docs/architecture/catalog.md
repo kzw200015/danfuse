@@ -1,6 +1,12 @@
 # 目录：同步、海报与搜索
 
-从目录源（目前只有 Jellyfin，`catalog/jellyfin` 实现 `catalog.Source`；剧详情也用它生成跳回目录源的链接）同步出剧、季、集，同步在 `catalog.SyncService`（`internal/catalog/service/sync.go`，按剧写入目录的同步核心在同目录的 `sync_write.go`）。术语见 `GLOSSARY.md`。
+从目录源（目前只有 Jellyfin，`catalog/jellyfin` 实现 `catalog.Source`；剧详情也用它生成跳回目录源的链接）同步出剧、季、集，同步在 `catalog.SyncService`（`internal/catalog/service/sync.go`，按剧写入目录的同步核心在同目录的 `sync_write.go`）。目录源与定时同步设置持久化于 `settings` 领域并支持运行期热生效（ADR 0018），术语见 `GLOSSARY.md`。
+
+## 动态目录源、连接测试与定时同步热生效
+
+- `catalog.Service` 与 `catalog.SyncService` 不再持有启动期静态目录源实例，而是注入 `catalog.SourceProvider`（由 `app.NewCatalogSourceProvider` 装配）：每次读取剧详情生成 `sourceLink` 或发起一次目录同步时实时读取 `catalog_source_settings` + `catalog_source_jellyfin_settings`，`kind == ""` 返回 `nil`（未启用），`kind == "jellyfin"` 时按最新配置构造轻量无状态的 Jellyfin 适配器实例（复用 `http.DefaultClient`）。单次同步在入口处解析并持有本次同步的 `catalog.Source` 快照贯穿全程，同步途中修改或停用目录源不影响在途同步；停用后手动触发同步立即返回 409 `"未配置目录源"`。
+- `POST /api/settings/catalog-source/test`（`settings/handler/catalog_source.go`）支持在保存前一键探测 Jellyfin 连通性与可用媒体库列表：接收表单当前 `url`、可选 `apiKey`（省略或 `null` 时自动复用数据库中已保存的 `api_key`）与可选 `listTimeout`，经 `app.NewJellyfinTester` 注入的回调调用 `jellyfin.ListLibraries` 请求 `/Library/VirtualFolders`，返回各媒体库的名称、类型与是否兼容（`tvshows` / `movies` / 混合类型 `""` 为适用）供前端勾选。
+- `catalog.SyncService` 注入 `SyncSettingsProvider`（`settings.Service.Sync`），`ListRuns`、`createRun` 与定时调度循环均实时读取 `sync_settings`（`interval` 与 `keep_runs`）；允许在未配置或停用目录源时独立保存 `interval > 0`：调度循环启动先执行 `cleanupStale`，目录源停用或 `interval == 0` 时安全休眠不报错，启用且 `interval > 0` 时按 `min(untilDue, 1m)` 分段等待并监听 `Wake()` 信号（本机保存目录源或定时同步设置后即时重算到期时间，多实例最长 1 分钟自动感知）。
 
 ## 同步与海报
 
@@ -12,8 +18,8 @@
   - 季映射：TV 季取同季号 `Season` 条目（同季号按 Id 最小）的 `Bangumi` ID，仅第 1 季缺失时回退取 `Series` 的值（第 0 季与其他季不回退）；电影将 `Movie` 的 `Bangumi` ID 写入其唯一第 1 季。
   - 集映射：TV 单集写入 `Episode` 的 `Bangumi` ID；多集展开文件（`IndexNumberEnd != nil && *end != first`，含范围异常）与电影唯一集一律置空不写集 ID。
   - 同步写入：`UpsertSeason` 直接覆盖 `bangumi_subject_id`，`UpsertEpisodes` 将 `bangumi_episode_id` 纳入 `IS DISTINCT FROM` 判断（未变化不重写行）。剧详情接口 `GET /api/series/{id}` 在每季返回 `bangumiSubjectId`、每集返回 `bangumiEpisodeId`。管理界面在剧头搜索外链区提供 `Bangumi` 动画搜索外链，在季面板与集面板按对应 ID 展示直达 `bgm.tv` 外链及一键预填链接到绑定表单的快捷按钮（仍由用户手动确认创建）。
-- 目录源 ID（`series.catalog_source_id`，Jellyfin 适配器给条目 Id）不参与身份：`upsertSeries` 三步都随目录源覆盖它，同一个身份出现多次时与标题一样后写的覆盖先写的。它只用来生成剧详情里的 `sourceLink`：`catalog.Service` 持有目录源，调用 `Source.Link`（纯计算，Jellyfin 优先用配置的 `public_url`，为空时沿用 `url`，保留子路径后拼 `/web/#/details?id=<Id>`；不带 serverId，网页客户端用当前登录的服务器）；没有目录源 ID 或未配置目录源时为 null。目录源里已经删掉的剧留着旧 ID，链接打开是目录源的"找不到"，不处理。
-- Jellyfin 的同步和海报请求始终用 `url`，`public_url` 只用于浏览器链接。两个地址在配置加载时分别整理、校验（http(s)、可带子路径、不能含查询串或片段）；设置接口分别返回 `url` 和 `publicUrl`，后者为空表示未配置。链接在读剧详情时生成，不入库，修改公网地址并重启后，已有目录源 ID 的剧无需重新同步。
+- 目录源 ID（`series.catalog_source_id`，Jellyfin 适配器给条目 Id）不参与身份：`upsertSeries` 三步都随目录源覆盖它，同一个身份出现多次时与标题一样后写的覆盖先写的。它只用来生成剧详情里的 `sourceLink`：`catalog.Service` 经动态 `catalog.SourceProvider` 实时取当前目录源并调用 `Source.Link`（纯计算，Jellyfin 优先用配置的 `public_url`，为空时沿用 `url`，保留子路径后拼 `/web/#/details?id=<Id>`；不带 serverId，网页客户端用当前登录的服务器）；没有目录源 ID 或未启用目录源时为 null。目录源里已经删掉的剧留着旧 ID，链接打开是目录源的"找不到"，不处理。
+- Jellyfin 的同步和海报请求始终用 `url`，`public_url` 只用于浏览器链接。两个地址在保存或首次自动迁移校验时分别整理、校验（http(s)、可带子路径、不能含查询串或片段）；设置接口分别返回 `url` 和 `publicUrl`，后者为空表示未配置。链接在读剧详情时现算、不入库，在线修改 `public_url` 或 `url` 保存后立即生效，已有目录源 ID 的剧无需重新同步或重启服务。
 - 首播日期（`series.premiere_date`，`date`）与目录源 ID 一样不参与身份，`upsertSeries` 三步都随目录源覆盖，目录源没给时写 null。Jellyfin 适配器取 `PremiereDate`（默认返回，不用请求 `Fields`）开头的年月日：Jellyfin 毫秒为 0 时写成带 `Z` 的 7 位小数，否则按 .NET 的默认格式，没标时区时末尾没有 `Z`，所以不按 `time.Time` 解析整个值。接口里输出成 `2019-04-06` 这样的字符串（`pgtype.Date` 的 JSON）。剧列表的排序在前端（`catalog.ts` 的 `filterSeries`）：按首播日期倒序，没有首播日期的按年份排在那一年有日期的剧后面。
 - 目录源返回 `*catalog.Error`：同步页上的失败原因和海报警告只显示它的 Message。
 - 海报内联在 `series` 表（`poster_content_type`、`poster_data`、`poster_sha256`、`poster_tag`，同表 `CHECK` 守住有图/无图列一致，删剧自动一起删除、无孤儿图）：同步换图为单条 `UPDATE series` 覆盖；同时在 `series.poster_tag` 缓存目录源海报版本标识（如 Jellyfin `ImageTags.Primary`），tag 未变且本地图仍存在时直接跳过重复下载。列表与详情查询显式列举不含 `poster_data` 的列，仅读 `poster_sha256` 算出前 16 位 hex 作为 `posterHash`。

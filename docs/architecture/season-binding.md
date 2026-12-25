@@ -137,12 +137,12 @@
      - 其他拉取失败：原因记在条目的 `last_error`、`last_error_at` 上（`setItemError`），继续下一个。
   4. 正常结束或因错误、限流结束时，`FinishSeasonBindingCheck` 把上次检查时间写为这一轮的开始时间：补建期间同步进来的集仍算上次检查之后才有的。被关闭服务或丢失租约打断时不写，下一次扫描接着做。结束时记一条 `backfill finished`，记下了错误时为 warn 级别。
 - 补建只建出绑定，不重新拉取已经建出的绑定：之后的重新拉取是定时拉取（[`scheduled-fetch.md`](scheduled-fetch.md)），与追更开关、季绑定的租约都无关。
-- 追更的扫描（`scan`）由 `Start` 注册的定时任务（`background.Periodic`）每隔 `follow.scan_interval`（默认 1 分钟）执行一次，查到到期项时向后台任务管理器提交异步子任务、一次补建一个，不等上一次扫描做完（同一个季绑定靠它的租约不会重复补建）。
-  - 到期的判定见 `ListDueSeasonBindings`：联合 `season_binding_collections` 查询 `WHERE sbc.follow`（天然跳过文件夹的季绑定），满足从没检查过、满一个检查周期 `follow.check_interval`（默认 12 小时）、季里有晚于上次检查建出的集、或限流短退避已到期。不因旧集更新 `bangumi_episode_id` 触发追更；修改旧集 Bangumi ID 并同步后，可在季面板点击「立即补建」即时生效并替换对应槽位。
+- 追更的扫描调度（`runFollow`）由 `Start` 注册到后台任务管理器（任务 ID `season-binding:follow`），启动时不立即扫描；循环内经注入的 `loadFollow`（`settings.Service.Follow`）实时读取 `follow_settings`（`scan_interval` 默认 1 分钟、`check_interval` 默认 12 小时），结合本机 `WakeFollow()` 信号与最长 1 分钟的多实例兜底复核（`followConfigPollInterval`）动态重算下次扫描时机（若检测到 `check_interval` 缩短则立即触发一次扫描）；触发 `scan` 时向后台任务管理器提交独立的异步子任务（`season-binding:follow-scan:<seq>`）一次补建一个，不等上一次扫描做完（同一个季绑定靠它的租约不会重复补建），且调度重算不打断已投递的补建执行体。
+  - 到期的判定见 `ListDueSeasonBindings`：联合 `season_binding_collections` 查询 `WHERE sbc.follow`（天然跳过文件夹的季绑定），满足从没检查过、满当前实时检查周期 `check_interval`、季里有晚于上次检查建出的集、或限流短退避已到期。不因旧集更新 `bangumi_episode_id` 触发追更；修改旧集 Bangumi ID 并同步后，可在季面板点击「立即补建」即时生效并替换对应槽位。
   - 补建只读取 `season_binding_overrides`，绝不删除覆盖行；被忽略（`ignored`）的条目直接跳过且不影响完结自动关追更。
   - 拿到租约之后用同一条查询按 ID 再确认一次（`scanOne`），列出之后才被检查过的跳过。
   - 文件夹的季绑定没有 `season_binding_collections` 行，扫描不会碰到它。
-- 追更时间规则是配置项（`config.Follow`，经 `seasonbinding.NewService` 传入，设置接口也返回它，前端的追更说明由 `lib/follow.ts` 按它写出）。与追更比较的时间（上次检查）和建出的绑定的建出时间都取自应用的时钟（`time.Now()`），不用数据库的 `now()`，测试才能用假时间推进；集的建出时间仍是数据库写入的。
+- 追更时间规则持久化于 `follow_settings` 表，通过 `PUT /api/settings/follow` 在线修改并经 `settings.OnFollowUpdated(seasonBindings.WakeFollow)` 即时唤醒本机调度，设置接口返回它，前端的追更说明由 `lib/follow.ts` 按它写出。与追更比较的时间（上次检查）和建出的绑定的建出时间都取自应用的时钟（`time.Now()`），不用数据库的 `now()`，测试才能用假时间推进；集的建出时间仍是数据库写入的。
 
 ### 文件夹
 
@@ -169,7 +169,7 @@
   - `PreviewNewFolder` 的条目都是新的；
   - `PreviewFolderEdit` 不换文件夹时省略这两项，按保存的条目和标题算，换文件夹时同样经 `matchEntries` 对上保存的条目。
   - 只有一组，没有合集的字段（`folderPreview`）。
-- 份数与合计大小的上限用 `danmaku_file.season_max_files` / `season_max_upload_mb`，单份仍是 `max_file_mb`（`Handler.folderLimits`）。multipart 由 `request.ReadFiles`（保存时 `ReadOptionalFiles`）流式读取，见 [`sources.md`](sources.md#弹幕文件adr-000400120013)。
+- 份数与合计大小的上限在每次上传请求时经注入的提供器（`settings.Service.DanmakuFile`）实时读取 `danmaku_file_settings`（`season_max_files` / `season_max_upload_mb`，单份仍是 `max_file_mb`，见 `Handler.folderLimits`）。multipart 由 `request.ReadFiles`（保存时 `ReadOptionalFiles`）流式读取，见 [`sources.md`](sources.md#弹幕文件adr-000400120013)。
 
 ### 删除
 
