@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -93,7 +92,6 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 	t.Run("默认空库完整结构化返回与源配置字段对齐", func(t *testing.T) {
 		t.Parallel()
 		pool := dbtest.Pool(t)
-		svc := settingssvc.NewService(pool, testenv.Logger(t))
 		cfg := config.Defaults()
 		cfg.Sources.Bilibili.Sessdata = sessdata
 		cfg.Sources.Bahamut.Proxy = "http://127.0.0.1:7890"
@@ -101,9 +99,11 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 		cfg.Sources.Dandanplay.AppID = dandanAppID
 		cfg.Sources.Dandanplay.AppSecret = dandanAppSecret
 		cfg.Sources.Dandanplay.Proxy = "http://" + proxyUser + ":" + proxyPass + "@dd-proxy.example.com:8080"
-		if err := svc.Bootstrap(t.Context(), &cfg); err != nil {
+		initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testenv.Logger(t))
+		if err != nil {
 			t.Fatalf("Bootstrap: %v", err)
 		}
+		svc := settingssvc.NewService(pool, nil, initial, testenv.Logger(t))
 
 		srv := newServer(app.Handlers{
 			Settings: settingshandler.NewHandler(svc, source.NewRegistry(
@@ -206,7 +206,6 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 	t.Run("启用 Jellyfin 目录源与非整秒同步间隔时不泄露 API Key", func(t *testing.T) {
 		t.Parallel()
 		pool := dbtest.Pool(t)
-		svc := settingssvc.NewService(pool, testenv.Logger(t))
 		cfg := config.Defaults()
 		cfg.Dandanplay.Token = "s3cret"
 		cfg.CatalogSource = config.CatalogSource{
@@ -221,9 +220,11 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 			},
 		}
 		cfg.Sync = config.Sync{Interval: 1500 * time.Millisecond, KeepRuns: 35}
-		if err := svc.Bootstrap(t.Context(), &cfg); err != nil {
+		initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testenv.Logger(t))
+		if err != nil {
 			t.Fatalf("Bootstrap: %v", err)
 		}
+		svc := settingssvc.NewService(pool, nil, initial, testenv.Logger(t))
 
 		srv := newServer(app.Handlers{
 			Settings: settingshandler.NewHandler(svc, source.NewRegistry()),
@@ -320,24 +321,18 @@ func TestSettingsDandanplayAndChConvertAPI(t *testing.T) {
 
 // TestDandanTokenHotSwitchAndLogRedaction 验证：
 //  1. 令牌无 → 有 → 换 → "api" → 清空免重启实时切换，不匹配路径一律返回 404 且携带 CORS 头；
-//  2. 请求日志实时脱敏且绝不泄露真实令牌（含未经过前置中间件的 /dandanplay/* 路径与故障兜底）；
-//  3. 非 /dandanplay/ 路径零额外查库开销，经过中间件的 /dandanplay/ 路径单次请求只读一次令牌。
+//  2. 独立路径脱敏组件无锁读取内存快照，请求日志实时脱敏且绝不泄露真实令牌（含未经过前置中间件的 /dandanplay/* 路径）。
 func TestDandanTokenHotSwitchAndLogRedaction(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	testenv.SeedEpisodes(t, env.Pool)
 
-	var tokenLookups atomic.Int32
-	tokenGetter := func(ctx context.Context) (string, error) {
-		tokenLookups.Add(1)
-		return env.Settings.DandanplayToken(ctx)
-	}
-
 	var logs testenv.LockedBuffer
 	log := newJSONLogger(&logs)
 	srv := newServer(app.Handlers{
-		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry()),
-		Dandan:   dandanhandler.NewHandler(env.Dandan, tokenGetter, log),
+		Settings:     settingshandler.NewHandler(env.Settings, source.NewRegistry()),
+		Dandan:       dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
+		PathRedactor: app.NewDandanPathRedactor(env.Settings).Redact,
 	}, log)
 
 	assertStatusAndCORS := func(target string, wantStatus int) {
@@ -351,29 +346,16 @@ func TestDandanTokenHotSwitchAndLogRedaction(t *testing.T) {
 		}
 	}
 
-	// 0. 非 /dandanplay/ 路径触发请求日志脱敏回调时零查库开销
-	call(t, srv, http.MethodGet, "/api/settings", "", http.StatusOK)
-	if n := tokenLookups.Load(); n != 0 {
-		t.Fatalf("GET /api/settings 不应触发令牌查库，got %d 次", n)
-	}
-
-	// 1. 初始空令牌：无令牌路径 200，带令牌路径 404 + CORS，且单次请求只查一次库
+	// 1. 初始空令牌：无令牌路径 200，带令牌路径 404 + CORS
 	assertStatusAndCORS("/dandanplay/api/v2/related/1", http.StatusOK)
-	if n := tokenLookups.Load(); n != 1 {
-		t.Errorf("空令牌单次请求应只查 1 次库（日志脱敏复用快照），got %d 次", n)
-	}
 	assertStatusAndCORS("/dandanplay/unused/api/v2/related/1", http.StatusNotFound)
 
 	// 2. 在线设置令牌 "s3cret"：新路径 200，无令牌与错令牌路径均 404 + CORS
 	call(t, srv, http.MethodPut, "/api/settings/dandanplay", `{"token":"s3cret"}`, http.StatusOK)
-	tokenLookups.Store(0)
 	assertStatusAndCORS("/dandanplay/s3cret/api/v2/related/1", http.StatusOK)
-	if n := tokenLookups.Load(); n != 1 {
-		t.Errorf("有令牌单次请求应只查 1 次库（日志脱敏复用快照），got %d 次", n)
-	}
 	assertStatusAndCORS("/dandanplay/api/v2/related/1", http.StatusNotFound)
 	assertStatusAndCORS("/dandanplay/wrong/api/v2/related/1", http.StatusNotFound)
-	// 未经过 /api/v2 前置中间件的 /dandanplay/* 路径同样 404 + CORS 且按需查库脱敏
+	// 未经过 /api/v2 前置中间件的 /dandanplay/* 路径同样 404 + CORS 且正确脱敏
 	assertStatusAndCORS("/dandanplay/s3cret/unregistered", http.StatusNotFound)
 
 	// 3. 在线更换令牌为 "n3w_tok"：旧路径立即 404 + CORS，新路径 200
@@ -406,30 +388,39 @@ func TestDandanTokenHotSwitchAndLogRedaction(t *testing.T) {
 	}
 }
 
-// TestDandanTokenDBErrorFailClosed 验证数据库不可用时令牌校验 fail-closed 返回 500 + CORS，
-// 且请求日志按保守策略脱敏路径，绝不泄露真实令牌。
-func TestDandanTokenDBErrorFailClosed(t *testing.T) {
+// TestDandanTokenAndRedactionSurviveDBOutage 验证令牌校验与日志脱敏均直接读内存快照：
+// 即使数据库临时不可用，鉴权拦截与路径脱敏仍正常工作且绝不泄露真实令牌。
+func TestDandanTokenAndRedactionSurviveDBOutage(t *testing.T) {
 	t.Parallel()
 	const token = "db_down_secret"
+	env := testenv.New(t)
+	if err := env.Settings.UpdateDandanplay(t.Context(), token); err != nil {
+		t.Fatal(err)
+	}
+	env.Pool.Close()
+
 	var logs testenv.LockedBuffer
 	log := newJSONLogger(&logs)
 	srv := newServer(app.Handlers{
-		Dandan: dandanhandler.NewHandler(nil, func(context.Context) (string, error) {
-			return "", errors.New("db unavailable")
-		}, log),
+		Dandan:       dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
+		PathRedactor: app.NewDandanPathRedactor(env.Settings).Redact,
 	}, log)
 
-	rec, body := pluginGet(t, srv, "/dandanplay/"+token+"/api/v2/related/1", nil)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500, body = %s", rec.Code, body)
+	// 错令牌与无令牌仍按内存快照正常返回 404 + CORS，不因 DB 宕机触发 500
+	if rec, _ := pluginGet(t, srv, "/dandanplay/wrong/api/v2/related/1", nil); rec.Code != http.StatusNotFound || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("wrong token during DB outage = (%d, cors=%q), want (404, *)", rec.Code, rec.Header().Get("Access-Control-Allow-Origin"))
 	}
-	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
-		t.Errorf("Access-Control-Allow-Origin = %q, want *", got)
+	// 正确令牌的纯内存接口 related 照常 200，访问 DB 的 comment 返回 500 + CORS，日志全程脱敏
+	if rec, _ := pluginGet(t, srv, "/dandanplay/"+token+"/api/v2/related/1", nil); rec.Code != http.StatusOK {
+		t.Errorf("related during DB outage status = %d, want 200", rec.Code)
+	}
+	if rec, _ := pluginGet(t, srv, "/dandanplay/"+token+"/api/v2/comment/1", nil); rec.Code != http.StatusInternalServerError || rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("comment during DB outage = (%d, cors=%q), want (500, *)", rec.Code, rec.Header().Get("Access-Control-Allow-Origin"))
 	}
 	if strings.Contains(logs.String(), token) {
 		t.Errorf("数据库故障期间日志泄露了令牌：%s", logs.String())
 	}
-	if !strings.Contains(logs.String(), `"/dandanplay/{token}/api/v2/related/1"`) {
+	if !strings.Contains(logs.String(), `"/dandanplay/{token}/api/v2/comment/1"`) {
 		t.Errorf("数据库故障期间日志未脱敏路径：%s", logs.String())
 	}
 }
@@ -836,8 +827,8 @@ func TestSettingsScheduledFetchAndFollowAPI(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	var sfWakes, followWakes atomic.Int32
-	env.Settings.OnScheduledFetchUpdated(func() { sfWakes.Add(1) })
-	env.Settings.OnFollowUpdated(func() { followWakes.Add(1) })
+	env.Settings.Subscribe(settingssvc.GroupScheduledFetch, func(settingssvc.Snapshot) { sfWakes.Add(1) })
+	env.Settings.Subscribe(settingssvc.GroupFollow, func(settingssvc.Snapshot) { followWakes.Add(1) })
 
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry()),
@@ -944,10 +935,7 @@ func TestSettingsSourceBilibiliAPI(t *testing.T) {
 			t.Fatalf("保持原值更新后 sessdataConfigured 不为 true：%s", data)
 		}
 	}
-	stored, err := env.Settings.SourceBilibili(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBilibili: %v", err)
-	}
+	stored := env.Settings.SourceBilibili()
 	if stored.Sessdata != secretCookie {
 		t.Fatalf("省略/null 更新不应改动库内 sessdata，got %q", stored.Sessdata)
 	}
@@ -959,10 +947,7 @@ func TestSettingsSourceBilibiliAPI(t *testing.T) {
 	if !strings.Contains(string(decodeObject(t, data)["sources"]), `"sessdataConfigured":false`) {
 		t.Fatalf("清空后 sessdataConfigured 不为 false：%s", data)
 	}
-	stored, err = env.Settings.SourceBilibili(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBilibili: %v", err)
-	}
+	stored = env.Settings.SourceBilibili()
 	if stored.Sessdata != "" {
 		t.Fatalf("清空后库内 sessdata 应为空，got %q", stored.Sessdata)
 	}
@@ -1044,10 +1029,7 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 			t.Fatalf("省略/null 更新不应清除代理：%s", data)
 		}
 	}
-	stored, err := env.Settings.SourceBahamut(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBahamut: %v", err)
-	}
+	stored := env.Settings.SourceBahamut()
 	if stored.Proxy != credProxy {
 		t.Fatalf("省略/null 更新不应改动库内代理，got %q", stored.Proxy)
 	}
@@ -1077,10 +1059,7 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 	if !strings.Contains(string(decodeObject(t, data)["sources"]), `"proxy":""`) {
 		t.Fatalf("清空后 proxy 应为空串：%s", data)
 	}
-	stored, err = env.Settings.SourceBahamut(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBahamut(clear): %v", err)
-	}
+	stored = env.Settings.SourceBahamut()
 	if stored.Proxy != "" {
 		t.Fatalf("清空后库内 proxy 应为空，got %q", stored.Proxy)
 	}
@@ -1153,10 +1132,7 @@ func TestSettingsSourceAnimekoAPI(t *testing.T) {
 	} {
 		call(t, srv, http.MethodPut, "/api/settings/sources/animeko", body, http.StatusOK)
 	}
-	stored, err := env.Settings.SourceAnimeko(t.Context())
-	if err != nil {
-		t.Fatalf("SourceAnimeko: %v", err)
-	}
+	stored := env.Settings.SourceAnimeko()
 	if stored.Proxy != credProxy {
 		t.Fatalf("省略/null 更新不应改动库内代理，got %q", stored.Proxy)
 	}
@@ -1244,10 +1220,7 @@ func TestSettingsSourceDandanplayAPI(t *testing.T) {
 	} {
 		call(t, srv, http.MethodPut, "/api/settings/sources/dandanplay", body, http.StatusOK)
 	}
-	stored, err := env.Settings.SourceDandanplay(t.Context())
-	if err != nil {
-		t.Fatalf("SourceDandanplay: %v", err)
-	}
+	stored := env.Settings.SourceDandanplay()
 	if stored.AppID != secretAppID || stored.AppSecret != secretAppKey || stored.Proxy != credProxy {
 		t.Fatalf("省略/null 更新不应改动库内敏感字段，got %+v", stored)
 	}

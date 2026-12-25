@@ -8,12 +8,9 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
 
-// readUploadedFiles 单集上传：实时读取最新上传上限并读出字段 files 的全部文件，超出份数或单份上限返回 400，合计超限返回 413。
+// readUploadedFiles 单集上传：同步读取最新上传上限并读出字段 files 的全部文件，超出份数或单份上限返回 400，合计超限返回 413。
 func (h *Handler) readUploadedFiles(w http.ResponseWriter, r *http.Request) ([]danmakufile.File, error) {
-	upload, err := h.uploadLimits(r.Context())
-	if err != nil {
-		return nil, err
-	}
+	upload := h.uploadLimits()
 	limits := request.FileLimits{MaxFiles: upload.MaxFiles, MaxFileMB: upload.MaxFileMB, MaxUploadMB: upload.MaxUploadMB}
 	read, _, err := request.ReadFiles(w, r, limits)
 	if err != nil {

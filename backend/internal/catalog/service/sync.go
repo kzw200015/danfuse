@@ -24,10 +24,6 @@ const (
 
 	// saveResultTimeout 写入最终状态的超时。最终状态在 ctx 取消后也要写，数据库不可达时不能让关闭永远挂住。
 	saveResultTimeout = 5 * time.Second
-
-	// syncRecheckInterval 定时同步调度循环的最长单次等待间隔：
-	// 本机修改配置经 Wake() 立即生效，多实例场景下最长 1 分钟自动感知其他实例对数据库设置的修改。
-	syncRecheckInterval = time.Minute
 )
 
 // 同步的触发方式与状态，与 sync_runs 的 trigger、status 列的取值一致。
@@ -54,13 +50,13 @@ const internalErrorMessage = "服务器内部错误，详见日志"
 // syncScheduleTaskID 定时同步在后台任务管理器里的唯一标识。
 const syncScheduleTaskID = "catalog:sync:schedule"
 
-// SyncSettingsProvider 按调用上下文实时读取当前定时同步设置（间隔与保留次数）。
-type SyncSettingsProvider func(ctx context.Context) (config.Sync, error)
+// SyncSettingsProvider 无锁同步读取当前定时同步设置（间隔与保留次数）。
+type SyncSettingsProvider func() config.Sync
 
 // StaticSyncSettings 构造始终返回固定同步设置的提供器（供测试使用）。
 func StaticSyncSettings(cfg config.Sync) SyncSettingsProvider {
-	return func(context.Context) (config.Sync, error) {
-		return cfg, nil
+	return func() config.Sync {
+		return cfg
 	}
 }
 
@@ -108,29 +104,21 @@ func (s *SyncService) Wake() {
 	}
 }
 
-func (s *SyncService) currentSource(ctx context.Context) (catalog.Source, error) {
+func (s *SyncService) currentSource() catalog.Source {
 	if s.catalogSource == nil {
-		return nil, nil
+		return nil
 	}
-	src, err := s.catalogSource(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("resolve catalog source: %w", err)
-	}
-	return src, nil
+	return s.catalogSource()
 }
 
-func (s *SyncService) currentSyncSettings(ctx context.Context) (config.Sync, error) {
-	cfg, err := s.syncSettings(ctx)
-	if err != nil {
-		return config.Sync{}, fmt.Errorf("resolve sync settings: %w", err)
-	}
-	return cfg, nil
+func (s *SyncService) currentSyncSettings() config.Sync {
+	return s.syncSettings()
 }
 
 // Start 向后台任务管理器注册启动清理与定时同步任务。
-// 任务启动时先清理残留的 running；循环内实时读取目录源启用状态与定时同步设置：
-// 目录源未配置/停用或 interval == 0 时安全休眠不报错；启用且 interval > 0 时，距最近一次同步（含手动触发的，按开始时间）
-// 满一个间隔就定时同步，并结合本机 Wake 信号与最长 1 分钟的兜底复核周期动态重算到期时间。
+// 任务启动时先清理残留的 running；循环内同步读取内存中的目录源启用状态与定时同步设置：
+// 目录源未配置/停用或 interval == 0 时彻底休眠直到配置变更唤醒（Wake）；启用且 interval > 0 时，
+// 距最近一次同步（含手动触发的，按开始时间）满一个间隔就定时同步，并在配置变更时经 Wake 立即重算到期时间。
 func (s *SyncService) Start() error {
 	return s.bg.Add(syncScheduleTaskID, s.runSchedule)
 }
@@ -162,41 +150,23 @@ func (s *SyncService) runSchedule(ctx context.Context) {
 	}
 
 	// backoffBase 记录上次因已有同步在跑或启动出错而跳过定时触发的时间基点：
-	// 防止分段 1 分钟复核时在原间隔结束前连续重试，同时允许缩短间隔后立即重算生效。
+	// 防止被非缩短间隔的变更唤醒时在原间隔结束前连续重试，同时允许缩短间隔后立即重算生效。
 	var backoffBase time.Time
 
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		src, err := s.currentSource(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			s.logger.Error("resolve catalog source failed", "error", err)
-			if !wait(syncRecheckInterval) {
-				return
-			}
-			continue
-		}
-		cfg, err := s.currentSyncSettings(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			s.logger.Error("resolve sync settings failed", "error", err)
-			if !wait(syncRecheckInterval) {
-				return
-			}
-			continue
-		}
+		src := s.currentSource()
+		cfg := s.currentSyncSettings()
 		if src == nil || cfg.Interval <= 0 {
 			backoffBase = time.Time{}
-			if !wait(syncRecheckInterval) {
+			select {
+			case <-ctx.Done():
 				return
+			case <-s.wake:
+				continue
 			}
-			continue
 		}
 
 		// 每次唤醒或到点都重算：等待期间可能有过手动触发的同步或配置调整。
@@ -213,7 +183,7 @@ func (s *SyncService) runSchedule(ctx context.Context) {
 			}
 		}
 		if d > 0 {
-			if !wait(min(d, syncRecheckInterval)) {
+			if !wait(d) {
 				return
 			}
 			continue
@@ -230,7 +200,7 @@ func (s *SyncService) runSchedule(ctx context.Context) {
 		if next <= 0 {
 			continue
 		}
-		if !wait(min(next, syncRecheckInterval)) {
+		if !wait(next) {
 			return
 		}
 	}
@@ -276,10 +246,7 @@ func (s *SyncService) Trigger(ctx context.Context) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	src, err := s.currentSource(ctx)
-	if err != nil {
-		return 0, err
-	}
+	src := s.currentSource()
 	if src == nil {
 		return 0, errNoCatalogSource
 	}
@@ -288,7 +255,7 @@ func (s *SyncService) Trigger(ctx context.Context) (int64, error) {
 		err   error
 	}
 	ready := make(chan triggerResult, 1)
-	err = s.bg.Add(s.nextTaskID(triggerManual), func(taskCtx context.Context) {
+	err := s.bg.Add(s.nextTaskID(triggerManual), func(taskCtx context.Context) {
 		lease, err := s.acquire(taskCtx)
 		if err != nil {
 			if taskCtx.Err() != nil {
@@ -298,16 +265,7 @@ func (s *SyncService) Trigger(ctx context.Context) (int64, error) {
 			ready <- triggerResult{err: err}
 			return
 		}
-		cfg, err := s.currentSyncSettings(lease.Context())
-		if err != nil {
-			lease.Release()
-			if taskCtx.Err() != nil {
-				ready <- triggerResult{err: errShuttingDown.Wrap(err)}
-				return
-			}
-			ready <- triggerResult{err: err}
-			return
-		}
+		cfg := s.currentSyncSettings()
 		runID, err := s.createRun(lease, triggerManual, cfg.KeepRuns)
 		if err != nil {
 			lease.Release()
@@ -371,10 +329,7 @@ type SyncRun struct {
 
 // ListRuns 最近 sync.keep_runs 次同步，新的在前，不含警告正文。
 func (s *SyncService) ListRuns(ctx context.Context) ([]SyncRunSummary, error) {
-	cfg, err := s.currentSyncSettings(ctx)
-	if err != nil {
-		return nil, err
-	}
+	cfg := s.currentSyncSettings()
 	rows, err := s.q.ListSyncRuns(ctx, cfg.KeepRuns)
 	if err != nil {
 		return nil, fmt.Errorf("list sync runs: %w", err)
@@ -472,23 +427,11 @@ func (s *SyncService) startScheduled() (time.Duration, bool, error) {
 // 目录源停用或定时同步关闭时返回 next=0, backoff=false，交由外层立即回到休眠；
 // 已有同步在跑时按最近记录重算等待时长，仍到期则返回 (cfg.Interval, backoff=true) 避免连续重试。
 func (s *SyncService) prepareScheduled(ctx context.Context) (*database.Lease, int64, catalog.Source, time.Duration, bool) {
-	src, err := s.currentSource(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.logger.Error("resolve catalog source failed", "trigger", triggerSchedule, "error", err)
-		}
-		return nil, 0, nil, syncRecheckInterval, false
-	}
+	src := s.currentSource()
 	if src == nil {
 		return nil, 0, nil, 0, false
 	}
-	cfg, err := s.currentSyncSettings(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.logger.Error("resolve sync settings failed", "trigger", triggerSchedule, "error", err)
-		}
-		return nil, 0, nil, syncRecheckInterval, false
-	}
+	cfg := s.currentSyncSettings()
 	if cfg.Interval <= 0 {
 		return nil, 0, nil, 0, false
 	}
@@ -506,15 +449,9 @@ func (s *SyncService) prepareScheduled(ctx context.Context) (*database.Lease, in
 		}
 		return nil, 0, nil, cfg.Interval, true
 	}
-	latestCfg, err := s.currentSyncSettings(lease.Context())
-	if err != nil {
-		lease.Release()
-		if ctx.Err() == nil {
-			s.logger.Error("resolve sync settings failed", "trigger", triggerSchedule, "error", err)
-		}
-		return nil, 0, nil, cfg.Interval, true
-	}
-	if latestCfg.Interval <= 0 {
+	latestSrc := s.currentSource()
+	latestCfg := s.currentSyncSettings()
+	if latestSrc == nil || latestCfg.Interval <= 0 {
 		lease.Release()
 		return nil, 0, nil, 0, false
 	}
@@ -530,7 +467,7 @@ func (s *SyncService) prepareScheduled(ctx context.Context) (*database.Lease, in
 		}
 		return nil, 0, nil, latestCfg.Interval, true
 	}
-	return lease, runID, src, latestCfg.Interval, false
+	return lease, runID, latestSrc, latestCfg.Interval, false
 }
 
 // acquire 拿同步的租约；拿不到时返回 errSyncRunning。

@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"log/slog"
 	"mime/multipart"
@@ -69,7 +68,6 @@ func TestRequestLog(t *testing.T) {
 				},
 			},
 		},
-		nil,
 		Options{SkipLogPaths: []string{"/api/livez", "/api/readyz"}},
 	)
 
@@ -117,25 +115,19 @@ func TestRequestLog(t *testing.T) {
 func TestRequestLogPathRedactor(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer
-	var sawHint bool
 	srv := New(
 		config.Server{},
 		newJSONLogger(&logs),
 		[]Mount{{
 			Prefix: "/secret",
 			Register: func(r chi.Router, _ *Server) {
-				r.Get("/{token}/ping", func(w http.ResponseWriter, r *http.Request) {
-					SetRedactionHint(r.Context(), "s3cret")
+				r.Get("/{token}/ping", func(w http.ResponseWriter, _ *http.Request) {
 					w.WriteHeader(http.StatusOK)
 				})
 			},
 		}},
-		nil,
 		Options{
-			PathRedactor: func(ctx context.Context, p string) string {
-				if hint, ok := RedactionHint(ctx); ok && hint == "s3cret" {
-					sawHint = true
-				}
+			PathRedactor: func(p string) string {
 				if rest, ok := strings.CutPrefix(p, "/secret/"); ok {
 					if _, after, hasSlash := strings.Cut(rest, "/"); hasSlash {
 						return "/secret/{token}/" + after
@@ -148,9 +140,6 @@ func TestRequestLogPathRedactor(t *testing.T) {
 
 	if rec := serve(t, srv, http.MethodGet, "/secret/s3cret/ping", ""); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-	}
-	if !sawHint {
-		t.Error("PathRedactor 未读到下游写入的 RedactionHint")
 	}
 	want := []map[string]any{{
 		"level": "INFO", "msg": "request", "method": http.MethodGet,
@@ -190,8 +179,8 @@ func TestRequestIDCleansMultipartFiles(t *testing.T) {
 				return apierr.ErrBadRequest
 			}))
 		},
-	}}, nil, Options{
-		PathRedactor: func(_ context.Context, p string) string { return p },
+	}}, Options{
+		PathRedactor: func(p string) string { return p },
 	})
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, original)

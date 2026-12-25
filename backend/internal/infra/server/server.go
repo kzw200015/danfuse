@@ -17,12 +17,14 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
-// Options 配置 HTTP 服务的日志过滤与路径脱敏；零值可用。
+// Options 配置 HTTP 服务的前端静态托管、日志过滤与路径脱敏；零值可用。
 type Options struct {
+	// UI 前端构建产物文件系统（根下是 index.html 与 assets/）；为 nil 时不托管前端。
+	UI fs.FS
 	// SkipLogPaths 不记录请求日志的完整路径（例如健康探针 /api/livez、/api/readyz）。
 	SkipLogPaths []string
 	// PathRedactor 请求日志写入 path 字段前的脱敏函数（例如隐藏路径中的访问令牌），不影响路由匹配。
-	PathRedactor func(context.Context, string) string
+	PathRedactor func(string) string
 }
 
 // Server 一个已经装配好路由与中间件的 HTTP 服务；Start 负责监听与优雅退出。
@@ -45,8 +47,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // New 组装 HTTP 路由器：按 mounts 依次挂载各组后端路由，非空前缀自动作为后端前缀（用于前端 404 边界与请求日志）；
-// 其余路径托管 ui 里的前端文件（根下是 index.html 与 assets/），ui 为 nil 时不托管前端。logger 必须非 nil。
-func New(cfg config.Server, logger *slog.Logger, mounts []Mount, ui fs.FS, opts Options) *Server {
+// 其余路径按 opts.UI 托管前端文件（根下是 index.html 与 assets/），opts.UI 为 nil 时不托管前端。logger 必须非 nil。
+func New(cfg config.Server, logger *slog.Logger, mounts []Mount, opts Options) *Server {
 	if logger == nil {
 		panic("server: nil logger")
 	}
@@ -62,7 +64,7 @@ func New(cfg config.Server, logger *slog.Logger, mounts []Mount, ui fs.FS, opts 
 	s := &Server{cfg: cfg, logger: logger, router: r}
 
 	r.Use(
-		requestID(logger, opts.PathRedactor != nil),
+		requestID(logger),
 		// 放在 recoverMiddleware 外层，发生 panic 的请求也能记录状态码 500
 		requestLogger(logger, backendPrefixes, opts.SkipLogPaths, opts.PathRedactor),
 		s.recoverMiddleware(),
@@ -71,8 +73,8 @@ func New(cfg config.Server, logger *slog.Logger, mounts []Mount, ui fs.FS, opts 
 	r.MethodNotAllowed(s.Handle(func(http.ResponseWriter, *http.Request) error {
 		return apierr.ErrMethodNotAllowed
 	}))
-	if ui != nil {
-		r.NotFound(s.Handle(frontendHandler(ui, backendPrefixes)))
+	if opts.UI != nil {
+		r.NotFound(s.Handle(frontendHandler(opts.UI, backendPrefixes)))
 	} else {
 		r.NotFound(s.NotFound)
 	}

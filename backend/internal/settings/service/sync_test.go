@@ -12,20 +12,15 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestUpdateSync(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
+	svc := newBootstrappedSettings(t, pool)
 
 	var notifyCount int
-	svc.OnSyncChanged(func() { notifyCount++ })
+	svc.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { notifyCount++ })
 
 	// 未配置目录源时也允许保存非零定时同步间隔，并触发变更回调
 	want := config.Sync{
@@ -35,15 +30,11 @@ func TestUpdateSync(t *testing.T) {
 	if err := svc.UpdateSync(t.Context(), want); err != nil {
 		t.Fatalf("UpdateSync(%+v) = %v", want, err)
 	}
-	got, err := svc.Sync(t.Context())
-	if err != nil {
-		t.Fatalf("Sync: %v", err)
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
+	if diff := cmp.Diff(want, svc.Sync()); diff != "" {
 		t.Errorf("Sync() (-want +got):\n%s", diff)
 	}
 	if notifyCount != 1 {
-		t.Errorf("OnSyncChanged count = %d, want 1", notifyCount)
+		t.Errorf("GroupSync notify count = %d, want 1", notifyCount)
 	}
 
 	// 支持将 interval 设为 0 关闭定时同步，同时保留独立修改的 keepRuns
@@ -54,15 +45,11 @@ func TestUpdateSync(t *testing.T) {
 	if err := svc.UpdateSync(t.Context(), closed); err != nil {
 		t.Fatalf("UpdateSync(disable) = %v", err)
 	}
-	got, err = svc.Sync(t.Context())
-	if err != nil {
-		t.Fatalf("Sync after disable: %v", err)
-	}
-	if diff := cmp.Diff(closed, got); diff != "" {
+	if diff := cmp.Diff(closed, svc.Sync()); diff != "" {
 		t.Errorf("Sync() after disable (-want +got):\n%s", diff)
 	}
 	if notifyCount != 2 {
-		t.Errorf("OnSyncChanged count = %d, want 2", notifyCount)
+		t.Errorf("GroupSync notify count = %d, want 2", notifyCount)
 	}
 
 	// 非法入参必须返回 400、不修改库内值、不触发回调
@@ -85,13 +72,9 @@ func TestUpdateSync(t *testing.T) {
 		})
 	}
 	if notifyCount != 2 {
-		t.Errorf("invalid updates triggered OnSyncChanged: count = %d, want 2", notifyCount)
+		t.Errorf("invalid updates triggered GroupSync: count = %d, want 2", notifyCount)
 	}
-	after, err := svc.Sync(t.Context())
-	if err != nil {
-		t.Fatalf("Sync after invalid: %v", err)
-	}
-	if diff := cmp.Diff(closed, after); diff != "" {
+	if diff := cmp.Diff(closed, svc.Sync()); diff != "" {
 		t.Errorf("invalid updates mutated sync settings (-want +got):\n%s", diff)
 	}
 }

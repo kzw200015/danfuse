@@ -78,8 +78,7 @@ func TestFrontend(t *testing.T) {
 						},
 					},
 				},
-				files,
-				Options{},
+				Options{UI: files},
 			)
 
 			rec := serve(t, srv, tt.method, tt.target, "")

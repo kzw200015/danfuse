@@ -35,11 +35,8 @@ const internalErrorMessage = "服务器内部错误，详见日志"
 // followTaskID 追更定时扫描在后台任务管理器里的唯一标识。
 const followTaskID = "season-binding:follow"
 
-// followConfigPollInterval 多实例部署下兜底复核 follow_settings 变化的最长间隔。
-const followConfigPollInterval = time.Minute
-
-// Start 向后台任务管理器注册追更调度循环：实时读取 follow_settings，启动时不立即扫描；
-// 结合本机 WakeFollow 与最长 1 分钟兜底感知 scan_interval / check_interval 变更并按新间隔重调度，
+// Start 向后台任务管理器注册追更调度循环：同步读取内存中的追更规则，启动时不立即扫描；
+// 订阅配置变更经 WakeFollow 立即感知 scan_interval / check_interval 变化并按新间隔重调度，
 // 已投递的 follow-scan 与手动补建执行体独立归属 Manager 根 ctx，不受重调度影响。
 func (s *Service) Start() error {
 	return s.bg.Add(followTaskID, s.runFollow)
@@ -60,27 +57,14 @@ func (s *Service) runFollow(ctx context.Context) {
 		prevCheck time.Duration
 	)
 	timer := time.NewTimer(0)
-	if !timer.Stop() {
-		select {
-		case <-timer.C:
-		default:
-		}
-	}
+	timer.Stop()
 	defer timer.Stop()
 
 	for {
-		cfg, err := s.loadFollow(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			s.logger.ErrorContext(ctx, "load follow settings failed", "error", err)
-			if !waitTimerOrWake(ctx, timer, followConfigPollInterval, s.followWake) {
-				return
-			}
-			continue
+		if ctx.Err() != nil {
+			return
 		}
-
+		cfg := s.loadFollow()
 		now := time.Now()
 		checkShortened := hasPrev && cfg.CheckInterval < prevCheck
 		hasPrev = true
@@ -93,14 +77,13 @@ func (s *Service) runFollow(ctx context.Context) {
 				return
 			}
 			lastScanAt = time.Now()
-			if !waitTimerOrWake(ctx, timer, min(cfg.ScanInterval, followConfigPollInterval), s.followWake) {
+			if !waitTimerOrWake(ctx, timer, cfg.ScanInterval, s.followWake) {
 				return
 			}
 			continue
 		}
 
-		wait := min(nextScanAt.Sub(now), followConfigPollInterval)
-		if !waitTimerOrWake(ctx, timer, wait, s.followWake) {
+		if !waitTimerOrWake(ctx, timer, nextScanAt.Sub(now), s.followWake) {
 			return
 		}
 	}
@@ -114,12 +97,7 @@ func waitTimerOrWake(ctx context.Context, timer *time.Timer, wait time.Duration,
 	case <-timer.C:
 		return ctx.Err() == nil
 	case <-wake:
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
+		timer.Stop()
 		return ctx.Err() == nil
 	}
 }
@@ -221,13 +199,7 @@ func (s *Service) scanOne(ctx context.Context, id int64) bool {
 	defer lease.Release()
 	ctx = lease.Context()
 
-	cfg, err := s.loadFollow(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.logger.ErrorContext(ctx, "load follow settings failed", "season_binding_id", id, "error", err)
-		}
-		return false
-	}
+	cfg := s.loadFollow()
 
 	// 列出之后、拿到租约之前，它可能刚被手动补建或其他实例的扫描检查过
 	due, err := s.q.ListDueSeasonBindings(ctx, followDueParams(cfg, &id))
@@ -384,7 +356,7 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *
 	if row.Adapter == nil {
 		return fmt.Errorf("season binding %d: missing collection adapter", r.id)
 	}
-	adapter, err := s.sources.GetCollector(ctx, *row.Adapter)
+	adapter, err := s.sources.GetCollector(*row.Adapter)
 	if err != nil {
 		return err
 	}

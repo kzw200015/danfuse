@@ -38,6 +38,7 @@ type Handlers struct {
 	Binding       *bindinghandler.Handler
 	Export        *exporthandler.Handler
 	Dandan        *dandanhandler.Handler
+	PathRedactor  func(string) string
 }
 
 // Mounts 返回所有按前缀挂载的后端路由组（/api 与可选的 /dandanplay），前缀同时作为前端托管的 404 边界与请求日志识别依据。
@@ -164,20 +165,17 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 
 // ServerOptions 返回传给 server.New 的日志过滤与路径脱敏选项：
 // 跳过健康探针与高频轮询接口（日志查询、最新同步状态）的请求日志，避免冲空内存日志缓冲；
-// 挂载弹弹 API 时常驻启用实时路径脱敏回调（非 /dandanplay/ 路径零开销）。
+// PathRedactor 由外部装配（例如 NewDandanPathRedactor），非 /dandanplay/ 路径零开销。
 func (h Handlers) ServerOptions() server.Options {
-	opts := server.Options{
+	return server.Options{
 		SkipLogPaths: []string{
 			apiPrefix + livezPath,
 			apiPrefix + readyzPath,
 			apiPrefix + logsPath,
 			apiPrefix + syncLatestPath,
 		},
+		PathRedactor: h.PathRedactor,
 	}
-	if h.Dandan != nil {
-		opts.PathRedactor = h.Dandan.RedactPath
-	}
-	return opts
 }
 
 // registerDandan 挂载 /dandanplay[/<token>]/api/v2 下的弹弹 API，独立配置 BodyLimit、CORS、实时 token 校验与 Gzip 压缩。

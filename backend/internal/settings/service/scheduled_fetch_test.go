@@ -11,20 +11,15 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestUpdateScheduledFetch(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
+	svc := newBootstrappedSettings(t, pool)
 
 	var wakes atomic.Int32
-	svc.OnScheduledFetchUpdated(func() { wakes.Add(1) })
+	svc.Subscribe(settingssvc.GroupScheduledFetch, func(settingssvc.Snapshot) { wakes.Add(1) })
 
 	for _, next := range []config.ScheduledFetch{
 		{Interval: 6 * time.Hour, Window: 30 * 24 * time.Hour},
@@ -35,11 +30,7 @@ func TestUpdateScheduledFetch(t *testing.T) {
 		if err := svc.UpdateScheduledFetch(t.Context(), next); err != nil {
 			t.Fatalf("UpdateScheduledFetch(%+v) = %v", next, err)
 		}
-		got, err := svc.ScheduledFetch(t.Context())
-		if err != nil {
-			t.Fatalf("ScheduledFetch: %v", err)
-		}
-		if got != next {
+		if got := svc.ScheduledFetch(); got != next {
 			t.Errorf("ScheduledFetch() = %+v, want %+v", got, next)
 		}
 		if wakes.Load() != before+1 {
@@ -69,11 +60,7 @@ func TestUpdateScheduledFetch(t *testing.T) {
 	if wakes.Load() != wakesBeforeInvalid {
 		t.Errorf("invalid updates triggered wake: got %d, want %d", wakes.Load(), wakesBeforeInvalid)
 	}
-	got, err := svc.ScheduledFetch(t.Context())
-	if err != nil {
-		t.Fatalf("ScheduledFetch: %v", err)
-	}
-	if got != wantKeep {
+	if got := svc.ScheduledFetch(); got != wantKeep {
 		t.Errorf("invalid updates mutated scheduled_fetch to %+v, want %+v", got, wantKeep)
 	}
 }

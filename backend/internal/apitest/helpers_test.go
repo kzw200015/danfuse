@@ -22,7 +22,7 @@ func newServer(h app.Handlers, log *slog.Logger) *server.Server {
 		log = slog.New(slog.DiscardHandler)
 	}
 	cfg := config.Defaults().Server
-	return server.New(cfg, log, h.Mounts(cfg.MaxBodyBytes), nil, h.ServerOptions())
+	return server.New(cfg, log, h.Mounts(cfg.MaxBodyBytes), h.ServerOptions())
 }
 
 // newJSONLogger 构造带 ContextHandler 的 JSON 日志器，确保 request_id 随请求上下文写入日志。

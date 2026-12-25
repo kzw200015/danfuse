@@ -14,17 +14,12 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestUpdateSourceBahamut(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
-	svc := settingssvc.NewService(pool, testenv.Logger(t))
-	defaults := config.Defaults()
-	if err := svc.Bootstrap(t.Context(), &defaults); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
+	svc := newBootstrappedSettings(t, pool)
 
 	// 1. 首次写入含账密代理（带首尾空白自动 trim）与限流/超时参数
 	const initialProxy = "socks5h://bahauser:bahapass@proxy.example.com:1080"
@@ -37,10 +32,7 @@ func TestUpdateSourceBahamut(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBahamut(set) = %v", err)
 	}
-	got, err := svc.SourceBahamut(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBahamut: %v", err)
-	}
+	got := svc.SourceBahamut()
 	want := config.Bahamut{
 		RequestsPerSecond: 1.5,
 		Burst:             4,
@@ -60,10 +52,7 @@ func TestUpdateSourceBahamut(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBahamut(keep) = %v", err)
 	}
-	got, err = svc.SourceBahamut(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBahamut: %v", err)
-	}
+	got = svc.SourceBahamut()
 	want = config.Bahamut{
 		RequestsPerSecond: 2.5,
 		Burst:             8,
@@ -172,11 +161,7 @@ func TestUpdateSourceBahamut(t *testing.T) {
 			}
 		})
 	}
-	gotAfterInvalid, err := svc.SourceBahamut(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBahamut after invalid: %v", err)
-	}
-	if diff := cmp.Diff(want, gotAfterInvalid); diff != "" {
+	if diff := cmp.Diff(want, svc.SourceBahamut()); diff != "" {
 		t.Fatalf("非法更新不应改动已存配置 (-want +got):\n%s", diff)
 	}
 
@@ -190,10 +175,7 @@ func TestUpdateSourceBahamut(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSourceBahamut(clear) = %v", err)
 	}
-	got, err = svc.SourceBahamut(t.Context())
-	if err != nil {
-		t.Fatalf("SourceBahamut(clear): %v", err)
-	}
+	got = svc.SourceBahamut()
 	if got.Proxy != "" {
 		t.Errorf("清空后 Proxy = %q, want empty", got.Proxy)
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -29,7 +30,7 @@ func TestUpdateSyncSettingsAPI(t *testing.T) {
 	env := testenv.NewWithPool(t, pool)
 
 	var wakeCount int
-	env.Settings.OnSyncChanged(func() { wakeCount++ })
+	env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { wakeCount++ })
 
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry()),
@@ -79,7 +80,7 @@ func TestSyncSettingsKeepRunsHotEffectAPI(t *testing.T) {
 		env := testenv.NewWithPool(t, pool)
 		bg := background.NewManager()
 		syncSvc := catalogsvc.NewSyncService(pool, catalog.StaticSource(&testenv.FakeCatalog{}), env.Settings.Sync, bg, testenv.Logger(t))
-		env.Settings.OnSyncChanged(syncSvc.Wake)
+		env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { syncSvc.Wake() })
 		testenv.StartBackground(t, bg, syncSvc)
 
 		srv := newServer(app.Handlers{

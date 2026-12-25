@@ -5,7 +5,7 @@
 // 识别、搜索、取季与取弹幕交给同级 service 包的 Service；名称里的季号、集号怎么认，见 naming.Parse。
 // 每个接口一个文件：请求与响应的结构、转换成协议结构的函数和 handler 都在接口同名的文件里（search.go、bangumi.go、comment.go、
 // match.go、related.go），各接口共用的协议部分（响应的公共字段、季的类型、日志、错误应答）在 protocol.go，
-// 实时 token 校验、CORS 与路径脱敏在 middleware.go。
+// 实时 token 校验与 CORS 在 middleware.go。
 //
 // 它是统一响应约定的例外：响应按官方 Swagger 的结构输出，不用 response 包的统一响应。handler 自己把错误转成弹弹play 的
 // 结构返回 500，不交给全局 errorHandler，并用 response.LogServerError 按同样的字段记一条日志；
@@ -16,7 +16,6 @@
 package handler
 
 import (
-	"context"
 	"log/slog"
 
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
@@ -25,13 +24,13 @@ import (
 // Prefix 弹弹 API 的路径前缀，在 internal/app/routes.go 的 Handlers.Mounts 中登记。
 const Prefix = "/dandanplay"
 
-// TokenGetter 实时读取当前弹弹 API 访问令牌（空串表示未启用令牌）。
+// TokenGetter 无锁同步读取当前弹弹 API 访问令牌（空串表示未启用令牌）。
 // 由装配层注入，避免 handler 跨领域导入其他领域的 service。
-type TokenGetter func(ctx context.Context) (string, error)
+type TokenGetter func() string
 
 // StaticToken 返回固定令牌读取函数，主要供测试使用。
 func StaticToken(token string) TokenGetter {
-	return func(context.Context) (string, error) { return token, nil }
+	return func() string { return token }
 }
 
 // Handler 弹弹 API，接口在 match.go、search.go、bangumi.go、comment.go、related.go，中间件在 middleware.go。

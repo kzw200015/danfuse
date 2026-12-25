@@ -96,8 +96,9 @@ func dandanServer(t *testing.T, pool *pgxpool.Pool, token string) *server.Server
 		}
 	}
 	return newServer(app.Handlers{
-		Health: healthhandler.NewHandler(healthsvc.NewService(pool), log),
-		Dandan: dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
+		Health:       healthhandler.NewHandler(healthsvc.NewService(pool), log),
+		Dandan:       dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
+		PathRedactor: app.NewDandanPathRedactor(env.Settings).Redact,
 	}, log)
 }
 
@@ -1066,8 +1067,9 @@ func TestDandanServerError(t *testing.T) {
 			var logs bytes.Buffer
 			log := newJSONLogger(&logs)
 			srv := newServer(app.Handlers{
-				Health: healthhandler.NewHandler(healthsvc.NewService(pool), log),
-				Dandan: dandanhandler.NewHandler(env.Dandan, dandanhandler.StaticToken(token), log),
+				Health:       healthhandler.NewHandler(healthsvc.NewService(pool), log),
+				Dandan:       dandanhandler.NewHandler(env.Dandan, dandanhandler.StaticToken(token), log),
+				PathRedactor: app.NewStaticDandanPathRedactor(token).Redact,
 			}, log)
 
 			target := "/dandanplay/" + token + "/api/v2" + tt.target

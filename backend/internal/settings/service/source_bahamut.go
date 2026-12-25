@@ -40,16 +40,23 @@ func (s *Service) UpdateSourceBahamut(ctx context.Context, p UpdateSourceBahamut
 		return err
 	}
 
-	if err := s.q.UpdateSourceBahamutSettings(ctx, dao.UpdateSourceBahamutSettingsParams{
-		RequestsPerSecond: p.RequestsPerSecond,
-		Burst:             int32(p.Burst),
-		RequestTimeoutMs:  p.RequestTimeout.Milliseconds(),
-		Proxy:             proxy,
-		UpdatedAt:         time.Now(),
-	}); err != nil {
-		return fmt.Errorf("update source_bahamut_settings: %w", err)
-	}
-	return nil
+	return s.updateLocked(func(next *Snapshot) error {
+		if err := s.q.UpdateSourceBahamutSettings(ctx, dao.UpdateSourceBahamutSettingsParams{
+			RequestsPerSecond: p.RequestsPerSecond,
+			Burst:             int32(p.Burst),
+			RequestTimeoutMs:  p.RequestTimeout.Milliseconds(),
+			Proxy:             proxy,
+			UpdatedAt:         time.Now(),
+		}); err != nil {
+			return fmt.Errorf("update source_bahamut_settings: %w", err)
+		}
+		updated, err := loadSourceBahamut(ctx, s.q)
+		if err != nil {
+			return err
+		}
+		next.Sources.Bahamut = updated
+		return nil
+	})
 }
 
 // normalizeOptionalProxy 校验并规整三态代理字段：nil 保持原值、空串清空、非空串按 config 规则严格校验协议与主机。

@@ -59,10 +59,10 @@ type Descriptor struct {
 	Auth         *AuthStatus
 }
 
-// Provider 按请求上下文按需提供源适配器实例（供动态热重载管理器注入）。
+// Provider 同步无锁提供当前已装配的源适配器实例（供通知驱动热重载管理器注入）。
 type Provider interface {
-	Get(ctx context.Context, id string) (Adapter, error)
-	All(ctx context.Context) ([]Adapter, error)
+	Get(id string) (Adapter, error)
+	All() []Adapter
 }
 
 type staticProvider struct {
@@ -71,7 +71,7 @@ type staticProvider struct {
 
 var _ Provider = (*staticProvider)(nil)
 
-func (p *staticProvider) Get(_ context.Context, id string) (Adapter, error) {
+func (p *staticProvider) Get(id string) (Adapter, error) {
 	i := slices.IndexFunc(p.adapters, func(a Adapter) bool { return a.ID() == id })
 	if i < 0 {
 		return nil, fmt.Errorf("%w: %q", ErrAdapterNotFound, id)
@@ -79,8 +79,8 @@ func (p *staticProvider) Get(_ context.Context, id string) (Adapter, error) {
 	return p.adapters[i], nil
 }
 
-func (p *staticProvider) All(_ context.Context) ([]Adapter, error) {
-	return p.adapters, nil
+func (p *staticProvider) All() []Adapter {
+	return p.adapters
 }
 
 // Registry 已注册的源适配器，收口所有能力查询与链接分发。
@@ -99,7 +99,7 @@ func NewRegistry(adapters ...Adapter) *Registry {
 	return &Registry{provider: &staticProvider{adapters: registered}}
 }
 
-// NewDynamicRegistry 使用动态提供器构造注册表，每次读取时按上下文实时解析最新适配器实例。
+// NewDynamicRegistry 使用动态提供器构造注册表，每次读取时同步获取当前最新适配器实例。
 func NewDynamicRegistry(provider Provider) *Registry {
 	if provider == nil {
 		return NewRegistry()
@@ -108,8 +108,8 @@ func NewDynamicRegistry(provider Provider) *Registry {
 }
 
 // Get 按 binding_remotes.adapter 取适配器；没有注册这个 ID 时返回包装了 ErrAdapterNotFound 的错误。
-func (r *Registry) Get(ctx context.Context, id string) (Adapter, error) {
-	return r.provider.Get(ctx, id)
+func (r *Registry) Get(id string) (Adapter, error) {
+	return r.provider.Get(id)
 }
 
 // AdapterOption 多源链接消歧时供用户选择的适配器项。
@@ -162,8 +162,8 @@ type LinkResolveResult struct {
 }
 
 // GetCollector 按 season_binding_collections.adapter 取支持合集的适配器；未注册返回 ErrAdapterNotFound，不支持合集返回 ErrCollectionUnsupported。
-func (r *Registry) GetCollector(ctx context.Context, id string) (Collector, error) {
-	a, err := r.Get(ctx, id)
+func (r *Registry) GetCollector(id string) (Collector, error) {
+	a, err := r.Get(id)
 	if err != nil {
 		return nil, err
 	}
@@ -175,8 +175,8 @@ func (r *Registry) GetCollector(ctx context.Context, id string) (Collector, erro
 }
 
 // GetSearcher 按适配器 ID 取支持搜索能力的适配器；未注册返回 ErrAdapterNotFound，不支持返回 ErrSearchUnsupported。
-func (r *Registry) GetSearcher(ctx context.Context, id string) (Searcher, error) {
-	a, err := r.Get(ctx, id)
+func (r *Registry) GetSearcher(id string) (Searcher, error) {
+	a, err := r.Get(id)
 	if err != nil {
 		return nil, err
 	}
@@ -191,10 +191,7 @@ func (r *Registry) GetSearcher(ctx context.Context, id string) (Searcher, error)
 // 原文都不认识时，尝试从分享文本提取首个 HTTP(S) URL 再询问一次。
 // 适配器返回 ErrUnrecognized 以外的错误时直接返回；都不认识时返回 Kind 为 InvalidLink 的 *Error（"无法识别的链接"）。
 func (r *Registry) ParseEpisodeLink(ctx context.Context, link string) (EpisodeLinker, Ref, error) {
-	adapters, err := r.provider.All(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
+	adapters := r.provider.All()
 	return firstRecognized(adapters, link, "", false, func(a EpisodeLinker, target string) (Ref, error) {
 		return a.ParseEpisodeLink(ctx, target)
 	})
@@ -209,7 +206,7 @@ func (r *Registry) ParseEpisodeLink(ctx context.Context, link string) (EpisodeLi
 //     无预认领命中时退回按注册顺序逐个询问，全部不认领则提取分享文本中的 URL 重试一次。
 func (r *Registry) ResolveCollectionLink(ctx context.Context, link, adapterID string) (CollectionLinkResult, error) {
 	if adapterID != "" {
-		a, err := r.GetCollector(ctx, adapterID)
+		a, err := r.GetCollector(adapterID)
 		if err != nil {
 			return CollectionLinkResult{}, err
 		}
@@ -228,10 +225,7 @@ func (r *Registry) ResolveCollectionLink(ctx context.Context, link, adapterID st
 		return CollectionLinkResult{Adapter: a, Candidates: cands}, nil
 	}
 
-	adapters, err := r.provider.All(ctx)
-	if err != nil {
-		return CollectionLinkResult{}, err
-	}
+	adapters := r.provider.All()
 
 	if res, matched, err := resolveMatchedCollection(ctx, adapters, link); matched {
 		return res, err
@@ -454,7 +448,7 @@ func isAdapterAvailable(a Adapter) bool {
 
 // CheckAuth 按需检测指定适配器的凭据健康状态（由 Registry 收口能力探测）。
 func (r *Registry) CheckAuth(ctx context.Context, adapterID string) (*AuthStatus, error) {
-	a, err := r.Get(ctx, adapterID)
+	a, err := r.Get(adapterID)
 	if err != nil {
 		return nil, err
 	}
@@ -475,11 +469,8 @@ func (r *Registry) CheckAuth(ctx context.Context, adapterID string) (*AuthStatus
 }
 
 // Descriptors 按注册顺序返回全部已注册源适配器的能力与凭据状态。
-func (r *Registry) Descriptors(ctx context.Context) ([]Descriptor, error) {
-	adapters, err := r.provider.All(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (r *Registry) Descriptors() []Descriptor {
+	adapters := r.provider.All()
 	out := make([]Descriptor, 0, len(adapters))
 	for _, a := range adapters {
 		_, canLink := a.(EpisodeLinker)
@@ -504,7 +495,7 @@ func (r *Registry) Descriptors(ctx context.Context) ([]Descriptor, error) {
 			Auth: authStatus,
 		})
 	}
-	return out, nil
+	return out
 }
 
 // firstRecognized 依次用 parse 询问实现 A 的适配器，返回第一个认识链接的适配器和它的结果；

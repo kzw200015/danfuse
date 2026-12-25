@@ -7,11 +7,91 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
 
-// ChConvertPolicy 实时读取当前简繁转换策略。
-func (s *Service) ChConvertPolicy(ctx context.Context) (chconvert.Policy, error) {
-	row, err := s.q.GetChConvertSettings(ctx)
+// ChConvertPolicy 无锁同步读取当前简繁转换策略。
+func (s *Service) ChConvertPolicy() chconvert.Policy {
+	return s.cache.Load().ChConvert
+}
+
+// DandanplayToken 无锁同步读取当前弹弹 API 访问令牌（空串表示未启用令牌）。
+func (s *Service) DandanplayToken() string {
+	return s.cache.Load().Dandanplay.Token
+}
+
+// CatalogSource 无锁同步读取当前目录源配置（Kind 为空串表示未启用目录源）。
+func (s *Service) CatalogSource() config.CatalogSource {
+	cs := s.cache.Load().CatalogSource
+	if cs.Kind == config.KindJellyfin {
+		cs.Jellyfin.Libraries = slices.Clone(cs.Jellyfin.Libraries)
+	}
+	return cs
+}
+
+// Sync 无锁同步读取当前定时同步设置。
+func (s *Service) Sync() config.Sync {
+	return s.cache.Load().Sync
+}
+
+// Follow 无锁同步读取当前季绑定追更设置。
+func (s *Service) Follow() config.Follow {
+	return s.cache.Load().Follow
+}
+
+// ScheduledFetch 无锁同步读取当前定时拉取设置。
+func (s *Service) ScheduledFetch() config.ScheduledFetch {
+	return s.cache.Load().ScheduledFetch
+}
+
+// DanmakuFile 无锁同步读取当前弹幕文件上传上限设置。
+func (s *Service) DanmakuFile() config.DanmakuFile {
+	return s.cache.Load().DanmakuFile
+}
+
+// SourceBilibili 无锁同步读取 B 站远端弹幕源设置。
+func (s *Service) SourceBilibili() config.Bilibili {
+	return s.cache.Load().Sources.Bilibili
+}
+
+// SourceBahamut 无锁同步读取动画疯远端弹幕源设置。
+func (s *Service) SourceBahamut() config.Bahamut {
+	return s.cache.Load().Sources.Bahamut
+}
+
+// SourceAnimeko 无锁同步读取 Animeko 远端弹幕源设置。
+func (s *Service) SourceAnimeko() config.Animeko {
+	return s.cache.Load().Sources.Animeko
+}
+
+// SourceDandanplay 无锁同步读取弹弹play 远端弹幕源设置。
+func (s *Service) SourceDandanplay() config.DandanplaySource {
+	return s.cache.Load().Sources.Dandanplay
+}
+
+// Refresh 重读数据库并按组 diff 更新内存快照、同步触发变化组通知。
+// 查库失败时保留上次成功快照不动并返回错误。
+func (s *Service) Refresh(ctx context.Context) error {
+	_, err := s.Snapshot(ctx)
+	return err
+}
+
+// Snapshot 直接从数据库读取全部 12 张系统设置表（供 GET /api/settings 永远返回真值），
+// 同时将最新快照同步进本机内存缓存并对真正发生变化的组触发订阅通知。
+func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+
+	next, err := loadSnapshot(ctx, s.q)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	s.applySnapshotLocked(next)
+	return cloneSnapshot(next), nil
+}
+
+func loadChConvertPolicy(ctx context.Context, q *dao.Queries) (chconvert.Policy, error) {
+	row, err := q.GetChConvertSettings(ctx)
 	if err != nil {
 		return "", fmt.Errorf("get ch_convert_settings: %w", err)
 	}
@@ -22,18 +102,16 @@ func (s *Service) ChConvertPolicy(ctx context.Context) (chconvert.Policy, error)
 	return policy, nil
 }
 
-// DandanplayToken 实时读取当前弹弹 API 访问令牌（空串表示未启用令牌）。
-func (s *Service) DandanplayToken(ctx context.Context) (string, error) {
-	row, err := s.q.GetDandanplaySettings(ctx)
+func loadDandanplayToken(ctx context.Context, q *dao.Queries) (string, error) {
+	row, err := q.GetDandanplaySettings(ctx)
 	if err != nil {
 		return "", fmt.Errorf("get dandanplay_settings: %w", err)
 	}
 	return row.Token, nil
 }
 
-// CatalogSource 实时读取当前目录源配置（Kind 为空串表示未启用目录源）。
-func (s *Service) CatalogSource(ctx context.Context) (config.CatalogSource, error) {
-	row, err := s.q.GetCatalogSourceSettings(ctx)
+func loadCatalogSource(ctx context.Context, q *dao.Queries) (config.CatalogSource, error) {
+	row, err := q.GetCatalogSourceSettings(ctx)
 	if err != nil {
 		return config.CatalogSource{}, fmt.Errorf("get catalog_source_settings: %w", err)
 	}
@@ -65,9 +143,8 @@ func (s *Service) CatalogSource(ctx context.Context) (config.CatalogSource, erro
 	}
 }
 
-// Sync 实时读取当前定时同步设置。
-func (s *Service) Sync(ctx context.Context) (config.Sync, error) {
-	row, err := s.q.GetSyncSettings(ctx)
+func loadSync(ctx context.Context, q *dao.Queries) (config.Sync, error) {
+	row, err := q.GetSyncSettings(ctx)
 	if err != nil {
 		return config.Sync{}, fmt.Errorf("get sync_settings: %w", err)
 	}
@@ -77,9 +154,8 @@ func (s *Service) Sync(ctx context.Context) (config.Sync, error) {
 	}, nil
 }
 
-// Follow 实时读取当前季绑定追更设置。
-func (s *Service) Follow(ctx context.Context) (config.Follow, error) {
-	row, err := s.q.GetFollowSettings(ctx)
+func loadFollow(ctx context.Context, q *dao.Queries) (config.Follow, error) {
+	row, err := q.GetFollowSettings(ctx)
 	if err != nil {
 		return config.Follow{}, fmt.Errorf("get follow_settings: %w", err)
 	}
@@ -89,9 +165,8 @@ func (s *Service) Follow(ctx context.Context) (config.Follow, error) {
 	}, nil
 }
 
-// ScheduledFetch 实时读取当前定时拉取设置。
-func (s *Service) ScheduledFetch(ctx context.Context) (config.ScheduledFetch, error) {
-	row, err := s.q.GetScheduledFetchSettings(ctx)
+func loadScheduledFetch(ctx context.Context, q *dao.Queries) (config.ScheduledFetch, error) {
+	row, err := q.GetScheduledFetchSettings(ctx)
 	if err != nil {
 		return config.ScheduledFetch{}, fmt.Errorf("get scheduled_fetch_settings: %w", err)
 	}
@@ -101,9 +176,8 @@ func (s *Service) ScheduledFetch(ctx context.Context) (config.ScheduledFetch, er
 	}, nil
 }
 
-// DanmakuFile 实时读取当前弹幕文件上传上限设置。
-func (s *Service) DanmakuFile(ctx context.Context) (config.DanmakuFile, error) {
-	row, err := s.q.GetDanmakuFileSettings(ctx)
+func loadDanmakuFile(ctx context.Context, q *dao.Queries) (config.DanmakuFile, error) {
+	row, err := q.GetDanmakuFileSettings(ctx)
 	if err != nil {
 		return config.DanmakuFile{}, fmt.Errorf("get danmaku_file_settings: %w", err)
 	}
@@ -116,9 +190,8 @@ func (s *Service) DanmakuFile(ctx context.Context) (config.DanmakuFile, error) {
 	}, nil
 }
 
-// SourceBilibili 实时读取 B 站远端弹幕源设置。
-func (s *Service) SourceBilibili(ctx context.Context) (config.Bilibili, error) {
-	row, err := s.q.GetSourceBilibiliSettings(ctx)
+func loadSourceBilibili(ctx context.Context, q *dao.Queries) (config.Bilibili, error) {
+	row, err := q.GetSourceBilibiliSettings(ctx)
 	if err != nil {
 		return config.Bilibili{}, fmt.Errorf("get source_bilibili_settings: %w", err)
 	}
@@ -131,9 +204,8 @@ func (s *Service) SourceBilibili(ctx context.Context) (config.Bilibili, error) {
 	}, nil
 }
 
-// SourceBahamut 实时读取动画疯远端弹幕源设置。
-func (s *Service) SourceBahamut(ctx context.Context) (config.Bahamut, error) {
-	row, err := s.q.GetSourceBahamutSettings(ctx)
+func loadSourceBahamut(ctx context.Context, q *dao.Queries) (config.Bahamut, error) {
+	row, err := q.GetSourceBahamutSettings(ctx)
 	if err != nil {
 		return config.Bahamut{}, fmt.Errorf("get source_bahamut_settings: %w", err)
 	}
@@ -145,9 +217,8 @@ func (s *Service) SourceBahamut(ctx context.Context) (config.Bahamut, error) {
 	}, nil
 }
 
-// SourceAnimeko 实时读取 Animeko 远端弹幕源设置。
-func (s *Service) SourceAnimeko(ctx context.Context) (config.Animeko, error) {
-	row, err := s.q.GetSourceAnimekoSettings(ctx)
+func loadSourceAnimeko(ctx context.Context, q *dao.Queries) (config.Animeko, error) {
+	row, err := q.GetSourceAnimekoSettings(ctx)
 	if err != nil {
 		return config.Animeko{}, fmt.Errorf("get source_animeko_settings: %w", err)
 	}
@@ -158,9 +229,8 @@ func (s *Service) SourceAnimeko(ctx context.Context) (config.Animeko, error) {
 	}, nil
 }
 
-// SourceDandanplay 实时读取弹弹play 远端弹幕源设置。
-func (s *Service) SourceDandanplay(ctx context.Context) (config.DandanplaySource, error) {
-	row, err := s.q.GetSourceDandanplaySettings(ctx)
+func loadSourceDandanplay(ctx context.Context, q *dao.Queries) (config.DandanplaySource, error) {
+	row, err := q.GetSourceDandanplaySettings(ctx)
 	if err != nil {
 		return config.DandanplaySource{}, fmt.Errorf("get source_dandanplay_settings: %w", err)
 	}
@@ -174,49 +244,48 @@ func (s *Service) SourceDandanplay(ctx context.Context) (config.DandanplaySource
 	}, nil
 }
 
-// Snapshot 实时读取全部 12 组系统设置。
-func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
-	chConvert, err := s.ChConvertPolicy(ctx)
+func loadSnapshot(ctx context.Context, q *dao.Queries) (Snapshot, error) {
+	chConvert, err := loadChConvertPolicy(ctx, q)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	token, err := s.DandanplayToken(ctx)
+	token, err := loadDandanplayToken(ctx, q)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	catalogSource, err := s.CatalogSource(ctx)
+	catalogSource, err := loadCatalogSource(ctx, q)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	syncCfg, err := s.Sync(ctx)
+	syncCfg, err := loadSync(ctx, q)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	followCfg, err := s.Follow(ctx)
+	followCfg, err := loadFollow(ctx, q)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	scheduledFetchCfg, err := s.ScheduledFetch(ctx)
+	scheduledFetchCfg, err := loadScheduledFetch(ctx, q)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	danmakuFileCfg, err := s.DanmakuFile(ctx)
+	danmakuFileCfg, err := loadDanmakuFile(ctx, q)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	bili, err := s.SourceBilibili(ctx)
+	bili, err := loadSourceBilibili(ctx, q)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	bahamut, err := s.SourceBahamut(ctx)
+	bahamut, err := loadSourceBahamut(ctx, q)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	animeko, err := s.SourceAnimeko(ctx)
+	animeko, err := loadSourceAnimeko(ctx, q)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	dandanplay, err := s.SourceDandanplay(ctx)
+	dandanplay, err := loadSourceDandanplay(ctx, q)
 	if err != nil {
 		return Snapshot{}, err
 	}

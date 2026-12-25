@@ -1,7 +1,6 @@
 package service_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -1035,17 +1034,13 @@ func insertRun(t *testing.T, pool *pgxpool.Pool, status string, startedAt time.T
 	return id
 }
 
-// dynamicFakeCatalogSource 根据数据库 catalog_source_settings 实时决定是否返回 fake 目录源。
+// dynamicFakeCatalogSource 根据 settings 内存快照实时决定是否返回 fake 目录源。
 func dynamicFakeCatalogSource(settings *settingssvc.Service, fake catalog.Source) catalog.SourceProvider {
-	return func(ctx context.Context) (catalog.Source, error) {
-		cfg, err := settings.CatalogSource(ctx)
-		if err != nil {
-			return nil, err
+	return func() catalog.Source {
+		if settings.CatalogSource().Kind == "" {
+			return nil
 		}
-		if cfg.Kind == "" {
-			return nil, nil
-		}
-		return fake, nil
+		return fake
 	}
 }
 
@@ -1107,8 +1102,8 @@ func TestScheduledSyncHotReload(t *testing.T) {
 
 			bg := background.NewManager()
 			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, bg, testenv.Logger(t))
-			env.Settings.OnSyncChanged(svc.Wake)
-			env.Settings.OnCatalogSourceChanged(svc.Wake)
+			env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { svc.Wake() })
+			env.Settings.Subscribe(settingssvc.GroupCatalogSource, func(settingssvc.Snapshot) { svc.Wake() })
 			testenv.StartBackground(t, bg, svc)
 
 			// 初始 interval=0 关闭：推进 2 小时不应触发
@@ -1152,8 +1147,8 @@ func TestScheduledSyncHotReload(t *testing.T) {
 			var logs testenv.LockedBuffer
 			bg := background.NewManager()
 			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, bg, testenv.SlogTo(&logs))
-			env.Settings.OnSyncChanged(svc.Wake)
-			env.Settings.OnCatalogSourceChanged(svc.Wake)
+			env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { svc.Wake() })
+			env.Settings.Subscribe(settingssvc.GroupCatalogSource, func(settingssvc.Snapshot) { svc.Wake() })
 			testenv.StartBackground(t, bg, svc)
 
 			time.Sleep(3 * time.Hour)
@@ -1162,7 +1157,7 @@ func TestScheduledSyncHotReload(t *testing.T) {
 				t.Errorf("无目录源休眠不应产生错误日志，实际日志：\n%s", logs.String())
 			}
 
-			// 启用目录源：OnCatalogSourceChanged -> Wake 立即自动触发同步
+			// 启用目录源：GroupCatalogSource 订阅通知 -> Wake 立即自动触发同步
 			enableFakeJellyfin(t, env.Settings)
 			checkRuns(t, svc, "启用目录源后立即自动同步", "schedule succeeded")
 
@@ -1189,8 +1184,8 @@ func TestScheduledSyncHotReload(t *testing.T) {
 			src.Gate = make(chan struct{})
 			bg := background.NewManager()
 			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, src), env.Settings.Sync, bg, testenv.Logger(t))
-			env.Settings.OnSyncChanged(svc.Wake)
-			env.Settings.OnCatalogSourceChanged(svc.Wake)
+			env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { svc.Wake() })
+			env.Settings.Subscribe(settingssvc.GroupCatalogSource, func(settingssvc.Snapshot) { svc.Wake() })
 			testenv.StartBackground(t, bg, svc)
 
 			// 定时同步 #1 正在进行中（停在 Gate 上）
@@ -1234,33 +1229,40 @@ func TestScheduledSyncHotReload(t *testing.T) {
 		})
 	})
 
-	t.Run("多实例路径：未发本机唤醒时经 1 分钟兜底收敛", func(t *testing.T) {
+	t.Run("多实例路径：直接改库后经 settings:refresh 1 分钟自动收敛", func(t *testing.T) {
 		t.Parallel()
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			env := testenv.NewWithPool(t, pool)
-			// 刻意不注册 OnSyncChanged / OnCatalogSourceChanged，模拟其他实例直接改库
-			bg := background.NewManager()
-			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, bg, testenv.Logger(t))
-			testenv.StartBackground(t, bg, svc)
+			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, env.Background, testenv.Logger(t))
+			env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { svc.Wake() })
+			env.Settings.Subscribe(settingssvc.GroupCatalogSource, func(settingssvc.Snapshot) { svc.Wake() })
+			testenv.StartBackground(t, env.Background, env.Settings, svc)
 
-			// 1. 仅写入非零间隔但无目录源：推进 5 分钟安全休眠
-			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 2 * time.Hour, KeepRuns: 20}); err != nil {
+			// 1. 模拟另一实例直接 SQL 写入非零间隔但无目录源：推进 5 分钟安全休眠
+			if _, err := pool.Exec(t.Context(), `UPDATE sync_settings SET interval_ms = $1, updated_at = now() WHERE id = 1`, (2 * time.Hour).Milliseconds()); err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(5 * time.Minute)
-			checkRuns(t, svc, "无目录源且未唤醒推进 5 分钟")
+			checkRuns(t, svc, "无目录源推进 5 分钟")
 
-			// 2. 其他实例启用目录源（未触发本机 Wake）：最迟 1 分钟自动感知并同步
-			enableFakeJellyfin(t, env.Settings)
-			time.Sleep(time.Minute)
-			checkRuns(t, svc, "其他实例启用目录源 1 分钟后收敛", "schedule succeeded")
-
-			// 3. 推进 30 分钟后，其他实例将间隔从 2 小时缩短为 20 分钟（未触发本机 Wake）：最迟 1 分钟自动触发
-			time.Sleep(30 * time.Minute)
-			if err := env.Settings.UpdateSync(t.Context(), config.Sync{Interval: 20 * time.Minute, KeepRuns: 20}); err != nil {
+			// 2. 另一实例直接 SQL 启用目录源：经 settings:refresh 最迟 1 分钟自动感知并同步
+			if _, err := pool.Exec(t.Context(), `
+				UPDATE catalog_source_settings SET kind = 'jellyfin', updated_at = now() WHERE id = 1;
+				INSERT INTO catalog_source_jellyfin_settings
+					(catalog_source_id, kind, url, public_url, api_key, libraries, list_timeout_ms, poster_timeout_ms, updated_at)
+				VALUES (1, 'jellyfin', 'http://jellyfin:8096', '', 'test-key', ARRAY['番剧'], 60000, 30000, now());
+			`); err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(time.Minute)
+			time.Sleep(settingssvc.RefreshInterval)
+			checkRuns(t, svc, "其他实例启用目录源 1 分钟后收敛", "schedule succeeded")
+
+			// 3. 推进 30 分钟后，另一实例直接 SQL 将间隔从 2 小时缩短为 20 分钟：经 settings:refresh 最迟 1 分钟自动触发
+			time.Sleep(30 * time.Minute)
+			if _, err := pool.Exec(t.Context(), `UPDATE sync_settings SET interval_ms = $1, updated_at = now() WHERE id = 1`, (20 * time.Minute).Milliseconds()); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(settingssvc.RefreshInterval)
 			checkRuns(t, svc, "其他实例缩短间隔 1 分钟后收敛", "schedule succeeded", "schedule succeeded")
 		})
 	})

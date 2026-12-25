@@ -73,9 +73,10 @@ func run(configPath string, migrateOnly bool) error {
 		}
 	}
 
-	if err := settingssvc.NewService(pool, log).Bootstrap(ctx, cfg); err != nil {
+	initialSettings, err := settingssvc.Bootstrap(ctx, pool, cfg, log)
+	if err != nil {
 		return err
 	}
 
-	return app.New(cfg, log, logBuf, pool).Run(ctx)
+	return app.New(cfg, log, logBuf, pool, initialSettings).Run(ctx)
 }

@@ -210,23 +210,23 @@ func TestRegistryGetAndGetCollector(t *testing.T) {
 	r := NewRegistry(nil, plain, linkOnly, linker)
 
 	for _, want := range []Adapter{plain, linkOnly, linker} {
-		if got, err := r.Get(t.Context(), want.ID()); err != nil || got != want {
+		if got, err := r.Get(want.ID()); err != nil || got != want {
 			t.Errorf("Get(%q) = (%v, %v), want (%v, nil)", want.ID(), got, err, want)
 		}
 	}
-	if got, err := r.Get(t.Context(), "other"); err == nil || !strings.Contains(err.Error(), `"other"`) || got != nil {
+	if got, err := r.Get("other"); err == nil || !strings.Contains(err.Error(), `"other"`) || got != nil {
 		t.Errorf("Get(未注册的 ID) = (%v, %v), want (nil, 指出 other 的错误)", got, err)
 	}
 
-	if got, err := r.GetCollector(t.Context(), "site"); err != nil || got != linker {
+	if got, err := r.GetCollector("site"); err != nil || got != linker {
 		t.Errorf("GetCollector(\"site\") = (%v, %v), want (%v, nil)", got, err, linker)
 	}
 	for _, id := range []string{"plain", "linkonly"} {
-		if got, err := r.GetCollector(t.Context(), id); err == nil || got != nil {
+		if got, err := r.GetCollector(id); err == nil || got != nil {
 			t.Errorf("GetCollector(%q) = (%v, %v), want error for unsupported collection", id, got, err)
 		}
 	}
-	if got, err := r.GetCollector(t.Context(), "other"); err == nil || !strings.Contains(err.Error(), `"other"`) || got != nil {
+	if got, err := r.GetCollector("other"); err == nil || !strings.Contains(err.Error(), `"other"`) || got != nil {
 		t.Errorf("GetCollector(\"other\") = (%v, %v), want unknown adapter error", got, err)
 	}
 }
@@ -236,13 +236,13 @@ func TestRegistryGetSearcher(t *testing.T) {
 	searcher := &fakeSearcher{id: "searcher", name: "搜索源"}
 	r := NewRegistry(plain, searcher)
 
-	if got, err := r.GetSearcher(t.Context(), "searcher"); err != nil || got != searcher {
+	if got, err := r.GetSearcher("searcher"); err != nil || got != searcher {
 		t.Errorf("GetSearcher(\"searcher\") = (%v, %v), want (%v, nil)", got, err, searcher)
 	}
-	if got, err := r.GetSearcher(t.Context(), "plain"); !errors.Is(err, ErrSearchUnsupported) || got != nil {
+	if got, err := r.GetSearcher("plain"); !errors.Is(err, ErrSearchUnsupported) || got != nil {
 		t.Errorf("GetSearcher(\"plain\") = (%v, %v), want (nil, ErrSearchUnsupported)", got, err)
 	}
-	if got, err := r.GetSearcher(t.Context(), "missing"); !errors.Is(err, ErrAdapterNotFound) || got != nil {
+	if got, err := r.GetSearcher("missing"); !errors.Is(err, ErrAdapterNotFound) || got != nil {
 		t.Errorf("GetSearcher(\"missing\") = (%v, %v), want (nil, ErrAdapterNotFound)", got, err)
 	}
 }
@@ -314,10 +314,7 @@ func TestRegistryParse(t *testing.T) {
 
 func TestRegistryDescriptors(t *testing.T) {
 	t.Run("空注册表返回非 nil 空切片", func(t *testing.T) {
-		got, err := NewRegistry().Descriptors(t.Context())
-		if err != nil {
-			t.Fatalf("Descriptors() err = %v", err)
-		}
+		got := NewRegistry().Descriptors()
 		if got == nil || len(got) != 0 {
 			t.Fatalf("Descriptors() = %#v, want non-nil empty slice", got)
 		}
@@ -351,10 +348,7 @@ func TestRegistryDescriptors(t *testing.T) {
 			{ID: "authed", Name: "已配置", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: false}, Auth: &AuthStatus{Configured: true, Checkable: true}},
 			{ID: "unauthed", Name: "未配置", Capabilities: Capabilities{Link: false, CollectionLink: false, Search: false}, Auth: &AuthStatus{Configured: false, Detail: "缺少 Token", Checkable: true}},
 		}
-		got, err := r.Descriptors(t.Context())
-		if err != nil {
-			t.Fatalf("Descriptors() err = %v", err)
-		}
+		got := r.Descriptors()
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("Descriptors() (-want +got):\n%s", diff)
 		}
@@ -755,94 +749,59 @@ func TestRegistryResolveLink(t *testing.T) {
 }
 
 type fakeProvider struct {
-	get func(ctx context.Context, id string) (Adapter, error)
-	all func(ctx context.Context) ([]Adapter, error)
+	get func(id string) (Adapter, error)
+	all func() []Adapter
 }
 
 var _ Provider = (*fakeProvider)(nil)
 
-func (p *fakeProvider) Get(ctx context.Context, id string) (Adapter, error) {
-	return p.get(ctx, id)
+func (p *fakeProvider) Get(id string) (Adapter, error) {
+	return p.get(id)
 }
 
-func (p *fakeProvider) All(ctx context.Context) ([]Adapter, error) {
-	return p.all(ctx)
+func (p *fakeProvider) All() []Adapter {
+	return p.all()
 }
 
-func TestDynamicRegistryPropagatesContextAndErrors(t *testing.T) {
-	t.Run("动态提供器返回最新适配器并传递上下文", func(t *testing.T) {
-		first := &fakeAuthAdapter{auth: &AuthStatus{Configured: false}}
-		first.id, first.name = "bilibili", "B 站"
-		second := &fakeAuthAdapter{auth: &AuthStatus{Configured: true}}
-		second.id, second.name = "bilibili", "B 站"
-		current := first
+func TestDynamicRegistryHotSwap(t *testing.T) {
+	first := &fakeAuthAdapter{auth: &AuthStatus{Configured: false}}
+	first.id, first.name = "bilibili", "B 站"
+	second := &fakeAuthAdapter{auth: &AuthStatus{Configured: true}}
+	second.id, second.name = "bilibili", "B 站"
+	current := first
 
-		type ctxKey struct{}
-		ctx := context.WithValue(t.Context(), ctxKey{}, "trace-1")
-		var gotTrace any
-
-		r := NewDynamicRegistry(&fakeProvider{
-			get: func(c context.Context, id string) (Adapter, error) {
-				gotTrace = c.Value(ctxKey{})
-				if id == "bilibili" {
-					return current, nil
-				}
-				return nil, ErrAdapterNotFound
-			},
-			all: func(c context.Context) ([]Adapter, error) {
-				gotTrace = c.Value(ctxKey{})
-				return []Adapter{current}, nil
-			},
-		})
-
-		got, err := r.Get(ctx, "bilibili")
-		if err != nil || got != first || gotTrace != "trace-1" {
-			t.Fatalf("Get = (%v, %v, trace=%v), want (first, nil, trace-1)", got, err, gotTrace)
-		}
-		descs, err := r.Descriptors(ctx)
-		if err != nil || len(descs) != 1 || descs[0].Auth == nil || descs[0].Auth.Configured {
-			t.Fatalf("Descriptors(first) = (%+v, %v)", descs, err)
-		}
-
-		// 切换底层实例后，下一次读取立即看到新实例
-		current = second
-		got, err = r.Get(ctx, "bilibili")
-		if err != nil || got != second {
-			t.Fatalf("Get(second) = (%v, %v), want second", got, err)
-		}
-		descs, err = r.Descriptors(ctx)
-		if err != nil || len(descs) != 1 || descs[0].Auth == nil || !descs[0].Auth.Configured {
-			t.Fatalf("Descriptors(second) = (%+v, %v)", descs, err)
-		}
+	r := NewDynamicRegistry(&fakeProvider{
+		get: func(id string) (Adapter, error) {
+			if id == "bilibili" {
+				return current, nil
+			}
+			return nil, ErrAdapterNotFound
+		},
+		all: func() []Adapter {
+			return []Adapter{current}
+		},
 	})
 
-	t.Run("提供器报错时各读方法直接向上传播错误", func(t *testing.T) {
-		wantErr := errors.New("db down")
-		r := NewDynamicRegistry(&fakeProvider{
-			get: func(context.Context, string) (Adapter, error) { return nil, wantErr },
-			all: func(context.Context) ([]Adapter, error) { return nil, wantErr },
-		})
+	got, err := r.Get("bilibili")
+	if err != nil || got != first {
+		t.Fatalf("Get = (%v, %v), want (first, nil)", got, err)
+	}
+	descs := r.Descriptors()
+	if len(descs) != 1 || descs[0].Auth == nil || descs[0].Auth.Configured {
+		t.Fatalf("Descriptors(first) = %+v", descs)
+	}
 
-		if _, err := r.Get(t.Context(), "bilibili"); !errors.Is(err, wantErr) {
-			t.Errorf("Get err = %v, want %v", err, wantErr)
-		}
-		if _, err := r.GetCollector(t.Context(), "bilibili"); !errors.Is(err, wantErr) {
-			t.Errorf("GetCollector err = %v, want %v", err, wantErr)
-		}
-		if _, err := r.GetSearcher(t.Context(), "bilibili"); !errors.Is(err, wantErr) {
-			t.Errorf("GetSearcher err = %v, want %v", err, wantErr)
-		}
-		if _, err := r.Descriptors(t.Context()); !errors.Is(err, wantErr) {
-			t.Errorf("Descriptors err = %v, want %v", err, wantErr)
-		}
-		if _, _, err := r.ParseEpisodeLink(t.Context(), "https://example.com"); !errors.Is(err, wantErr) {
-			t.Errorf("ParseEpisodeLink err = %v, want %v", err, wantErr)
-		}
-		if _, err := r.ResolveCollectionLink(t.Context(), "https://example.com", ""); !errors.Is(err, wantErr) {
-			t.Errorf("ResolveCollectionLink err = %v, want %v", err, wantErr)
-		}
-		if _, err := r.CheckAuth(t.Context(), "bilibili"); !errors.Is(err, wantErr) {
-			t.Errorf("CheckAuth err = %v, want %v", err, wantErr)
-		}
-	})
+	// 切换底层实例后，下一次读取立即看到新实例
+	current = second
+	got, err = r.Get("bilibili")
+	if err != nil || got != second {
+		t.Fatalf("Get(second) = (%v, %v), want second", got, err)
+	}
+	descs = r.Descriptors()
+	if len(descs) != 1 || descs[0].Auth == nil || !descs[0].Auth.Configured {
+		t.Fatalf("Descriptors(second) = %+v", descs)
+	}
+	if _, err := r.Get("missing"); !errors.Is(err, ErrAdapterNotFound) {
+		t.Errorf("Get(missing) err = %v, want ErrAdapterNotFound", err)
+	}
 }

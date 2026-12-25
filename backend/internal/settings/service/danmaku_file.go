@@ -29,20 +29,23 @@ func ValidateDanmakuFile(cfg config.DanmakuFile) error {
 	return nil
 }
 
-// UpdateDanmakuFile 校验并更新弹幕文件上传上限。
+// UpdateDanmakuFile 校验并更新弹幕文件上传上限，落库成功后同步更新内存快照并通知订阅者。
 func (s *Service) UpdateDanmakuFile(ctx context.Context, cfg config.DanmakuFile) error {
 	if err := ValidateDanmakuFile(cfg); err != nil {
 		return err
 	}
-	if err := s.q.UpdateDanmakuFileSettings(ctx, dao.UpdateDanmakuFileSettingsParams{
-		MaxFiles:          int32(cfg.MaxFiles),
-		MaxFileMb:         cfg.MaxFileMB,
-		MaxUploadMb:       cfg.MaxUploadMB,
-		SeasonMaxFiles:    int32(cfg.SeasonMaxFiles),
-		SeasonMaxUploadMb: cfg.SeasonMaxUploadMB,
-		UpdatedAt:         time.Now(),
-	}); err != nil {
-		return fmt.Errorf("update danmaku_file_settings: %w", err)
-	}
-	return nil
+	return s.updateLocked(func(next *Snapshot) error {
+		if err := s.q.UpdateDanmakuFileSettings(ctx, dao.UpdateDanmakuFileSettingsParams{
+			MaxFiles:          int32(cfg.MaxFiles),
+			MaxFileMb:         cfg.MaxFileMB,
+			MaxUploadMb:       cfg.MaxUploadMB,
+			SeasonMaxFiles:    int32(cfg.SeasonMaxFiles),
+			SeasonMaxUploadMb: cfg.SeasonMaxUploadMB,
+			UpdatedAt:         time.Now(),
+		}); err != nil {
+			return fmt.Errorf("update danmaku_file_settings: %w", err)
+		}
+		next.DanmakuFile = cfg
+		return nil
+	})
 }

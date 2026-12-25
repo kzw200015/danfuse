@@ -637,10 +637,7 @@ func TestAdapterMetadataAndAuthStatus(t *testing.T) {
 		if a.ID() != "bilibili" || a.Name() != "B 站" {
 			t.Fatalf("ID/Name = (%q, %q), want (\"bilibili\", \"B 站\")", a.ID(), a.Name())
 		}
-		got, err := source.NewRegistry(a).Descriptors(t.Context())
-		if err != nil {
-			t.Fatalf("Descriptors() err = %v", err)
-		}
+		got := source.NewRegistry(a).Descriptors()
 		want := []source.Descriptor{{
 			ID:           "bilibili",
 			Name:         "B 站",
@@ -656,10 +653,7 @@ func TestAdapterMetadataAndAuthStatus(t *testing.T) {
 		cfg := config.Defaults().Sources.Bilibili
 		cfg.Sessdata = "1a2b3c"
 		a := New(cfg, discardLogger)
-		got, err := source.NewRegistry(a).Descriptors(t.Context())
-		if err != nil {
-			t.Fatalf("Descriptors() err = %v", err)
-		}
+		got := source.NewRegistry(a).Descriptors()
 		want := []source.Descriptor{{
 			ID:           "bilibili",
 			Name:         "B 站",

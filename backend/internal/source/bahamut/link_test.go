@@ -16,10 +16,7 @@ func TestAdapterMetadataAndRegistry(t *testing.T) {
 	if a.Name() != "动画疯" {
 		t.Errorf("Name() = %q, want 动画疯", a.Name())
 	}
-	descs, err := source.NewRegistry(a).Descriptors(t.Context())
-	if err != nil {
-		t.Fatalf("Descriptors() err = %v", err)
-	}
+	descs := source.NewRegistry(a).Descriptors()
 	if len(descs) != 1 {
 		t.Fatalf("len(Descriptors) = %d, want 1", len(descs))
 	}

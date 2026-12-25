@@ -428,7 +428,7 @@ func (s *Service) previewCollectionLocal(ctx context.Context, sb dao.GetSeasonBi
 	if len(itemRows) == 0 {
 		return Preview{}, false, nil
 	}
-	adapter, err := s.sources.GetCollector(ctx, *sb.Adapter)
+	adapter, err := s.sources.GetCollector(*sb.Adapter)
 	if err != nil {
 		return Preview{}, false, fmt.Errorf("season binding %d: %w", sb.SeasonBinding.ID, err)
 	}
@@ -527,11 +527,11 @@ func (s *Service) locateCandidates(ctx context.Context, loc collectionLocator) (
 		return res, nil
 
 	case locateByWork:
-		searcher, err := s.sources.GetSearcher(ctx, loc.adapter)
+		searcher, err := s.sources.GetSearcher(loc.adapter)
 		if err != nil {
 			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
 		}
-		colAdapter, err := s.sources.GetCollector(ctx, loc.adapter)
+		colAdapter, err := s.sources.GetCollector(loc.adapter)
 		if err != nil {
 			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
 		}
@@ -542,7 +542,7 @@ func (s *Service) locateCandidates(ctx context.Context, loc collectionLocator) (
 		return source.CollectionLinkResult{Adapter: colAdapter, Candidates: cands}, nil
 
 	case locateBySavedRef:
-		colAdapter, err := s.sources.GetCollector(ctx, loc.adapter)
+		colAdapter, err := s.sources.GetCollector(loc.adapter)
 		if err != nil {
 			return source.CollectionLinkResult{}, mapCollectionSourceError(err)
 		}
