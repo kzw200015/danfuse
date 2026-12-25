@@ -31,7 +31,7 @@ func (d *Service) Comments(ctx context.Context, episodeID int64, requested *chco
 	})
 	g.Go(func() error {
 		var err error
-		policy, err = d.chConvert.Policy(gctx)
+		policy, err = d.settings.ChConvertPolicy(gctx)
 		return err
 	})
 	if err := g.Wait(); err != nil {

@@ -9,12 +9,10 @@ import {
   testBlockedWord,
   type BlockedWord,
 } from '@/api/blocked-words'
-import { getChConvert } from '@/api/ch-convert'
 import { ApiError } from '@/api/request'
 import { mockRootLayout, mockViewport, renderRoutes } from '@/__tests__/utils'
 
 vi.mock('@/api/blocked-words')
-vi.mock('@/api/ch-convert')
 vi.mock('@/api/settings')
 vi.mock('@/api/sync')
 
@@ -27,7 +25,6 @@ let words: BlockedWord[]
 
 beforeEach(() => {
   mockRootLayout()
-  vi.mocked(getChConvert).mockResolvedValue({ mode: 'follow' })
   words = [word(2, 'regex', '^\\d+$'), word(1, 'keyword', '剧透')]
   vi.mocked(listBlockedWords).mockImplementation(async () => structuredClone(words))
   vi.mocked(createBlockedWord).mockImplementation(async (kind, pattern) => {

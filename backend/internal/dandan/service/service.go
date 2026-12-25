@@ -8,8 +8,8 @@ import (
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	blockwordsvc "github.com/kzw200015/danfuse/backend/internal/blockword/service"
-	chconvertsvc "github.com/kzw200015/danfuse/backend/internal/chconvert/service"
 	"github.com/kzw200015/danfuse/backend/internal/dandan/dao"
+	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
 // Service 弹弹 API 背后的查询：在目录里搜索季、按名称识别一集、按 ID 取季，读取一集所有绑定的弹幕。
@@ -18,11 +18,11 @@ type Service struct {
 	q            *dao.Queries
 	bindings     *bindingsvc.Service   // 一集各绑定的弹幕
 	blockedWords *blockwordsvc.Service // 取弹幕时要去掉的屏蔽词
-	chConvert    *chconvertsvc.Service // 简繁转换策略
+	settings     *settingssvc.Service  // 简繁转换策略
 }
 
-func NewService(pool *pgxpool.Pool, bindings *bindingsvc.Service, blockedWords *blockwordsvc.Service, chConvert *chconvertsvc.Service) *Service {
-	return &Service{q: dao.New(pool), bindings: bindings, blockedWords: blockedWords, chConvert: chConvert}
+func NewService(pool *pgxpool.Pool, bindings *bindingsvc.Service, blockedWords *blockwordsvc.Service, settings *settingssvc.Service) *Service {
+	return &Service{q: dao.New(pool), bindings: bindings, blockedWords: blockedWords, settings: settings}
 }
 
 func int32Ptr(v *int) *int32 {

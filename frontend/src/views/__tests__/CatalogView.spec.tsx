@@ -1206,7 +1206,9 @@ describe('弹幕文件', () => {
 
   it('文件上传与追加文件按 settings.danmakuFile.extensions 生成 accept 属性', async () => {
     vi.mocked(getSettings).mockResolvedValue(
-      settings({ danmakuFile: { extensions: ['.xml', '.ass'] } }),
+      settings({
+        danmakuFile: { ...settings().danmakuFile, extensions: ['.xml', '.ass'] },
+      }),
     )
     bindingsOf110().push(fileBinding(3))
     renderRoutes('/catalog/1/11/110')
