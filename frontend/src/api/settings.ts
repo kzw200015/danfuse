@@ -166,6 +166,22 @@ export function updateChConvertSettings(mode: ChConvertMode) {
   })
 }
 
+export function updateScheduledFetchSettings(data: ScheduledFetchSettings) {
+  return request<Settings>({
+    url: '/settings/scheduled-fetch',
+    method: 'PUT',
+    data,
+  })
+}
+
+export function updateFollowSettings(data: FollowSettings) {
+  return request<Settings>({
+    url: '/settings/follow',
+    method: 'PUT',
+    data,
+  })
+}
+
 export interface UpdateCatalogSourceRequest {
   kind: '' | 'jellyfin'
   url?: string

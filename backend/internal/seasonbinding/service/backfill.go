@@ -12,6 +12,7 @@ import (
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/infra/background"
+	"github.com/kzw200015/danfuse/backend/internal/infra/config"
 	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -34,9 +35,93 @@ const internalErrorMessage = "服务器内部错误，详见日志"
 // followTaskID 追更定时扫描在后台任务管理器里的唯一标识。
 const followTaskID = "season-binding:follow"
 
-// Start 向后台任务管理器注册追更定时扫描任务：每隔 follow.scan_interval 扫描一次，启动时不立即扫描。
+// followConfigPollInterval 多实例部署下兜底复核 follow_settings 变化的最长间隔。
+const followConfigPollInterval = time.Minute
+
+// Start 向后台任务管理器注册追更调度循环：实时读取 follow_settings，启动时不立即扫描；
+// 结合本机 WakeFollow 与最长 1 分钟兜底感知 scan_interval / check_interval 变更并按新间隔重调度，
+// 已投递的 follow-scan 与手动补建执行体独立归属 Manager 根 ctx，不受重调度影响。
 func (s *Service) Start() error {
-	return s.bg.Add(followTaskID, background.Periodic(s.follow.ScanInterval, s.follow.ScanInterval, s.scan))
+	return s.bg.Add(followTaskID, s.runFollow)
+}
+
+// WakeFollow 非阻塞唤醒追更调度循环，使其立即读取最新追更配置并重算下次扫描时机。
+func (s *Service) WakeFollow() {
+	select {
+	case s.followWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) runFollow(ctx context.Context) {
+	lastScanAt := time.Now()
+	var (
+		hasPrev   bool
+		prevCheck time.Duration
+	)
+	timer := time.NewTimer(0)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
+
+	for {
+		cfg, err := s.loadFollow(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			s.logger.ErrorContext(ctx, "load follow settings failed", "error", err)
+			if !waitTimerOrWake(ctx, timer, followConfigPollInterval, s.followWake) {
+				return
+			}
+			continue
+		}
+
+		now := time.Now()
+		checkShortened := hasPrev && cfg.CheckInterval < prevCheck
+		hasPrev = true
+		prevCheck = cfg.CheckInterval
+
+		nextScanAt := lastScanAt.Add(cfg.ScanInterval)
+		if checkShortened || !now.Before(nextScanAt) {
+			s.scan(ctx, cfg)
+			if ctx.Err() != nil {
+				return
+			}
+			lastScanAt = time.Now()
+			if !waitTimerOrWake(ctx, timer, min(cfg.ScanInterval, followConfigPollInterval), s.followWake) {
+				return
+			}
+			continue
+		}
+
+		wait := min(nextScanAt.Sub(now), followConfigPollInterval)
+		if !waitTimerOrWake(ctx, timer, wait, s.followWake) {
+			return
+		}
+	}
+}
+
+func waitTimerOrWake(ctx context.Context, timer *time.Timer, wait time.Duration, wake <-chan struct{}) bool {
+	timer.Reset(wait)
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return ctx.Err() == nil
+	case <-wake:
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		return ctx.Err() == nil
+	}
 }
 
 // trigger 立即向后台任务管理器提交一次补建子任务。正在补建时返回 errBackfillRunning；
@@ -90,9 +175,9 @@ func (s *Service) tryBackfillLease(ctx context.Context, id int64) (*database.Lea
 // 列出之后才检查过的（拿到租约之后再确认一次）也跳过，同一个季绑定不会重复补建。
 // 与同步不耦合：新集靠"这一季里有集晚于上次检查时间建出"在一个扫描间隔内被发现。
 // 有到期的季绑定时，扫描做完记一条 "follow scan finished"：到期几个、补建了几个、跳过了几个；没有到期的不记，免得每次扫描一条。
-func (s *Service) scan(ctx context.Context) {
+func (s *Service) scan(ctx context.Context, cfg config.Follow) {
 	start := time.Now()
-	due, err := s.q.ListDueSeasonBindings(ctx, s.dueParams(nil))
+	due, err := s.q.ListDueSeasonBindings(ctx, followDueParams(cfg, nil))
 	if err != nil {
 		if ctx.Err() == nil {
 			s.logger.ErrorContext(ctx, "list due season bindings failed", "error", err)
@@ -136,8 +221,16 @@ func (s *Service) scanOne(ctx context.Context, id int64) bool {
 	defer lease.Release()
 	ctx = lease.Context()
 
+	cfg, err := s.loadFollow(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "load follow settings failed", "season_binding_id", id, "error", err)
+		}
+		return false
+	}
+
 	// 列出之后、拿到租约之前，它可能刚被手动补建或其他实例的扫描检查过
-	due, err := s.q.ListDueSeasonBindings(ctx, s.dueParams(&id))
+	due, err := s.q.ListDueSeasonBindings(ctx, followDueParams(cfg, &id))
 	if err != nil {
 		if ctx.Err() == nil {
 			s.logger.ErrorContext(ctx, "check season binding due failed", "season_binding_id", id, "error", err)
@@ -170,14 +263,14 @@ func dueReasons(d dao.ListDueSeasonBindingsRow) []string {
 	return reasons
 }
 
-// dueParams 按现在的时间和追更的检查周期（follow.check_interval）判定追更是否到期的参数；
+// followDueParams 按现在的时间和追更的检查周期（follow.check_interval）判定追更是否到期的参数；
 // id 不为 nil 时只判定这一个季绑定。
-func (s *Service) dueParams(id *int64) dao.ListDueSeasonBindingsParams {
+func followDueParams(cfg config.Follow, id *int64) dao.ListDueSeasonBindingsParams {
 	now := time.Now()
 	return dao.ListDueSeasonBindingsParams{
 		ID:        id,
 		Now:       now,
-		DueBefore: now.Add(-s.follow.CheckInterval),
+		DueBefore: now.Add(-cfg.CheckInterval),
 	}
 }
 

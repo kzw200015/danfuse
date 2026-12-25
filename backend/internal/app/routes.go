@@ -83,6 +83,8 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 				g.Put("/settings/ch-convert", s.Handle(h.Settings.UpdateChConvert))
 				g.Put("/settings/catalog-source", s.Handle(h.Settings.UpdateCatalogSource))
 				g.Post("/settings/catalog-source/test", s.Handle(h.Settings.TestCatalogSource))
+				g.Put("/settings/scheduled-fetch", s.Handle(h.Settings.UpdateScheduledFetch))
+				g.Put("/settings/follow", s.Handle(h.Settings.UpdateFollow))
 				g.Put("/settings/danmaku-file", s.Handle(h.Settings.UpdateDanmakuFile))
 				g.Put("/settings/sources/bilibili", s.Handle(h.Settings.UpdateSourceBilibili))
 				g.Post("/sources/resolve-link", s.Handle(h.Settings.ResolveSourceLink))

@@ -7,6 +7,8 @@
 //   - dandanplay.go：弹弹 API 访问令牌更新
 //   - ch_convert.go：简繁转换策略更新
 //   - catalog_source.go：目录源（Jellyfin）保存与连接测试
+//   - scheduled_fetch.go：定时拉取设置更新与本机唤醒通知
+//   - follow.go：季绑定追更设置更新与本机唤醒通知
 //   - danmaku_file.go：弹幕文件上传上限更新
 //   - source_bilibili.go：B 站远端弹幕源配置更新
 package service
@@ -36,11 +38,13 @@ type Snapshot struct {
 
 // Service 管理全部系统设置表的初始化与读写。
 type Service struct {
-	pool                   *pgxpool.Pool
-	q                      *dao.Queries
-	log                    *slog.Logger
-	jellyfinTester         JellyfinTester
-	onCatalogSourceChanged []func()
+	pool                    *pgxpool.Pool
+	q                       *dao.Queries
+	log                     *slog.Logger
+	jellyfinTester          JellyfinTester
+	onCatalogSourceChanged  []func()
+	onScheduledFetchUpdated func()
+	onFollowUpdated         func()
 }
 
 // Option 构造 Service 时的可选装配项（例如注入外部适配器探测接口）。
@@ -73,6 +77,16 @@ func (s *Service) OnCatalogSourceChanged(fn func()) {
 	if fn != nil {
 		s.onCatalogSourceChanged = append(s.onCatalogSourceChanged, fn)
 	}
+}
+
+// OnScheduledFetchUpdated 注册定时拉取设置保存落库后的非阻塞唤醒回调（仅在应用装配阶段调用，保持零跨领域反向依赖）。
+func (s *Service) OnScheduledFetchUpdated(fn func()) {
+	s.onScheduledFetchUpdated = fn
+}
+
+// OnFollowUpdated 注册季绑定追更设置保存落库后的非阻塞唤醒回调（仅在应用装配阶段调用，保持零跨领域反向依赖）。
+func (s *Service) OnFollowUpdated(fn func()) {
+	s.onFollowUpdated = fn
 }
 
 func millisToDuration(ms int64) time.Duration {
