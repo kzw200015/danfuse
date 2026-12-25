@@ -182,6 +182,84 @@ export function updateFollowSettings(data: FollowSettings) {
   })
 }
 
+export interface UpdateCatalogSourceRequest {
+  kind: '' | 'jellyfin'
+  url?: string
+  publicUrl?: string
+  /** 三态：省略或 null 保持原值；空串显式清空（启用时校验返回 400）；非空覆盖 */
+  apiKey?: string | null
+  libraries?: string[]
+  /** 列表请求超时，单位秒 */
+  listTimeout?: number
+  /** 海报请求超时，单位秒 */
+  posterTimeout?: number
+}
+
+export interface TestCatalogSourceRequest {
+  kind?: 'jellyfin'
+  url: string
+  /** 省略或 null 时复用数据库已保存的 API Key */
+  apiKey?: string | null
+  /** 列表请求超时，单位秒 */
+  listTimeout?: number
+}
+
+export interface CatalogSourceLibrary {
+  name: string
+  collectionType: string
+  supported: boolean
+}
+
+export interface TestCatalogSourceResponse {
+  libraries: CatalogSourceLibrary[]
+}
+
+export function updateCatalogSourceSettings(data: UpdateCatalogSourceRequest) {
+  return request<Settings>({
+    url: '/settings/catalog-source',
+    method: 'PUT',
+    data,
+  })
+}
+
+export function testCatalogSource(data: TestCatalogSourceRequest) {
+  return request<TestCatalogSourceResponse>({
+    url: '/settings/catalog-source/test',
+    method: 'POST',
+    data,
+    timeout: slowRequestTimeout,
+  })
+}
+
+/** 更新弹幕文件上传上限请求参数（五项均须 >= 1） */
+export type UpdateDanmakuFileInput = Omit<DanmakuFileSettings, 'extensions'>
+
+export function updateDanmakuFileSettings(input: UpdateDanmakuFileInput) {
+  return request<Settings>({
+    url: '/settings/danmaku-file',
+    method: 'PUT',
+    data: input,
+  })
+}
+
+/** 更新 B 站远端弹幕源参数；sessdata 省略或为 null 保持原值，空串显式清空，非空覆盖 */
+export interface UpdateBilibiliSourceParams {
+  sessdata?: string | null
+  requestsPerSecond: number
+  burst: number
+  fetchConcurrency: number
+  /** 单次请求超时，单位秒 */
+  requestTimeout: number
+}
+
+export function updateBilibiliSourceSettings(params: UpdateBilibiliSourceParams) {
+  return request<Settings>({
+    url: '/settings/sources/bilibili',
+    method: 'PUT',
+    data: params,
+  })
+}
+
 /** 按需检测指定源适配器的登录凭据是否有效（纯内存更新，不触碰数据库） */
 export function checkSourceAuth(sourceId: string) {
   return request<SourceAuth>({

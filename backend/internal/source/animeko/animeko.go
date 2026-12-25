@@ -67,6 +67,11 @@ func (a *Adapter) ID() string { return "animeko" }
 // Name 展示给用户的平台名称。
 func (a *Adapter) Name() string { return "Animeko" }
 
+// CloseIdleConnections 释放底层 HTTP 连接池中的空闲连接（不影响在途请求）。
+func (a *Adapter) CloseIdleConnections() {
+	a.client.http.CloseIdleConnections()
+}
+
 // Describe 生成 Animeko 单集的展示标签；Animeko 无独立播放网页，不附带外链（见 ADR 0016）。
 func (a *Adapter) Describe(r source.Ref) (source.Display, error) {
 	v, err := decodeRef(r)

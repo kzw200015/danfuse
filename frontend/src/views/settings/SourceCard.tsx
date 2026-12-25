@@ -13,9 +13,11 @@ import { Tip } from '@/components/Tip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Separator } from '@/components/ui/separator'
 import { useElapsed } from '@/hooks/use-elapsed'
 import { settingsKeys } from '@/hooks/use-settings'
 import { formatAgo, formatDateTime } from '@/lib/time'
+import { BilibiliSourceForm } from '@/views/settings/BilibiliSourceForm'
 
 function formatSourceAuth(auth: SourceAuth): string {
   const status = auth.configured ? '已配置' : '未配置'
@@ -37,7 +39,16 @@ function AuthHealthBadge({ auth }: { auth: SourceAuth }) {
   return <Badge variant="destructive">疑似失效</Badge>
 }
 
-/** 单个远端弹幕源独立卡片（展示能力、凭据健康态与凭据检测；后续按 source.id 替换为对应源在线编辑表单） */
+function renderSourceForm(source: SourceSettings) {
+  switch (source.id) {
+    case 'bilibili':
+      return source.bilibili ? <BilibiliSourceForm config={source.bilibili} /> : null
+    default:
+      return null
+  }
+}
+
+/** 单个远端弹幕源独立卡片：统一展示能力、凭据健康态与凭据检测，并按源分派渲染在线编辑表单 */
 export function SourceCard({ source }: { source: SourceSettings }) {
   const queryClient = useQueryClient()
   const caps = [
@@ -87,7 +98,7 @@ export function SourceCard({ source }: { source: SourceSettings }) {
           </Button>
         )}
       </CardHeader>
-      <CardContent className="grid gap-2">
+      <CardContent className="grid gap-3">
         {(caps.length > 0 || source.auth !== null) && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
             {caps.length > 0 && (
@@ -117,6 +128,16 @@ export function SourceCard({ source }: { source: SourceSettings }) {
           </dl>
         )}
         {check.error && <ErrorNote onClose={check.reset}>{check.error.message}</ErrorNote>}
+        {(() => {
+          const form = renderSourceForm(source)
+          if (!form) return null
+          return (
+            <>
+              {(caps.length > 0 || source.auth !== null) && <Separator />}
+              {form}
+            </>
+          )
+        })()}
       </CardContent>
     </Card>
   )

@@ -7,8 +7,10 @@ import { listSeries, type SeriesDetail } from '@/api/series'
 import {
   checkSourceAuth,
   getSettings,
+  updateBilibiliSourceSettings,
   updateChConvertSettings,
   updateDandanplaySettings,
+  updateDanmakuFileSettings,
   updateFollowSettings,
   updateScheduledFetchSettings,
   type ChConvertMode,
@@ -46,6 +48,9 @@ beforeEach(() => {
     settings({ scheduledFetch }),
   )
   vi.mocked(updateFollowSettings).mockImplementation(async (follow) => settings({ follow }))
+  vi.mocked(updateDanmakuFileSettings).mockImplementation(async (limits) =>
+    settings({ danmakuFile: { extensions: ['.xml', '.json'], ...limits } }),
+  )
   vi.mocked(listSyncRuns).mockResolvedValue([])
 })
 
@@ -339,11 +344,17 @@ describe('设置页', () => {
     const page = await openSettings()
 
     // 常用展开区直接可见
-    expect(await settingValue(page, '种类')).toBe('Jellyfin')
-    expect(await settingValue(page, '接口地址')).toBe('http://jellyfin:8096')
-    expect(await settingValue(page, '公网地址')).toBe('https://media.example.com/jellyfin')
-    expect(await settingValue(page, '媒体库')).toBe('番剧电影')
-    expect(await settingValue(page, 'API key')).toBe('已配置')
+    const catalogCard = await within(page).findByRole('region', { name: '目录源' })
+    expect(
+      within(catalogCard).getByRole('switch', { name: '启用 Jellyfin 目录源' }),
+    ).toHaveAttribute('aria-checked', 'true')
+    expect(within(catalogCard).getByLabelText('接口地址')).toHaveValue('http://jellyfin:8096')
+    expect(within(catalogCard).getByLabelText('公网地址')).toHaveValue(
+      'https://media.example.com/jellyfin',
+    )
+    expect(within(catalogCard).getByText('番剧')).toBeInTheDocument()
+    expect(within(catalogCard).getByText('电影')).toBeInTheDocument()
+    expect(within(catalogCard).getByText('已配置')).toBeInTheDocument()
     expect(await settingValue(page, '同步间隔')).toBe('每 24 小时')
     expect(await settingValue(page, '保留记录')).toBe('20 次')
 
@@ -377,7 +388,7 @@ describe('设置页', () => {
 
     fireEvent.click(uploadToggle)
     expect(uploadToggle).toHaveAttribute('aria-expanded', 'true')
-    expect(await settingValue(page, '单次最多文件数')).toBe('50 份')
+    expect(within(page).getByLabelText('单次最多文件数')).toHaveValue('50')
   })
 
   it('动态渲染多个远端源及三态凭据状态（auth 为 null 时不显示凭据行）', async () => {
@@ -431,7 +442,7 @@ describe('设置页', () => {
     expect(await settingValue(unauthedPlain, '凭据')).toBe('未配置')
   })
 
-  it('未配置公网地址时，提示访问时使用接口地址', async () => {
+  it('未配置公网地址时，公网地址输入框留空并提示沿用接口地址', async () => {
     vi.mocked(getSettings).mockResolvedValue(
       settings({
         catalogSource: {
@@ -448,8 +459,11 @@ describe('设置页', () => {
     renderRoutes('/catalog')
 
     const page = await openSettings()
+    const catalogCard = await within(page).findByRole('region', { name: '目录源' })
 
-    expect(await settingValue(page, '公网地址')).toBe('未配置，访问时使用接口地址')
+    const publicUrlInput = within(catalogCard).getByLabelText('公网地址')
+    expect(publicUrlInput).toHaveValue('')
+    expect(publicUrlInput).toHaveAttribute('placeholder', '留空则访问时使用接口地址')
   })
 
   it('未配置目录源、源凭据，关闭定时拉取', async () => {
@@ -460,7 +474,7 @@ describe('设置页', () => {
 
     const page = await openSettings()
 
-    expect(await within(page).findByText('未配置目录源')).toBeInTheDocument()
+    expect(await within(page).findByText(/未配置目录源/)).toBeInTheDocument()
     expect(await settingValue(page, '凭据')).toBe('未配置，以未登录的身份拉取，弹幕可能不全')
     const scheduledFetchToggle = within(page).getByRole('button', { name: /定时拉取/ })
     fireEvent.click(scheduledFetchToggle)
@@ -742,6 +756,82 @@ describe('设置页', () => {
     expect(await within(page).findByRole('alert')).toHaveTextContent('保存失败')
   })
 
+  it('弹幕文件上传上限卡片默认折叠，展开后支持编辑五项上限、校验、独立保存并刷新全站设置缓存', async () => {
+    let current = settings()
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateDanmakuFileSettings).mockImplementation(async (limits) => {
+      current = settings({
+        ...current,
+        danmakuFile: { ...current.danmakuFile, ...limits },
+      })
+      return structuredClone(current)
+    })
+    renderRoutes('/catalog')
+
+    const page = await openSettings()
+    const card = await within(page).findByRole('region', { name: '弹幕文件上传上限' })
+    const toggle = within(card).getByRole('button', { name: /弹幕文件上传上限/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(card).getByText('单次 50 份 / 50 MB')).toBeInTheDocument()
+
+    // 展开卡片，展示支持扩展名与五项上限输入，无改动时保存禁用
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(within(card).getByText('.xml .json')).toBeInTheDocument()
+
+    const maxFilesInput = within(card).getByLabelText('单次最多文件数')
+    const maxFileMbInput = within(card).getByLabelText('单份文件上限')
+    const maxUploadMbInput = within(card).getByLabelText('单次合计上限')
+    const seasonMaxFilesInput = within(card).getByLabelText('按季最多文件数')
+    const seasonMaxUploadMbInput = within(card).getByLabelText('按季合计上限')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+
+    expect(maxFilesInput).toHaveValue('50')
+    expect(maxFileMbInput).toHaveValue('10')
+    expect(maxUploadMbInput).toHaveValue('50')
+    expect(seasonMaxFilesInput).toHaveValue('500')
+    expect(seasonMaxUploadMbInput).toHaveValue('200')
+    expect(saveButton).toBeDisabled()
+
+    // 本地校验：填入 0 时报错且不发请求
+    fireEvent.change(maxFilesInput, { target: { value: '0' } })
+    expect(saveButton).toBeEnabled()
+    fireEvent.click(saveButton)
+    expect(await within(card).findByRole('alert')).toHaveTextContent(/大于等于 1/)
+    expect(updateDanmakuFileSettings).not.toHaveBeenCalled()
+
+    // 修改五项为有效正整数并保存，成功后更新全站设置缓存与折叠摘要
+    fireEvent.change(maxFilesInput, { target: { value: '20' } })
+    fireEvent.change(maxFileMbInput, { target: { value: '5' } })
+    fireEvent.change(maxUploadMbInput, { target: { value: '30' } })
+    fireEvent.change(seasonMaxFilesInput, { target: { value: '200' } })
+    fireEvent.change(seasonMaxUploadMbInput, { target: { value: '120' } })
+    fireEvent.click(saveButton)
+
+    await waitFor(() =>
+      expect(updateDanmakuFileSettings).toHaveBeenCalledWith({
+        maxFiles: 20,
+        maxFileMb: 5,
+        maxUploadMb: 30,
+        seasonMaxFiles: 200,
+        seasonMaxUploadMb: 120,
+      }),
+    )
+    expect(await screen.findByText('弹幕文件上传上限已保存')).toBeInTheDocument()
+    await waitFor(() => expect(saveButton).toBeDisabled())
+
+    // 折叠后摘要同步反映最新缓存值
+    fireEvent.click(toggle)
+    expect(within(card).getByText('单次 20 份 / 30 MB')).toBeInTheDocument()
+
+    // 展开并模拟接口失败：展示错误提示
+    fireEvent.click(toggle)
+    vi.mocked(updateDanmakuFileSettings).mockRejectedValueOnce(new Error('服务器保存失败'))
+    fireEvent.change(within(card).getByLabelText('单次最多文件数'), { target: { value: '25' } })
+    fireEvent.click(within(card).getByRole('button', { name: '保存' }))
+    expect(await within(card).findByRole('alert')).toHaveTextContent('服务器保存失败')
+  })
+
   it('进入设置页刷新运行期凭据状态，手动检测凭据后即时更新展示与导航红点', async () => {
     let currentSettings = settings({
       sources: [
@@ -810,5 +900,144 @@ describe('设置页', () => {
         }),
       ).not.toBeInTheDocument(),
     )
+  })
+
+  it('B 站卡片支持 SESSDATA 三态输入与清除、秒级超时与速率/突发/并发独立保存，并保留凭据检测', async () => {
+    let current = settings({
+      sources: [
+        {
+          id: 'bilibili',
+          name: 'B 站',
+          capabilities: { link: true, collectionLink: true, search: false },
+          auth: {
+            configured: true,
+            health: 'invalid',
+            detail: '最近拉取提示登录失效，请检测或更换 SESSDATA',
+            checkable: true,
+          },
+          bilibili: {
+            sessdataConfigured: true,
+            requestsPerSecond: 3,
+            burst: 10,
+            fetchConcurrency: 10,
+            requestTimeout: 10,
+          },
+        },
+      ],
+    })
+    vi.mocked(getSettings).mockImplementation(async () => structuredClone(current))
+    vi.mocked(updateBilibiliSourceSettings).mockImplementation(async (params) => {
+      const prev = current.sources[0]!.bilibili!
+      const nextConfigured =
+        params.sessdata === undefined || params.sessdata === null
+          ? prev.sessdataConfigured
+          : params.sessdata !== ''
+      current = settings({
+        ...current,
+        sources: [
+          {
+            ...current.sources[0]!,
+            auth: nextConfigured
+              ? { configured: true, checkable: true }
+              : { configured: false, detail: '以未登录的身份拉取，弹幕可能不全', checkable: true },
+            bilibili: {
+              sessdataConfigured: nextConfigured,
+              requestsPerSecond: params.requestsPerSecond,
+              burst: params.burst,
+              fetchConcurrency: params.fetchConcurrency,
+              requestTimeout: params.requestTimeout,
+            },
+          },
+        ],
+      })
+      return structuredClone(current)
+    })
+
+    renderRoutes('/catalog')
+    const page = await openSettings()
+    const card = await within(page).findByRole('region', { name: 'B 站' })
+
+    // 保留能力标签、凭据健康徽标与「检测凭据」按钮
+    expect(await settingValue(card, '支持')).toBe('单集链接、合集链接')
+    expect(within(card).getByText('疑似失效')).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '检测凭据' })).toBeInTheDocument()
+
+    const sessdataInput = within(card).getByLabelText('SESSDATA')
+    const rpsInput = within(card).getByLabelText('平均请求速率')
+    const burstInput = within(card).getByLabelText('突发上限')
+    const concurrencyInput = within(card).getByLabelText('拉取并发数')
+    const timeoutInput = within(card).getByLabelText('单次请求超时')
+    const saveButton = within(card).getByRole('button', { name: '保存' })
+
+    expect(sessdataInput).toHaveAttribute('placeholder', '已配置，留空保持不变')
+    expect(sessdataInput).toHaveValue('')
+    expect(rpsInput).toHaveValue(3)
+    expect(burstInput).toHaveValue(10)
+    expect(concurrencyInput).toHaveValue(10)
+    expect(timeoutInput).toHaveValue(10)
+    expect(saveButton).toBeDisabled()
+
+    // 1. 仅修改速率、突发、并发与秒级超时，不触碰 SESSDATA：请求体必须省略 sessdata 字段
+    fireEvent.change(rpsInput, { target: { value: '1.5' } })
+    fireEvent.change(burstInput, { target: { value: '6' } })
+    fireEvent.change(concurrencyInput, { target: { value: '4' } })
+    fireEvent.change(timeoutInput, { target: { value: '15' } })
+    expect(saveButton).toBeEnabled()
+    fireEvent.click(saveButton)
+
+    await waitFor(() =>
+      expect(updateBilibiliSourceSettings).toHaveBeenCalledWith({
+        requestsPerSecond: 1.5,
+        burst: 6,
+        fetchConcurrency: 4,
+        requestTimeout: 15,
+      }),
+    )
+    const firstCallArg = vi.mocked(updateBilibiliSourceSettings).mock.calls[0]![0]
+    expect('sessdata' in firstCallArg).toBe(false)
+    expect(await screen.findByText('B 站设置已保存')).toBeInTheDocument()
+    // 后端重建适配器后，过时的「疑似失效」徽标已被清除
+    expect(within(card).queryByText('疑似失效')).not.toBeInTheDocument()
+
+    // 2. 填写新的 SESSDATA 并保存：请求体包含新值，保存后输入框清空
+    fireEvent.change(sessdataInput, { target: { value: '  new-cookie%2C1  ' } })
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateBilibiliSourceSettings).toHaveBeenCalledWith({
+        sessdata: 'new-cookie%2C1',
+        requestsPerSecond: 1.5,
+        burst: 6,
+        fetchConcurrency: 4,
+        requestTimeout: 15,
+      }),
+    )
+    await waitFor(() => expect(sessdataInput).toHaveValue(''))
+
+    // 3. 显式清除 SESSDATA（先点清除再点撤销，再点清除并保存）
+    fireEvent.click(within(card).getByRole('button', { name: '清除凭据' }))
+    expect(within(card).getByText('保存后将清除已配置的 SESSDATA')).toBeInTheDocument()
+    fireEvent.click(within(card).getByRole('button', { name: '撤销清除' }))
+    expect(within(card).queryByText('保存后将清除已配置的 SESSDATA')).not.toBeInTheDocument()
+    expect(saveButton).toBeDisabled()
+
+    fireEvent.click(within(card).getByRole('button', { name: '清除凭据' }))
+    fireEvent.click(saveButton)
+    await waitFor(() =>
+      expect(updateBilibiliSourceSettings).toHaveBeenCalledWith({
+        sessdata: '',
+        requestsPerSecond: 1.5,
+        burst: 6,
+        fetchConcurrency: 4,
+        requestTimeout: 15,
+      }),
+    )
+    await waitFor(() => expect(sessdataInput).toHaveAttribute('placeholder', '未配置'))
+    expect(within(card).queryByRole('button', { name: '检测凭据' })).not.toBeInTheDocument()
+
+    // 4. 保存失败时就地显示错误提示
+    vi.mocked(updateBilibiliSourceSettings).mockRejectedValueOnce(new Error('SESSDATA 格式非法'))
+    fireEvent.change(sessdataInput, { target: { value: 'bad;cookie' } })
+    fireEvent.click(saveButton)
+    expect(await within(card).findByRole('alert')).toHaveTextContent('SESSDATA 格式非法')
   })
 })

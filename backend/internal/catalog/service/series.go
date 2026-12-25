@@ -142,8 +142,14 @@ func (s *Service) GetSeries(ctx context.Context, id int64) (SeriesDetail, error)
 		Seasons:       make([]SeasonDetail, len(seasons)),
 	}
 	if s.catalogSource != nil && series.CatalogSourceID != nil {
-		link := s.catalogSource.Link(*series.CatalogSourceID)
-		detail.SourceLink = &SourceLink{URL: link.URL, Label: link.Label}
+		src, err := s.catalogSource(ctx)
+		if err != nil {
+			return SeriesDetail{}, fmt.Errorf("resolve catalog source: %w", err)
+		}
+		if src != nil {
+			link := src.Link(*series.CatalogSourceID)
+			detail.SourceLink = &SourceLink{URL: link.URL, Label: link.Label}
+		}
 	}
 	if len(seasons) == 0 {
 		return detail, nil

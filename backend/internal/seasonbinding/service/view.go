@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -195,7 +196,7 @@ func slotView(episode int, s Slot) SlotView {
 }
 
 // view 季绑定的 JSON。合集的季绑定的链接和标签交给它的适配器生成；文件夹的季绑定没有合集，不经过适配器。
-func (s *Service) view(row dao.GetSeasonBindingSummaryRow, overrides []Override) (View, error) {
+func (s *Service) view(ctx context.Context, row dao.GetSeasonBindingSummaryRow, overrides []Override) (View, error) {
 	if overrides == nil {
 		overrides = []Override{}
 	}
@@ -220,7 +221,7 @@ func (s *Service) view(row dao.GetSeasonBindingSummaryRow, overrides []Override)
 	if row.Adapter == nil || row.NumberedByRule == nil || row.Finished == nil || row.Follow == nil || row.Status == nil {
 		return View{}, fmt.Errorf("season binding %d: missing collection row", sb.ID)
 	}
-	adapter, err := s.sources.GetCollector(*row.Adapter)
+	adapter, err := s.sources.GetCollector(ctx, *row.Adapter)
 	if err != nil {
 		return View{}, fmt.Errorf("season binding %d: %w", sb.ID, err)
 	}
