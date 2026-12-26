@@ -95,7 +95,11 @@ func ensureEpisodeExists(ctx context.Context, q *dao.Queries, id int64, gone err
 
 // getBinding 取出绑定连同其子表信息，不存在时返回 404"绑定不存在"。
 func (s *Service) getBinding(ctx context.Context, id int64) (dao.GetBindingRow, error) {
-	b, err := s.q.GetBinding(ctx, id)
+	return getBindingWith(ctx, s.q, id)
+}
+
+func getBindingWith(ctx context.Context, q *dao.Queries, id int64) (dao.GetBindingRow, error) {
+	b, err := q.GetBinding(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return dao.GetBindingRow{}, errBindingNotFound

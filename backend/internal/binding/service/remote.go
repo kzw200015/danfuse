@@ -86,18 +86,26 @@ func (s *Service) createRemote(ctx, netCtx context.Context, episodeID int64, ada
 	}
 	fetchedAt := time.Now()
 
-	var saved Saved
+	var (
+		saved Saved
+		view  View
+	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(locks.LockStructure)); err != nil {
 			return err
 		}
+		q := s.q.WithTx(tx)
 		var err error
-		saved, err = insertRemoteBinding(ctx, s.q.WithTx(tx), remoteInsertParams{
+		saved, err = insertRemoteBinding(ctx, q, remoteInsertParams{
 			EpisodeID: episodeID,
 			Adapter:   adapter.ID(),
 			Ref:       ref,
 			CreatedAt: fetchedAt,
 		}, fetched, errEpisodeDeleted)
+		if err != nil {
+			return err
+		}
+		view, err = s.viewWith(ctx, q, saved.binding.ID)
 		return err
 	})
 	if errors.Is(err, ErrSourceBound) {
@@ -107,7 +115,7 @@ func (s *Service) createRemote(ctx, netCtx context.Context, episodeID int64, ada
 		return View{}, err
 	}
 	s.logFetched(ctx, saved.binding, saved.adapter, fetched, saved.Added)
-	return s.view(ctx, saved.binding.ID)
+	return view, nil
 }
 
 // Saved 写入一次拉取的结果，事务提交之后交给 LogFetched 记日志。
