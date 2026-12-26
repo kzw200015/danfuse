@@ -4,7 +4,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
+	"github.com/kzw200015/gokit/httpx/request"
+
 	"github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 

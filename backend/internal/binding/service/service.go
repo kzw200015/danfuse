@@ -18,13 +18,16 @@ import (
 	"log/slog"
 	"sync/atomic"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database"
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -92,7 +95,11 @@ func ensureEpisodeExists(ctx context.Context, q *dao.Queries, id int64, gone err
 
 // getBinding 取出绑定连同其子表信息，不存在时返回 404"绑定不存在"。
 func (s *Service) getBinding(ctx context.Context, id int64) (dao.GetBindingRow, error) {
-	b, err := s.q.GetBinding(ctx, id)
+	return getBindingWith(ctx, s.q, id)
+}
+
+func getBindingWith(ctx context.Context, q *dao.Queries, id int64) (dao.GetBindingRow, error) {
+	b, err := q.GetBinding(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return dao.GetBindingRow{}, errBindingNotFound
@@ -104,10 +111,10 @@ func (s *Service) getBinding(ctx context.Context, id int64) (dao.GetBindingRow, 
 
 // lockBindingTx 按全局偏序依次获取结构共享锁与绑定排他咨询锁。
 func lockBindingTx(ctx context.Context, tx pgx.Tx, id int64) error {
-	if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
+	if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(locks.LockStructure)); err != nil {
 		return err
 	}
-	return database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockBinding, id))
+	return database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(locks.LockBinding, id))
 }
 
 // lockBinding 重新拉取、追加文件写入事务开头：

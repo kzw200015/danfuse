@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/viper"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/config"
 )
 
 // LegacyGroup 标识一组可自动迁入数据库的遗留业务配置。

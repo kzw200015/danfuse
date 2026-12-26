@@ -8,9 +8,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -140,7 +143,7 @@ func TestBackfillRecreatedEpisode(t *testing.T) {
 		env.backfill(id)
 
 		assertStrings(t, "绑定", env.bindings(), []string{"1 a 1"})
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE episode_id = $1`, newID); n != 1 {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE episode_id = $1`, newID); n != 1 {
 			t.Errorf("新的集上有 %d 个绑定，want 1", n)
 		}
 		assertStrings(t, "拉取", src.FetchedNames(), []string{"a", "a"})
@@ -194,7 +197,7 @@ func TestBackfillReplace(t *testing.T) {
 		env.backfill(id)
 
 		assertStrings(t, "绑定", env.bindings(), []string{"1 a 1", "2 x 1", "3 c 1"})
-		if n := testenv.QueryInt(t, pool, `SELECT b.offset_ms FROM bindings b JOIN binding_remotes br ON br.binding_id = b.id WHERE br.ref->>'name' = 'x'`); n != 0 {
+		if n := dbtest.QueryInt(t, pool, `SELECT b.offset_ms FROM bindings b JOIN binding_remotes br ON br.binding_id = b.id WHERE br.ref->>'name' = 'x'`); n != 0 {
 			t.Errorf("新绑定的偏移 = %d, want 0", n)
 		}
 		d := env.get(id)

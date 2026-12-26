@@ -6,11 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -51,7 +54,7 @@ func TestCreateFolder(t *testing.T) {
 			"星海旅人 / 01 keep 1", "星海旅人 / 02 keep 2", "星海旅人 / 花絮 unmatched - 不符合集号规则",
 		})
 		assertStrings(t, "绑定", env.bindings(), []string{"1 01 1", "2 02 1"})
-		if n := testenv.QueryInt(t, pool, `SELECT danmaku_count FROM bindings WHERE title = '02'`); n != 3 {
+		if n := dbtest.QueryInt(t, pool, `SELECT danmaku_count FROM bindings WHERE title = '02'`); n != 3 {
 			t.Errorf("条目 02 的绑定有 %d 条弹幕, want 3（两份快照合并去重）", n)
 		}
 	})
@@ -160,9 +163,9 @@ func TestChangeFolder(t *testing.T) {
 			t.Errorf("预览的一组 = %+v", c)
 		}
 
-		old01FS := testenv.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '01'`, id)
-		old02FS := testenv.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '02'`, id)
-		old03FS := testenv.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '03'`, id)
+		old01FS := dbtest.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '01'`, id)
+		old02FS := dbtest.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '02'`, id)
+		old03FS := dbtest.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '03'`, id)
 
 		d := env.saveFolder(id, folderForm(), files...)
 		if d.Title != "星海旅人 BD" || d.EntryCount != 3 {
@@ -177,13 +180,13 @@ func TestChangeFolder(t *testing.T) {
 		}
 
 		// 沿用条目 01 保持原 file_set_id，替换/删除条目 02、03 的旧 file_set 已被回收
-		if got := testenv.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '01'`, id); got != old01FS {
+		if got := dbtest.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '01'`, id); got != old01FS {
 			t.Errorf("沿用条目 01 的 file_set_id = %d, want %d", got, old01FS)
 		}
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets WHERE id = ANY($1::bigint[])`, []int64{old02FS, old03FS}); n != 0 {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets WHERE id = ANY($1::bigint[])`, []int64{old02FS, old03FS}); n != 0 {
 			t.Errorf("旧条目 02/03 的 file_sets 仍有 %d 个未回收", n)
 		}
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 3 {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 3 {
 			t.Errorf("换文件夹后 file_sets = %d, want 3（01 沿用 + 新 02 + 新 04）", n)
 		}
 	})
@@ -240,7 +243,7 @@ func TestCreateFolderRejected(t *testing.T) {
 			testutil.AssertAppError(t, err, http.StatusBadRequest, "不支持的弹幕文件格式（仅支持 .xml、.json）："+badName)
 		}
 
-		if n := testenv.QueryInt(t, pool, `SELECT (SELECT count(*) FROM season_bindings) + (SELECT count(*) FROM bindings)`); n != 0 {
+		if n := dbtest.QueryInt(t, pool, `SELECT (SELECT count(*) FROM season_bindings) + (SELECT count(*) FROM bindings)`); n != 0 {
 			t.Errorf("保存了 %d 个季绑定和绑定", n)
 		}
 	})

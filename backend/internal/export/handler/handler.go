@@ -6,9 +6,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/kzw200015/gokit/httpx/request"
+
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/export/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
 )
 
 // Handler 导出的管理 API，导出的响应头在 download.go。

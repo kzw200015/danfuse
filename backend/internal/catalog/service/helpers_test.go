@@ -5,22 +5,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kzw200015/gokit/testutil"
+
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/database"
+
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
-func TestMain(m *testing.M) { dbtest.Main(m) }
+func TestMain(m *testing.M) { testenv.DB.Main(m) }
 
 // holdSyncLock 模拟另一个实例正在同步：拿走同步的租约。返回的 unlock 可以重复调用，测试结束时也会自动调用。
 func holdSyncLock(t *testing.T, pool *pgxpool.Pool) (unlock func()) {
 	t.Helper()
-	lease, ok, err := database.TryLease(t.Context(), pool, testenv.Logger(t), database.LeaseSync)
+	lease, ok, err := database.TryLease(t.Context(), pool, testutil.Logger(t), locks.LeaseSync)
 	if err != nil || !ok {
 		t.Fatalf("TryLease = %v, %v", ok, err)
 	}

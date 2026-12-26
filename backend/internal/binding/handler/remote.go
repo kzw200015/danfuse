@@ -4,9 +4,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/kzw200015/gokit/httpx/request"
+	"github.com/kzw200015/gokit/httpx/response"
+
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
 
 type createBindingRequest struct {

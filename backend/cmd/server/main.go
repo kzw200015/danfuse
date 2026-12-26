@@ -8,10 +8,12 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/kzw200015/gokit/database"
+	"github.com/kzw200015/gokit/logger"
+
+	"github.com/kzw200015/danfuse/backend/db"
 	"github.com/kzw200015/danfuse/backend/internal/app"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
+	"github.com/kzw200015/danfuse/backend/internal/config"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
@@ -22,7 +24,7 @@ func main() {
 	flag.Parse()
 
 	// 先按默认配置初始化全局 logger（stdout + json），保证配置加载失败时的日志流和格式与运行期一致
-	logger.New(config.Defaults().Log)
+	slog.SetDefault(logger.New(config.Defaults().Log.Config))
 
 	if err := run(*configPath, *migrateOnly); err != nil {
 		slog.Error("server exited with error", "error", err)
@@ -48,7 +50,7 @@ func run(configPath string, migrateOnly bool) error {
 
 		migrateCtx, cancel := context.WithTimeout(ctx, dbCfg.MigrateTimeout)
 		defer cancel()
-		return database.Migrate(migrateCtx, pool, log)
+		return db.Migrate(migrateCtx, pool, log)
 	}
 
 	legacySettings, err := settings.LoadLegacy(configPath)
@@ -59,7 +61,8 @@ func run(configPath string, migrateOnly bool) error {
 	if err != nil {
 		return err
 	}
-	log, logBuf := logger.NewWithBuffer(cfg.Log)
+	log, logBuf := logger.NewWithBuffer(cfg.Log.Config, cfg.Log.BufferSize)
+	slog.SetDefault(log)
 
 	// 启动时连接数据库并按配置执行未应用的迁移，不连目录源和 B 站
 	pool, err := database.Connect(ctx, cfg.Database, log)
@@ -71,7 +74,7 @@ func run(configPath string, migrateOnly bool) error {
 
 	if cfg.Database.AutoMigrate {
 		migrateCtx, cancel := context.WithTimeout(ctx, cfg.Database.MigrateTimeout)
-		err := database.Migrate(migrateCtx, pool, log)
+		err := db.Migrate(migrateCtx, pool, log)
 		cancel()
 		if err != nil {
 			return err

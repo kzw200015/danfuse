@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
 
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
@@ -17,8 +19,13 @@ import (
 // Get 季绑定的详情：季绑定的 JSON，加上各条目按补建的语义派生的结果（不删除槽位），以及没有条目对到、绑定还留着的槽位。
 // 不请求平台：合集的条目是上次列出的结果，按季绑定现在的集号规则编号。不存在时返回 404。
 func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
-	row, err := s.q.GetSeasonBindingSummary(ctx, dao.GetSeasonBindingSummaryParams{
-		ID: id, LeasePrefix: database.LeaseSeasonBackfillPrefix,
+	return s.getWith(ctx, s.q, id)
+}
+
+// getWith 使用指定 Queries（可在写事务内复用持锁连接）组装季绑定详情，避免事务提交后回读撞上并发删除。
+func (s *Service) getWith(ctx context.Context, q *dao.Queries, id int64) (Detail, error) {
+	row, err := q.GetSeasonBindingSummary(ctx, dao.GetSeasonBindingSummaryParams{
+		ID: id, LeasePrefix: locks.LeaseSeasonBackfillPrefix,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -26,7 +33,7 @@ func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
 		}
 		return Detail{}, fmt.Errorf("get season binding %d: %w", id, err)
 	}
-	overrides, err := loadOverrides(ctx, s.q, row.SeasonBinding.ID)
+	overrides, err := loadOverrides(ctx, q, row.SeasonBinding.ID)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -47,19 +54,19 @@ func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
 	switch sb.Kind {
 	case KindCollection:
 		adapterID = *row.Adapter
-		itemRows, err = s.q.ListSeasonBindingItems(ctx, sb.ID)
+		itemRows, err = q.ListSeasonBindingItems(ctx, sb.ID)
 		if err != nil {
 			return Detail{}, fmt.Errorf("list items of season binding %d: %w", sb.ID, err)
 		}
 		entries = collectionEntries(storedCollection(row.NumberedByRule, itemRows), rule)
 	case KindFolder:
-		saved, err := savedEntries(ctx, s.q, sb.ID)
+		saved, err := savedEntries(ctx, q, sb.ID)
 		if err != nil {
 			return Detail{}, err
 		}
 		entries = folderEntries(sb.Title, saved, rule)
 	}
-	episodes, err := episodeSlots(ctx, s.q, sb.SeasonID, &sb.ID, adapterID)
+	episodes, err := episodeSlots(ctx, q, sb.SeasonID, &sb.ID, adapterID)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -95,7 +102,7 @@ func countPending(items []Item) int32 {
 // ListBySeries 一部剧的全部季绑定（不含条目表，两种季绑定都在内），按季 ID 分组，组内按创建顺序。剧详情用。
 func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][]View, error) {
 	rows, err := s.q.ListSeasonBindingSummariesBySeries(ctx, dao.ListSeasonBindingSummariesBySeriesParams{
-		SeriesID: seriesID, LeasePrefix: database.LeaseSeasonBackfillPrefix,
+		SeriesID: seriesID, LeasePrefix: locks.LeaseSeasonBackfillPrefix,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list season bindings of series %d: %w", seriesID, err)

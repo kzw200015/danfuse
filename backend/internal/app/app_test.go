@@ -11,16 +11,20 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/testutil"
+
+	"github.com/kzw200015/danfuse/backend/internal/config"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
+	"github.com/kzw200015/danfuse/backend/internal/testpg"
 )
 
+var testDB = dbtest.New(testpg.Config)
+
 func TestMain(m *testing.M) {
-	dbtest.Main(m)
+	testDB.Main(m)
 }
 
 // TestRunDrainsHTTPBeforeStoppingBackground 收到停止信号后，先等 HTTP 服务排空在途请求（期间后台管理器仍可受理 Add），
@@ -127,7 +131,7 @@ func TestNewRegistersBilibiliWithoutSessdata(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			pool := dbtest.Pool(t)
+			pool := testDB.Pool(t)
 			discard := slog.New(slog.DiscardHandler)
 			cfg := config.Defaults()
 			legacy := settings.Defaults()

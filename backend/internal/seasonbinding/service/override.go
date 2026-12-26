@@ -7,7 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 )
 

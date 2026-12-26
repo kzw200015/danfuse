@@ -8,11 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database"
+
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -115,7 +118,7 @@ func (s *Service) startBackfill(ctx context.Context, id int64, initial *listedSn
 
 // tryBackfillLease 拿按季绑定的补建租约：补建与保存表单都要持有它；拿不到（正在补建）时返回 errBackfillRunning。
 func (s *Service) tryBackfillLease(ctx context.Context, id int64) (*database.Lease, error) {
-	lease, ok, err := database.TryLease(ctx, s.pool, s.logger, database.LeaseSeasonBackfill(id))
+	lease, ok, err := database.TryLease(ctx, s.pool, s.logger, locks.LeaseSeasonBackfill(id))
 	if err != nil {
 		return nil, fmt.Errorf("acquire backfill lease of season binding %d: %w", id, err)
 	}
@@ -359,10 +362,10 @@ func (s *Service) runBackfill(lease *database.Lease, r *backfillRound, initial *
 
 	var plan Result
 	err = lease.InTx(ctx, func(tx pgx.Tx) error {
-		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(locks.LockStructure)); err != nil {
 			return err
 		}
-		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockSeasonBinding, r.id)); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(locks.LockSeasonBinding, r.id)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)
@@ -461,15 +464,15 @@ func (s *Service) saveSlot(lease *database.Lease, r *backfillRound, adapterID st
 	var saved bindingsvc.Saved
 	err := lease.InTx(ctx, func(tx pgx.Tx) error {
 		if it.Status == StatusReplace {
-			if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockStructure)); err != nil {
+			if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(locks.LockStructure)); err != nil {
 				return err
 			}
 		} else {
-			if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
+			if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(locks.LockStructure)); err != nil {
 				return err
 			}
 		}
-		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockSeasonBinding, r.id)); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(locks.LockSeasonBinding, r.id)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)

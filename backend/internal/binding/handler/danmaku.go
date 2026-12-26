@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
+	"github.com/kzw200015/gokit/httpx/request"
+	"github.com/kzw200015/gokit/httpx/response"
 )
 
 // ListDanmaku GET /api/bindings/{id}/danmaku?fromMs=&after=

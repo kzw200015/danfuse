@@ -9,10 +9,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kzw200015/gokit/httpx/request"
+	"github.com/kzw200015/gokit/httpx/response"
+
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
 
 // commentResponse 官方的 CommentResponseV2：只有 count 和 comments，不带 ResponseBase。

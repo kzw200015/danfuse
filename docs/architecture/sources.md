@@ -52,7 +52,7 @@
   - 单集上传的文件绑定独占一个 `file_set`（`uploaded_at` 写入上传时间），删除独立文件绑定时在事务里先拿结构共享锁与绑定排他咨询锁、校验非季绑定建出（409），删绑定后显式调用 `DeleteFileSetsInTx` 回收其 `file_set`。
   - `file_set_files` 不持久化格式名；重新解析（`Reparse`）时按保存的 `file_set_id` 逐份读出文件并交由 `danmakufile.Parse` 动态探测解析。
 - `binding.Service` 的 `describe` 按 `kind` 组装视图：文件绑定的 `status` 恒为 `"active"`、`duration` 和 `sourceUrl` 为 `nil`，`sourceLabel` 写明该文件集的 `file_set_files` 份数；只对一种绑定有效的操作用在另一种上时返回 400。
-- 上传的 handler 通过 `app` 注入的纯同步提供器（`settings.Service.DanmakuFile`）无锁读取当前上传上限（保存即生效），再调用 `request.ReadFiles(w, r, limits)`（`internal/infra/httpx/request`，单集上传和按季上传共用；文件可以省略的请求用 `request.ReadOptionalFiles`，上限经 `request.FileLimits` 传入）：它给请求体套上 `http.MaxBytesReader`，用 `MultipartReader` 逐个 part 流式读取，边读边查份数、单份和合计大小（合计或请求体超限返回 413），不落临时文件，也没有 `ParseMultipartForm` 的 1000 个 part 上限；文件以外的普通表单字段（合计最多 1 MB）一并收集成 `url.Values` 直接返回给 handler 解析。文件名取请求里原样的 filename，不像 `Part.FileName` 那样去掉目录（按季上传用它传相对路径）；单集上传由 `danmakufile.ParseAll` 统一取 base name。
+- 上传的 handler 通过 `app` 注入的纯同步提供器（`settings.Service.DanmakuFile`）无锁读取当前上传上限（保存即生效），再调用 `request.ReadFiles(w, r, limits)`（`gokit/httpx/request`，单集上传和按季上传共用；文件可以省略的请求用 `request.ReadOptionalFiles`，上限经 `request.FileLimits` 传入）：它给请求体套上 `http.MaxBytesReader`，用 `MultipartReader` 逐个 part 流式读取，边读边查份数、单份和合计大小（合计或请求体超限返回 413），不落临时文件，也没有 `ParseMultipartForm` 的 1000 个 part 上限；文件以外的普通表单字段（合计最多 1 MB）一并收集成 `url.Values` 直接返回给 handler 解析。文件名取请求里原样的 filename，不像 `Part.FileName` 那样去掉目录（按季上传用它传相对路径）；单集上传由 `danmakufile.ParseAll` 统一取 base name。
 
 ### 按季上传
 

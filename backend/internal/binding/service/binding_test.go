@@ -4,16 +4,18 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
-	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestUpdateOffset(t *testing.T) {
 	t.Parallel()
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-	svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+	svc, pool := newBindingService(t, adapter, testutil.Logger(t))
 	id := createS1(t, svc)
 	before := getBinding(t, pool, id)
 
@@ -39,7 +41,7 @@ func TestUpdateOffset(t *testing.T) {
 func TestDeleteBinding(t *testing.T) {
 	t.Parallel()
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-	svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+	svc, pool := newBindingService(t, adapter, testutil.Logger(t))
 	id := createS1(t, svc)
 	other, err := svc.Create(t.Context(), 2, "fake/s1")
 	if err != nil {
@@ -53,13 +55,13 @@ func TestDeleteBinding(t *testing.T) {
 	if err := svc.Delete(t.Context(), id); err != nil {
 		t.Fatalf("Delete remote: %v", err)
 	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE id = $1`, id); n != 0 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE id = $1`, id); n != 0 {
 		t.Error("远端绑定还在")
 	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM binding_remotes WHERE binding_id = $1`, id); n != 0 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM binding_remotes WHERE binding_id = $1`, id); n != 0 {
 		t.Error("binding_remotes 子表行还在")
 	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM danmaku WHERE binding_id = $1`, id); n != 0 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM danmaku WHERE binding_id = $1`, id); n != 0 {
 		t.Errorf("还留着它的 %d 条弹幕", n)
 	}
 	if ids := sourceIDs(t, pool, other.ID); len(ids) != 3 {
@@ -69,10 +71,10 @@ func TestDeleteBinding(t *testing.T) {
 	if err := svc.Delete(t.Context(), fileBinding.ID); err != nil {
 		t.Fatalf("Delete file binding: %v", err)
 	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
 		t.Errorf("独立文件绑定删除后还留着 %d 个 file_sets", n)
 	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_set_files`); n != 0 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_set_files`); n != 0 {
 		t.Errorf("独立文件绑定删除后还留着 %d 个 file_set_files", n)
 	}
 

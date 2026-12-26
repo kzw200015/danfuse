@@ -5,14 +5,14 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/blockword/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
-func TestMain(m *testing.M) { dbtest.Main(m) }
+func TestMain(m *testing.M) { testenv.DB.Main(m) }
 
 // describe 把屏蔽词写成 "类型 内容"，便于整体比较。
 func describe(words []service.BlockedWord) []string {
@@ -25,7 +25,7 @@ func describe(words []service.BlockedWord) []string {
 
 func TestCreateListDelete(t *testing.T) {
 	t.Parallel()
-	svc := service.NewService(dbtest.Pool(t))
+	svc := service.NewService(testenv.DB.Pool(t))
 	ctx := t.Context()
 
 	var ids []int64

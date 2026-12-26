@@ -9,13 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/jellyfin"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
@@ -29,8 +30,8 @@ func TestSettingsCatalogSourceAPI(t *testing.T) {
 	const apiKey1 = "jf-api-key-secret-001"
 	const apiKey2 = "jf-api-key-secret-002"
 
-	pool := dbtest.Pool(t)
-	var logs testenv.LockedBuffer
+	pool := testenv.DB.Pool(t)
+	var logs testutil.LockedBuffer
 	log := newJSONLogger(&logs)
 	defaults := settings.Defaults()
 	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, log)
@@ -193,8 +194,8 @@ func TestSettingsCatalogSourceTestAPI(t *testing.T) {
 	unreachableURL := unreachable.URL
 	unreachable.Close()
 
-	pool := dbtest.Pool(t)
-	var logs testenv.LockedBuffer
+	pool := testenv.DB.Pool(t)
+	var logs testutil.LockedBuffer
 	log := newJSONLogger(&logs)
 	defaults := settings.Defaults()
 	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, log)
@@ -301,7 +302,7 @@ func TestCatalogSourceHotReloadOnSeriesLinkAndSync(t *testing.T) {
 	}))
 	t.Cleanup(fakeJF.Close)
 
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	env := testenv.NewWithPool(t, pool, &fakeAdapter{})
 	seedCatalog(t, pool)
 
@@ -309,7 +310,7 @@ func TestCatalogSourceHotReloadOnSeriesLinkAndSync(t *testing.T) {
 	catSvc := catalogsvc.NewService(pool, provider, env.Bindings, env.SeasonBindings)
 	bg := background.NewManager()
 	t.Cleanup(bg.Shutdown)
-	syncSvc := catalogsvc.NewSyncService(pool, provider, env.Settings.Sync, bg, testenv.Logger(t))
+	syncSvc := catalogsvc.NewSyncService(pool, provider, env.Settings.Sync, bg, testutil.Logger(t))
 	if err := syncSvc.Start(); err != nil {
 		t.Fatalf("syncSvc.Start: %v", err)
 	}
@@ -382,7 +383,7 @@ func TestCatalogSourceHotReloadOnSeriesLinkAndSync(t *testing.T) {
 	seriesObj := decodeObject(t, data)
 	testutil.AssertJSON(t, seriesObj["sourceLink"], `null`)
 	testutil.AssertJSON(t, seriesObj["title"], `"星海旅人"`)
-	if got := testenv.QueryInt(t, pool, `SELECT count(*) FROM danmaku`); got != 2 {
+	if got := dbtest.QueryInt(t, pool, `SELECT count(*) FROM danmaku`); got != 2 {
 		t.Errorf("停用目录源后弹幕条数 = %d, want 2", got)
 	}
 

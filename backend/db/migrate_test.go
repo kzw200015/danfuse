@@ -1,19 +1,30 @@
-package database_test
+package db_test
 
 import (
 	"bytes"
 	"io/fs"
+	"log/slog"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+
 	"github.com/kzw200015/danfuse/backend/db"
 	dbmigrations "github.com/kzw200015/danfuse/backend/db/migrations"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
+	"github.com/kzw200015/danfuse/backend/internal/testpg"
 )
+
+var (
+	testDB  = dbtest.New(testpg.Config)
+	discard = slog.New(slog.DiscardHandler)
+)
+
+func TestMain(m *testing.M) {
+	testDB.Main(m)
+}
 
 func newMigrationProvider(t *testing.T, pool *pgxpool.Pool) *goose.Provider {
 	t.Helper()
@@ -40,7 +51,7 @@ func newMigrationProvider(t *testing.T, pool *pgxpool.Pool) *goose.Provider {
 // TestPgTrgmSearchMigration 验证 00019 + 00020 迁移能启用 pg_trgm、删除 search_vector、新增规范化搜索列并回填存量数据，且支持回滚再升级。
 func TestPgTrgmSearchMigration(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testDB.Pool(t)
 	ctx := t.Context()
 	provider := newMigrationProvider(t, pool)
 
@@ -56,7 +67,7 @@ func TestPgTrgmSearchMigration(t *testing.T) {
 		t.Fatalf("seed v18 season: %v", err)
 	}
 
-	if err := database.Migrate(ctx, pool, discard); err != nil {
+	if err := db.Migrate(ctx, pool, discard); err != nil {
 		t.Fatalf("Migrate to latest: %v", err)
 	}
 
@@ -86,7 +97,7 @@ func TestPgTrgmSearchMigration(t *testing.T) {
 // TestTightenSchemaAndInlinePostersMigration 验证 00018 迁移能无损回填内联海报、偏移毫秒、清理存量脏数据，并支持 Down 回滚再 Up。
 func TestTightenSchemaAndInlinePostersMigration(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testDB.Pool(t)
 	ctx := t.Context()
 	provider := newMigrationProvider(t, pool)
 
@@ -122,7 +133,7 @@ func TestTightenSchemaAndInlinePostersMigration(t *testing.T) {
 	}
 
 	// 升回 18，校验海报内联、残留脏数据清理及偏移毫秒换算（numeric 舍入与 Go math.Round 对齐）
-	if err := database.Migrate(ctx, pool, discard); err != nil {
+	if err := db.Migrate(ctx, pool, discard); err != nil {
 		t.Fatalf("Migrate up to 18: %v", err)
 	}
 	var contentType, tag, clearedTag string
@@ -196,7 +207,7 @@ func TestTightenSchemaAndInlinePostersMigration(t *testing.T) {
 	}
 
 	// 最后重新升回 18，保持库处于最新状态
-	if err := database.Migrate(ctx, pool, discard); err != nil {
+	if err := db.Migrate(ctx, pool, discard); err != nil {
 		t.Fatalf("final Migrate: %v", err)
 	}
 }
@@ -204,7 +215,7 @@ func TestTightenSchemaAndInlinePostersMigration(t *testing.T) {
 // TestMigrateAllowsOutOfOrder 验证库里已有更高时间戳版本时，早于该版本的未执行迁移仍会被补跑（并行分支合并场景）。
 func TestMigrateAllowsOutOfOrder(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testDB.Pool(t)
 	ctx := t.Context()
 	provider := newMigrationProvider(t, pool)
 
@@ -216,7 +227,7 @@ func TestMigrateAllowsOutOfOrder(t *testing.T) {
 		t.Fatalf("seed future migration version: %v", err)
 	}
 
-	if err := database.Migrate(ctx, pool, discard); err != nil {
+	if err := db.Migrate(ctx, pool, discard); err != nil {
 		t.Fatalf("Migrate with out-of-order pending migration: %v", err)
 	}
 

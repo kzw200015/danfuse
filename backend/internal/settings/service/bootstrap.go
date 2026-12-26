@@ -7,11 +7,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/database"
+
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
@@ -216,7 +219,7 @@ func Bootstrap(ctx context.Context, pool *pgxpool.Pool, cfg *settings.Config, lo
 // 确保多实例并发启动（即便各自携带不同目录源形态）也严格维持主子表 1:1 约束且零冲突。
 func insertCatalogSourceIfMissing(ctx context.Context, pool *pgxpool.Pool, queries *dao.Queries, cfg *settings.Config, now time.Time) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockCatalogSource)); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(locks.LockCatalogSource)); err != nil {
 			return err
 		}
 		q := queries.WithTx(tx)

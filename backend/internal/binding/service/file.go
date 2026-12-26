@@ -8,13 +8,16 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
+
+	"github.com/kzw200015/gokit/database"
+	"github.com/kzw200015/gokit/httpx/apierr"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
 var (
@@ -62,9 +65,10 @@ func (s *Service) CreateFromFiles(ctx context.Context, episodeID int64, files []
 		bindingID int64
 		newFiles  int
 		added     int64
+		view      View
 	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(locks.LockStructure)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)
@@ -82,13 +86,17 @@ func (s *Service) CreateFromFiles(ctx context.Context, episodeID int64, files []
 			Title:     danmakufile.Title(parsed[0].Name),
 			FileSetID: fileSetID,
 		}, mergeParsedDanmaku(inserted))
+		if err != nil {
+			return err
+		}
+		view, err = s.viewWith(ctx, q, bindingID)
 		return err
 	})
 	if err != nil {
 		return View{}, err
 	}
 	s.logFiles(ctx, "danmaku files added", bindingID, newFiles, added)
-	return s.view(ctx, bindingID)
+	return view, nil
 }
 
 type fileInsertParams struct {
@@ -144,6 +152,7 @@ func (s *Service) AppendFiles(ctx context.Context, id int64, files []danmakufile
 	var (
 		newFiles int
 		added    int64
+		view     View
 	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
@@ -156,20 +165,18 @@ func (s *Service) AppendFiles(ctx context.Context, id int64, files []danmakufile
 			return err
 		}
 		newFiles = len(inserted)
-		if newFiles == 0 {
-			return nil
+		if newFiles > 0 {
+			if _, added, err = writeDanmaku(ctx, q, id, mergeParsedDanmaku(inserted), false); err != nil {
+				return err
+			}
 		}
-		_, added, err = writeDanmaku(ctx, q, id, mergeParsedDanmaku(inserted), false)
+		view, err = s.viewWith(ctx, q, id)
 		return err
 	})
 	if err != nil {
 		return FilesAdded{}, err
 	}
 	s.logFiles(ctx, "danmaku files added", id, newFiles, added)
-	view, err := s.view(ctx, id)
-	if err != nil {
-		return FilesAdded{}, err
-	}
 	return FilesAdded{Binding: view, Files: newFiles, Skipped: len(files) - newFiles, Added: added}, nil
 }
 
@@ -237,6 +244,7 @@ func (s *Service) Reparse(ctx context.Context, id int64) (View, error) {
 	var (
 		added int64
 		files int
+		view  View
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
@@ -253,13 +261,17 @@ func (s *Service) Reparse(ctx context.Context, id int64) (View, error) {
 			return fmt.Errorf("list files of file set %d: %w", fileSetID, err)
 		}
 		files, added, err = reparseFileSetInTx(ctx, q, id, list)
+		if err != nil {
+			return err
+		}
+		view, err = s.viewWith(ctx, q, id)
 		return err
 	})
 	if err != nil {
 		return View{}, err
 	}
 	s.logFiles(ctx, "danmaku files reparsed", id, files, added)
-	return s.view(ctx, id)
+	return view, nil
 }
 
 // DeleteFile 从独立文件绑定的文件集中删除单份弹幕文件，并在同一事务内按剩余文件重新解析替换现有弹幕。
@@ -268,6 +280,7 @@ func (s *Service) DeleteFile(ctx context.Context, bindingID, fileID int64) (View
 	var (
 		files int
 		added int64
+		view  View
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
@@ -297,13 +310,17 @@ func (s *Service) DeleteFile(ctx context.Context, bindingID, fileID int64) (View
 			return fmt.Errorf("delete file %d from file set %d: %w", fileID, fileSetID, err)
 		}
 		files, added, err = reparseFileSetInTx(ctx, q, bindingID, slices.Delete(list, idx, idx+1))
+		if err != nil {
+			return err
+		}
+		view, err = s.viewWith(ctx, q, bindingID)
 		return err
 	})
 	if err != nil {
 		return View{}, err
 	}
 	s.logFiles(ctx, "danmaku file deleted and reparsed", bindingID, files, added)
-	return s.view(ctx, bindingID)
+	return view, nil
 }
 
 func requireFileSetID(row dao.GetBindingWithSourceRow) (int64, error) {

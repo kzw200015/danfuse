@@ -7,11 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
 
+	"github.com/kzw200015/gokit/database"
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
@@ -81,7 +84,7 @@ func (s *Service) UpdateCatalogSource(ctx context.Context, input UpdateCatalogSo
 func (s *Service) disableCatalogSource(ctx context.Context) error {
 	now := time.Now()
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockCatalogSource)); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(locks.LockCatalogSource)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)
@@ -103,7 +106,7 @@ func (s *Service) saveJellyfinCatalogSource(ctx context.Context, jf settings.Jel
 	now := time.Now()
 	var saved settings.CatalogSource
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockCatalogSource)); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(locks.LockCatalogSource)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)

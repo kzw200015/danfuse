@@ -11,13 +11,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -26,7 +26,7 @@ import (
 
 func TestUpdateSyncSettingsAPI(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	env := testenv.NewWithPool(t, pool)
 
 	var wakeCount int
@@ -78,9 +78,9 @@ func TestSyncSettingsKeepRunsHotEffectAPI(t *testing.T) {
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		env := testenv.NewWithPool(t, pool)
 		bg := background.NewManager()
-		syncSvc := catalogsvc.NewSyncService(pool, testutil.Static[catalog.Source](&testenv.FakeCatalog{}), env.Settings.Sync, bg, testenv.Logger(t))
+		syncSvc := catalogsvc.NewSyncService(pool, testutil.Static[catalog.Source](&testenv.FakeCatalog{}), env.Settings.Sync, bg, testutil.Logger(t))
 		env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { syncSvc.Wake() })
-		testenv.StartBackground(t, bg, syncSvc)
+		testutil.StartBackground(t, bg, syncSvc)
 
 		srv := newServer(app.Handlers{
 			Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry()),

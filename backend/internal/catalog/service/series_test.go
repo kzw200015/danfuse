@@ -8,14 +8,17 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kzw200015/gokit/database"
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/testutil"
 
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -343,29 +346,29 @@ func TestDeleteFileSetReclamation(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			standaloneFS := testenv.QueryInt(t, pool, `SELECT file_set_id FROM binding_file_sources WHERE binding_id = $1`, standalone.ID)
-			folderEntry1FS := testenv.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '01'`, folderDetail.ID)
+			standaloneFS := dbtest.QueryInt(t, pool, `SELECT file_set_id FROM binding_file_sources WHERE binding_id = $1`, standalone.ID)
+			folderEntry1FS := dbtest.QueryInt(t, pool, `SELECT file_set_id FROM season_binding_folder_entries WHERE season_binding_id = $1 AND label = '01'`, folderDetail.ID)
 
 			if err := env.Catalog.DeleteEpisode(t.Context(), 1); err != nil {
 				t.Fatalf("DeleteEpisode(1): %v", err)
 			}
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets WHERE id = $1`, standaloneFS); n != 0 {
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets WHERE id = $1`, standaloneFS); n != 0 {
 				t.Errorf("独立文件绑定的 file_set %d 未被回收", standaloneFS)
 			}
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets WHERE id = $1`, folderEntry1FS); n != 1 {
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets WHERE id = $1`, folderEntry1FS); n != 1 {
 				t.Errorf("文件夹条目的 file_set %d 被误删", folderEntry1FS)
 			}
 
 			// 重新同步把第 1 集以新 ID 建回来，文件夹季绑定立即补建重新建出槽位
 			testenv.SyncOnce(t, syncSvc)
-			newEp1 := testenv.QueryInt(t, pool, `SELECT id FROM episodes WHERE season_id = 1 AND number = 1`)
+			newEp1 := dbtest.QueryInt(t, pool, `SELECT id FROM episodes WHERE season_id = 1 AND number = 1`)
 			if newEp1 == 1 {
 				t.Fatalf("重同步后的集 1 ID 应为新 ID")
 			}
 			if _, err := env.SeasonBindings.Backfill(t.Context(), folderDetail.ID); err != nil {
 				t.Fatalf("Backfill after resync: %v", err)
 			}
-			if n := testenv.QueryInt(t, pool, `
+			if n := dbtest.QueryInt(t, pool, `
 				SELECT count(*) FROM bindings b
 				JOIN binding_file_sources bfs ON bfs.binding_id = b.id
 				WHERE b.episode_id = $1 AND b.season_binding_id = $2 AND bfs.file_set_id = $3`,
@@ -399,7 +402,7 @@ func TestDeleteFileSetReclamation(t *testing.T) {
 			if err := env.Catalog.DeleteSeason(t.Context(), 1); err != nil {
 				t.Fatalf("DeleteSeason(1): %v", err)
 			}
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 1 {
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 1 {
 				t.Errorf("删季 1 后剩余 file_sets = %d, want 1（仅季 2 的）", n)
 			}
 		})
@@ -428,10 +431,10 @@ func TestDeleteFileSetReclamation(t *testing.T) {
 			if err := env.Catalog.DeleteSeries(t.Context(), 1); err != nil {
 				t.Fatalf("DeleteSeries(1): %v", err)
 			}
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 1 {
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 1 {
 				t.Errorf("删剧 1 后剩余 file_sets = %d, want 1（仅剧 2 的）", n)
 			}
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM series WHERE poster_data IS NOT NULL`); n != 0 {
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM series WHERE poster_data IS NOT NULL`); n != 0 {
 				t.Errorf("删剧 1 后剩余海报 = %d, want 0", n)
 			}
 		})
@@ -442,7 +445,7 @@ func TestDeleteFileSetReclamation(t *testing.T) {
 func runConcurrentWithStructureLock(t *testing.T, pool *pgxpool.Pool, op1, op2 func() error) (error, error) {
 	t.Helper()
 	tx := dbtest.BeginTx(t, pool)
-	if err := database.AdvisoryLock(t.Context(), tx, database.LockExclusive, database.NewLockKey(database.LockStructure)); err != nil {
+	if err := database.AdvisoryLock(t.Context(), tx, database.LockExclusive, database.NewLockKey(locks.LockStructure)); err != nil {
 		t.Fatalf("LockStructureExclusive: %v", err)
 	}
 	ch1, ch2 := make(chan error, 1), make(chan error, 1)
@@ -480,7 +483,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 			if errUpload != nil {
 				testutil.AssertAppError(t, errUpload, http.StatusNotFound, "集不存在")
 			}
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
 				t.Errorf("file_sets = %d, want 0", n)
 			}
 		})
@@ -511,7 +514,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 			if errAppend != nil {
 				testutil.AssertAppError(t, errAppend, http.StatusNotFound, "绑定已被删除")
 			}
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
 				t.Errorf("file_sets = %d, want 0", n)
 			}
 		})
@@ -541,7 +544,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 			if errFolder != nil {
 				testutil.AssertAppError(t, errFolder, http.StatusNotFound, "这一季已被删除")
 			}
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
 				t.Errorf("file_sets = %d, want 0", n)
 			}
 		})
@@ -577,7 +580,7 @@ func TestConcurrentUploadVsDelete(t *testing.T) {
 			if errSave != nil {
 				testutil.AssertAppError(t, errSave, http.StatusNotFound, "季绑定不存在")
 			}
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
 				t.Errorf("file_sets = %d, want 0", n)
 			}
 		})

@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
+	"github.com/kzw200015/danfuse/backend/internal/config"
 )
 
 // setEnv 设置一组环境变量（键不带 DANFUSE_ 前缀），测试结束后自动还原。

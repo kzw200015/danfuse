@@ -9,11 +9,12 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -33,7 +34,7 @@ var (
 func TestCreateFromFiles(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer
-	svc, pool := newBindingService(t, &fakeAdapter{}, testenv.SlogTo(&logs))
+	svc, pool := newBindingService(t, &fakeAdapter{}, testutil.SlogTo(&logs))
 
 	got, err := svc.CreateFromFiles(t.Context(), 1, []danmakufile.File{snapshot1, snapshot2})
 	if err != nil {
@@ -72,7 +73,7 @@ func TestCreateFromFiles(t *testing.T) {
 // TestCreateFromFilesSameContent 一次上传里内容相同的两份文件只存一份。
 func TestCreateFromFilesSameContent(t *testing.T) {
 	t.Parallel()
-	svc, _ := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+	svc, _ := newBindingService(t, &fakeAdapter{}, testutil.Logger(t))
 	copied := danmakufile.File{Name: "副本.xml", Data: snapshot1.Data}
 
 	got, err := svc.CreateFromFiles(t.Context(), 1, []danmakufile.File{snapshot1, copied})
@@ -105,13 +106,13 @@ func TestCreateFromFilesErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			svc, pool := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+			svc, pool := newBindingService(t, &fakeAdapter{}, testutil.Logger(t))
 
 			_, err := svc.CreateFromFiles(t.Context(), tt.episodeID, tt.files)
 
 			testutil.AssertAppError(t, err, tt.status, tt.message)
 			assertNothingWritten(t, pool)
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_set_files`); n != 0 {
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_set_files`); n != 0 {
 				t.Errorf("存下了 %d 份文件", n)
 			}
 		})
@@ -120,7 +121,7 @@ func TestCreateFromFilesErrors(t *testing.T) {
 
 func TestAppendFiles(t *testing.T) {
 	t.Parallel()
-	svc, pool := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+	svc, pool := newBindingService(t, &fakeAdapter{}, testutil.Logger(t))
 	created, err := svc.CreateFromFiles(t.Context(), 1, []danmakufile.File{snapshot1})
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +173,7 @@ func TestAppendFiles(t *testing.T) {
 func TestFileBindingKind(t *testing.T) {
 	t.Parallel()
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-	svc, _ := newBindingService(t, adapter, testenv.Logger(t))
+	svc, _ := newBindingService(t, adapter, testutil.Logger(t))
 	remote, err := svc.Create(t.Context(), 1, "fake/s1")
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +213,7 @@ func TestFileBindingKind(t *testing.T) {
 func TestReparse(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer
-	svc, pool := newBindingService(t, &fakeAdapter{}, testenv.SlogTo(&logs))
+	svc, pool := newBindingService(t, &fakeAdapter{}, testutil.SlogTo(&logs))
 	created, err := svc.CreateFromFiles(t.Context(), 1, []danmakufile.File{snapshot1, snapshot2})
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +248,7 @@ func TestReparse(t *testing.T) {
 // TestReparseUnparsable 存下的文件按现在的规则解析不了：返回 422，弹幕不动。
 func TestReparseUnparsable(t *testing.T) {
 	t.Parallel()
-	svc, pool := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+	svc, pool := newBindingService(t, &fakeAdapter{}, testutil.Logger(t))
 	created, err := svc.CreateFromFiles(t.Context(), 1, []danmakufile.File{snapshot1})
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +272,7 @@ func TestFileBindingConcurrentWrites(t *testing.T) {
 
 	t.Run("AppendFiles_vs_Reparse", func(t *testing.T) {
 		t.Parallel()
-		svc, pool := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+		svc, pool := newBindingService(t, &fakeAdapter{}, testutil.Logger(t))
 		created, err := svc.CreateFromFiles(t.Context(), 1, []danmakufile.File{snapshot1})
 		if err != nil {
 			t.Fatal(err)
@@ -305,7 +306,7 @@ func TestFileBindingConcurrentWrites(t *testing.T) {
 
 	t.Run("AppendFiles_vs_Delete", func(t *testing.T) {
 		t.Parallel()
-		svc, pool := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+		svc, pool := newBindingService(t, &fakeAdapter{}, testutil.Logger(t))
 		created, err := svc.CreateFromFiles(t.Context(), 1, []danmakufile.File{snapshot1})
 		if err != nil {
 			t.Fatal(err)
@@ -329,7 +330,7 @@ func TestFileBindingConcurrentWrites(t *testing.T) {
 			t.Fatalf("Delete: %v", err)
 		}
 		testutil.AssertAppError(t, <-errAppend, http.StatusNotFound, "绑定已被删除")
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 0 {
 			t.Errorf("file_sets = %d, want 0", n)
 		}
 	})

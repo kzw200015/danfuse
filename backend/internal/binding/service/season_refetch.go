@@ -7,9 +7,12 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database"
+
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 )
 
 // SeasonRefetchResult 按季批量重新拉取的受理结果。
@@ -45,7 +48,7 @@ func (s *Service) RefetchSeason(ctx context.Context, seasonID int64, deadOnly bo
 	ready := make(chan error, 1)
 	taskID := fmt.Sprintf("binding:season-refetch:%d:%d", seasonID, s.taskSeq.Add(1))
 	err = s.bg.Add(taskID, func(taskCtx context.Context) {
-		lease, ok, err := database.TryLease(taskCtx, s.pool, s.logger, database.LeaseSeasonRefetch(seasonID))
+		lease, ok, err := database.TryLease(taskCtx, s.pool, s.logger, locks.LeaseSeasonRefetch(seasonID))
 		if err != nil {
 			if taskCtx.Err() != nil {
 				ready <- errShuttingDown.Wrap(err)

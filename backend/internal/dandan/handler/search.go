@@ -9,8 +9,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kzw200015/gokit/httpx/response"
+
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
 
 // searchEpisodesResponse 官方 Swagger 的 SearchEpisodesResponse。

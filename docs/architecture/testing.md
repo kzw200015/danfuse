@@ -6,15 +6,15 @@
 
 ### 数据库
 
-- 数据库测试用真实的 PostgreSQL，基座是 `internal/infra/database/dbtest`：测试包的 `TestMain` 里调用 `dbtest.Main(m)`；推荐用 `go run ./cmd/dev test -race ./...` 起一个共享的 `postgres:18` 容器（经 `DANFUSE_TEST_PG_DSN` 传给测试进程并预先迁好模板库），单独跑 `go test` 时则由 `dbtest` 首次用到数据库才懒启动容器。测试里 `pool := dbtest.Pool(t)` 拿到从模板复制出的独立库，测试之间互不干扰，可以 `t.Parallel()`。
-- `-short` 时 `dbtest.Pool` 跳过当前测试。要在别处创建连接池时（例如 synctest 的气泡里），先在外面用 `dbtest.Config(t)` 建好库、登记删库，拿到连接配置，再用 `dbtest.Open(t, cfg)` 新建连接池。
-- `internal/testenv` 是各领域的测试共用的环境：`testenv.New(t, adapters...)`（自动取 `dbtest.Pool(t)`）与 `testenv.NewWithPool(t, pool, adapters...)`（用于 synctest 气泡等自定义连接池）按 `app.New` 的依赖关系组装各领域的 service（构造时以默认配置执行一次幂等的 `settingssvc.Bootstrap` 并用返回的初始快照零 IO 构造 `settings.Service`；常驻后台任务默认未注册，测试结束时自动 `Shutdown` 后台管理器；目录源默认由 `testutil.Static[catalog.Source](&FakeCatalog{})` 提供，剧详情的链接是 `https://catalog.test/<目录源 ID>`），另有准备数据的辅助函数（`SeedEpisodes`、`QueryInt`、`InTx`、`InsertCollectionSeasonBinding`、`InsertFolderSeasonBinding` 等，弹幕文件的 `XMLFile`、两份快照 `Snapshot1`/`Snapshot2` 和 `FileNames`）、假目录源 `FakeCatalog`（连同 `StartSync`、`SyncOnce`）和多种能力组合的假源适配器（`source.go`：`FakeCollector` 实现 `Collector`，`FakeLinkAdapter` 仅实现 `EpisodeLinker` 并支持配置多平台、空时长、空 `URL` 与非整数 `SourceID`，`FakeSearcher` 实现 `Collector` + `SharedLinkMatcher` + `Searcher` + `Authenticator`）。
+- 数据库测试用真实的 PostgreSQL，基座是 `gokit/database/dbtest`（由 `internal/testpg.Config` 配置并在 `internal/testenv.DB` 实例化）：测试包的 `TestMain` 里调用 `testenv.DB.Main(m)`；推荐用 `go run ./cmd/dev test -race ./...` 起一个共享的 `postgres:18` 容器（经 `DANFUSE_TEST_PG_DSN` 传给测试进程并预先迁好模板库），单独跑 `go test` 时则由 `dbtest` 首次用到数据库才懒启动容器。测试里 `pool := testenv.DB.Pool(t)` 拿到从模板复制出的独立库，测试之间互不干扰，可以 `t.Parallel()`。
+- `-short` 时 `testenv.DB.Pool` 跳过当前测试。要在别处创建连接池时（例如 synctest 的气泡里），先在外面用 `testenv.DB.Config(t)` 建好库、登记删库，拿到连接配置，再用 `dbtest.Open(t, cfg)` 新建连接池。
+- `internal/testenv` 是各领域的测试共用的环境：`testenv.New(t, adapters...)`（自动取 `testenv.DB.Pool(t)`）与 `testenv.NewWithPool(t, pool, adapters...)`（用于 synctest 气泡等自定义连接池）按 `app.New` 的依赖关系组装各领域的 service（构造时以默认配置执行一次幂等的 `settingssvc.Bootstrap` 并用返回的初始快照零 IO 构造 `settings.Service`；常驻后台任务默认未注册，测试结束时自动 `Shutdown` 后台管理器；目录源默认由 `testutil.Static[catalog.Source](&FakeCatalog{})` 提供，剧详情的链接是 `https://catalog.test/<目录源 ID>`），另有准备数据的辅助函数（`SeedEpisodes`、`InTx`、`InsertCollectionSeasonBinding`、`InsertFolderSeasonBinding` 等，弹幕文件的 `XMLFile`、两份快照 `Snapshot1`/`Snapshot2` 和 `FileNames`）、假目录源 `FakeCatalog`（连同 `StartSync`、`SyncOnce`）和多种能力组合的假源适配器（`source.go`：`FakeCollector` 实现 `Collector`，`FakeLinkAdapter` 仅实现 `EpisodeLinker` 并支持配置多平台、空时长、空 `URL` 与非整数 `SourceID`，`FakeSearcher` 实现 `Collector` + `SharedLinkMatcher` + `Searcher` + `Authenticator`）。
 - 远端弹幕源适配器的通知驱动热重载由 `internal/app/source_manager_test.go` 通过 `app.SourceAdapterFactory` 注入带构造计数的假适配器工厂确定性验证（启动用初始快照构造，配置未变复用原实例与 `AuthTracker`，单源变更通知同步重建该源并调用旧实例 `CloseIdleConnections()`，在途请求持旧引用平稳完成，数据库刷新失败保留原实例继续服务）。
-- 与业务无关的断言在 `internal/infra/testutil`（基于 `go-cmp` 的 `AssertJSON`、`AssertAppError`），结构体、切片和 map 比较直接使用 `cmp.Diff`（不引入 `testify`）。
+- 与业务无关的断言与通用测试辅助在 `gokit/testutil`（基于 `go-cmp` 的 `AssertJSON`、`AssertAppError`、`LockedBuffer`、`Logger`/`SlogTo`、`StartBackground`、`Static`）与 `gokit/database/dbtest`（`QueryInt`、并发锁辅助），结构体、切片和 map 比较直接使用 `cmp.Diff`（不引入 `testify`）。
 
 ### HTTP
 
-- 业务 HTTP 契约测试放在 `internal/apitest/`，通过 `helpers_test.go` 的 `newServer(app.Handlers{...}, log)` / `newServerWithOptions` 经 `internal/infra/server.New` 装配完整的 HTTP 管道（`h.Mounts(cfg.MaxBodyBytes)` 与 `server.Options{SkipLogPaths: app.SkipLogPaths(), ...}`），再经 `httptest.NewRequestWithContext` + `srv.ServeHTTP` 发请求；`Handlers` 中未提供的字段为 nil 时自动跳过对应路由，每个测试只需组装自己要请求的 handler。HTTP 管道自身与前端托管测试留在 `internal/infra/server/*_test.go`（替换前端文件传 `Options{UI: fstest.MapFS{...}}`），不依赖业务包。
+- 业务 HTTP 契约测试放在 `internal/apitest/`，通过 `helpers_test.go` 的 `newServer(app.Handlers{...}, log)` / `newServerWithOptions` 经 `gokit/server.New` 装配完整的 HTTP 管道（`h.Mounts(cfg.MaxBodyBytes)` 与 `server.Options{SkipLogPaths: app.SkipLogPaths(), ...}`），再经 `httptest.NewRequestWithContext` + `srv.ServeHTTP` 发请求；`Handlers` 中未提供的字段为 nil 时自动跳过对应路由，每个测试只需组装自己要请求的 handler。HTTP 管道自身与前端托管测试留在 `github.com/kzw200015/gokit/server`，不依赖业务包。
 - `internal/apitest/helpers_test.go` 提供共用辅助函数：`serve`、`call` 发请求并解出统一响应，`assertAPIErrors` 逐条检查失败请求的状态码和提示，`popTime` 取走取决于当前时间的字段，`newJSONLogger` 与 `decodeLogEntry` 检查 5xx 日志；handler 连的 service 用 `testenv.New(t, ...)` 组装，按语义比较 JSON 用 `testutil.AssertJSON`。
 - HTTP 测试只管路由、参数绑定与校验、状态码、响应结构和错误映射；业务规则（级联删除、计数、状态变化、进度）由 service 的测试覆盖，不在这里重复。
 
@@ -38,8 +38,8 @@
 
 ### 后台 goroutine 与定时器（synctest）
 
-- 涉及后台 goroutine、定时器的测试（`settings.Service.Start`、`catalog.SyncService.Start`、季绑定、定时拉取）放在 `testing/synctest` 的气泡里，用 `synctest.Wait` 等后台停下、用假时间推进定时器，不靠 sleep；验证多实例配置收敛时将 `settings.Service` 一并传给 `testenv.StartBackground`，直接 SQL 改库后推进 `1m` 验证 `settings:refresh` 驱动通知收敛。
-- 连接池要在气泡里用 `dbtest.Open` 新建、在气泡里关闭（pgx 连接内部的 channel 不能跨气泡使用），写法见 `testenv.SyncTest`；常驻后台任务用 `testenv.StartBackground` 注册并在测试结束时关闭后台管理器。
+- 涉及后台 goroutine、定时器的测试（`settings.Service.Start`、`catalog.SyncService.Start`、季绑定、定时拉取）放在 `testing/synctest` 的气泡里，用 `synctest.Wait` 等后台停下、用假时间推进定时器，不靠 sleep；验证多实例配置收敛时将 `settings.Service` 一并传给 `testutil.StartBackground`，直接 SQL 改库后推进 `1m` 验证 `settings:refresh` 驱动通知收敛。
+- 连接池要在气泡里用 `dbtest.Open` 新建、在气泡里关闭（pgx 连接内部的 channel 不能跨气泡使用），写法见 `testenv.SyncTest`；常驻后台任务用 `testutil.StartBackground` 注册并在测试结束时关闭后台管理器。
 - 气泡里的定时器和 `context.WithTimeout` 都用假时间，阻塞在数据库 I/O 上时假时间不前进、超时不会触发：数据库卡住时测试会一直挂到 `go test -timeout`。
 
 ### 外部系统的样本

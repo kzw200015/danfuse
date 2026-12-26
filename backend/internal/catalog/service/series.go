@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/kzw200015/gokit/database"
+
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/dao"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 )
 
@@ -229,7 +232,7 @@ func (s *Service) deleteWithFileSets(
 	deleteRow func(*dao.Queries) (int64, error),
 ) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(database.LockStructure)); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(locks.LockStructure)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)

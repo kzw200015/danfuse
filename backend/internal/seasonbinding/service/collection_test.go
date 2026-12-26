@@ -5,12 +5,15 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -71,7 +74,7 @@ func TestCreateCollectionFailed(t *testing.T) {
 				_, err := env.svc.CreateCollection(t.Context(), tt.seasonID, f)
 
 				testutil.AssertAppError(t, err, tt.wantStatus, tt.wantMessage)
-				if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM season_bindings`); n != 0 {
+				if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM season_bindings`); n != 0 {
 					t.Errorf("写入了 %d 个季绑定", n)
 				}
 			})
@@ -150,7 +153,7 @@ func TestCreateCollectionSeasonDeleted(t *testing.T) {
 		close(src.ListRelease)
 
 		testutil.AssertAppError(t, <-errc, http.StatusNotFound, "这一季已被删除")
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM season_bindings`); n != 0 {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM season_bindings`); n != 0 {
 			t.Errorf("写入了 %d 个季绑定", n)
 		}
 	})
@@ -192,7 +195,7 @@ func TestPreviewNewCollection(t *testing.T) {
 				t.Errorf("汇总 = %+v, want %+v", c.Summary, want)
 			}
 		}
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM season_bindings`); n != 0 {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM season_bindings`); n != 0 {
 			t.Errorf("写入了 %d 个季绑定", n)
 		}
 
@@ -852,7 +855,7 @@ func TestMovieSeasonBindingRejected(t *testing.T) {
 		if src.ListCount() != 0 {
 			t.Errorf("ListCount = %d, want 0 (movie rejected before calling source)", src.ListCount())
 		}
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM season_bindings`); n != 0 {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM season_bindings`); n != 0 {
 			t.Errorf("season_bindings count = %d, want 0", n)
 		}
 	})

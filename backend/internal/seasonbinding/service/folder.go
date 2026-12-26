@@ -8,13 +8,16 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
+
+	"github.com/kzw200015/gokit/database"
+	"github.com/kzw200015/gokit/httpx/apierr"
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 )
@@ -59,11 +62,12 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 		return Detail{}, err
 	}
 	var (
-		id  int64
-		res folderResult
+		id     int64
+		res    folderResult
+		detail Detail
 	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(locks.LockStructure)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)
@@ -103,13 +107,17 @@ func (s *Service) CreateFolder(ctx context.Context, seasonID int64, files []danm
 		res, err = s.writeFolderSlots(ctx, tx, sb.ID, sb.DefaultOffsetMs, entries, r, func(i int) ([]danmaku.Danmaku, error) {
 			return upload.entries[i].mergedDanmaku(), nil
 		})
+		if err != nil {
+			return err
+		}
+		detail, err = s.getWith(ctx, q, sb.ID)
 		return err
 	})
 	if err != nil {
 		return Detail{}, err
 	}
 	s.logFolder(ctx, "folder season binding created", id, res)
-	return s.Get(ctx, id)
+	return detail, nil
 }
 
 // SaveFolder 保存文件夹的季绑定的表单，当场完成，返回详情：files 为空时不换文件夹，只改集号规则、集号对应；
@@ -132,7 +140,10 @@ func (s *Service) SaveFolder(ctx context.Context, id int64, files []danmakufile.
 		}
 		upload = &u
 	}
-	var res folderResult
+	var (
+		res    folderResult
+		detail Detail
+	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		locked, err := lockSeasonBindingExclusive(ctx, tx, q, id)
@@ -154,13 +165,17 @@ func (s *Service) SaveFolder(ctx context.Context, id int64, files []danmakufile.
 			return fmt.Errorf("update folder season binding %d: %w", id, err)
 		}
 		res, err = s.applyFolder(ctx, tx, saved, upload, &f.Overrides, true)
+		if err != nil {
+			return err
+		}
+		detail, err = s.getWith(ctx, q, id)
 		return err
 	})
 	if err != nil {
 		return Detail{}, err
 	}
 	s.logFolder(ctx, "folder season binding saved", id, res)
-	return s.Get(ctx, id)
+	return detail, nil
 }
 
 // backfillFolder 文件夹的立即补建：在一个事务里按保存的表单派生，替换、新建槽位，不删除没有条目的槽位（补建从不删除，见 docs/architecture/season-binding.md 的"写入"）。

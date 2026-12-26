@@ -15,10 +15,11 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -229,14 +230,14 @@ func TestDeleteSeasonBinding(t *testing.T) {
 			t.Fatalf("Delete(folder): %v", err)
 		}
 		assertStrings(t, "删掉文件夹的季绑定之后的绑定", env.bindings(), []string{"1 m -", "1 手动上传 -", "1 a 1", "2 b 1"})
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM season_binding_folder_entries`); n != 0 {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM season_binding_folder_entries`); n != 0 {
 			t.Errorf("season_binding_folder_entries 还有 %d 行", n)
 		}
 		// 仅剩手动上传的文件绑定那 1 个 file_set 和 1 份文件
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 1 {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); n != 1 {
 			t.Errorf("file_sets = %d, want 1", n)
 		}
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_set_files`); n != 1 {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_set_files`); n != 1 {
 			t.Errorf("file_set_files = %d, want 1", n)
 		}
 
@@ -245,11 +246,11 @@ func TestDeleteSeasonBinding(t *testing.T) {
 		}
 		assertStrings(t, "删掉合集的季绑定之后的绑定", env.bindings(), []string{"1 m -", "1 手动上传 -"})
 		for _, table := range []string{"season_bindings", "season_binding_collections", "season_binding_collection_items"} {
-			if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM `+table); n != 0 {
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM `+table); n != 0 {
 				t.Errorf("%s 还有 %d 行", table, n)
 			}
 		}
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM danmaku d JOIN bindings b ON b.id = d.binding_id`); n != testenv.QueryInt(t, pool, `SELECT count(*) FROM danmaku`) {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM danmaku d JOIN bindings b ON b.id = d.binding_id`); n != dbtest.QueryInt(t, pool, `SELECT count(*) FROM danmaku`) {
 			t.Error("留下了不属于任何绑定的弹幕")
 		}
 		testutil.AssertAppError(t, env.svc.Delete(t.Context(), collection), http.StatusNotFound, "季绑定不存在")
@@ -320,7 +321,7 @@ func TestDeleteSeasonBindingDuringRefetchReplace(t *testing.T) {
 		}
 		env := newSeasonEnv(t, pool, src, 1)
 		sb := env.create()
-		slotBindingID := testenv.QueryInt(t, pool, `SELECT id FROM bindings WHERE season_binding_id = $1`, sb.ID)
+		slotBindingID := dbtest.QueryInt(t, pool, `SELECT id FROM bindings WHERE season_binding_id = $1`, sb.ID)
 
 		// 锁住槽位绑定的物理行，使真实 Refetch(replace=true) 持结构共享锁完成 DeleteDanmaku/InsertDanmaku 后停在更新 bindings 上
 		release := env.holdRowLock(`SELECT id FROM bindings WHERE id = $1 FOR UPDATE`, slotBindingID)
@@ -420,7 +421,7 @@ func TestUpdateOffsetDeltaConcurrentCheckViolation(t *testing.T) {
 		}
 		env := newSeasonEnv(t, pool, src, 1)
 		sb := env.create()
-		slotBindingID := testenv.QueryInt(t, pool, `SELECT id FROM bindings WHERE season_binding_id = $1`, sb.ID)
+		slotBindingID := dbtest.QueryInt(t, pool, `SELECT id FROM bindings WHERE season_binding_id = $1`, sb.ID)
 
 		// 并发事务把该槽位偏移改到正上限但尚未提交：UpdateOffset 在 UPDATE 处等待该行锁，提交后由 CHECK 约束拦截
 		tx := dbtest.BeginTx(t, pool)

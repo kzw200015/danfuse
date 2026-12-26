@@ -3,7 +3,7 @@ package handler
 import (
 	"net/http"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
+	"github.com/kzw200015/gokit/httpx/response"
 )
 
 // relatedResponse related 的响应：ResponseBase 加 relateds。

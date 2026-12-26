@@ -8,9 +8,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
 // View 绑定的 JSON。不对外暴露原始 ref。sourceUrl / sourceLabel：远端绑定由适配器的
@@ -56,7 +57,12 @@ func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][
 
 // view 读出绑定并组装 JSON 视图。
 func (s *Service) view(ctx context.Context, id int64) (View, error) {
-	b, err := s.getBinding(ctx, id)
+	return s.viewWith(ctx, s.q, id)
+}
+
+// viewWith 使用指定 Queries（可在写事务内复用持锁连接）读出绑定并组装 JSON 视图，避免事务提交后回读撞上并发删除。
+func (s *Service) viewWith(ctx context.Context, q *dao.Queries, id int64) (View, error) {
+	b, err := getBindingWith(ctx, q, id)
 	if err != nil {
 		return View{}, err
 	}
@@ -126,6 +132,7 @@ func (s *Service) Update(ctx context.Context, id int64, offsetMs *int32, title *
 		}
 		return s.view(ctx, id)
 	}
+	var view View
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		locked, err := lockBindingWithSource(ctx, tx, q, id)
@@ -145,12 +152,13 @@ func (s *Service) Update(ctx context.Context, id int64, offsetMs *int32, title *
 		}); err != nil {
 			return fmt.Errorf("update binding %d: %w", id, err)
 		}
-		return nil
+		view, err = s.viewWith(ctx, q, id)
+		return err
 	})
 	if err != nil {
 		return View{}, err
 	}
-	return s.view(ctx, id)
+	return view, nil
 }
 
 // Delete 删除绑定（弹幕随外键级联删除）：在事务内先拿结构共享锁与绑定排他咨询锁，校验非季绑定建出（409），

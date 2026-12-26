@@ -14,11 +14,12 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -76,9 +77,9 @@ func TestCreateBinding(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var logs testenv.LockedBuffer
+			var logs testutil.LockedBuffer
 			adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": tt.fetched}, emptyURL: tt.emptyURL}
-			svc, pool := newBindingService(t, adapter, testenv.SlogTo(&logs))
+			svc, pool := newBindingService(t, adapter, testutil.SlogTo(&logs))
 
 			got, err := svc.Create(t.Context(), 1, "fake/s1")
 			if err != nil {
@@ -151,7 +152,7 @@ func TestCreateBindingFailed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}, err: tt.err}
-			svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+			svc, pool := newBindingService(t, adapter, testutil.Logger(t))
 
 			_, err := svc.Create(t.Context(), tt.episodeID, tt.link)
 
@@ -169,7 +170,7 @@ func TestCreateBindingFailed(t *testing.T) {
 func TestCreateBindingDuplicate(t *testing.T) {
 	t.Parallel()
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-	svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+	svc, pool := newBindingService(t, adapter, testutil.Logger(t))
 
 	if _, err := svc.Create(t.Context(), 1, "fake/s1"); err != nil {
 		t.Fatalf("第一次 Create: %v", err)
@@ -183,7 +184,7 @@ func TestCreateBindingDuplicate(t *testing.T) {
 	if _, err := svc.Create(t.Context(), 2, "alias/s1"); err != nil {
 		t.Errorf("另一集绑定同一个弹幕源：%v", err)
 	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings`); n != 2 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings`); n != 2 {
 		t.Errorf("库里有 %d 个绑定，want 2", n)
 	}
 }
@@ -207,7 +208,7 @@ func TestCreateBindingTimeout(t *testing.T) {
 				testenv.SeedEpisodes(t, pool)
 				bg := background.NewManager()
 				t.Cleanup(bg.Shutdown)
-				svc := service.NewService(pool, source.NewRegistry(tt.adapter), bg, testenv.Logger(t))
+				svc := service.NewService(pool, source.NewRegistry(tt.adapter), bg, testutil.Logger(t))
 
 				start := time.Now()
 				_, err := svc.Create(t.Context(), 1, "fake/s1")
@@ -227,7 +228,7 @@ func TestCreateBindingEpisodeDeleted(t *testing.T) {
 	t.Parallel()
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
 	adapter.gate()
-	svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+	svc, pool := newBindingService(t, adapter, testutil.Logger(t))
 
 	errc := make(chan error, 1)
 	go func() {
@@ -250,7 +251,7 @@ func TestCreateBindingConcurrently(t *testing.T) {
 	t.Parallel()
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
 	adapter.gate()
-	svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+	svc, pool := newBindingService(t, adapter, testutil.Logger(t))
 
 	errc := make(chan error, 2)
 	for _, link := range []string{"fake/s1", "alias/s1"} {
@@ -271,10 +272,10 @@ func TestCreateBindingConcurrently(t *testing.T) {
 		t.Errorf("两次都失败：%v；%v", errs[0], errs[1])
 	}
 	testutil.AssertAppError(t, errs[1], http.StatusConflict, "这一集已经绑定过这个弹幕源")
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings`); n != 1 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings`); n != 1 {
 		t.Errorf("库里有 %d 个绑定，want 1", n)
 	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM binding_remotes`); n != 1 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM binding_remotes`); n != 1 {
 		t.Errorf("库里有 %d 个远端绑定子表行，want 1", n)
 	}
 }
@@ -283,9 +284,9 @@ func TestCreateBindingConcurrently(t *testing.T) {
 // 每次都用最新的标题和时长、更新拉取时间、记一条 info 日志，不覆盖偏移。
 func TestRefetch(t *testing.T) {
 	t.Parallel()
-	var logs testenv.LockedBuffer
+	var logs testutil.LockedBuffer
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-	svc, pool := newBindingService(t, adapter, testenv.SlogTo(&logs))
+	svc, pool := newBindingService(t, adapter, testutil.SlogTo(&logs))
 	id := createS1(t, svc)
 	if _, err := svc.Update(t.Context(), id, new(int32(1500)), nil); err != nil {
 		t.Fatalf("Update offset: %v", err)
@@ -391,7 +392,7 @@ func TestRefetchFailed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-			svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+			svc, pool := newBindingService(t, adapter, testutil.Logger(t))
 			id := createS1(t, svc)
 			before := getBinding(t, pool, id)
 			adapter.sources["s1"] = videoV2 // 万一拉取成功了，会多出新弹幕
@@ -435,9 +436,9 @@ func TestRefetchFailed(t *testing.T) {
 // TestRefetchDeadAndRecover 弹幕源不存在时标为失效；失效期间遇到临时错误，状态不变；弹幕源恢复后拉取成功即恢复正常。
 func TestRefetchDeadAndRecover(t *testing.T) {
 	t.Parallel()
-	var logs testenv.LockedBuffer
+	var logs testutil.LockedBuffer
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-	svc, pool := newBindingService(t, adapter, testenv.SlogTo(&logs))
+	svc, pool := newBindingService(t, adapter, testutil.SlogTo(&logs))
 	id := createS1(t, svc)
 	// 标为失效时记一条 info 日志，带上适配器给的原因
 	wantLog := `level=INFO msg="binding marked dead" binding_id=1 adapter=fake reason="视频不存在、已删除或不可见: code -404"`
@@ -481,7 +482,7 @@ func TestRefetchTimeout(t *testing.T) {
 		adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
 		bg := background.NewManager()
 		t.Cleanup(bg.Shutdown)
-		svc := service.NewService(pool, source.NewRegistry(adapter), bg, testenv.Logger(t))
+		svc := service.NewService(pool, source.NewRegistry(adapter), bg, testutil.Logger(t))
 		id := createS1(t, svc)
 		before := getBinding(t, pool, id)
 		adapter.hang = true
@@ -522,7 +523,7 @@ func TestRefetchBindingDeleted(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-			svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+			svc, pool := newBindingService(t, adapter, testutil.Logger(t))
 			id := createS1(t, svc)
 			adapter.sources["s1"] = videoV2
 			adapter.err = tt.err
@@ -571,7 +572,7 @@ func TestRefetchConcurrently(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-			svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+			svc, pool := newBindingService(t, adapter, testutil.Logger(t))
 			id := createS1(t, svc)
 			adapter.sources["s1"] = tt.fetched
 			adapter.gate()
@@ -607,7 +608,7 @@ func TestRefetchConcurrently(t *testing.T) {
 func TestDifferentBindingsDoNotBlockEachOther(t *testing.T) {
 	t.Parallel()
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video, "s2": video}}
-	svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+	svc, pool := newBindingService(t, adapter, testutil.Logger(t))
 	b1, err := svc.Create(t.Context(), 1, "fake/s1")
 	if err != nil {
 		t.Fatal(err)
@@ -644,7 +645,7 @@ func TestDifferentBindingsDoNotBlockEachOther(t *testing.T) {
 // TestBindingOutOfRangeIDReturns404 极端大 ID（如 math.MaxInt64）在删除与改标题时仍保持 404 契约，而不是返回 500。
 func TestBindingOutOfRangeIDReturns404(t *testing.T) {
 	t.Parallel()
-	svc, _ := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+	svc, _ := newBindingService(t, &fakeAdapter{}, testutil.Logger(t))
 
 	testutil.AssertAppError(t, svc.Delete(t.Context(), math.MaxInt64), http.StatusNotFound, "绑定不存在")
 	_, err := svc.Update(t.Context(), math.MaxInt64, nil, new("新标题"))
@@ -655,7 +656,7 @@ func TestBindingOutOfRangeIDReturns404(t *testing.T) {
 func TestRefetchKeepsOffset(t *testing.T) {
 	t.Parallel()
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-	svc, pool := newBindingService(t, adapter, testenv.Logger(t))
+	svc, pool := newBindingService(t, adapter, testutil.Logger(t))
 	id := createS1(t, svc)
 	adapter.gate()
 

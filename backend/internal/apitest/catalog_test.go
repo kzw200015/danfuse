@@ -10,12 +10,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/server"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/server"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -95,7 +95,7 @@ func seedCatalog(t *testing.T, pool *pgxpool.Pool) {
 
 func TestListSeries(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	srv := catalogServer(t, pool)
 
 	if _, _, data := call(t, srv, http.MethodGet, "/api/series", "", http.StatusOK); string(data) != "[]" {
@@ -119,7 +119,7 @@ func TestListSeries(t *testing.T) {
 
 func TestGetSeries(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	srv := catalogServer(t, pool)
 
@@ -187,7 +187,7 @@ func TestGetSeries(t *testing.T) {
 // TestGetSeriesPoster 海报接口是统一响应约定的例外：成功时直接返回原始字节；出错时照常是统一结构。
 func TestGetSeriesPoster(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	srv := catalogServer(t, pool)
 
@@ -234,7 +234,7 @@ func TestGetSeriesPoster(t *testing.T) {
 // TestDeleteCatalog 删除剧、季、集返回 200 和 null。级联删除的结果（含海报）见 service 的 TestDeleteCatalog。
 func TestDeleteCatalog(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	srv := catalogServer(t, pool)
 

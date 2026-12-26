@@ -15,11 +15,12 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/httpx/apierr"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
@@ -722,8 +723,8 @@ func TestTriggerRejected(t *testing.T) {
 		t.Parallel()
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			bg := background.NewManager()
-			svc := service.NewSyncService(pool, testutil.Static[catalog.Source](&testenv.FakeCatalog{}), testutil.Static(settings.Defaults().Sync), bg, testenv.Logger(t))
-			stop := testenv.StartBackground(t, bg, svc)
+			svc := service.NewSyncService(pool, testutil.Static[catalog.Source](&testenv.FakeCatalog{}), testutil.Static(settings.Defaults().Sync), bg, testutil.Logger(t))
+			stop := testutil.StartBackground(t, bg, svc)
 			stop() // 后台管理器已停止：不再接收触发
 
 			_, err := svc.Trigger(t.Context())
@@ -761,8 +762,8 @@ func TestScheduledSync(t *testing.T) {
 	// startScheduled 构造并启动定时同步间隔为 1 小时的 catalog.SyncService，返回服务和按时间先后列出同步记录的检查函数
 	startScheduled := func(t *testing.T, pool *pgxpool.Pool, src catalog.Source, logs io.Writer) (*service.SyncService, func(when string, want ...string)) {
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(hourly()), bg, testenv.SlogTo(logs))
-		testenv.StartBackground(t, bg, svc)
+		svc := service.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(hourly()), bg, testutil.SlogTo(logs))
+		testutil.StartBackground(t, bg, svc)
 		check := func(when string, want ...string) {
 			t.Helper()
 			synctest.Wait()
@@ -789,7 +790,7 @@ func TestScheduledSync(t *testing.T) {
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			src := src()
 			src.Gate = make(chan struct{})
-			var logs testenv.LockedBuffer
+			var logs testutil.LockedBuffer
 			_, check := startScheduled(t, pool, src, &logs)
 
 			check("启动时", "schedule running")
@@ -870,8 +871,8 @@ func TestNoScheduleWithoutSource(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, nil, testutil.Static(hourly()), bg, testenv.Logger(t))
-		testenv.StartBackground(t, bg, svc)
+		svc := service.NewSyncService(pool, nil, testutil.Static(hourly()), bg, testutil.Logger(t))
+		testutil.StartBackground(t, bg, svc)
 
 		time.Sleep(3 * time.Hour)
 		synctest.Wait()
@@ -892,8 +893,8 @@ func TestSyncInterruptedOnShutdown(t *testing.T) {
 			Gate: make(chan struct{}),
 		}
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(settings.Defaults().Sync), bg, testenv.Logger(t))
-		stop := testenv.StartBackground(t, bg, svc)
+		svc := service.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(settings.Defaults().Sync), bg, testutil.Logger(t))
+		stop := testutil.StartBackground(t, bg, svc)
 		id := testenv.TriggerSync(t, svc)
 		src.Gate <- struct{}{}
 		synctest.Wait()
@@ -1101,10 +1102,10 @@ func TestScheduledSyncHotReload(t *testing.T) {
 			enableFakeJellyfin(t, env.Settings)
 
 			bg := background.NewManager()
-			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, bg, testenv.Logger(t))
+			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, bg, testutil.Logger(t))
 			env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { svc.Wake() })
 			env.Settings.Subscribe(settingssvc.GroupCatalogSource, func(settingssvc.Snapshot) { svc.Wake() })
-			testenv.StartBackground(t, bg, svc)
+			testutil.StartBackground(t, bg, svc)
 
 			// 初始 interval=0 关闭：推进 2 小时不应触发
 			time.Sleep(2 * time.Hour)
@@ -1144,12 +1145,12 @@ func TestScheduledSyncHotReload(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var logs testenv.LockedBuffer
+			var logs testutil.LockedBuffer
 			bg := background.NewManager()
-			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, bg, testenv.SlogTo(&logs))
+			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, bg, testutil.SlogTo(&logs))
 			env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { svc.Wake() })
 			env.Settings.Subscribe(settingssvc.GroupCatalogSource, func(settingssvc.Snapshot) { svc.Wake() })
-			testenv.StartBackground(t, bg, svc)
+			testutil.StartBackground(t, bg, svc)
 
 			time.Sleep(3 * time.Hour)
 			checkRuns(t, svc, "无目录源休眠 3 小时")
@@ -1183,10 +1184,10 @@ func TestScheduledSyncHotReload(t *testing.T) {
 			src := newItemSrc()
 			src.Gate = make(chan struct{})
 			bg := background.NewManager()
-			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, src), env.Settings.Sync, bg, testenv.Logger(t))
+			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, src), env.Settings.Sync, bg, testutil.Logger(t))
 			env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { svc.Wake() })
 			env.Settings.Subscribe(settingssvc.GroupCatalogSource, func(settingssvc.Snapshot) { svc.Wake() })
-			testenv.StartBackground(t, bg, svc)
+			testutil.StartBackground(t, bg, svc)
 
 			// 定时同步 #1 正在进行中（停在 Gate 上）
 			checkRuns(t, svc, "定时同步进行中", "schedule running")
@@ -1233,10 +1234,10 @@ func TestScheduledSyncHotReload(t *testing.T) {
 		t.Parallel()
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			env := testenv.NewWithPool(t, pool)
-			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, env.Background, testenv.Logger(t))
+			svc := service.NewSyncService(pool, dynamicFakeCatalogSource(env.Settings, newItemSrc()), env.Settings.Sync, env.Background, testutil.Logger(t))
 			env.Settings.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { svc.Wake() })
 			env.Settings.Subscribe(settingssvc.GroupCatalogSource, func(settingssvc.Snapshot) { svc.Wake() })
-			testenv.StartBackground(t, env.Background, env.Settings, svc)
+			testutil.StartBackground(t, env.Background, env.Settings, svc)
 
 			// 1. 模拟另一实例直接 SQL 写入非零间隔但无目录源：推进 5 分钟安全休眠
 			if _, err := pool.Exec(t.Context(), `UPDATE sync_settings SET interval_ms = $1, updated_at = now() WHERE id = 1`, (2 * time.Hour).Milliseconds()); err != nil {
@@ -1273,8 +1274,8 @@ func TestSyncKeepRunsLiveUpdate(t *testing.T) {
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		env := testenv.NewWithPool(t, pool)
 		bg := background.NewManager()
-		svc := service.NewSyncService(pool, testutil.Static[catalog.Source](&testenv.FakeCatalog{}), env.Settings.Sync, bg, testenv.Logger(t))
-		testenv.StartBackground(t, bg, svc)
+		svc := service.NewSyncService(pool, testutil.Static[catalog.Source](&testenv.FakeCatalog{}), env.Settings.Sync, bg, testutil.Logger(t))
+		testutil.StartBackground(t, bg, svc)
 
 		for range 5 {
 			testenv.SyncOnce(t, svc)

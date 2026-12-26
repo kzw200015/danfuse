@@ -15,8 +15,13 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/server"
 
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
@@ -24,8 +29,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/danmaku/bilifmt"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -46,7 +49,7 @@ func exportServer(t *testing.T, pool *pgxpool.Pool, logs io.Writer) *server.Serv
 // 同时给出 ASCII 的 filename 兜底（非 ASCII 字符换成 _）与 RFC 5987 的 filename*（UTF-8，百分号编码）。
 func TestExportBinding(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	if _, err := pool.Exec(t.Context(), `UPDATE bindings SET title = 'Tom''s (v2)' WHERE id = 4`); err != nil {
 		t.Fatal(err)
@@ -91,7 +94,7 @@ func TestExportBinding(t *testing.T) {
 
 func TestExportBindingErrors(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	assertAPIErrors(t, exportServer(t, pool, nil), []apiError{
 		{http.MethodGet, "/api/bindings/0/export", "", http.StatusBadRequest, "绑定 ID 不合法"},
@@ -104,7 +107,7 @@ func TestExportBindingErrors(t *testing.T) {
 // zip 里有哪些文件、目录结构是 service 的规则，由 service 的测试覆盖。
 func TestExportZip(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	srv := exportServer(t, pool, nil)
 
@@ -138,7 +141,7 @@ func TestExportZip(t *testing.T) {
 
 func TestExportEpisodeErrors(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	assertAPIErrors(t, exportServer(t, pool, nil), []apiError{
 		{http.MethodGet, "/api/episodes/0/export", "", http.StatusBadRequest, "集 ID 不合法"},
@@ -172,7 +175,7 @@ func (*breakingTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryE
 // 再读第 2 集（集 1）的绑定 1 的弹幕时数据库连接断开。
 func TestExportSeasonAbort(t *testing.T) {
 	t.Parallel()
-	cfg := dbtest.Config(t)
+	cfg := testenv.DB.Config(t)
 	cfg.ConnConfig.Tracer = &breakingTracer{query: "ListDanmakuByBinding", n: 2}
 	pool := dbtest.Open(t, cfg)
 	seedCatalog(t, pool)
@@ -186,7 +189,7 @@ func TestExportSeasonAbort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logs testenv.LockedBuffer
+	var logs testutil.LockedBuffer
 	ts := httptest.NewServer(exportServer(t, pool, &logs))
 	t.Cleanup(ts.Close)
 
@@ -222,7 +225,7 @@ func TestExportSeasonAbort(t *testing.T) {
 
 func TestExportSeasonErrors(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	assertAPIErrors(t, exportServer(t, pool, nil), []apiError{
 		{http.MethodGet, "/api/seasons/0/export", "", http.StatusBadRequest, "季 ID 不合法"},
@@ -235,7 +238,7 @@ func TestExportSeasonErrors(t *testing.T) {
 // TestExportBindingNonIntegerSourceID 验证非整数与多平台 source_id 经 GET /api/bindings/{id}/export 导出为确定性、合法的 B 站 XML。
 func TestExportBindingNonIntegerSourceID(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO bindings (episode_id, kind, title, danmaku_count, max_time_ms) VALUES

@@ -3,7 +3,7 @@ package bahamut
 import (
 	"testing"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/gokit/testutil"
 )
 
 type fakeResponse = testutil.FakeResponse
