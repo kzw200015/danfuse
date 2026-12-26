@@ -4,7 +4,7 @@ import (
 	"crypto/subtle"
 	"net/http"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
+	"github.com/kzw200015/gokit/httpx/request"
 )
 
 // RequireNoToken 挂载在 /dandanplay/api/v2：仅当实时令牌为空时放行，否则按路由不存在返回 404。

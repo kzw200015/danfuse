@@ -13,8 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/export/dao"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
 var (

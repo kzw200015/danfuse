@@ -7,11 +7,14 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
 
+	"github.com/kzw200015/gokit/database"
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
 
@@ -85,7 +88,7 @@ func (s *Service) createRemote(ctx, netCtx context.Context, episodeID int64, ada
 
 	var saved Saved
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(locks.LockStructure)); err != nil {
 			return err
 		}
 		var err error

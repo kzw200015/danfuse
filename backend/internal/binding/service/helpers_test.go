@@ -13,16 +13,17 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database/dbtest"
+
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
-func TestMain(m *testing.M) { dbtest.Main(m) }
+func TestMain(m *testing.M) { testenv.DB.Main(m) }
 
 // getBinding 读出库里的绑定（含子表信息）。
 func getBinding(t *testing.T, pool *pgxpool.Pool, id int64) dao.GetBindingRow {
@@ -157,7 +158,7 @@ var video = source.Fetched{
 // 测试结束时检查不变量（testenv.AssertInvariants）。
 func newBindingService(t *testing.T, adapter source.Adapter, logger *slog.Logger) (*service.Service, *pgxpool.Pool) {
 	t.Helper()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	testenv.SeedEpisodes(t, pool)
 	t.Cleanup(func() { testenv.AssertInvariants(t, pool) }) // 在关闭连接池之前
 	bg := background.NewManager()
@@ -192,11 +193,11 @@ func readDanmaku(t *testing.T, pool *pgxpool.Pool, bindingID int64) []danmaku.Da
 // assertNothingWritten 库里没有任何绑定、子表行、文件集和弹幕。
 func assertNothingWritten(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	bindings := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings`)
-	remotes := testenv.QueryInt(t, pool, `SELECT count(*) FROM binding_remotes`)
-	fileSources := testenv.QueryInt(t, pool, `SELECT count(*) FROM binding_file_sources`)
-	fileSets := testenv.QueryInt(t, pool, `SELECT count(*) FROM file_sets`)
-	rows := testenv.QueryInt(t, pool, `SELECT count(*) FROM danmaku`)
+	bindings := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings`)
+	remotes := dbtest.QueryInt(t, pool, `SELECT count(*) FROM binding_remotes`)
+	fileSources := dbtest.QueryInt(t, pool, `SELECT count(*) FROM binding_file_sources`)
+	fileSets := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`)
+	rows := dbtest.QueryInt(t, pool, `SELECT count(*) FROM danmaku`)
 	if bindings != 0 || remotes != 0 || fileSources != 0 || fileSets != 0 || rows != 0 {
 		t.Errorf("库里有 bindings=%d remotes=%d fileSources=%d fileSets=%d danmaku=%d，want 全为 0",
 			bindings, remotes, fileSources, fileSets, rows)

@@ -10,22 +10,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestMain(m *testing.M) {
-	dbtest.Main(m)
+	testenv.DB.Main(m)
 }
 
 func TestMigrationLeavesNewSettingsTablesEmpty(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 
 	// 模拟 -migrate-only：只执行数据库结构迁移后，11 张新建系统设置表必须为 0 行，
 	// 既有 ch_convert_settings 保留原样（1 行，mode = 'follow'）。
@@ -42,11 +45,11 @@ func TestMigrationLeavesNewSettingsTablesEmpty(t *testing.T) {
 		"source_animeko_settings",
 		"source_dandanplay_settings",
 	} {
-		if n := testenv.QueryInt(t, pool, "SELECT count(*) FROM "+table); n != 0 {
+		if n := dbtest.QueryInt(t, pool, "SELECT count(*) FROM "+table); n != 0 {
 			t.Errorf("freshly migrated table %s has %d rows, want 0", table, n)
 		}
 	}
-	if n := testenv.QueryInt(t, pool, "SELECT count(*) FROM ch_convert_settings"); n != 1 {
+	if n := dbtest.QueryInt(t, pool, "SELECT count(*) FROM ch_convert_settings"); n != 1 {
 		t.Errorf("ch_convert_settings has %d rows, want 1", n)
 	}
 	testenv.AssertInvariants(t, pool)
@@ -54,10 +57,10 @@ func TestMigrationLeavesNewSettingsTablesEmpty(t *testing.T) {
 
 func TestBootstrapEmptyDBWritesDefaults(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
-	var logBuf testenv.LockedBuffer
+	pool := testenv.DB.Pool(t)
+	var logBuf testutil.LockedBuffer
 	defaults := settings.Defaults()
-	got, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.SlogTo(&logBuf))
+	got, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testutil.SlogTo(&logBuf))
 	if err != nil {
 		t.Fatalf("Bootstrap() error = %v", err)
 	}
@@ -81,7 +84,7 @@ func TestBootstrapEmptyDBWritesDefaults(t *testing.T) {
 }
 
 func TestBootstrapMigratesLegacyConfigAndPreservesChConvert(t *testing.T) {
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 
 	// 模拟老用户此前已在管理界面修改过简繁转换策略
 	if _, err := pool.Exec(t.Context(), `UPDATE ch_convert_settings SET mode = 'simplified' WHERE id = 1`); err != nil {
@@ -150,8 +153,8 @@ danmaku_file:
 		t.Fatalf("settings.LoadLegacy() error = %v", err)
 	}
 
-	var logBuf testenv.LockedBuffer
-	got, err := settingssvc.Bootstrap(t.Context(), pool, cfg, testenv.SlogTo(&logBuf))
+	var logBuf testutil.LockedBuffer
+	got, err := settingssvc.Bootstrap(t.Context(), pool, cfg, testutil.SlogTo(&logBuf))
 	if err != nil {
 		t.Fatalf("Bootstrap() error = %v", err)
 	}
@@ -201,13 +204,13 @@ danmaku_file:
 
 func TestBootstrapSyncIntervalDecoupledFromCatalogSource(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 
 	cfg := settings.Defaults()
 	cfg.CatalogSource.Kind = ""
 	cfg.Sync.Interval = 12 * time.Hour
 
-	snap, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testenv.Logger(t))
+	snap, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testutil.Logger(t))
 	if err != nil {
 		t.Fatalf("Bootstrap() error = %v", err)
 	}
@@ -222,24 +225,24 @@ func TestBootstrapSyncIntervalDecoupledFromCatalogSource(t *testing.T) {
 
 func TestBootstrapFirstRunFailsFastOnInvalidLegacyConfig(t *testing.T) {
 	t.Run("残缺 Jellyfin 配置首次迁库 fail-fast", func(t *testing.T) {
-		pool := dbtest.Pool(t)
+		pool := testenv.DB.Pool(t)
 
 		cfg := settings.Defaults()
 		cfg.CatalogSource.Kind = settings.KindJellyfin
 		// 缺少 url / api_key / libraries
 
-		_, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testenv.Logger(t))
+		_, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testutil.Logger(t))
 		if err == nil || !strings.Contains(err.Error(), "catalog_source.jellyfin.url") {
 			t.Fatalf("Bootstrap() err = %v, want containing catalog_source.jellyfin.url", err)
 		}
-		if n := testenv.QueryInt(t, pool, "SELECT count(*) FROM catalog_source_settings"); n != 0 {
+		if n := dbtest.QueryInt(t, pool, "SELECT count(*) FROM catalog_source_settings"); n != 0 {
 			t.Errorf("catalog_source_settings has %d rows after failed bootstrap, want 0", n)
 		}
 		testenv.AssertInvariants(t, pool)
 	})
 
 	t.Run("环境变量语法错误首次迁库 fail-fast", func(t *testing.T) {
-		pool := dbtest.Pool(t)
+		pool := testenv.DB.Pool(t)
 		t.Setenv("DANFUSE_DATABASE_DSN", "postgres://localhost/danfuse")
 		t.Setenv("DANFUSE_SYNC_INTERVAL", "not-a-duration")
 
@@ -247,13 +250,13 @@ func TestBootstrapFirstRunFailsFastOnInvalidLegacyConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load() unexpected error = %v", err)
 		}
-		if _, err := settingssvc.Bootstrap(t.Context(), pool, cfg, testenv.Logger(t)); err == nil || !strings.Contains(err.Error(), "sync") {
+		if _, err := settingssvc.Bootstrap(t.Context(), pool, cfg, testutil.Logger(t)); err == nil || !strings.Contains(err.Error(), "sync") {
 			t.Fatalf("Bootstrap() err = %v, want sync decode error", err)
 		}
 	})
 
 	t.Run("非法代理地址首次迁库 fail-fast 且不泄露密码", func(t *testing.T) {
-		pool := dbtest.Pool(t)
+		pool := testenv.DB.Pool(t)
 		const secret = "top_secret_proxy_pass"
 		t.Setenv("DANFUSE_DATABASE_DSN", "postgres://localhost/danfuse")
 		t.Setenv("DANFUSE_SOURCES_BAHAMUT_PROXY", "ftp://user:"+secret+"@proxy.example.com:21")
@@ -262,7 +265,7 @@ func TestBootstrapFirstRunFailsFastOnInvalidLegacyConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load() unexpected error = %v", err)
 		}
-		_, err = settingssvc.Bootstrap(t.Context(), pool, cfg, testenv.Logger(t))
+		_, err = settingssvc.Bootstrap(t.Context(), pool, cfg, testutil.Logger(t))
 		if err == nil || !strings.Contains(err.Error(), "sources.bahamut.proxy") {
 			t.Fatalf("Bootstrap() err = %v, want sources.bahamut.proxy error", err)
 		}
@@ -270,14 +273,14 @@ func TestBootstrapFirstRunFailsFastOnInvalidLegacyConfig(t *testing.T) {
 			t.Errorf("error leaked proxy secret: %v", err)
 		}
 		// 靠后组校验失败不应留下前面组已写入的半迁移状态
-		if n := testenv.QueryInt(t, pool, "SELECT count(*) FROM dandanplay_settings"); n != 0 {
+		if n := dbtest.QueryInt(t, pool, "SELECT count(*) FROM dandanplay_settings"); n != 0 {
 			t.Errorf("dandanplay_settings has %d rows after failed bootstrap, want 0", n)
 		}
 	})
 }
 
 func TestBootstrapExistingRowsIgnoreBrokenLegacyAndWarnOnceWithoutSecrets(t *testing.T) {
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 
 	// 第一次初始化：写入有效初始设置
 	initial := settings.Defaults()
@@ -293,7 +296,7 @@ func TestBootstrapExistingRowsIgnoreBrokenLegacyAndWarnOnceWithoutSecrets(t *tes
 		},
 	}
 	initial.Sync = settings.Sync{Interval: 24 * time.Hour, KeepRuns: 20}
-	wantSnapshot, err := settingssvc.Bootstrap(t.Context(), pool, &initial, testenv.Logger(t))
+	wantSnapshot, err := settingssvc.Bootstrap(t.Context(), pool, &initial, testutil.Logger(t))
 	if err != nil {
 		t.Fatalf("initial Bootstrap() error = %v", err)
 	}
@@ -319,7 +322,7 @@ func TestBootstrapExistingRowsIgnoreBrokenLegacyAndWarnOnceWithoutSecrets(t *tes
 		t.Fatalf("Load() with broken legacy config should succeed, got %v", err)
 	}
 
-	var logBuf testenv.LockedBuffer
+	var logBuf testutil.LockedBuffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	gotSnapshot, err := settingssvc.Bootstrap(t.Context(), pool, reloadedCfg, logger)
 	if err != nil {
@@ -367,13 +370,13 @@ func TestBootstrapExistingRowsIgnoreBrokenLegacyAndWarnOnceWithoutSecrets(t *tes
 
 func TestBootstrapPerTableIndependenceAndChConvertFallback(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 
 	// 先初始化自定义设置
 	custom := settings.Defaults()
 	custom.Sync.KeepRuns = 42
 	custom.Sources.Animeko.RateLimit = 750 * time.Millisecond
-	if _, err := settingssvc.Bootstrap(t.Context(), pool, &custom, testenv.Logger(t)); err != nil {
+	if _, err := settingssvc.Bootstrap(t.Context(), pool, &custom, testutil.Logger(t)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -383,7 +386,7 @@ func TestBootstrapPerTableIndependenceAndChConvertFallback(t *testing.T) {
 	}
 
 	defaults := settings.Defaults()
-	snap, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.Logger(t))
+	snap, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testutil.Logger(t))
 	if err != nil {
 		t.Fatalf("Bootstrap() error = %v", err)
 	}
@@ -404,7 +407,7 @@ func TestBootstrapPerTableIndependenceAndChConvertFallback(t *testing.T) {
 
 func TestBootstrapConcurrentIdempotent(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 
 	// 混合多个并发实例（一部分启用 Jellyfin、一部分不启用），验证咨询锁与 ON CONFLICT DO NOTHING 幂等无冲突
 	const workers = 8
@@ -432,7 +435,7 @@ func TestBootstrapConcurrentIdempotent(t *testing.T) {
 			cfg.Sync.KeepRuns = int32(10 + idx)
 
 			<-ready
-			_, err := settingssvc.Bootstrap(context.Background(), pool, &cfg, testenv.Logger(t))
+			_, err := settingssvc.Bootstrap(context.Background(), pool, &cfg, testutil.Logger(t))
 			errs <- err
 		}(i)
 	}
@@ -448,7 +451,7 @@ func TestBootstrapConcurrentIdempotent(t *testing.T) {
 
 	// 验证最终数据库完整可读且严格满足目录源主子表 1:1 不变量
 	defaults := settings.Defaults()
-	if _, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.Logger(t)); err != nil {
+	if _, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testutil.Logger(t)); err != nil {
 		t.Fatalf("Bootstrap() after concurrent bootstrap error = %v", err)
 	}
 	testenv.AssertInvariants(t, pool)
@@ -456,7 +459,7 @@ func TestBootstrapConcurrentIdempotent(t *testing.T) {
 
 func TestSchemaConstraintsAndCascade(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	now := time.Now()
 
 	// 1. 复合外键级联删除：删除 catalog_source_settings 行自动级联删除 catalog_source_jellyfin_settings
@@ -472,7 +475,7 @@ func TestSchemaConstraintsAndCascade(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `DELETE FROM catalog_source_settings WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM catalog_source_jellyfin_settings`); n != 0 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM catalog_source_jellyfin_settings`); n != 0 {
 		t.Errorf("cascade delete left %d jellyfin rows, want 0", n)
 	}
 

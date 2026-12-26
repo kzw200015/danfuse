@@ -7,12 +7,15 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -36,7 +39,7 @@ type fetchEnv struct {
 	settings       *settingssvc.Service
 	bindings       *service.Service
 	scheduledFetch *service.ScheduledFetchService
-	logs           testenv.LockedBuffer // 服务的日志，同时写进测试输出
+	logs           testutil.LockedBuffer // 服务的日志，同时写进测试输出
 }
 
 // newFetchEnv 在 synctest 气泡里调用，pool 是气泡里新建的连接池。
@@ -49,7 +52,7 @@ func newFetchEnvWithRule(t *testing.T, pool *pgxpool.Pool, initial settings.Sche
 	t.Helper()
 	testenv.SeedEpisodes(t, pool)
 	e := &fetchEnv{t: t, pool: pool}
-	logger := testenv.SlogTo(io.MultiWriter(t.Output(), &e.logs))
+	logger := testutil.SlogTo(io.MultiWriter(t.Output(), &e.logs))
 	cfg := settings.Defaults()
 	cfg.ScheduledFetch = initial
 	initialSnap, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, logger)
@@ -61,7 +64,7 @@ func newFetchEnvWithRule(t *testing.T, pool *pgxpool.Pool, initial settings.Sche
 	e.bindings = service.NewService(pool, source.NewRegistry(adapters...), bg, logger)
 	e.scheduledFetch = service.NewScheduledFetchService(pool, e.bindings, bg, e.settings.ScheduledFetch, logger)
 	e.settings.Subscribe(settingssvc.GroupScheduledFetch, func(settingssvc.Snapshot) { e.scheduledFetch.Wake() })
-	testenv.StartBackground(t, bg, e.settings, e.scheduledFetch)
+	testutil.StartBackground(t, bg, e.settings, e.scheduledFetch)
 	return e
 }
 

@@ -11,10 +11,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/database"
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/blockword/dao"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
 var (

@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/kzw200015/gokit/database"
+
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/dao"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 )
 
 // syncCatalog 列出目录源的清单，再一部剧一部剧地写入目录。每处理完一部剧（包括跳过的）写入一次进度。
@@ -125,7 +128,7 @@ func (s *SyncService) writeSeries(lease *database.Lease, series catalog.Series) 
 
 	var created createdCounts
 	err := lease.InTx(ctx, func(tx pgx.Tx) error {
-		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(database.LockStructure)); err != nil {
+		if err := database.AdvisoryLock(ctx, tx, database.LockShared, database.NewLockKey(locks.LockStructure)); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)

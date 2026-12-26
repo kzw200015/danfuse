@@ -5,10 +5,11 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 

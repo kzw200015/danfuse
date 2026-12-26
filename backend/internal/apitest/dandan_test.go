@@ -20,15 +20,15 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/health"
+	"github.com/kzw200015/gokit/server"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
-	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/server"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -96,7 +96,7 @@ func dandanServer(t *testing.T, pool *pgxpool.Pool, token string) *server.Server
 		}
 	}
 	return newServerWithOptions(app.Handlers{
-		Health: healthhandler.NewHandler(healthsvc.NewService(pool), log),
+		Health: health.NewHandler(pool, log),
 		Dandan: dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
 	}, log, server.Options{
 		PathRedactor: dandanhandler.NewPathRedactor(env.Settings.DandanplayToken).Redact,
@@ -107,7 +107,7 @@ func dandanServer(t *testing.T, pool *pgxpool.Pool, token string) *server.Server
 // 照这里的写法组合 dbtest.Config、syncCatalog、dbtest.Open 和 dandanServer，自己留着连接池。
 func newDandanServer(t *testing.T, token string, items ...catalog.Item) *server.Server {
 	t.Helper()
-	cfg := dbtest.Config(t)
+	cfg := testenv.DB.Config(t)
 	syncCatalog(t, cfg, items...)
 	return dandanServer(t, dbtest.Open(t, cfg), token)
 }
@@ -562,7 +562,7 @@ func TestBangumiResponse(t *testing.T) {
 // 绑定与弹幕在同步之外补写。
 func newCommentServer(t *testing.T) *server.Server {
 	t.Helper()
-	cfg := dbtest.Config(t)
+	cfg := testenv.DB.Config(t)
 	syncCatalog(t, cfg, pluginCatalog()...)
 	pool := dbtest.Open(t, cfg)
 	_, err := pool.Exec(t.Context(), `
@@ -719,7 +719,7 @@ func TestCommentResponse(t *testing.T) {
 // comment 接口按每条弹幕自带平台输出前缀并采用统一 UTF-8 cid 算法。
 func TestCommentSingleBindingMultiPlatform(t *testing.T) {
 	t.Parallel()
-	cfg := dbtest.Config(t)
+	cfg := testenv.DB.Config(t)
 	syncCatalog(t, cfg, pluginCatalog()...)
 	pool := dbtest.Open(t, cfg)
 	_, err := pool.Exec(t.Context(), `
@@ -1034,7 +1034,7 @@ func TestDandanIgnoresAppHeaders(t *testing.T) {
 func TestDandanServerError(t *testing.T) {
 	t.Parallel()
 	const token = "s3cret"
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	env := testenv.NewWithPool(t, pool, fakeAdapter{})
 	pool.Close() // 数据库不可用
 
@@ -1068,7 +1068,7 @@ func TestDandanServerError(t *testing.T) {
 			var logs bytes.Buffer
 			log := newJSONLogger(&logs)
 			srv := newServerWithOptions(app.Handlers{
-				Health: healthhandler.NewHandler(healthsvc.NewService(pool), log),
+				Health: health.NewHandler(pool, log),
 				Dandan: dandanhandler.NewHandler(env.Dandan, testutil.Static(token), log),
 			}, log, server.Options{
 				PathRedactor: dandanhandler.NewPathRedactor(testutil.Static(token)).Redact,

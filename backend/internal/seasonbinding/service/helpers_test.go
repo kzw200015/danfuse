@@ -8,16 +8,19 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database/dbtest"
+
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
@@ -26,7 +29,7 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
-func TestMain(m *testing.M) { dbtest.Main(m) }
+func TestMain(m *testing.M) { testenv.DB.Main(m) }
 
 // entry 合集里序号为 n 的条目，弹幕源名字为 name。
 func entry(name string, n int) source.CollectionItem {
@@ -63,9 +66,9 @@ type seasonEnv struct {
 	svc      *service.Service
 	// bindingSvc 与 svc 共用的 binding.Service，查看建出的绑定、写入文件夹的槽位用
 	bindingSvc *bindingsvc.Service
-	catalogSvc *catalogsvc.Service  // 真实目录服务入口，并发删季测试用
-	stop       func()               // 取消 Run 并等它返回
-	logs       testenv.LockedBuffer // 服务的日志，同时写进测试输出
+	catalogSvc *catalogsvc.Service   // 真实目录服务入口，并发删季测试用
+	stop       func()                // 取消 Run 并等它返回
+	logs       testutil.LockedBuffer // 服务的日志，同时写进测试输出
 }
 
 // testFollow 追更的时间规则，取配置项的默认值。
@@ -91,7 +94,7 @@ func newSeasonEnvWithFollow(t *testing.T, pool *pgxpool.Pool, initialFollow sett
 		t.Fatal(err)
 	}
 	e := &seasonEnv{t: t, pool: pool, adapters: adapters}
-	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
+	logger := testutil.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
 	cfg := settings.Defaults()
 	cfg.Follow = initialFollow
 	if _, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, logger); err != nil {
@@ -107,7 +110,7 @@ func newSeasonEnvWithFollow(t *testing.T, pool *pgxpool.Pool, initialFollow sett
 // start 构造新的 settings.Service 与 seasonbinding.Service 并在后台运行，像重启了服务。
 func (e *seasonEnv) start() {
 	sources := source.NewRegistry(e.adapters...)
-	logger := testenv.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
+	logger := testutil.SlogTo(io.MultiWriter(e.t.Output(), &e.logs))
 	defaults := settings.Defaults()
 	snap, err := settingssvc.Bootstrap(e.t.Context(), e.pool, &defaults, logger)
 	if err != nil {
@@ -119,7 +122,7 @@ func (e *seasonEnv) start() {
 	e.svc = service.NewService(e.pool, sources, e.bindingSvc, bg, e.settings.Follow, logger)
 	e.settings.Subscribe(settingssvc.GroupFollow, func(settingssvc.Snapshot) { e.svc.WakeFollow() })
 	e.catalogSvc = catalogsvc.NewService(e.pool, nil, e.bindingSvc, e.svc)
-	e.stop = testenv.StartBackground(e.t, bg, e.settings, e.svc)
+	e.stop = testutil.StartBackground(e.t, bg, e.settings, e.svc)
 }
 
 // addEpisode 在第 1 季里新建一集，建出时间为现在（假时间），返回集 ID。
@@ -254,7 +257,7 @@ func (e *seasonEnv) folder(labels []string, slots map[int]int) int64 {
 		if err != nil {
 			e.t.Fatal(err)
 		}
-		episodeID := testenv.QueryInt(e.t, e.pool, `SELECT id FROM episodes WHERE season_id = 1 AND number = $1`, number)
+		episodeID := dbtest.QueryInt(e.t, e.pool, `SELECT id FROM episodes WHERE season_id = 1 AND number = $1`, number)
 		err = testenv.InTx(e.t, e.pool, func(tx pgx.Tx) error {
 			return e.bindingSvc.CreateFileSlotInTx(e.t.Context(), tx, bindingsvc.FileSlot{
 				SeasonBindingID: id, EpisodeID: episodeID, FileSetID: fileSetIDs[i], Title: labels[i], Danmaku: items,

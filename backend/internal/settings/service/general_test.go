@@ -8,18 +8,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/testenv"
+
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
 func TestUpdateDandanplay(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	for _, token := range []string{"s3cret-._~1", "api", ""} {
@@ -49,7 +51,7 @@ func TestUpdateDandanplay(t *testing.T) {
 
 func TestUpdateChConvert(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	for _, policy := range []chconvert.Policy{
@@ -77,7 +79,7 @@ func TestUpdateChConvert(t *testing.T) {
 
 func TestUpdateSync(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	var notifyCount int
@@ -142,7 +144,7 @@ func TestUpdateSync(t *testing.T) {
 
 func TestUpdateFollow(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	var wakes atomic.Int32
@@ -195,7 +197,7 @@ func TestUpdateFollow(t *testing.T) {
 
 func TestUpdateScheduledFetch(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	var wakes atomic.Int32
@@ -249,7 +251,7 @@ func TestUpdateScheduledFetch(t *testing.T) {
 
 func TestUpdateDanmakuFile(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	want := settings.DanmakuFile{

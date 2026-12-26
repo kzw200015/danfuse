@@ -6,8 +6,9 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kzw200015/gokit/httpx/response"
+
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
 
 // matchRequest 官方 MatchRequest 里用到的字段。fileHash、fileSize、videoDuration 不用：目录里没有文件的 hash，只按文件名识别。

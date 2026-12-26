@@ -12,12 +12,12 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/health"
+	"github.com/kzw200015/gokit/server"
+
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
-	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
-	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/server"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -27,7 +27,7 @@ func syncServer(t *testing.T, pool *pgxpool.Pool, src catalog.Source) *server.Se
 	t.Helper()
 	svc := testenv.StartSync(t, pool, src)
 	return newServer(app.Handlers{
-		Health: healthhandler.NewHandler(healthsvc.NewService(pool), slog.New(slog.DiscardHandler)),
+		Health: health.NewHandler(pool, slog.New(slog.DiscardHandler)),
 		Sync:   cataloghandler.NewSyncHandler(svc),
 	}, nil)
 }

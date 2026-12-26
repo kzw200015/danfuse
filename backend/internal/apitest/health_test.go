@@ -7,10 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kzw200015/danfuse/backend/internal/testenv"
+
+	"github.com/kzw200015/gokit/health"
+
 	"github.com/kzw200015/danfuse/backend/internal/app"
-	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
-	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 )
 
 func TestHealthProbes(t *testing.T) {
@@ -28,12 +29,12 @@ func TestHealthProbes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			pool := dbtest.Pool(t)
+			pool := testenv.DB.Pool(t)
 			if tt.dbDown {
 				pool.Close()
 			}
 			srv := newServer(app.Handlers{
-				Health: healthhandler.NewHandler(healthsvc.NewService(pool), slog.New(slog.DiscardHandler)),
+				Health: health.NewHandler(pool, slog.New(slog.DiscardHandler)),
 			}, nil)
 
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.path, nil)

@@ -6,11 +6,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kzw200015/gokit/background"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -148,7 +151,7 @@ func TestScheduledFetchTieredAndConvergenceAndRateLimitBackoff(t *testing.T) {
 		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 			testenv.SeedEpisodes(t, pool)
 			src := &testenv.FakeCollector{Videos: testenv.FakeVideos("tier2", "tier3", "tier4")}
-			logger := testenv.Logger(t)
+			logger := testutil.Logger(t)
 			bg := background.NewManager()
 			bindings := service.NewService(pool, source.NewRegistry(src), bg, logger)
 			hugeRule := settings.ScheduledFetch{
@@ -157,7 +160,7 @@ func TestScheduledFetchTieredAndConvergenceAndRateLimitBackoff(t *testing.T) {
 				Window:   60 * 24 * time.Hour,
 			}
 			sf := service.NewScheduledFetchService(pool, bindings, bg, func() settings.ScheduledFetch { return hugeRule }, logger)
-			testenv.StartBackground(t, bg, sf)
+			testutil.StartBackground(t, bg, sf)
 
 			now := time.Now()
 			env := &fetchEnv{t: t, pool: pool}

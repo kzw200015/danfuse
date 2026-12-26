@@ -6,8 +6,9 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kzw200015/gokit/httpx/response"
+
 	"github.com/kzw200015/danfuse/backend/internal/dandan/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
 
 const (

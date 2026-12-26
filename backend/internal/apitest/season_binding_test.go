@@ -14,16 +14,21 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kzw200015/gokit/database"
+	"github.com/kzw200015/gokit/server"
+	"github.com/kzw200015/gokit/testutil"
 
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/server"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	"github.com/kzw200015/danfuse/backend/internal/source"
@@ -37,7 +42,7 @@ func seasonBindingServer(t *testing.T, pool *pgxpool.Pool, adapter source.Adapte
 	seedCatalog(t, pool)
 
 	env := testenv.NewWithPool(t, pool, adapter)
-	testenv.StartBackground(t, env.Background, env.SeasonBindings)
+	testutil.StartBackground(t, env.Background, env.SeasonBindings)
 
 	return newServer(app.Handlers{
 		Catalog:       cataloghandler.NewHandler(env.Catalog),
@@ -278,13 +283,13 @@ func TestCollectionPreviewAndSaveAPI(t *testing.T) {
 			t.Errorf("保存返回 mappingFrom = %s、emptySlots = %s", got["mappingFrom"], got["emptySlots"])
 		}
 		synctest.Wait()
-		bound := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings b JOIN binding_remotes br ON br.binding_id = b.id WHERE b.season_binding_id = 1 AND b.episode_id = 2 AND br.ref->>'name' = 's2'`)
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE season_binding_id = 1`); n != 1 || bound != 1 {
+		bound := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings b JOIN binding_remotes br ON br.binding_id = b.id WHERE b.season_binding_id = 1 AND b.episode_id = 2 AND br.ref->>'name' = 's2'`)
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE season_binding_id = 1`); n != 1 || bound != 1 {
 			t.Errorf("补建之后季绑定有 %d 个绑定、第 1 集上 s2 的 %d 个，want 1、1", n, bound)
 		}
 
 		// 保存时正在补建：409
-		lease, ok, err := database.TryLease(t.Context(), pool, slog.New(slog.DiscardHandler), database.LeaseSeasonBackfill(1))
+		lease, ok, err := database.TryLease(t.Context(), pool, slog.New(slog.DiscardHandler), locks.LeaseSeasonBackfill(1))
 		if err != nil || !ok {
 			t.Fatalf("TryLease = %v, %v", ok, err)
 		}
@@ -538,7 +543,7 @@ func TestFolderSeasonBindingAPIErrors(t *testing.T) {
 				t.Errorf("%s：message = %q, want %q", tt.name, message, tt.wantMessage)
 			}
 		}
-		if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM season_bindings`); n != 0 {
+		if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM season_bindings`); n != 0 {
 			t.Errorf("保存了 %d 个季绑定", n)
 		}
 
@@ -634,7 +639,7 @@ func TestSeasonBindingOffsetAPI(t *testing.T) {
 		}
 		env := testenv.NewWithPool(t, pool, src)
 		testenv.SeedEpisodes(t, pool)
-		testenv.StartBackground(t, env.Background, env.SeasonBindings)
+		testutil.StartBackground(t, env.Background, env.SeasonBindings)
 
 		srv := newServer(app.Handlers{
 			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, testutil.Static(uploadLimits)),
@@ -649,7 +654,7 @@ func TestSeasonBindingOffsetAPI(t *testing.T) {
 			t.Fatalf("create season binding: %s (%v)", createdData, err)
 		}
 		synctest.Wait()
-		if got := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE season_binding_id = $1`, created.ID); got != 2 {
+		if got := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE season_binding_id = $1`, created.ID); got != 2 {
 			t.Fatalf("补建槽位绑定数 = %d, want 2", got)
 		}
 
@@ -840,7 +845,7 @@ func TestSeasonBindingSearchAndDisambiguationAPI(t *testing.T) {
 			Videos: testenv.FakeVideos("dd1"),
 		}
 		env := testenv.NewWithPool(t, pool, animeko, dandan)
-		testenv.StartBackground(t, env.Background, env.SeasonBindings)
+		testutil.StartBackground(t, env.Background, env.SeasonBindings)
 		srv := newServer(app.Handlers{
 			SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, testutil.Static(uploadLimits)),
 		}, nil)

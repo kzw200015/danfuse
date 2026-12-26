@@ -9,10 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku/bilifmt"
 	"github.com/kzw200015/danfuse/backend/internal/export/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
@@ -124,7 +127,7 @@ func TestExportBindingFromSeasonBinding(t *testing.T) {
 	t.Parallel()
 	svc, pool := newService(t)
 	createFolderSeasonBinding(t, pool, testenv.Snapshot1("星海旅人/01.xml"))
-	id := testenv.QueryInt(t, pool, `SELECT id FROM bindings WHERE season_binding_id IS NOT NULL`)
+	id := dbtest.QueryInt(t, pool, `SELECT id FROM bindings WHERE season_binding_id IS NOT NULL`)
 
 	name, got := exportBinding(t, svc, id)
 

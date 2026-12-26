@@ -6,10 +6,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 )
 
 // uploadedFolder 上传的文件夹：文件夹名，与按路径分好、逐份解析过的条目（按第一次出现的顺序）。

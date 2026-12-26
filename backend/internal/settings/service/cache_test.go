@@ -9,12 +9,15 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database/dbtest"
+
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -23,7 +26,7 @@ import (
 // TestCacheCurrentImmutability 验证 Current() 返回切片副本，外部修改不污染内存快照。
 func TestCacheCurrentImmutability(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	key := "k1"
@@ -58,7 +61,7 @@ func TestCacheCurrentImmutability(t *testing.T) {
 //   - CatalogSource.Jellyfin.Libraries 切片内容或顺序变化能准确触发通知。
 func TestSubscribeDiffsPerGroupAndLibrariesSlice(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	var (
@@ -133,8 +136,8 @@ func TestSubscribeDiffsPerGroupAndLibrariesSlice(t *testing.T) {
 func TestPeriodicRefreshConvergesAndPreservesCacheOnError(t *testing.T) {
 	t.Parallel()
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
-		var logs testenv.LockedBuffer
-		logger := testenv.SlogTo(&logs)
+		var logs testutil.LockedBuffer
+		logger := testutil.SlogTo(&logs)
 		defaults := settings.Defaults()
 		initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, logger)
 		if err != nil {
@@ -148,7 +151,7 @@ func TestPeriodicRefreshConvergesAndPreservesCacheOnError(t *testing.T) {
 		svc.Subscribe(settingssvc.GroupChConvert, func(settingssvc.Snapshot) { chNotifies.Add(1) })
 		svc.Subscribe(settingssvc.GroupSync, func(settingssvc.Snapshot) { syncNotifies.Add(1) })
 
-		testenv.StartBackground(t, bg, svc)
+		testutil.StartBackground(t, bg, svc)
 
 		// 1. 模拟另一实例直接 SQL 修改 token 与 ch_convert
 		if _, err := pool.Exec(t.Context(), `
@@ -203,7 +206,7 @@ func TestPeriodicRefreshConvergesAndPreservesCacheOnError(t *testing.T) {
 
 		bg2 := background.NewManager()
 		errSvc2 := settingssvc.NewService(closedPool, bg2, svc.Current(), nil, logger)
-		testenv.StartBackground(t, bg2, errSvc2)
+		testutil.StartBackground(t, bg2, errSvc2)
 
 		time.Sleep(settingssvc.RefreshInterval)
 		synctest.Wait()
@@ -226,7 +229,7 @@ func TestPeriodicRefreshConvergesAndPreservesCacheOnError(t *testing.T) {
 // 最终内存快照与数据库真值完全一致。
 func TestConcurrentUpdateAndRefreshLinearizable(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	var wg sync.WaitGroup
@@ -266,7 +269,7 @@ func TestConcurrentUpdateAndRefreshLinearizable(t *testing.T) {
 // 回调内调用 Current() / Snapshot() 不会与写锁或缓存锁发生死锁。
 func TestSubscribeCallbackReentryDoesNotDeadlock(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	var seenToken string

@@ -81,7 +81,7 @@
 
 - 合集保存时，事务里只做删除，新建和替换交给紧接着的后台补建。
 - 替换是删掉旧的绑定、新建一个，同一个事务里先 `DeleteSlotsInTx` 再 `CreateRemoteSlotInTx` / `CreateFileSlotInTx`，不挪动原来的绑定，新绑定的偏移归零。
-- 加锁：业务短写事务统一使用 `internal/infra/database` 的语义化事务级咨询锁，遵循全项目唯一偏序 `Structure (Shared / Exclusive) → SeasonBinding(id) → Binding(id)`：
+- 加锁：业务短写事务统一使用 `gokit/database` 的语义化事务级咨询锁（命名空间集中在 `internal/locks`），遵循全项目唯一偏序 `Structure (Shared / Exclusive) → SeasonBinding(id) → Binding(id)`：
   - 创建季绑定、批量改偏移、合集补建保存列表或新建槽位持 `LockStructureShared`（日常写入彼此完全并发），再按需持 `LockSeasonBinding(id)`；
   - 保存合集/文件夹表单、文件夹立即补建、删除季绑定、合集补建替换已有槽位（涉及删槽位或级联删绑定及回收 `file_sets`）持 `LockStructureExclusive` → `LockSeasonBinding(id)`，排空在途子写入并与目录删除统一排队，杜绝死锁。
 - `binding.Service` 给季绑定与目录领域的事务内方法在 `binding/service/season_slot.go`。调用方开事务并已持对应事务级咨询锁，这些方法只做存在性检查与纯读写：

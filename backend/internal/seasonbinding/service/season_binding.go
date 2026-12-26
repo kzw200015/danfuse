@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
 
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/seasonbinding/dao"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 )
@@ -18,7 +20,7 @@ import (
 // 不请求平台：合集的条目是上次列出的结果，按季绑定现在的集号规则编号。不存在时返回 404。
 func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
 	row, err := s.q.GetSeasonBindingSummary(ctx, dao.GetSeasonBindingSummaryParams{
-		ID: id, LeasePrefix: database.LeaseSeasonBackfillPrefix,
+		ID: id, LeasePrefix: locks.LeaseSeasonBackfillPrefix,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -95,7 +97,7 @@ func countPending(items []Item) int32 {
 // ListBySeries 一部剧的全部季绑定（不含条目表，两种季绑定都在内），按季 ID 分组，组内按创建顺序。剧详情用。
 func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][]View, error) {
 	rows, err := s.q.ListSeasonBindingSummariesBySeries(ctx, dao.ListSeasonBindingSummariesBySeriesParams{
-		SeriesID: seriesID, LeasePrefix: database.LeaseSeasonBackfillPrefix,
+		SeriesID: seriesID, LeasePrefix: locks.LeaseSeasonBackfillPrefix,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list season bindings of series %d: %w", seriesID, err)

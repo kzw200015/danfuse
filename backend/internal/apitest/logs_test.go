@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/kzw200015/gokit/logger"
+	"github.com/kzw200015/gokit/logger/loghandler"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/app"
-	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
-	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
-	logshandler "github.com/kzw200015/danfuse/backend/internal/logs/handler"
 )
 
 func TestLogsAPI(t *testing.T) {
@@ -19,8 +19,7 @@ func TestLogsAPI(t *testing.T) {
 	buf := logger.NewBuffer(3, slog.LevelInfo)
 	log := slog.New(logger.NewContextHandler(buf.Handler()))
 	srv := newServer(app.Handlers{
-		Health: healthhandler.NewHandler(nil, log),
-		Logs:   logshandler.NewHandler(buf),
+		Logs: loghandler.New(buf),
 	}, log)
 
 	// 初始为空时返回空数组 []，且请求 /api/logs 本身不写入请求日志（防止轮询自我刷屏）

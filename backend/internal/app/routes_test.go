@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,32 +12,36 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/kzw200015/gokit/health"
+	"github.com/kzw200015/gokit/httpx/apierr"
+	"github.com/kzw200015/gokit/logger"
+	"github.com/kzw200015/gokit/server"
+	"github.com/kzw200015/gokit/testutil"
+
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
-	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
-	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
-	"github.com/kzw200015/danfuse/backend/internal/infra/server"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 )
+
+type noopPinger struct{}
+
+func (noopPinger) Ping(context.Context) error { return nil }
 
 func TestRoutesRegistration(t *testing.T) {
 	t.Parallel()
 
 	discard := slog.New(slog.DiscardHandler)
 	h := Handlers{
-		Health:    healthhandler.NewHandler(nil, discard),
+		Health:    health.NewHandler(noopPinger{}, discard),
 		Settings:  settingshandler.NewHandler(nil, nil),
 		Catalog:   cataloghandler.NewHandler(nil),
 		BlockWord: blockwordhandler.NewHandler(nil),
 	}
-	srv := server.New(config.Server{}, discard, h.Mounts(0), server.Options{SkipLogPaths: SkipLogPaths()})
+	srv := server.New(server.Config{}, discard, h.Mounts(0), server.Options{SkipLogPaths: SkipLogPaths()})
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/livez", nil))
@@ -54,9 +59,9 @@ func TestRoutesRegistration(t *testing.T) {
 
 	// 部分装配时未提供的 handler 对应路由跳过注册，返回 404
 	partialHandlers := Handlers{
-		Health: healthhandler.NewHandler(nil, discard),
+		Health: health.NewHandler(noopPinger{}, discard),
 	}
-	partial := server.New(config.Server{}, discard, partialHandlers.Mounts(0), server.Options{SkipLogPaths: SkipLogPaths()})
+	partial := server.New(server.Config{}, discard, partialHandlers.Mounts(0), server.Options{SkipLogPaths: SkipLogPaths()})
 	for _, path := range []string{"/api/series", "/api/settings", "/api/logs", "/api/blocked-words", "/dandanplay/api/v2/related/1"} {
 		rec = httptest.NewRecorder()
 		partial.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
@@ -71,7 +76,7 @@ func TestRoutesRegistration(t *testing.T) {
 func TestRouteWithInnerGroupReturns404WithoutMiddleware(t *testing.T) {
 	t.Parallel()
 
-	srv := server.New(config.Server{}, slog.New(slog.DiscardHandler), []server.Mount{{
+	srv := server.New(server.Config{}, slog.New(slog.DiscardHandler), []server.Mount{{
 		Prefix: "/api",
 		Register: func(api chi.Router, s *server.Server) {
 			authMW := s.Middleware(func(w http.ResponseWriter, r *http.Request, next http.Handler) error {
@@ -125,7 +130,7 @@ func TestBodyLimitAndUploadBypass(t *testing.T) {
 		Binding:       bindinghandler.NewHandler(nil, testutil.Static(settings.Defaults().DanmakuFile)),
 		Dandan:        dandanhandler.NewHandler(nil, testutil.Static(""), discard),
 	}
-	srv := server.New(config.Server{}, discard, h.Mounts(16), server.Options{SkipLogPaths: SkipLogPaths()})
+	srv := server.New(server.Config{}, discard, h.Mounts(16), server.Options{SkipLogPaths: SkipLogPaths()})
 
 	oversized := `{"text":"this payload exceeds 16 bytes"}`
 
@@ -174,10 +179,10 @@ func TestBackendPrefixesAutoDetectedWithFrontend(t *testing.T) {
 	ui := fstest.MapFS{"index.html": {Data: []byte(indexHTML)}}
 	discard := slog.New(slog.DiscardHandler)
 	h := Handlers{
-		Health: healthhandler.NewHandler(nil, discard),
+		Health: health.NewHandler(noopPinger{}, discard),
 		Dandan: dandanhandler.NewHandler(nil, testutil.Static(""), discard),
 	}
-	srv := server.New(config.Server{}, discard, h.Mounts(0), server.Options{
+	srv := server.New(server.Config{}, discard, h.Mounts(0), server.Options{
 		UI:           ui,
 		SkipLogPaths: SkipLogPaths(),
 	})
@@ -207,7 +212,7 @@ func TestDandanServerOptionsTokenAndRedaction(t *testing.T) {
 	h := Handlers{
 		Dandan: dandanhandler.NewHandler(nil, testutil.Static(token), log),
 	}
-	srv := server.New(config.Server{}, log, h.Mounts(0), server.Options{
+	srv := server.New(server.Config{}, log, h.Mounts(0), server.Options{
 		SkipLogPaths: SkipLogPaths(),
 		PathRedactor: dandanhandler.NewPathRedactor(testutil.Static(token)).Redact,
 	})

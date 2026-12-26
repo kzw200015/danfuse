@@ -5,9 +5,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/kzw200015/gokit/httpx/request"
+	"github.com/kzw200015/gokit/httpx/response"
+
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/request"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/response"
 )
 
 // maxBindingTitleLen 独立文件绑定标题的字符上限。

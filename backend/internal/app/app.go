@@ -8,6 +8,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/health"
+	"github.com/kzw200015/gokit/logger"
+	"github.com/kzw200015/gokit/logger/loghandler"
+	"github.com/kzw200015/gokit/server"
+
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
@@ -15,17 +21,11 @@ import (
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/jellyfin"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
+	"github.com/kzw200015/danfuse/backend/internal/config"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	dandansvc "github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
 	exportsvc "github.com/kzw200015/danfuse/backend/internal/export/service"
-	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
-	healthsvc "github.com/kzw200015/danfuse/backend/internal/health/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
-	"github.com/kzw200015/danfuse/backend/internal/infra/logger"
-	"github.com/kzw200015/danfuse/backend/internal/infra/server"
-	logshandler "github.com/kzw200015/danfuse/backend/internal/logs/handler"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
@@ -73,7 +73,7 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 	redactor := dandanhandler.NewPathRedactor(settings.DandanplayToken)
 
 	handlers := Handlers{
-		Health:        healthhandler.NewHandler(healthsvc.NewService(pool), log),
+		Health:        health.NewHandler(pool, log),
 		Settings:      settingshandler.NewHandler(settings, sources),
 		Sources:       sourcehandler.NewHandler(sources),
 		Catalog:       cataloghandler.NewHandler(catalogs),
@@ -85,7 +85,7 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 		Dandan:        dandanhandler.NewHandler(dandans, settings.DandanplayToken, log),
 	}
 	if logBuf != nil {
-		handlers.Logs = logshandler.NewHandler(logBuf)
+		handlers.Logs = loghandler.New(logBuf)
 	}
 	return &App{
 		server: server.New(cfg.Server, log, handlers.Mounts(cfg.Server.MaxBodyBytes), server.Options{

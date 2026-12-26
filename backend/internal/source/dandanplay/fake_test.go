@@ -3,7 +3,8 @@ package dandanplay
 import (
 	"testing"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 

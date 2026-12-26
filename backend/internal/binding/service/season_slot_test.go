@@ -7,12 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+
 	"github.com/jackc/pgx/v5"
+
+	"github.com/kzw200015/gokit/testutil"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -29,7 +32,7 @@ func remoteSlot(sb, episodeID int64, name string) service.RemoteSlot {
 // 集已被删除时 ErrEpisodeGone，都什么都不写；删除槽位连同弹幕删掉，别的槽位不动。建出的绑定不能单独删除（409），偏移照常能改。
 func TestRemoteSlot(t *testing.T) {
 	t.Parallel()
-	svc, pool := newBindingService(t, &fakeAdapter{sources: map[string]source.Fetched{"m": video}}, testenv.Logger(t))
+	svc, pool := newBindingService(t, &fakeAdapter{sources: map[string]source.Fetched{"m": video}}, testutil.Logger(t))
 	sb := testenv.InsertCollectionSeasonBinding(t, pool, 1, "s", 1, 1)
 	other := testenv.InsertCollectionSeasonBinding(t, pool, 1, "t", 1, 1)
 
@@ -85,7 +88,7 @@ func TestRemoteSlot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recover in tx: %v", err)
 	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings`); n != 2 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings`); n != 2 {
 		t.Errorf("有 %d 个绑定，want 2（无孤儿主表行）", n)
 	}
 
@@ -105,9 +108,9 @@ func TestRemoteSlot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DeleteSlotsInTx: %v", err)
 	}
-	got := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE id = $1`, b.Binding.ID)
-	rows := testenv.QueryInt(t, pool, `SELECT count(*) FROM danmaku WHERE binding_id = $1`, b.Binding.ID)
-	left := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE id = $1 OR season_binding_id = $2`, manual.ID, other)
+	got := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE id = $1`, b.Binding.ID)
+	rows := dbtest.QueryInt(t, pool, `SELECT count(*) FROM danmaku WHERE binding_id = $1`, b.Binding.ID)
+	left := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE id = $1 OR season_binding_id = $2`, manual.ID, other)
 	if got != 0 || rows != 0 || left != 2 {
 		t.Errorf("删除槽位之后：绑定 %d 个、弹幕 %d 条、手动绑定和别的季绑定的槽位 %d 个，want 0、0、2", got, rows, left)
 	}
@@ -117,7 +120,7 @@ func TestRemoteSlot(t *testing.T) {
 // 查看文件、重新解析通过 file_set_id 读文件。不能单独删除、追加文件（409）。集已被删除时 ErrEpisodeGone。
 func TestFileSlot(t *testing.T) {
 	t.Parallel()
-	svc, pool := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+	svc, pool := newBindingService(t, &fakeAdapter{}, testutil.Logger(t))
 	sb, fileSetIDs := testenv.InsertFolderSeasonBinding(t, pool, 1, "星海旅人", 1, 1,
 		testenv.FolderEntry{Label: "第1话", Files: []danmakufile.File{snapshot1, snapshot2}})
 	parsed, err := danmakufile.ParseAll([]danmakufile.File{snapshot1, snapshot2})
@@ -189,7 +192,7 @@ func TestFileSlot(t *testing.T) {
 // TestFileSetInTx 校验 CreateFileSetInTx 拒绝空文件切片，以及 DeleteFileSetsInTx 对空切片幂等、对未引用文件集正确回收。
 func TestFileSetInTx(t *testing.T) {
 	t.Parallel()
-	svc, pool := newBindingService(t, &fakeAdapter{}, testenv.Logger(t))
+	svc, pool := newBindingService(t, &fakeAdapter{}, testutil.Logger(t))
 
 	err := testenv.InTx(t, pool, func(tx pgx.Tx) error {
 		_, err := svc.CreateFileSetInTx(t.Context(), tx, nil, nil)

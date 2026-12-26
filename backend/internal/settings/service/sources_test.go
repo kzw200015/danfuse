@@ -8,17 +8,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/testenv"
+
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
 func TestUpdateSourceBilibili(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	// 1. 首次写入非空 SESSDATA（带首尾空白时自动 trim）与新限流/超时参数
@@ -173,7 +175,7 @@ func TestUpdateSourceBilibili(t *testing.T) {
 
 func TestUpdateSourceBahamut(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	// 1. 首次写入含账密代理（带首尾空白自动 trim）与限流/超时参数
@@ -338,7 +340,7 @@ func TestUpdateSourceBahamut(t *testing.T) {
 
 func TestUpdateSourceAnimeko(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	// 1. 写入新基地址（去首尾空白与末尾斜杠）、毫秒间隔与含账密代理
@@ -460,7 +462,7 @@ func TestUpdateSourceAnimeko(t *testing.T) {
 
 func TestUpdateSourceDandanplay(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	// 1. 首次写入 AppId、AppSecret、withRelated=false、自定义基地址、间隔与含账密代理

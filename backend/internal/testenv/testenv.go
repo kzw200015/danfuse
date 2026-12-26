@@ -1,22 +1,22 @@
 // Package testenv 测试用的环境：在 dbtest 的独立库上按 app.New 的依赖关系组装各领域的 service（New / NewWithPool），
 // 以及各领域的测试共用的辅助函数和假适配器：假目录源 FakeCatalog（catalog.go）、假源适配器 FakeCollector / FakeLinkAdapter（source.go）。
-// 与业务无关的断言在 testutil。用到数据库的测试包仍要在 TestMain 里调用 dbtest.Main(m)：
+// 与业务无关的断言与通用测试辅助在 gokit/testutil 与 gokit/database/dbtest。用到数据库的测试包在 TestMain 里调用 testenv.DB.Main(m)：
 //
 //	env := testenv.New(t, adapter)
 //	testenv.SeedEpisodes(t, env.Pool)
 package testenv
 
 import (
-	"bytes"
 	"context"
-	"io"
-	"log/slog"
-	"sync"
 	"testing"
 	"testing/synctest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/testutil"
 
 	bindingsvc "github.com/kzw200015/danfuse/backend/internal/binding/service"
 	blockwordsvc "github.com/kzw200015/danfuse/backend/internal/blockword/service"
@@ -24,14 +24,15 @@ import (
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
 	dandansvc "github.com/kzw200015/danfuse/backend/internal/dandan/service"
 	exportsvc "github.com/kzw200015/danfuse/backend/internal/export/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindingsvc "github.com/kzw200015/danfuse/backend/internal/seasonbinding/service"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/source"
+	"github.com/kzw200015/danfuse/backend/internal/testpg"
 )
+
+// DB danfuse 测试套件使用的共享模板库实例；需要数据库的测试包在 TestMain 调用 testenv.DB.Main(m)。
+var DB = dbtest.New(testpg.Config)
 
 // Env 按 app.New 的依赖关系组装好的各领域 service。常驻后台任务默认未注册，
 // 需要时在 synctest 气泡里调用 StartBackground 启动；测试结束时自动 Shutdown Background。
@@ -51,14 +52,14 @@ type Env struct {
 // 源适配器只注册 adapters；目录源是空的 FakeCatalog，只用来生成剧详情里的链接。
 func New(t testing.TB, adapters ...source.Adapter) *Env {
 	t.Helper()
-	return NewWithPool(t, dbtest.Pool(t), adapters...)
+	return NewWithPool(t, DB.Pool(t), adapters...)
 }
 
 // NewWithPool 用给定的连接池组装，例如在 testing/synctest 的气泡里新建的连接池。
 // 构造时以默认配置执行一次幂等的 Settings.Bootstrap，确保系统设置表已就绪。
 func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *Env {
 	t.Helper()
-	logger := Logger(t)
+	logger := testutil.Logger(t)
 	defaults := settings.Defaults()
 	initialSettings, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, logger)
 	if err != nil {
@@ -91,7 +92,7 @@ func NewWithPool(t testing.TB, pool *pgxpool.Pool, adapters ...source.Adapter) *
 // f 结束时检查不变量（AssertInvariants）。
 func SyncTest(t *testing.T, f func(t *testing.T, pool *pgxpool.Pool)) {
 	t.Helper()
-	cfg := dbtest.Config(t)
+	cfg := DB.Config(t)
 	synctest.Test(t, func(t *testing.T) {
 		pool := dbtest.Open(t, cfg)
 		f(t, pool)
@@ -232,32 +233,6 @@ func AssertInvariants(t testing.TB, pool *pgxpool.Pool) {
 	}
 }
 
-// StartBackground 依次调用 starters.Start 注册常驻任务并登记测试结束时的优雅停机，
-// 等启动初始化收尾后返回（要在 synctest 的气泡里调用）。
-// 返回的 stop 关闭后台管理器并等全部任务退出；测试结束时也会自动调用。
-func StartBackground(t testing.TB, bg *background.Manager, starters ...interface{ Start() error }) (stop func()) {
-	t.Helper()
-	stop = bg.Shutdown
-	t.Cleanup(stop) // 在关闭连接池之前
-	for _, s := range starters {
-		if err := s.Start(); err != nil {
-			t.Fatalf("start background service %T: %v", s, err)
-		}
-	}
-	synctest.Wait()
-	return stop
-}
-
-// Logger 日志写进测试输出，只在失败或 -v 时显示。
-func Logger(t testing.TB) *slog.Logger {
-	return SlogTo(t.Output())
-}
-
-// SlogTo 文本格式的日志写进 w。
-func SlogTo(w io.Writer) *slog.Logger {
-	return slog.New(slog.NewTextHandler(w, nil))
-}
-
 // SeedEpisodes 写入一部剧、一季、两集，集 ID 为 1、2。
 func SeedEpisodes(t testing.TB, pool *pgxpool.Pool) {
 	t.Helper()
@@ -268,32 +243,4 @@ func SeedEpisodes(t testing.TB, pool *pgxpool.Pool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-}
-
-// QueryInt 执行只返回一个整数的查询。
-func QueryInt(t testing.TB, pool *pgxpool.Pool, sql string, args ...any) int64 {
-	t.Helper()
-	var n int64
-	if err := pool.QueryRow(t.Context(), sql, args...).Scan(&n); err != nil {
-		t.Fatalf("%s: %v", sql, err)
-	}
-	return n
-}
-
-// LockedBuffer 可以在多个 goroutine 里写的日志缓冲。
-type LockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *LockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *LockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }

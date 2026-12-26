@@ -9,12 +9,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kzw200015/gokit/testutil"
+
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/kzw200015/gokit/database"
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -22,7 +27,7 @@ import (
 
 func TestUpdateCatalogSource(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	var changed atomic.Int32
@@ -146,7 +151,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 	if got.Kind != "" {
 		t.Errorf("Kind after disable = %q, want empty", got.Kind)
 	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM catalog_source_jellyfin_settings`); n != 0 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM catalog_source_jellyfin_settings`); n != 0 {
 		t.Errorf("jellyfin child rows after disable = %d, want 0", n)
 	}
 	testenv.AssertInvariants(t, pool)
@@ -168,7 +173,7 @@ func TestUpdateCatalogSource(t *testing.T) {
 
 func TestUpdateCatalogSourceValidationErrors(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc := newBootstrappedSettings(t, pool)
 
 	validKey := "valid-key"
@@ -259,9 +264,9 @@ func TestUpdateCatalogSourceValidationErrors(t *testing.T) {
 // 同实例经 updateMu 串行化，不发生死锁或外键冲突，且结束时严格满足主子表 1:1 不变量。
 func TestUpdateCatalogSourceConcurrentToggle(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	svc1 := newBootstrappedSettings(t, pool)
-	svc2 := settingssvc.NewService(pool, nil, svc1.Current(), nil, testenv.Logger(t))
+	svc2 := settingssvc.NewService(pool, nil, svc1.Current(), nil, testutil.Logger(t))
 
 	key := "concurrent-key"
 	enableInput := settingssvc.UpdateCatalogSourceInput{
@@ -278,7 +283,7 @@ func TestUpdateCatalogSourceConcurrentToggle(t *testing.T) {
 
 	// 1. 先持 LockCatalogSource 排他锁让两个实例的启用和停用同时在数据库锁上排队，释放后两者均成功且满足不变量
 	tx := dbtest.BeginTx(t, pool)
-	if err := database.AdvisoryLock(t.Context(), tx, database.LockExclusive, database.NewLockKey(database.LockCatalogSource)); err != nil {
+	if err := database.AdvisoryLock(t.Context(), tx, database.LockExclusive, database.NewLockKey(locks.LockCatalogSource)); err != nil {
 		t.Fatalf("acquire LockCatalogSource: %v", err)
 	}
 	errCh := make(chan error, 2)
@@ -324,13 +329,13 @@ func TestUpdateCatalogSourceConcurrentToggle(t *testing.T) {
 
 func TestTestCatalogSource(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 
 	var lastCfg settings.Jellyfin
 	var testerErr error
 	var testerLibs []catalog.Library
 	defaults := settings.Defaults()
-	snap, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testenv.Logger(t))
+	snap, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, testutil.Logger(t))
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
@@ -342,7 +347,7 @@ func TestTestCatalogSource(t *testing.T) {
 			}
 			return testerLibs, nil
 		},
-		testenv.Logger(t),
+		testutil.Logger(t),
 	)
 
 	// 1. 库里未配置且未传 apiKey：400

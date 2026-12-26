@@ -8,11 +8,11 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -45,7 +45,7 @@ func TestListDanmaku(t *testing.T) {
 		}
 	}
 	adapter := &fakeAdapter{sources: map[string]source.Fetched{"many": {Title: "很多弹幕", Duration: new(600), Danmaku: items}}}
-	svc, _ := newBindingService(t, adapter, testenv.Logger(t))
+	svc, _ := newBindingService(t, adapter, testutil.Logger(t))
 	b, err := svc.Create(t.Context(), 1, "fake/many")
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func listAllDanmaku(t *testing.T, svc *service.Service, id int64, fromMs *int32)
 
 func TestListDanmakuErrors(t *testing.T) {
 	t.Parallel()
-	svc, _ := newBindingService(t, &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}, testenv.Logger(t))
+	svc, _ := newBindingService(t, &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}, testutil.Logger(t))
 	id := createS1(t, svc)
 
 	_, err := svc.ListDanmaku(t.Context(), 99, nil, "", "")
@@ -171,14 +171,14 @@ func TestListDanmakuErrors(t *testing.T) {
 // EpisodeTracks 直接读取弹幕表上的 platform，不查源适配器注册表。
 func newDanmakuService(t *testing.T, sql string) *service.Service {
 	t.Helper()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	testenv.SeedEpisodes(t, pool)
 	if _, err := pool.Exec(t.Context(), sql); err != nil {
 		t.Fatal(err)
 	}
 	bg := background.NewManager()
 	t.Cleanup(bg.Shutdown)
-	return service.NewService(pool, source.NewRegistry(), bg, testenv.Logger(t))
+	return service.NewService(pool, source.NewRegistry(), bg, testutil.Logger(t))
 }
 
 // TestEpisodeTracks 一集各绑定的弹幕，合并后就是弹弹 API 的 comment（屏蔽词由 danmaku 的测试覆盖）。

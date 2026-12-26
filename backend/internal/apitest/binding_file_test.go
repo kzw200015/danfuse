@@ -9,10 +9,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/server"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/server"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
@@ -63,7 +64,7 @@ func sendMultipart(t *testing.T, srv *server.Server, method, target string, file
 
 func TestFileBinding(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	srv := catalogServer(t, pool)
 
@@ -118,7 +119,7 @@ func TestFileBinding(t *testing.T) {
 
 func TestFileBindingUploadErrors(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	srv := catalogServer(t, pool)
 
@@ -157,7 +158,7 @@ func TestFileBindingUploadErrors(t *testing.T) {
 			t.Errorf("%s：message = %q, want %q", tt.name, message, tt.wantMessage)
 		}
 	}
-	if n := testenv.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE kind = 'file'`); n != 0 {
+	if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE kind = 'file'`); n != 0 {
 		t.Errorf("建出了 %d 个用弹幕文件建的绑定", n)
 	}
 }

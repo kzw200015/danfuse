@@ -7,11 +7,14 @@ import (
 	"math"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database"
+
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
@@ -27,7 +30,7 @@ const scheduledFetchTaskID = "binding:scheduled-fetch"
 //
 // Start 向中心后台任务管理器注册常驻调度循环：同步读取内存中的最新规则，并订阅配置变更经 Wake 立即唤醒。
 // window == 0 时彻底休眠不启定时器；window > 0 时每隔 scheduledFetchScanInterval 扫描到期绑定并同步执行单轮拉取，
-// 天然保证同实例不重叠且不受配置热重载打断（多实例由 database.LeaseScheduledFetch 互斥）；
+// 天然保证同实例不重叠且不受配置热重载打断（多实例由 locks.LeaseScheduledFetch 互斥）；
 // 服务关闭时 Manager 取消循环 ctx 并等待在途拉取收尾。
 type ScheduledFetchService struct {
 	pool     *pgxpool.Pool // 拿定时拉取的租约
@@ -102,7 +105,7 @@ func (s *ScheduledFetchService) scan(ctx context.Context, rule settings.Schedule
 	if len(due) == 0 {
 		return
 	}
-	lease, ok, err := database.TryLease(ctx, s.pool, s.logger, database.LeaseScheduledFetch)
+	lease, ok, err := database.TryLease(ctx, s.pool, s.logger, locks.LeaseScheduledFetch)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.logger.ErrorContext(ctx, "acquire scheduled fetch lease failed", "error", err)

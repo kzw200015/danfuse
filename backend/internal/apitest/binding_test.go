@@ -13,20 +13,20 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
 
 func TestCreateBinding(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	srv := catalogServer(t, pool)
 
@@ -55,7 +55,7 @@ func TestCreateBinding(t *testing.T) {
 // TestCreateBindingNullableDurationAndSourceURL 验证远端绑定允许 duration=null 与 sourceUrl=null。
 func TestCreateBindingNullableDurationAndSourceURL(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	adapter := &testenv.FakeLinkAdapter{
 		AdapterID: "nodur",
@@ -86,7 +86,7 @@ func TestCreateBindingNullableDurationAndSourceURL(t *testing.T) {
 
 func TestCreateBindingFromTarget(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	searcher := &testenv.FakeSearcher{
 		AdapterID:   "dandanplay",
@@ -155,7 +155,7 @@ func TestCreateBindingFromTarget(t *testing.T) {
 
 func TestRefetchBinding(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO bindings (episode_id, kind, title) VALUES
@@ -211,7 +211,7 @@ func TestRefetchBinding(t *testing.T) {
 
 func TestUpdateBinding(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	srv := catalogServer(t, pool)
 
@@ -245,7 +245,7 @@ func TestUpdateBinding(t *testing.T) {
 
 func TestDeleteBinding(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	srv := catalogServer(t, pool)
 
@@ -264,7 +264,7 @@ func TestDeleteBinding(t *testing.T) {
 // 覆盖 platform/source_id 含下划线、Unicode 等特殊字符时的多页翻页不重不漏，以及非法游标严格返回 400。
 func TestListDanmakuPaginationAndCursorValidation(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO bindings (episode_id, kind, title, danmaku_count, max_time_ms)
@@ -368,7 +368,7 @@ func TestListDanmakuPaginationAndCursorValidation(t *testing.T) {
 // 建出的文件绑定的文件列表是条目的文件，没有加入时间。
 func TestBuiltBinding(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	testenv.InsertCollectionSeasonBinding(t, pool, 1, "s", 1, 1) // 季绑定 1
 	file := testenv.Snapshot1("01.xml")
@@ -470,7 +470,7 @@ func TestRefetchSeasonAPI(t *testing.T) {
 // 经弹弹 API 读取同一集弹幕时输出 [Animeko] 来源前缀与稳定的 UTF-8 UUID cid。
 func TestCreateAnimekoBindingAndDandanPrefix(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testenv.DB.Pool(t)
 	seedCatalog(t, pool)
 	adapter := &testenv.FakeLinkAdapter{
 		AdapterID:   "animeko",

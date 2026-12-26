@@ -6,15 +6,16 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 
+	"github.com/kzw200015/gokit/health"
+	"github.com/kzw200015/gokit/httpx/apierr"
+	"github.com/kzw200015/gokit/logger/loghandler"
+	"github.com/kzw200015/gokit/server"
+
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
 	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
-	healthhandler "github.com/kzw200015/danfuse/backend/internal/health/handler"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
-	"github.com/kzw200015/danfuse/backend/internal/infra/server"
-	logshandler "github.com/kzw200015/danfuse/backend/internal/logs/handler"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
 	sourcehandler "github.com/kzw200015/danfuse/backend/internal/source/handler"
@@ -30,10 +31,10 @@ const (
 
 // Handlers 汇集各业务领域的 HTTP handler；任一字段可为 nil（测试按需装配子集时跳过对应路由）。
 type Handlers struct {
-	Health        *healthhandler.Handler
+	Health        *health.Handler
 	Settings      *settingshandler.Handler
 	Sources       *sourcehandler.Handler
-	Logs          *logshandler.Handler
+	Logs          *loghandler.Handler
 	Catalog       *cataloghandler.Handler
 	Sync          *cataloghandler.SyncHandler
 	BlockWord     *blockwordhandler.Handler

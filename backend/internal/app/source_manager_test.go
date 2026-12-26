@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kzw200015/danfuse/backend/internal/infra/config"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
+	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/testutil"
+
+	"github.com/kzw200015/danfuse/backend/internal/config"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingssvc "github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
@@ -22,7 +23,7 @@ import (
 //  2. 外部实例直接改库后经 settings.Refresh 同样只替换变化源，其余 3 源保持复用。
 func TestSourceManagerRebuildsOnlyChangedSourceAndRefreshConverges(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testDB.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
 	defaults := settings.Defaults()
 	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, discard)
@@ -116,7 +117,7 @@ func TestSourceManagerRebuildsOnlyChangedSourceAndRefreshConverges(t *testing.T)
 
 func TestSourceManagerPreservesAdaptersWhenRefreshFails(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testDB.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
 	defaults := settings.Defaults()
 	initial, err := settingssvc.Bootstrap(t.Context(), pool, &defaults, discard)
@@ -155,7 +156,7 @@ func TestSourceManagerPreservesAdaptersWhenRefreshFails(t *testing.T) {
 // 在线更新与清空 B 站 SESSDATA 及限流超时后，响应与后续 GET /api/settings 立即反映最新配置与动态重建后的凭据状态。
 func TestAppNewBilibiliHotReload(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testDB.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
 	cfg := config.Defaults()
 	defaults := settings.Defaults()
@@ -223,7 +224,7 @@ func TestAppNewBilibiliHotReload(t *testing.T) {
 //  3. 更新无关源（动画疯）不重置弹弹play 已探活的 valid 健康态。
 func TestAppNewBahamutAnimekoDandanplayHotReload(t *testing.T) {
 	t.Parallel()
-	pool := dbtest.Pool(t)
+	pool := testDB.Pool(t)
 	discard := slog.New(slog.DiscardHandler)
 	cfg := config.Defaults()
 	defaults := settings.Defaults()

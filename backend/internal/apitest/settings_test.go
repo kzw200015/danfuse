@@ -14,6 +14,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/kzw200015/gokit/server"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
 	blockwordhandler "github.com/kzw200015/danfuse/backend/internal/blockword/handler"
@@ -21,9 +24,6 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
 	exporthandler "github.com/kzw200015/danfuse/backend/internal/export/handler"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database/dbtest"
-	"github.com/kzw200015/danfuse/backend/internal/infra/server"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	settingshandler "github.com/kzw200015/danfuse/backend/internal/settings/handler"
@@ -93,7 +93,7 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 
 	t.Run("默认空库完整结构化返回与源配置字段对齐", func(t *testing.T) {
 		t.Parallel()
-		pool := dbtest.Pool(t)
+		pool := testenv.DB.Pool(t)
 		cfg := settings.Defaults()
 		cfg.Sources.Bilibili.Sessdata = sessdata
 		cfg.Sources.Bahamut.Proxy = "http://127.0.0.1:7890"
@@ -101,11 +101,11 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 		cfg.Sources.Dandanplay.AppID = dandanAppID
 		cfg.Sources.Dandanplay.AppSecret = dandanAppSecret
 		cfg.Sources.Dandanplay.Proxy = "http://" + proxyUser + ":" + proxyPass + "@dd-proxy.example.com:8080"
-		initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testenv.Logger(t))
+		initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testutil.Logger(t))
 		if err != nil {
 			t.Fatalf("Bootstrap: %v", err)
 		}
-		svc := settingssvc.NewService(pool, nil, initial, nil, testenv.Logger(t))
+		svc := settingssvc.NewService(pool, nil, initial, nil, testutil.Logger(t))
 
 		srv := newServer(app.Handlers{
 			Settings: settingshandler.NewHandler(svc, source.NewRegistry(
@@ -207,7 +207,7 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 
 	t.Run("启用 Jellyfin 目录源与非整秒同步间隔时不泄露 API Key", func(t *testing.T) {
 		t.Parallel()
-		pool := dbtest.Pool(t)
+		pool := testenv.DB.Pool(t)
 		cfg := settings.Defaults()
 		cfg.Dandanplay.Token = "s3cret"
 		cfg.CatalogSource = settings.CatalogSource{
@@ -222,11 +222,11 @@ func TestSettingsGetAndRedaction(t *testing.T) {
 			},
 		}
 		cfg.Sync = settings.Sync{Interval: 1500 * time.Millisecond, KeepRuns: 35}
-		initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testenv.Logger(t))
+		initial, err := settingssvc.Bootstrap(t.Context(), pool, &cfg, testutil.Logger(t))
 		if err != nil {
 			t.Fatalf("Bootstrap: %v", err)
 		}
-		svc := settingssvc.NewService(pool, nil, initial, nil, testenv.Logger(t))
+		svc := settingssvc.NewService(pool, nil, initial, nil, testutil.Logger(t))
 
 		srv := newServer(app.Handlers{
 			Settings: settingshandler.NewHandler(svc, source.NewRegistry()),
@@ -329,7 +329,7 @@ func TestDandanTokenHotSwitchAndLogRedaction(t *testing.T) {
 	env := testenv.New(t)
 	testenv.SeedEpisodes(t, env.Pool)
 
-	var logs testenv.LockedBuffer
+	var logs testutil.LockedBuffer
 	log := newJSONLogger(&logs)
 	srv := newServerWithOptions(app.Handlers{
 		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry()),
@@ -402,7 +402,7 @@ func TestDandanTokenAndRedactionSurviveDBOutage(t *testing.T) {
 	}
 	env.Pool.Close()
 
-	var logs testenv.LockedBuffer
+	var logs testutil.LockedBuffer
 	log := newJSONLogger(&logs)
 	srv := newServerWithOptions(app.Handlers{
 		Dandan: dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, log),
@@ -990,7 +990,7 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 		credProxy = "socks5h://" + proxyUser + ":" + proxyPass + "@proxy.example.com:1080"
 	)
 	env := testenv.New(t)
-	var logs testenv.LockedBuffer
+	var logs testutil.LockedBuffer
 	log := newJSONLogger(&logs)
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry(
@@ -1097,7 +1097,7 @@ func TestSettingsSourceAnimekoAPI(t *testing.T) {
 		credProxy = "socks5://" + proxyUser + ":" + proxyPass + "@proxy.example.com:1080"
 	)
 	env := testenv.New(t)
-	var logs testenv.LockedBuffer
+	var logs testutil.LockedBuffer
 	log := newJSONLogger(&logs)
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry(
@@ -1182,7 +1182,7 @@ func TestSettingsSourceDandanplayAPI(t *testing.T) {
 		credProxy    = "http://" + proxyUser + ":" + proxyPass + "@dd-proxy.example.com:8080"
 	)
 	env := testenv.New(t)
-	var logs testenv.LockedBuffer
+	var logs testutil.LockedBuffer
 	log := newJSONLogger(&logs)
 	srv := newServer(app.Handlers{
 		Settings: settingshandler.NewHandler(env.Settings, source.NewRegistry(

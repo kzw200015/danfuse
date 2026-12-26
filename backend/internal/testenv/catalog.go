@@ -8,10 +8,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/testutil"
+
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	catalogsvc "github.com/kzw200015/danfuse/backend/internal/catalog/service"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/testutil"
 	"github.com/kzw200015/danfuse/backend/internal/naming"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
@@ -112,8 +113,8 @@ func Item(s *catalog.Series, warnings ...string) catalog.Item {
 func StartSync(t *testing.T, pool *pgxpool.Pool, src catalog.Source) *catalogsvc.SyncService {
 	t.Helper()
 	bg := background.NewManager()
-	svc := catalogsvc.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(settings.Defaults().Sync), bg, Logger(t))
-	StartBackground(t, bg, svc)
+	svc := catalogsvc.NewSyncService(pool, testutil.Static[catalog.Source](src), testutil.Static(settings.Defaults().Sync), bg, testutil.Logger(t))
+	testutil.StartBackground(t, bg, svc)
 	return svc
 }
 

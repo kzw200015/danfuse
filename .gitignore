@@ -9,3 +9,7 @@
 
 # compose.yaml 引用的敏感配置
 .env
+
+# Go 本地多模块联调工作区
+go.work
+go.work.sum

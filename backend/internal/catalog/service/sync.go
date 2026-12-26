@@ -8,14 +8,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kzw200015/danfuse/backend/internal/locks"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/database"
+	"github.com/kzw200015/gokit/httpx/apierr"
+
 	"github.com/kzw200015/danfuse/backend/internal/catalog"
 	"github.com/kzw200015/danfuse/backend/internal/catalog/dao"
-	"github.com/kzw200015/danfuse/backend/internal/infra/background"
-	"github.com/kzw200015/danfuse/backend/internal/infra/database"
-	"github.com/kzw200015/danfuse/backend/internal/infra/httpx/apierr"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 )
 
@@ -57,7 +60,7 @@ const syncScheduleTaskID = "catalog:sync:schedule"
 // 每次同步在独立的 goroutine 里执行，使用的是子任务独立的后台 ctx，不是 HTTP 请求的 ctx。
 // ctx 取消时这次同步记为 interrupted，Manager.Shutdown 等它写完记录再返回，之后 main 才关闭连接池。
 //
-// 互斥靠同步的租约（database.LeaseSync），多实例同样成立：每次同步持有租约直到结束，用租约的 ctx 执行，
+// 互斥靠同步的租约（locks.LeaseSync），多实例同样成立：每次同步持有租约直到结束，用租约的 ctx 执行，
 // 租约丢失时这次同步同样记为 interrupted。已有同步在跑时，定时的触发被丢弃、只记日志，手动的触发返回 409。
 type SyncService struct {
 	pool          *pgxpool.Pool // 开事务，拿同步的租约
@@ -318,7 +321,7 @@ func (s *SyncService) GetRun(ctx context.Context, id int64) (SyncRun, error) {
 // cleanupStale 启动时把残留的 running 改为 interrupted：拿得到同步的租约才清理（拿不到说明有同步正在跑），清理完释放。
 // 失败只记日志：之后每次同步拿到租约时还会再清理。
 func (s *SyncService) cleanupStale(ctx context.Context) {
-	lease, ok, err := database.TryLease(ctx, s.pool, s.logger, database.LeaseSync)
+	lease, ok, err := database.TryLease(ctx, s.pool, s.logger, locks.LeaseSync)
 	if err != nil {
 		s.logger.Error("clean up stale sync runs failed", "error", err)
 		return
@@ -417,7 +420,7 @@ func (s *SyncService) prepareScheduled(ctx context.Context) (*database.Lease, in
 
 // acquire 拿同步的租约；拿不到时返回 errSyncRunning。
 func (s *SyncService) acquire(ctx context.Context) (*database.Lease, error) {
-	lease, ok, err := database.TryLease(ctx, s.pool, s.logger, database.LeaseSync)
+	lease, ok, err := database.TryLease(ctx, s.pool, s.logger, locks.LeaseSync)
 	if err != nil {
 		return nil, fmt.Errorf("acquire sync lease: %w", err)
 	}
