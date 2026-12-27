@@ -11,11 +11,13 @@ import {
   lighthouse,
   mockCatalog,
   mockRootLayout,
+  mockViewport,
   picked,
   renderRoutes,
   seasonBinding,
   settings,
 } from '@/__tests__/utils'
+import { refetchSeasonBinding } from '@/api/bindings'
 import { ApiError } from '@/api/request'
 import {
   backfillSeasonBinding,
@@ -1829,4 +1831,169 @@ it('剧列表：追更中的剧带标记，可以只看追更中', async () => {
 
   fireEvent.click(toggle)
   expect(list.getByRole('link', { name: /长夜灯塔/ })).toBeInTheDocument()
+})
+
+describe('合集的季绑定批量重新拉取', () => {
+  it('文件夹季绑定与尚未建出远端绑定的合集季绑定不显示组合按钮；仅归属本季绑定的远端绑定参与计数', async () => {
+    // 季绑定 1 在集 110 有 1 个正常绑定，再在集 111 追加 1 个失效绑定，以及 1 个其他季绑定与 1 个手动绑定
+    season().seasonBindings.push(
+      seasonBinding(2, { title: '空合集季绑定', bindingCount: 0 }),
+      folderSeasonBinding(3, { title: '弹幕文件夹' }),
+    )
+    season().episodes[1]!.bindings.push(
+      binding(10, { seasonBindingId: 1, status: 'dead', title: '失效槽位' }),
+      binding(11, { seasonBindingId: null, status: 'dead', title: '手动失效绑定' }),
+    )
+
+    renderRoutes('/catalog/1/11')
+
+    // 0 绑定合集季绑定与文件夹季绑定不显示重新拉取组合按钮
+    const emptyCard = await card('空合集季绑定')
+    expect(emptyCard.queryByRole('button', { name: '重新拉取' })).not.toBeInTheDocument()
+    expect(emptyCard.queryByRole('button', { name: '更多重新拉取操作' })).not.toBeInTheDocument()
+
+    const folderCard = await card('弹幕文件夹')
+    expect(folderCard.queryByRole('button', { name: '重新拉取' })).not.toBeInTheDocument()
+    expect(folderCard.queryByRole('button', { name: '更多重新拉取操作' })).not.toBeInTheDocument()
+
+    // 季绑定 1 精确统计到 2 个远端绑定（含 1 个失效），不包含手动失效绑定
+    const sbCard = await card('星海旅人 第一季')
+    fireEvent.click(sbCard.getByRole('button', { name: '更多重新拉取操作' }))
+    expect(await screen.findByRole('menuitem', { name: '仅重试失效绑定（1）' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: '清空后重新拉取（2）' })).toBeInTheDocument()
+  })
+
+  it('无失效绑定时隐藏「仅重试失效绑定」；主按钮直发增量重拉，清空后重新拉取经风险确认框触发', async () => {
+    vi.mocked(refetchSeasonBinding)
+      .mockResolvedValueOnce({ queued: 1, running: true })
+      .mockResolvedValueOnce({ queued: 1, running: true })
+
+    renderRoutes('/catalog/1/11')
+    const sbCard = await card('星海旅人 第一季')
+
+    // 无失效绑定时隐藏「仅重试失效绑定」
+    fireEvent.click(sbCard.getByRole('button', { name: '更多重新拉取操作' }))
+    expect(await screen.findByRole('menuitem', { name: '清空后重新拉取（1）' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /仅重试失效绑定/ })).not.toBeInTheDocument()
+
+    // 点击「清空后重新拉取（1）」打开风险确认框，取消不发请求
+    fireEvent.click(screen.getByRole('menuitem', { name: '清空后重新拉取（1）' }))
+    const dialog = within(await screen.findByRole('alertdialog'))
+    expect(dialog.getByText(/1 个远端绑定/)).toBeInTheDocument()
+    expect(
+      dialog.getByText(/单条拉取失败时保留该绑定原有弹幕，不删除绑定也不改动偏移/),
+    ).toBeInTheDocument()
+    fireEvent.click(dialog.getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(refetchSeasonBinding).not.toHaveBeenCalled()
+
+    // 主按钮一键无确认框直发增量重拉
+    fireEvent.click(sbCard.getByRole('button', { name: '重新拉取' }))
+    await waitFor(() =>
+      expect(refetchSeasonBinding).toHaveBeenCalledWith(1, { scope: 'all', clear: false }),
+    )
+    expect(await screen.findByText('已在后台开始重新拉取 1 个远端绑定')).toBeInTheDocument()
+
+    // 确认清空后重新拉取
+    fireEvent.click(sbCard.getByRole('button', { name: '更多重新拉取操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '清空后重新拉取（1）' }))
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: '清空并重新拉取',
+      }),
+    )
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await waitFor(() =>
+      expect(refetchSeasonBinding).toHaveBeenCalledWith(1, { scope: 'all', clear: true }),
+    )
+    expect(await screen.findByText('已在后台开始清空并重新拉取 1 个远端绑定')).toBeInTheDocument()
+  })
+
+  it('存在失效绑定时可无确认框触发「仅重试失效绑定」；queued=0 时给出 info 提示', async () => {
+    season().episodes[0]!.bindings[0]!.status = 'dead'
+    vi.mocked(refetchSeasonBinding)
+      .mockResolvedValueOnce({ queued: 1, running: true })
+      .mockResolvedValueOnce({ queued: 0, running: false })
+
+    renderRoutes('/catalog/1/11')
+    const sbCard = await card('星海旅人 第一季')
+
+    fireEvent.click(sbCard.getByRole('button', { name: '更多重新拉取操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '仅重试失效绑定（1）' }))
+
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(refetchSeasonBinding).toHaveBeenCalledWith(1, { scope: 'dead', clear: false }),
+    )
+    expect(await screen.findByText('已在后台开始重新拉取 1 个远端绑定')).toBeInTheDocument()
+
+    fireEvent.click(sbCard.getByRole('button', { name: '重新拉取' }))
+    expect(await screen.findByText('这个季绑定没有可重新拉取的远端绑定')).toBeInTheDocument()
+  })
+
+  it('触发成功与 409 冲突均进入「重新拉取中 Ns」轮询态，禁用组合按钮但不阻塞编辑/补建/删除，结束后自动刷新剧详情', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.mocked(refetchSeasonBinding).mockImplementationOnce(async (id) => {
+      Object.assign(serverBinding(id), { refetching: true })
+      return { queued: 1, running: true }
+    })
+
+    renderRoutes('/catalog/1/11')
+    const sbCard = await card('星海旅人 第一季')
+
+    fireEvent.click(sbCard.getByRole('button', { name: '重新拉取' }))
+    expect(await sbCard.findByText(/^重新拉取中/)).toBeInTheDocument()
+    await advance(2000)
+    expect(sbCard.getByText('重新拉取中 2s')).toBeInTheDocument()
+
+    // 组合按钮禁用，但编辑、立即补建、删除均不阻塞
+    expect(sbCard.getByRole('button', { name: '重新拉取' })).toBeDisabled()
+    expect(sbCard.getByRole('button', { name: '更多重新拉取操作' })).toBeDisabled()
+    expect(sbCard.getByRole('button', { name: '编辑' })).toBeEnabled()
+    expect(sbCard.getByRole('button', { name: '立即补建' })).toBeEnabled()
+    expect(sbCard.getByRole('button', { name: '删除' })).toBeEnabled()
+
+    // 轮询结束（refetching -> false）后停止展示并自动刷新剧详情
+    const reloadsBefore = vi.mocked(getSeries).mock.calls.length
+    Object.assign(serverBinding(1), { refetching: false })
+    await advance(1000)
+    await waitFor(() => expect(sbCard.queryByText(/^重新拉取中/)).not.toBeInTheDocument())
+    await waitFor(() =>
+      expect(vi.mocked(getSeries).mock.calls.length).toBeGreaterThan(reloadsBefore),
+    )
+    expect(sbCard.getByRole('button', { name: '重新拉取' })).toBeEnabled()
+
+    // 另一标签页已在拉取导致 409 冲突：弹 toast 并立刻拉取详情进入轮询态
+    vi.mocked(refetchSeasonBinding).mockImplementationOnce(async (id) => {
+      Object.assign(serverBinding(id), { refetching: true })
+      throw new ApiError('这个季绑定正在批量重新拉取', 1, 409)
+    })
+    fireEvent.click(sbCard.getByRole('button', { name: '重新拉取' }))
+    expect(await screen.findByText('这个季绑定正在批量重新拉取')).toBeInTheDocument()
+    expect(await sbCard.findByText(/^重新拉取中/)).toBeInTheDocument()
+    expect(sbCard.queryByRole('alert')).not.toBeInTheDocument()
+
+    Object.assign(serverBinding(1), { refetching: false })
+    await advance(1000)
+    await waitFor(() => expect(sbCard.queryByText(/^重新拉取中/)).not.toBeInTheDocument())
+  })
+
+  it('进入页面时若后端已处于 refetching=true（如刷新浏览器或跨页返回），自动恢复展示重新拉取中与轮询；手机窄屏同样外露组合按钮', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockViewport('mobile')
+    Object.assign(serverBinding(1), { refetching: true })
+
+    renderRoutes('/catalog/1/11')
+    fireEvent.click(await screen.findByRole('tab', { name: '整季绑定' }))
+
+    const sbCard = await card('星海旅人 第一季')
+    expect(await sbCard.findByText(/^重新拉取中/)).toBeInTheDocument()
+    expect(sbCard.getByRole('button', { name: '重新拉取' })).toBeDisabled()
+    expect(sbCard.getByRole('button', { name: '更多重新拉取操作' })).toBeDisabled()
+
+    Object.assign(serverBinding(1), { refetching: false })
+    await advance(1000)
+    await waitFor(() => expect(sbCard.queryByText(/^重新拉取中/)).not.toBeInTheDocument())
+    expect(sbCard.getByRole('button', { name: '重新拉取' })).toBeEnabled()
+  })
 })

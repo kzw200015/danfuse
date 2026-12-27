@@ -39,7 +39,7 @@ export function useDefaultEpisodePatterns() {
   return useQuery(defaultEpisodePatternsOptions)
 }
 
-/** 正在补建时轮询详情的间隔 */
+/** 正在补建或批量重新拉取时轮询详情的间隔 */
 const pollInterval = 1000
 
 /** 合集正在补建（文件夹的写入当场完成，没有补建中） */
@@ -47,12 +47,23 @@ export function isRunning(sb: SeasonBinding | undefined) {
   return sb?.kind === 'collection' && sb.running
 }
 
+/** 合集正在批量重新拉取 */
+export function isRefetching(sb: SeasonBinding | undefined) {
+  return sb?.kind === 'collection' && sb.refetching
+}
+
+/** 合集正在后台执行补建或批量重新拉取 */
+export function isSeasonBindingBusy(sb: SeasonBinding | undefined) {
+  return isRunning(sb) || isRefetching(sb)
+}
+
 /**
- * 一个季绑定（两种都用）的详情与补建进度。binding 是剧详情里的这个季绑定（不含条目），summaryUpdatedAt 是剧详情取到的时间。
- * 详情在展开条目表时才取；合集正在补建时也取，并每秒轮询。返回的 view 是剧详情与详情里较新的那一份：
- * 补建进行中建出的绑定数等随轮询逐条更新；剧详情重新加载后显示正在补建（例如追更的定时检查开始了）时，重新取一次详情。
- * 补建结束（running 由 true 变为 false）后让剧详情失效，各集的绑定数随之更新。
- * refetch 立即取一次详情（没展开、没在补建时也取），显示正在补建时随即开始轮询。
+ * 一个季绑定（两种都用）的详情与后台运行进度。binding 是剧详情里的这个季绑定（不含条目），summaryUpdatedAt 是剧详情取到的时间。
+ * 详情在展开条目表，或合集正在补建 / 批量重新拉取时取，并在任一运行态为 true 时每秒轮询。
+ * 返回的 view 是剧详情与详情里较新的那一份：补建进行中建出的绑定数等随轮询逐条更新；
+ * 剧详情重新加载后显示正在补建或批量重新拉取时，重新取一次详情。
+ * 任一运行态（running 或 refetching）由 true 变为 false 后让剧详情失效，各集的绑定数与弹幕条数随之更新。
+ * refetch 立即取一次详情（没展开、没在运行时也取），显示正在补建或批量重新拉取时随即开始轮询。
  */
 export function useSeasonBinding(
   binding: SeasonBinding,
@@ -63,24 +74,29 @@ export function useSeasonBinding(
   const query = useQuery({
     queryKey: seasonBindingKeys.detail(binding.id),
     queryFn: () => getSeasonBinding(binding.id),
-    enabled: (q) => expanded || isRunning(binding) || isRunning(q.state.data),
-    refetchInterval: (q) => (isRunning(q.state.data) ? pollInterval : false),
+    enabled: (q) => expanded || isSeasonBindingBusy(binding) || isSeasonBindingBusy(q.state.data),
+    refetchInterval: (q) => (isSeasonBindingBusy(q.state.data) ? pollInterval : false),
   })
   const { refetch } = query
   const latest = query.data && query.dataUpdatedAt >= summaryUpdatedAt ? query.data : null
   const view: SeasonBinding = latest ?? binding
   const running = isRunning(view)
-  const summaryRunning = isRunning(binding)
+  const refetching = isRefetching(view)
+  const summaryBusy = isSeasonBindingBusy(binding)
 
   useEffect(() => {
-    if (summaryRunning) void refetch()
-  }, [summaryRunning, refetch])
+    if (summaryBusy) void refetch()
+  }, [summaryBusy, refetch])
 
   const wasRunning = useRef(running)
+  const wasRefetching = useRef(refetching)
   useEffect(() => {
-    if (wasRunning.current && !running) void reloadSeries()
+    const runningFinished = wasRunning.current && !running
+    const refetchingFinished = wasRefetching.current && !refetching
+    if (runningFinished || refetchingFinished) void reloadSeries()
     wasRunning.current = running
-  }, [running, reloadSeries])
+    wasRefetching.current = refetching
+  }, [running, refetching, reloadSeries])
 
   return { view, detail: query.data, error: query.error, refetch }
 }

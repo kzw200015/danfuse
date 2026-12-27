@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { refetchSeasonBinding, type SeasonBindingRefetchScope } from '@/api/bindings'
 import { isApiStatus } from '@/api/request'
 import {
   backfillSeasonBinding,
@@ -29,7 +30,12 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { useElapsed } from '@/hooks/use-elapsed'
-import { isRunning, useSeasonBinding, useWatchSeasonBinding } from '@/hooks/use-season-bindings'
+import {
+  isRefetching,
+  isRunning,
+  useSeasonBinding,
+  useWatchSeasonBinding,
+} from '@/hooks/use-season-bindings'
 import { useReloadSeries } from '@/hooks/use-series'
 import { useSettings } from '@/hooks/use-settings'
 import { followRuleText } from '@/lib/follow'
@@ -40,7 +46,14 @@ import { EditCollectionForm } from './CollectionForm'
 import { EditFolderForm } from './FolderForm'
 import { EpisodeStatusLink, ItemTable, itemStatusClass } from './PreviewTable'
 import { episodeText, itemStatusText, seasonBindingName } from './season-binding'
-import { OverflowMenu, RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
+import {
+  OverflowMenu,
+  RefetchSplitButton,
+  RelativeTime,
+  SourceLink,
+  StatusBadge,
+  useCatalogPath,
+} from './shared'
 
 const deadCollectionTip =
   '上次检查时合集已不存在或已下架；已经建出的绑定不受影响，追更开着时照常检查，恢复后自动变回正常'
@@ -71,11 +84,12 @@ export default function SeasonBindingCard({
   const [editing, setEditing] = useState(false)
   const [batchOffsetAnchor, setBatchOffsetAnchor] = useState<'button' | 'menu' | null>(null)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [clearRefetchConfirmOpen, setClearRefetchConfirmOpen] = useState(false)
   const moreButtonRef = useRef<HTMLButtonElement>(null)
   const [error, setError] = useState<string | null>(null)
   const clearError = () => setError(null)
   const showError = (e: Error) => setError(e.message)
-  // 显示剧详情与轮询到的详情里较新的那一份：补建进行中建出的绑定数等逐条更新
+  // 显示剧详情与轮询到的详情里较新的那一份：补建与批量重拉进度随轮询实时更新
   const {
     view,
     detail,
@@ -84,6 +98,8 @@ export default function SeasonBindingCard({
   } = useSeasonBinding(binding, summaryUpdatedAt, expanded)
   const running = isRunning(view)
   const elapsed = useElapsed(running)
+  const refetching = isRefetching(view)
+  const refetchElapsed = useElapsed(refetching)
   const watch = useWatchSeasonBinding()
   const reload = useReloadSeries()
 
@@ -114,6 +130,38 @@ export default function SeasonBindingCard({
       showError(e)
     },
   })
+  const batchRefetch = useMutation({
+    mutationFn: (opts: { scope: SeasonBindingRefetchScope; clear: boolean }) =>
+      refetchSeasonBinding(binding.id, opts),
+    onMutate: clearError,
+    onSuccess: async (res, opts) => {
+      if (res.queued === 0) {
+        toast.info(
+          opts.scope === 'dead'
+            ? '这个季绑定没有失效的远端绑定'
+            : '这个季绑定没有可重新拉取的远端绑定',
+        )
+        return
+      }
+      toast.success(
+        opts.clear
+          ? `已在后台开始清空并重新拉取 ${res.queued} 个远端绑定`
+          : `已在后台开始重新拉取 ${res.queued} 个远端绑定`,
+      )
+      if (res.running) {
+        await Promise.all([refetch(), reload()])
+      }
+    },
+    onError: async (e) => {
+      if (isApiStatus(e, 409)) {
+        toast.error(e.message)
+        // 正在批量重新拉取：取一次详情立即进入轮询态
+        await refetch()
+        return
+      }
+      showError(e)
+    },
+  })
   const remove = useMutation({
     mutationFn: () => deleteSeasonBinding(binding.id),
     onMutate: clearError,
@@ -136,6 +184,20 @@ export default function SeasonBindingCard({
   const pendingCount = collection?.pendingItemCount ?? 0
   const name = seasonBindingName(view)
   const n = view.bindingCount
+  const { remoteCount, deadCount } = useMemo(() => {
+    if (!collection) return { remoteCount: 0, deadCount: 0 }
+    let remote = 0
+    let deadRemote = 0
+    for (const ep of season.episodes) {
+      for (const b of ep.bindings) {
+        if (b.seasonBindingId !== view.id || b.kind !== 'remote') continue
+        remote++
+        if (b.status === 'dead') deadRemote++
+      }
+    }
+    return { remoteCount: remote, deadCount: deadRemote }
+  }, [collection, season.episodes, view.id])
+  const refetchDisabled = batchRefetch.isPending || refetching || busy
   return (
     <article aria-label={name} className="@container grid min-w-0 gap-2 rounded-lg border p-3">
       <div className="flex items-start gap-2">
@@ -226,6 +288,12 @@ export default function SeasonBindingCard({
             补建中 {elapsed}s
           </span>
         )}
+        {refetching && (
+          <span className="inline-flex items-center gap-1 text-foreground">
+            <Loader2Icon className="size-3 animate-spin" />
+            重新拉取中 {refetchElapsed}s
+          </span>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-1">
@@ -267,6 +335,32 @@ export default function SeasonBindingCard({
             立即补建
           </Button>
         </Tip>
+        {collection && remoteCount > 0 && (
+          <RefetchSplitButton
+            tip="对该季绑定建出的全部远端绑定增量重新拉取，只增不删"
+            loading={batchRefetch.isPending}
+            disabled={refetchDisabled}
+            onRefetch={() => batchRefetch.mutate({ scope: 'all', clear: false })}
+          >
+            {deadCount > 0 && (
+              <DropdownMenuItem
+                disabled={refetchDisabled}
+                onClick={() => batchRefetch.mutate({ scope: 'dead', clear: false })}
+              >
+                <RefreshCwIcon />
+                仅重试失效绑定（{deadCount}）
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem
+              variant="destructive"
+              disabled={refetchDisabled}
+              onClick={() => setClearRefetchConfirmOpen(true)}
+            >
+              <RefreshCwIcon />
+              清空后重新拉取（{remoteCount}）
+            </DropdownMenuItem>
+          </RefetchSplitButton>
+        )}
         <div className="ml-1 hidden border-l pl-1 @md:block">
           <Button
             variant="ghost"
@@ -306,6 +400,23 @@ export default function SeasonBindingCard({
         </OverflowMenu>
       </div>
 
+      {collection && (
+        <ConfirmDialog
+          open={clearRefetchConfirmOpen}
+          onOpenChange={setClearRefetchConfirmOpen}
+          title="清空后重新拉取这个季绑定？"
+          confirmLabel="清空并重新拉取"
+          onConfirm={() => batchRefetch.mutate({ scope: 'all', clear: true })}
+        >
+          <p>
+            将对该季绑定建出的 {remoteCount}{' '}
+            个远端绑定按顺序逐个先完整拉取一遍，成功后清空旧弹幕并写入新弹幕。
+          </p>
+          <p className="font-medium text-destructive">源上已经删除或不可用的弹幕可能会丢失。</p>
+          <p>单条拉取失败时保留该绑定原有弹幕，不删除绑定也不改动偏移。</p>
+        </ConfirmDialog>
+      )}
+
       <ConfirmDialog
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}
@@ -318,6 +429,7 @@ export default function SeasonBindingCard({
           {collection ? '' : '，上传的文件也一起删除'}，无法恢复。
         </p>
         {running && <p>正在进行的补建会随即停下。</p>}
+        {refetching && <p>正在进行的批量重新拉取会跳过已删除的绑定。</p>}
       </ConfirmDialog>
 
       {remove.isPending && (

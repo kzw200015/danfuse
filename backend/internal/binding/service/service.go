@@ -8,7 +8,7 @@
 //     CreateRemoteSlotInTx、CreateFileSlotInTx、DeleteSlotsInTx、SetSeasonBindingSlotOffsetsInTx、
 //     DeltaSeasonBindingSlotOffsetsInTx）；建出的绑定不能单独删除、追加文件；
 //   - scheduled_fetch.go：定时拉取；
-//   - season_refetch.go：按季批量重新拉取（按季租约防重入、按适配器具限流中止）。
+//   - season_binding_refetch.go：按季绑定批量重新拉取（按季绑定租约防重入、支持清空后重新拉取、按适配器遇限流中止）。
 package service
 
 import (
@@ -32,17 +32,18 @@ import (
 )
 
 var (
-	errSeasonNotFound        = apierr.ErrNotFound.WithMessage("季不存在")
-	errEpisodeNotFound       = apierr.ErrNotFound.WithMessage("集不存在")
-	errEpisodeDeleted        = apierr.ErrNotFound.WithMessage("这一集已被删除")
-	errBindingExists         = apierr.ErrConflict.WithMessage("这一集已经绑定过这个弹幕源")
-	errBindingNotFound       = apierr.ErrNotFound.WithMessage("绑定不存在")
-	errBindingDeleted        = apierr.ErrNotFound.WithMessage("绑定已被删除")
-	errNotRemoteBinding      = apierr.ErrBadRequest.WithMessage("用弹幕文件建的绑定不能重新拉取")
-	errSeasonRefetchRunning  = apierr.ErrConflict.WithMessage("这一季正在批量重新拉取")
-	errShuttingDown          = apierr.ErrServiceUnavailable.WithMessage("服务正在关闭")
-	errInvalidOffset         = apierr.ErrBadRequest.WithMessage("偏移须在正负一天以内")
-	errBatchOffsetOutOfRange = apierr.ErrBadRequest.WithMessage("批量叠加后部分绑定的偏移超出正负一天范围，未做修改")
+	errSeasonBindingNotFound       = apierr.ErrNotFound.WithMessage("季绑定不存在")
+	errNotCollectionSeasonBinding  = apierr.ErrBadRequest.WithMessage("文件夹的季绑定不能重新拉取")
+	errEpisodeNotFound             = apierr.ErrNotFound.WithMessage("集不存在")
+	errEpisodeDeleted              = apierr.ErrNotFound.WithMessage("这一集已被删除")
+	errBindingExists               = apierr.ErrConflict.WithMessage("这一集已经绑定过这个弹幕源")
+	errBindingNotFound             = apierr.ErrNotFound.WithMessage("绑定不存在")
+	errBindingDeleted              = apierr.ErrNotFound.WithMessage("绑定已被删除")
+	errNotRemoteBinding            = apierr.ErrBadRequest.WithMessage("用弹幕文件建的绑定不能重新拉取")
+	errSeasonBindingRefetchRunning = apierr.ErrConflict.WithMessage("这个季绑定正在批量重新拉取")
+	errShuttingDown                = apierr.ErrServiceUnavailable.WithMessage("服务正在关闭")
+	errInvalidOffset               = apierr.ErrBadRequest.WithMessage("偏移须在正负一天以内")
+	errBatchOffsetOutOfRange       = apierr.ErrBadRequest.WithMessage("批量叠加后部分绑定的偏移超出正负一天范围，未做修改")
 )
 
 // errBuiltBinding 季绑定建出的绑定不能单独删除、追加文件，title 是建出它的季绑定的名称。

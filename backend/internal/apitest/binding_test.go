@@ -13,13 +13,16 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/database/dbtest"
 	"github.com/kzw200015/gokit/testutil"
 
 	"github.com/kzw200015/danfuse/backend/internal/app"
 	bindinghandler "github.com/kzw200015/danfuse/backend/internal/binding/handler"
+	cataloghandler "github.com/kzw200015/danfuse/backend/internal/catalog/handler"
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
@@ -411,58 +414,352 @@ func TestBuiltBinding(t *testing.T) {
 	}
 }
 
-// TestRefetchSeasonAPI 验证 POST /api/seasons/{id}/refetch 的限流按源中止与单季租约并发 409。
-func TestRefetchSeasonAPI(t *testing.T) {
+// TestRefetchSeasonBindingAPI 验证 POST /api/season-bindings/{id}/refetch 的全部契约、
+// 精准归属（含空槽位隔离其他季绑定与单集手动绑定）、增量与清空后重新拉取落库语义、
+// 局部失败/失效容错、限流中止、跨领域 refetching 运行态、并发隔离与中途删除安全跳过。
+func TestRefetchSeasonBindingAPI(t *testing.T) {
 	t.Parallel()
-	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
-		src := &testenv.FakeCollector{
-			Videos: testenv.FakeVideos("v1", "v2"),
+
+	makeVideo := func(title string, ids ...string) source.Fetched {
+		list := make([]danmaku.Danmaku, len(ids))
+		for i, id := range ids {
+			list[i] = danmaku.Danmaku{
+				SourceID: id,
+				TimeMs:   int32((i + 1) * 1000),
+				Mode:     danmaku.ModeScroll,
+				Color:    0xFFFFFF,
+				Text:     "text-" + id,
+			}
 		}
-		env := testenv.NewWithPool(t, pool, src)
-		testenv.SeedEpisodes(t, pool)
-		_, err := pool.Exec(t.Context(), `
+		return source.Fetched{Title: title, Duration: new(1420), Danmaku: list}
+	}
+
+	insertSlot := func(t *testing.T, pool *pgxpool.Pool, episodeID int64, sbID *int64, adapter, name string, offsetMs int, dmIDs ...string) int64 {
+		t.Helper()
+		var bindingID int64
+		err := pool.QueryRow(t.Context(), `
 			WITH ins AS (
-				INSERT INTO bindings (episode_id, kind, title) VALUES
-					(1, 'remote', '弹幕源 v1'),
-					(2, 'remote', '弹幕源 v2')
-				RETURNING id, episode_id, title, created_at
+				INSERT INTO bindings (episode_id, season_binding_id, kind, title, offset_ms, danmaku_count, max_time_ms, content_version)
+				VALUES ($1, $2, 'remote', $3, $4, $5, $6, 1)
+				RETURNING id, episode_id, created_at
+			),
+			rem AS (
+				INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
+				SELECT id, episode_id, 'remote', $7, $8::jsonb, 1420, created_at, created_at FROM ins
 			)
-			INSERT INTO binding_remotes (binding_id, episode_id, kind, adapter, ref, duration, last_fetched_at, fetch_attempted_at)
-			SELECT id, episode_id, 'remote', 'fake',
-				CASE WHEN episode_id = 1 THEN '{"name":"v1"}'::jsonb ELSE '{"name":"v2"}'::jsonb END,
-				1420, created_at, created_at
-			FROM ins;`)
+			SELECT id FROM ins`,
+			episodeID, sbID, "标题 "+name, offsetMs, len(dmIDs), len(dmIDs)*1000, adapter, fmt.Sprintf(`{"name":%q}`, name),
+		).Scan(&bindingID)
+		if err != nil {
+			t.Fatalf("insert remote binding %s: %v", name, err)
+		}
+		for i, id := range dmIDs {
+			if _, err := pool.Exec(t.Context(), `
+				INSERT INTO danmaku (binding_id, platform, source_id, time_ms, mode, color, text)
+				VALUES ($1, '', $2, $3, 1, 16777215, $4)`,
+				bindingID, id, (i+1)*1000, "old-"+id); err != nil {
+				t.Fatalf("insert danmaku %s: %v", id, err)
+			}
+		}
+		return bindingID
+	}
+
+	readIDs := func(t *testing.T, pool *pgxpool.Pool, bindingID int64) []string {
+		t.Helper()
+		rows, err := pool.Query(t.Context(), `SELECT source_id FROM danmaku WHERE binding_id = $1 ORDER BY source_id`, bindingID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		srv := newServer(app.Handlers{
-			Binding: bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits)),
-		}, nil)
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, s)
+		}
+		return out
+	}
 
-		// 第 1 条限流后中止同平台剩余绑定，不拉 v2
-		src.SetFetchErrs(map[string]error{"v1": &source.Error{Kind: source.RateLimited, Message: "限流"}})
-		_, _, refetchData := call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusAccepted)
-		var refetchResp struct {
-			Queued  int  `json:"queued"`
-			Running bool `json:"running"`
-		}
-		if err := json.Unmarshal(refetchData, &refetchResp); err != nil || refetchResp.Queued != 2 || !refetchResp.Running {
-			t.Fatalf("season refetch response = %s (%v)", refetchData, err)
-		}
-		synctest.Wait()
-		if got := src.FetchedNames(); len(got) != 1 {
-			t.Errorf("遇限流后应中止该平台剩余绑定，实际拉取了 %v，want 1 次", got)
-		}
+	t.Run("契约、范围隔离、增量与清空后重新拉取、局部失败与限流", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			src := &testenv.FakeCollector{
+				Videos: map[string]source.Fetched{
+					"a1":     makeVideo("A1", "10", "20"),
+					"a2":     makeVideo("A2", "10", "20"),
+					"a3":     makeVideo("A3", "10", "20"),
+					"b1":     makeVideo("B1", "99"),
+					"manual": makeVideo("M1", "99"),
+				},
+			}
+			env := testenv.NewWithPool(t, pool, src)
+			t.Cleanup(func() { testenv.AssertInvariants(t, pool) })
+			testenv.SeedEpisodes(t, pool)
+			// 追加第 3 集作为空槽位所在集
+			var ep3 int64
+			if err := pool.QueryRow(t.Context(), `INSERT INTO episodes (season_id, number, title, duration) VALUES (1, 3, '第三集', 1420) RETURNING id`).Scan(&ep3); err != nil {
+				t.Fatal(err)
+			}
 
-		// 单季租约仍被占用时再次触发返回 409
-		src.SetFetchErrs(nil)
-		src.Gate()
-		call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusAccepted)
-		<-src.Started
-		call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusConflict)
-		close(src.Release)
-		<-src.Started
-		synctest.Wait()
+			sbA := testenv.InsertCollectionSeasonBinding(t, pool, 1, "colA", 1, 1)
+			sbEmpty := testenv.InsertCollectionSeasonBinding(t, pool, 1, "colEmpty", 1, 1)
+			sbB := testenv.InsertCollectionSeasonBinding(t, pool, 1, "colB", 1, 1)
+			sbFolder, _ := testenv.InsertFolderSeasonBinding(t, pool, 1, "dir", 1, 1, testenv.FolderEntry{
+				Label: "01",
+				Files: []danmakufile.File{danmakuXML("01.xml", "1")},
+			})
+
+			// sbA 建出 3 个绑定（含 ep3 的空槽位：collection_items 不含 ep3，但 binding 仍归属 sbA）
+			bA1 := insertSlot(t, pool, 1, &sbA, "fake", "a1", 1500, "10")
+			bA2 := insertSlot(t, pool, 2, &sbA, "fake", "a2", -500, "10")
+			bA3 := insertSlot(t, pool, ep3, &sbA, "fake", "a3", 0, "10")
+			// 同季另一季绑定 sbB 与单集手动绑定
+			bB1 := insertSlot(t, pool, 1, &sbB, "fake", "b1", 0, "1")
+			bManual := insertSlot(t, pool, 2, nil, "fake", "manual", 0, "1")
+
+			srv := newServer(app.Handlers{
+				Catalog:       cataloghandler.NewHandler(env.Catalog),
+				SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, testutil.Static(uploadLimits)),
+				Binding:       bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits)),
+			}, nil)
+
+			// 1. 旧接口彻底下线返回 404
+			call(t, srv, http.MethodPost, "/api/seasons/1/refetch", `{"scope":"all"}`, http.StatusNotFound)
+
+			// 2. 非法参数、文件夹季绑定、不存在季绑定
+			assertAPIErrors(t, srv, []apiError{
+				{http.MethodPost, "/api/season-bindings/abc/refetch", `{}`, http.StatusBadRequest, "季绑定 ID 不合法"},
+				{http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbA), `{"scope":"invalid"}`, http.StatusBadRequest, "scope 只能为 all 或 dead"},
+				{http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbFolder), `{}`, http.StatusBadRequest, "文件夹的季绑定不能重新拉取"},
+				{http.MethodPost, "/api/season-bindings/9999/refetch", `{}`, http.StatusNotFound, "季绑定不存在"},
+			})
+
+			// 3. 无符合条件绑定：返回 200 queued=0 running=false，不占租约
+			_, _, data := call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbEmpty), `{}`, http.StatusOK)
+			testutil.AssertJSON(t, data, `{"queued": 0, "running": false}`)
+			_, _, data = call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbA), `{"scope":"dead"}`, http.StatusOK)
+			testutil.AssertJSON(t, data, `{"queued": 0, "running": false}`)
+			if leases := dbtest.QueryInt(t, pool, `SELECT count(*) FROM leases`); leases != 0 {
+				t.Fatalf("无待拉取绑定不应占用租约，leases = %d", leases)
+			}
+
+			// 4. 增量重新拉取（{} 默认 scope=all, clear=false）：只覆盖 sbA 的 3 个绑定（含空槽位），只增不删
+			before := len(src.FetchedNames())
+			_, _, data = call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbA), `{}`, http.StatusAccepted)
+			testutil.AssertJSON(t, data, `{"queued": 3, "running": true}`)
+			synctest.Wait()
+
+			if diff := cmp.Diff([]string{"a1", "a2", "a3"}, src.FetchedNames()[before:]); diff != "" {
+				t.Errorf("增量重拉目标 (-want +got):\n%s", diff)
+			}
+			for _, id := range []int64{bA1, bA2, bA3} {
+				if diff := cmp.Diff([]string{"10", "20"}, readIDs(t, pool, id)); diff != "" {
+					t.Errorf("增量重拉绑定 %d 弹幕 (-want +got):\n%s", id, diff)
+				}
+			}
+			// sbB 与手动绑定未受影响
+			if diff := cmp.Diff([]string{"1"}, readIDs(t, pool, bB1)); diff != "" {
+				t.Errorf("同季其他季绑定 bB1 不应被修改:\n%s", diff)
+			}
+			if diff := cmp.Diff([]string{"1"}, readIDs(t, pool, bManual)); diff != "" {
+				t.Errorf("同季手动绑定 bManual 不应被修改:\n%s", diff)
+			}
+
+			// 5. 清空后重新拉取（clear=true）：a1 替换并递增版本且保留偏移，a2 NotFound 标失效且保留旧弹幕，a3 临时错误保留旧弹幕
+			src.SetVideo("a1", makeVideo("A1 新版", "30", "40"))
+			src.SetFetchErrs(map[string]error{
+				"a2": &source.Error{Kind: source.NotFound, Message: "源已失效"},
+				"a3": &source.Error{Kind: source.Upstream, Message: "上游超时"},
+			})
+			before = len(src.FetchedNames())
+			_, _, data = call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbA), `{"scope":"all","clear":true}`, http.StatusAccepted)
+			testutil.AssertJSON(t, data, `{"queued": 3, "running": true}`)
+			synctest.Wait()
+
+			if diff := cmp.Diff([]string{"a1", "a2", "a3"}, src.FetchedNames()[before:]); diff != "" {
+				t.Errorf("清空重拉遇局部失败应继续处理其余绑定 (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff([]string{"30", "40"}, readIDs(t, pool, bA1)); diff != "" {
+				t.Errorf("a1 应被清空并替换为新弹幕 (-want +got):\n%s", diff)
+			}
+			var offsetMs, version int
+			if err := pool.QueryRow(t.Context(), `SELECT offset_ms, content_version FROM bindings WHERE id = $1`, bA1).Scan(&offsetMs, &version); err != nil {
+				t.Fatal(err)
+			}
+			if offsetMs != 1500 || version != 3 {
+				t.Errorf("a1 offset_ms=%d content_version=%d, want 1500 and 3", offsetMs, version)
+			}
+			if diff := cmp.Diff([]string{"10", "20"}, readIDs(t, pool, bA2)); diff != "" {
+				t.Errorf("a2 失效时原弹幕应保留 (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff([]string{"10", "20"}, readIDs(t, pool, bA3)); diff != "" {
+				t.Errorf("a3 临时失败时原弹幕应保留 (-want +got):\n%s", diff)
+			}
+			var a2Status string
+			if err := pool.QueryRow(t.Context(), `SELECT status FROM binding_remotes WHERE binding_id = $1`, bA2).Scan(&a2Status); err != nil {
+				t.Fatal(err)
+			}
+			if a2Status != "dead" {
+				t.Errorf("a2 status = %q, want dead", a2Status)
+			}
+
+			// 6. 仅重试失效绑定（scope=dead）：仅拉 a2 且成功后恢复 active
+			src.SetFetchErrs(nil)
+			src.SetVideo("a2", makeVideo("A2 恢复", "20", "50"))
+			before = len(src.FetchedNames())
+			_, _, data = call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbA), `{"scope":"dead"}`, http.StatusAccepted)
+			testutil.AssertJSON(t, data, `{"queued": 1, "running": true}`)
+			synctest.Wait()
+
+			if diff := cmp.Diff([]string{"a2"}, src.FetchedNames()[before:]); diff != "" {
+				t.Errorf("scope=dead 应仅拉取失效绑定 (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff([]string{"10", "20", "50"}, readIDs(t, pool, bA2)); diff != "" {
+				t.Errorf("a2 增量恢复后弹幕 (-want +got):\n%s", diff)
+			}
+			if err := pool.QueryRow(t.Context(), `SELECT status FROM binding_remotes WHERE binding_id = $1`, bA2).Scan(&a2Status); err != nil {
+				t.Fatal(err)
+			}
+			if a2Status != "active" {
+				t.Errorf("a2 恢复后 status = %q, want active", a2Status)
+			}
+
+			// 7. 限流中止：a1 限流后不再拉 a2/a3，且记录 retry_after
+			src.SetFetchErrs(map[string]error{"a1": &source.Error{Kind: source.RateLimited, Message: "限流"}})
+			before = len(src.FetchedNames())
+			call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbA), `{"scope":"all"}`, http.StatusAccepted)
+			synctest.Wait()
+
+			if diff := cmp.Diff([]string{"a1"}, src.FetchedNames()[before:]); diff != "" {
+				t.Errorf("遇限流后应中止剩余绑定 (-want +got):\n%s", diff)
+			}
+			var hasRetryAfter bool
+			if err := pool.QueryRow(t.Context(), `SELECT retry_after IS NOT NULL FROM binding_remotes WHERE binding_id = $1`, bA1).Scan(&hasRetryAfter); err != nil {
+				t.Fatal(err)
+			}
+			if !hasRetryAfter {
+				t.Errorf("a1 限流后应记录 retry_after")
+			}
+		})
+	})
+
+	t.Run("运行态轮询、409 冲突、不同季绑定并发互不阻塞、重拉中不阻塞偏移/补建/删除", func(t *testing.T) {
+		t.Parallel()
+		testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+			src := &testenv.FakeCollector{
+				Collections: map[string]source.Collection{
+					"colA": {Title: "合集 A", Items: []source.CollectionItem{
+						{Ref: source.Ref(`{"name":"a1"}`), Label: "a1", Number: 1},
+						{Ref: source.Ref(`{"name":"a2"}`), Label: "a2", Number: 2},
+					}},
+				},
+				Videos: map[string]source.Fetched{
+					"a1": makeVideo("A1", "10"),
+					"a2": makeVideo("A2", "20"),
+					"b1": makeVideo("B1", "30"),
+				},
+			}
+			env := testenv.NewWithPool(t, pool, src)
+			t.Cleanup(func() { testenv.AssertInvariants(t, pool) })
+			testenv.SeedEpisodes(t, pool)
+
+			sbA := testenv.InsertCollectionSeasonBinding(t, pool, 1, "colA", 1, 1)
+			sbB := testenv.InsertCollectionSeasonBinding(t, pool, 1, "colB", 1, 1)
+			sbFolder, _ := testenv.InsertFolderSeasonBinding(t, pool, 1, "dir", 1, 1, testenv.FolderEntry{
+				Label: "01",
+				Files: []danmakufile.File{danmakuXML("01.xml", "1")},
+			})
+			insertSlot(t, pool, 1, &sbA, "fake", "a1", 0, "1")
+			insertSlot(t, pool, 2, &sbA, "fake", "a2", 0, "1")
+			insertSlot(t, pool, 1, &sbB, "fake", "b1", 0, "1")
+
+			srv := newServer(app.Handlers{
+				Catalog:       cataloghandler.NewHandler(env.Catalog),
+				SeasonBinding: seasonbindinghandler.NewHandler(env.SeasonBindings, testutil.Static(uploadLimits)),
+				Binding:       bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits)),
+			}, nil)
+
+			// 门控 Fetch，触发 sbA 批量重拉并停在第一条 a1
+			src.Gate()
+			call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbA), `{}`, http.StatusAccepted)
+			if got := <-src.Started; got != "a1" {
+				t.Fatalf("first fetched = %q, want a1", got)
+			}
+
+			// 1. 阻塞期间 GET /api/season-bindings/{sbA} 与 GET /api/series/1 均返回 refetching: true；文件夹不含 refetching
+			_, _, sbDetail := call(t, srv, http.MethodGet, fmt.Sprintf("/api/season-bindings/%d", sbA), "", http.StatusOK)
+			if string(decodeObject(t, sbDetail)["refetching"]) != "true" {
+				t.Errorf("进行中详情 refetching = %s, want true", decodeObject(t, sbDetail)["refetching"])
+			}
+			_, _, folderDetail := call(t, srv, http.MethodGet, fmt.Sprintf("/api/season-bindings/%d", sbFolder), "", http.StatusOK)
+			if _, ok := decodeObject(t, folderDetail)["refetching"]; ok {
+				t.Errorf("文件夹季绑定不应包含 refetching 字段: %s", folderDetail)
+			}
+			_, _, seriesData := call(t, srv, http.MethodGet, "/api/series/1", "", http.StatusOK)
+			var series struct {
+				Seasons []struct {
+					SeasonBindings []map[string]json.RawMessage `json:"seasonBindings"`
+				} `json:"seasons"`
+			}
+			if err := json.Unmarshal(seriesData, &series); err != nil {
+				t.Fatal(err)
+			}
+			gotRefetching := make(map[string]string)
+			for _, sb := range series.Seasons[0].SeasonBindings {
+				if v, ok := sb["refetching"]; ok {
+					gotRefetching[string(sb["id"])] = string(v)
+				}
+			}
+			if gotRefetching[fmt.Sprint(sbA)] != "true" || gotRefetching[fmt.Sprint(sbB)] != "false" {
+				t.Errorf("剧详情 refetching = %v, want sbA=true sbB=false", gotRefetching)
+			}
+			if _, hasFolder := gotRefetching[fmt.Sprint(sbFolder)]; hasFolder {
+				t.Errorf("剧详情中文件夹季绑定不应包含 refetching 字段")
+			}
+
+			// 2. 同季绑定再次触发返回 409；同季另一季绑定 sbB 独立并发返回 202
+			call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbA), `{}`, http.StatusConflict)
+			call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbB), `{}`, http.StatusAccepted)
+			if got := <-src.Started; got != "b1" {
+				t.Fatalf("second concurrent fetched = %q, want b1", got)
+			}
+
+			// 3. 重拉阻塞期间：sbA 批量调整偏移与触发立即补建均不被阻塞
+			call(t, srv, http.MethodPatch, fmt.Sprintf("/api/season-bindings/%d/offset", sbA), `{"mode":"set","value":2.5,"updateDefault":true,"applyToSlots":true}`, http.StatusOK)
+			call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/backfill", sbA), "", http.StatusAccepted)
+
+			// 4. 放行，等待 sbA（含 a2）与 sbB 全部完成
+			close(src.Release)
+			if got := <-src.Started; got != "a2" {
+				t.Fatalf("third fetched = %q, want a2", got)
+			}
+			synctest.Wait()
+
+			// 完成后 refetching 回到 false
+			_, _, sbDetail = call(t, srv, http.MethodGet, fmt.Sprintf("/api/season-bindings/%d", sbA), "", http.StatusOK)
+			if string(decodeObject(t, sbDetail)["refetching"]) != "false" {
+				t.Errorf("完成后详情 refetching = %s, want false", decodeObject(t, sbDetail)["refetching"])
+			}
+
+			// 5. 重拉中途删除季绑定：删除不被阻塞，放行后剩余绑定静默跳过，不留孤儿数据
+			src.Gate()
+			call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbA), `{}`, http.StatusAccepted)
+			if got := <-src.Started; got != "a1" {
+				t.Fatalf("fetched before delete = %q, want a1", got)
+			}
+			call(t, srv, http.MethodDelete, fmt.Sprintf("/api/season-bindings/%d", sbA), "", http.StatusOK)
+			close(src.Release)
+			synctest.Wait()
+
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE season_binding_id = $1`, sbA); n != 0 {
+				t.Errorf("删除季绑定后不应残留绑定，got %d", n)
+			}
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM leases`); n != 0 {
+				t.Errorf("重拉结束后不应残留租约，got %d", n)
+			}
+		})
 	})
 }
 

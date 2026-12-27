@@ -191,13 +191,14 @@ PUT    /api/season-bindings/:id/folder                      multipart：files（
 PATCH  /api/season-bindings/:id                             {follow} → 详情
 PATCH  /api/season-bindings/:id/offset                      {mode, value, updateDefault?, applyToSlots?} → 详情
 POST   /api/season-bindings/:id/backfill                    合集 202、文件夹 200，都带详情
+POST   /api/season-bindings/:id/refetch                     {scope?, clear?} → 合集批量重新拉取（归属 binding 领域）：有目标 202、无目标 200，正在重拉 409，文件夹 400
 DELETE /api/season-bindings/:id
 ```
 
 - 电影不支持季绑定：四个新建与新建预览服务方法（`PreviewNewCollection`、`CreateCollection`、`PreviewNewFolder`、`CreateFolder`）经 `ensureTVSeason`（`GetSeasonMeta`）在季存在性校验时一并检查 `series.type`，为 `movie` 时返回 400（`"电影不支持季绑定，请在正片直接绑定"`）；按季绑定 ID 操作的 `GET` / `DELETE` 接口不做类型拦截以兼容历史数据清理。
 - multipart 里 `files` 的文件名是以文件夹名开头的相对路径，`form` 是 JSON `{episodePatterns, mappingFrom, mappingTo, overrides?}`（`parseFolderForm`）。集号规则、集号对应与条目覆盖格式由各请求嵌入的 `ruleForm` 在 `Validate` 里解析校验；预览允许同层 `pin` 撞车并标出冲突，创建/保存直接返回 400。
 - 种类不符时返回 400，例如对合集的季绑定调用 `/folder`（`getKind`）。
-- 剧详情里的 `seasonBindings[]` 是 `View`：两种都有的字段（含 `overrides`），加上合集的（`adapter`、`link`（可空）、`sourceUrl`（可空）、`sourceLabel`、`numberedByRule`、`finished`、`follow`、`status`、`lastError`、`lastCheckedAt`、`running`、`failedItemCount`、`pendingItemCount`）或文件夹的（`entryCount`）。
+- 剧详情里的 `seasonBindings[]` 是 `View`：两种都有的字段（含 `overrides`），加上合集的（`adapter`、`link`（可空）、`sourceUrl`（可空）、`sourceLabel`、`numberedByRule`、`finished`、`follow`、`status`、`lastError`、`lastCheckedAt`、`running`、`refetching`、`failedItemCount`、`pendingItemCount`）或文件夹的（`entryCount`）。其中 `refetching` 由 `leases` 表查询按季绑定隔离的批量重新拉取租约（`locks.LeaseSeasonBindingRefetch`）得出，与补建租约（`locks.LeaseSeasonBackfill`）相互独立、互不阻塞。
 - 详情是 `View` 加 `items`（按补建的语义派生，不删除；每条带 `entryKey`、`matchSource`）和 `emptySlots`；合集的条目带 `lastError`、`lastErrorAt`，文件夹的恒为 null。详情不请求平台。
 - 预览是 `{candidates, adapters?, fromSavedItems}`，链接命中多个可用源且未指定 `adapter` 时返回 `adapters` 清单与空 `candidates`；单源或无链接预览省略 `adapters`，每组带 `defaultSelected`（最多一个为 `true`：单候选直接选中、编辑优先 `current`、带分组语义的多候选按单集 `Preferred` > 季号偏好 `0→special/其余→main` > 首位，无分组语义的多候选全为 `false`）、`items`、`removed`（保存后删除的槽位）、`overrides`（本组当前生效的覆盖）、`summary`；合集的 `sourceUrl` 同样可空（适配器返回空串时输出 `null`）。
 
@@ -222,10 +223,11 @@ DELETE /api/season-bindings/:id
   - 有删除或替换时，保存前用确认框逐条列出要删的绑定，并说明替换的集偏移归零。
 - 季绑定卡片（`SeasonBindingCard`）两种共用：
   - 卡片上只读地显示集号对应，集号规则和集号对应都在"编辑"里改；`collection.sourceUrl` 为 `null` 时名称渲染为纯文本。
-  - 合集另有追更开关、状态、上次检查和"补建中"。
+  - 合集另有追更开关、状态、上次检查，以及独立计秒的「补建中 Ns」与「重新拉取中 Ns」（可并行展示）。
+  - 合集的季绑定在已建出至少 1 个远端绑定时，宽窄容器均直接外露统一的「重新拉取 ▾」组合按钮（`RefetchSplitButton`）：主按钮一键增量重拉全部建出远端绑定（含空槽位），下拉菜单按失效数条件显示「仅重试失效绑定（N）」与带风险确认框的「清空后重新拉取（N）」。批量重新拉取进行中仅禁用该组合按钮，不阻塞批量偏移、编辑、立即补建或删除；季面板顶部不再提供旧的整季批量重新拉取入口。
   - 删除的确认框写明建出的绑定会连同弹幕一起删除，文件夹另加"上传的文件也一起删除"。
   - `EntryTable` 用 `itemStatusText` 写出各条目的状态，上次失败的以琥珀色写出原因；表下用黄色提示列出 `emptySlots`。
-- 季绑定的详情（`useSeasonBinding`，键 `['season-bindings', id]`）只在展开条目表、或合集正在补建时取。正在补建时每秒轮询，结束后让剧详情失效；季绑定的列表在剧详情里。
+- 季绑定的详情（`useSeasonBinding`，键 `['season-bindings', id]`）只在展开条目表、或合集正在补建 / 批量重新拉取时取。任一运行态（`running` / `refetching`）为 `true` 时每秒轮询，任一运行态从 `true` 变为 `false` 后自动刷新剧详情；季绑定的列表在剧详情里。
 - 写入成功后用 `useWatchSeasonBinding` 把返回的详情放进缓存，合集的轮询随即开始；两种季绑定都另外重新加载剧详情（文件夹的写入当场建出绑定，合集保存时当场删除没有条目的槽位）。
 
 ## 测试

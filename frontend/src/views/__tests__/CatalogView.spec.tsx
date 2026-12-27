@@ -23,7 +23,7 @@ import {
   listBindingDanmaku,
   listBindingFiles,
   refetchBinding,
-  refetchSeason,
+  refetchSeasonBinding,
   reparseBinding,
   updateBinding,
   type Binding,
@@ -635,37 +635,23 @@ describe('绑定', () => {
     expect(links[0]).toHaveAttribute('href', 'https://bgm.tv/subject/400201')
   })
 
-  it('电影远端绑定数小于 2 时隐藏批量重新拉取，达到 2 个及以上时宽屏与窄屏菜单均可按全部或仅失效触发', async () => {
-    vi.mocked(refetchSeason).mockResolvedValue({ queued: 2, running: true })
-
-    // 仅 1 个远端绑定 + 1 个文件绑定：不展示批量重新拉取
-    all[1]!.seasons[0]!.episodes[0]!.bindings = [
-      binding(11, { title: '正片远端 1' }),
-      fileBinding(12, { title: '正片文件' }),
-    ]
-    renderRoutes('/catalog/2')
-    expect(await screen.findByRole('article', { name: '正片远端 1' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '批量重新拉取' })).not.toBeInTheDocument()
-    cleanup()
-
-    // 2 个远端绑定（含 1 个失效）：展示宽屏批量重新拉取按钮与窄屏菜单项
+  it('电影正片不展示旧的批量重新拉取入口，各条远端绑定各自使用组合按钮操作', async () => {
     all[1]!.seasons[0]!.episodes[0]!.bindings = [
       binding(11, { title: '正片远端 1' }),
       binding(13, { title: '正片远端 2', status: 'dead' }),
     ]
     renderRoutes('/catalog/2')
 
-    fireEvent.click(await screen.findByRole('button', { name: '批量重新拉取' }))
-    fireEvent.click(await screen.findByRole('button', { name: /全部远端绑定（2）/ }))
-    await waitFor(() => expect(refetchSeason).toHaveBeenCalledWith(20, 'all'))
-    expect(await screen.findByText('已在后台开始批量重新拉取 2 个远端绑定')).toBeInTheDocument()
+    const first = await card('正片远端 1')
+    expect(screen.queryByRole('button', { name: '批量重新拉取' })).not.toBeInTheDocument()
+    expect(first.getByRole('button', { name: '重新拉取' })).toBeInTheDocument()
+    expect(first.getByRole('button', { name: '更多重新拉取操作' })).toBeInTheDocument()
 
-    // 窄屏「本集更多操作」菜单中也可触发仅重试失效绑定
-    vi.mocked(refetchSeason).mockResolvedValueOnce({ queued: 1, running: true })
+    // 窄屏「本集更多操作」菜单中也不再包含批量重新拉取项
     fireEvent.click(screen.getByRole('button', { name: '本集更多操作' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: /仅重试失效绑定（1）/ }))
-    await waitFor(() => expect(refetchSeason).toHaveBeenCalledWith(20, 'dead'))
-    expect(await screen.findByText('已在后台开始批量重新拉取 1 个远端绑定')).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: /原始导出（ZIP）/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /全部远端绑定/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /仅重试失效绑定/ })).not.toBeInTheDocument()
   })
 
   it('设置加载中默认显示"绑定链接"入口，有 link 能力时展示通用空状态提示', async () => {
@@ -769,10 +755,11 @@ describe('绑定', () => {
       const link = await card('弹幕源 3')
       const file = await card('20130709')
 
-      // 偏移、重新拉取、重新解析照旧
+      // 偏移、重新拉取组合按钮、重新解析照旧；不再出现独立清空按钮与删除按钮
       expect(link.getByRole('textbox', { name: '偏移（秒）' })).toBeInTheDocument()
       expect(link.getByRole('button', { name: '重新拉取' })).toBeInTheDocument()
-      expect(link.getByRole('button', { name: '清空后重新拉取' })).toBeInTheDocument()
+      expect(link.getByRole('button', { name: '更多重新拉取操作' })).toBeInTheDocument()
+      expect(link.queryByRole('button', { name: '清空后重新拉取' })).not.toBeInTheDocument()
       expect(file.getByRole('button', { name: '重新解析' })).toBeInTheDocument()
       for (const c of [link, file]) {
         expect(c.queryByRole('button', { name: '删除' })).not.toBeInTheDocument()
@@ -950,6 +937,7 @@ describe('维护绑定', () => {
     expect(await first.findByText('正在拉取全部弹幕，最长约 25 秒…')).toBeInTheDocument()
     await act(() => vi.advanceTimersByTimeAsync(3000))
     expect(first.getByRole('button', { name: /^拉取中/ })).toHaveTextContent('拉取中 3s')
+    expect(first.getByRole('button', { name: '更多重新拉取操作' })).toBeDisabled()
     expect(first.getByRole('button', { name: '删除' })).toBeDisabled()
 
     act(() => {
@@ -963,7 +951,7 @@ describe('维护绑定', () => {
     expect(first.queryByText(/最长约 25 秒/)).not.toBeInTheDocument()
   })
 
-  it('清空后重新拉取：确认框写明后果，确认后才拉取', async () => {
+  it('清空后重新拉取：从组合按钮下拉打开确认框写明后果，确认后才拉取', async () => {
     vi.mocked(refetchBinding).mockResolvedValue({
       binding: binding(1, { danmakuCount: 1100 }),
       added: 1100,
@@ -971,7 +959,9 @@ describe('维护绑定', () => {
     renderRoutes('/catalog/1/11/110')
     const first = await card('弹幕源 1')
 
-    fireEvent.click(first.getByRole('button', { name: '清空后重新拉取' }))
+    expect(first.queryByRole('button', { name: '清空后重新拉取' })).not.toBeInTheDocument()
+    fireEvent.click(first.getByRole('button', { name: '更多重新拉取操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '清空后重新拉取' }))
 
     const dialog = within(await screen.findByRole('alertdialog'))
     expect(dialog.getByText('先完整拉取一遍，成功后替换现有弹幕。')).toBeInTheDocument()
@@ -1165,7 +1155,7 @@ describe('弹幕文件', () => {
     const file = await card('20130709')
 
     expect(file.queryByRole('button', { name: '重新拉取' })).not.toBeInTheDocument()
-    expect(file.queryByRole('button', { name: '清空后重新拉取' })).not.toBeInTheDocument()
+    expect(file.queryByRole('button', { name: '更多重新拉取操作' })).not.toBeInTheDocument()
     expect(file.getByRole('button', { name: '追加文件' })).toBeInTheDocument()
     expect(file.getByRole('button', { name: '重新解析' })).toBeInTheDocument()
     // 打开时才取
@@ -1900,7 +1890,7 @@ describe('手机端季页分段 Tab、多季滚动与路由语义统一', () => 
     const season = all[0]!.seasons[1]!
     season.seasonBindings = [seasonBinding(1), folderSeasonBinding(2)]
     season.episodes[0]!.bindings.push(binding(3, { seasonBindingId: 1 }))
-    vi.mocked(refetchSeason).mockResolvedValue({ queued: 2, running: true })
+    vi.mocked(refetchSeasonBinding).mockResolvedValue({ queued: 1, running: true })
     vi.mocked(deleteSeason).mockImplementation(async (id) => {
       all[0]!.seasons = all[0]!.seasons.filter((s) => s.id !== id)
       return null
@@ -1930,10 +1920,13 @@ describe('手机端季页分段 Tab、多季滚动与路由语义统一', () => 
     fireEvent.click(screen.getByRole('button', { name: '上传弹幕文件夹' }))
     expect(await screen.findByRole('region', { name: '上传弹幕文件夹' })).toBeInTheDocument()
 
-    // 批量重新拉取
-    fireEvent.click(screen.getByRole('button', { name: '批量重新拉取' }))
-    fireEvent.click(await screen.findByRole('button', { name: /全部远端绑定/ }))
-    await waitFor(() => expect(refetchSeason).toHaveBeenCalledWith(11, 'all'))
+    // 季面板不再有旧的整季批量重新拉取按钮；改为在合集季绑定卡片上直接触发重新拉取
+    expect(screen.queryByRole('button', { name: '批量重新拉取' })).not.toBeInTheDocument()
+    const sbCard = await card('星海旅人 第一季')
+    fireEvent.click(sbCard.getByRole('button', { name: '重新拉取' }))
+    await waitFor(() =>
+      expect(refetchSeasonBinding).toHaveBeenCalledWith(1, { scope: 'all', clear: false }),
+    )
 
     // 导出 ZIP
     fireEvent.click(screen.getByRole('button', { name: '导出 ZIP' }))

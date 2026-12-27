@@ -150,7 +150,7 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 
 			if h.Binding != nil {
 				g.Post("/episodes/{id}/bindings", s.Handle(h.Binding.Create))
-				g.Post("/seasons/{id}/refetch", s.Handle(h.Binding.RefetchSeason))
+				g.Post("/season-bindings/{id}/refetch", s.Handle(h.Binding.RefetchSeasonBinding))
 				g.Patch("/bindings/{id}", s.Handle(h.Binding.Update))
 				g.Delete("/bindings/{id}", s.Handle(h.Binding.Delete))
 				g.Post("/bindings/{id}/refetch", s.Handle(h.Binding.Refetch))

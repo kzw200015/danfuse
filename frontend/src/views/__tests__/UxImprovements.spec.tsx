@@ -19,7 +19,7 @@ import {
   deleteBindingFile,
   listBindingDanmaku,
   listBindingFiles,
-  refetchSeason,
+  refetchSeasonBinding,
   updateBinding,
 } from '@/api/bindings'
 import {
@@ -207,13 +207,19 @@ describe('体验优化端到端交互', () => {
     expect(form.getByText(/链接已修改/)).toBeInTheDocument()
   })
 
-  it('季绑定批量偏移与按季批量重新拉取', async () => {
+  it('季绑定批量偏移与按季绑定批量重新拉取', async () => {
+    all[0]!.seasons[0]!.episodes[0]!.bindings[0]!.seasonBindingId = 1
+    vi.mocked(getSeasonBinding).mockResolvedValue({
+      ...seasonBinding(1, { defaultOffset: 3 }),
+      items: [],
+      emptySlots: [],
+    })
     vi.mocked(updateSeasonBindingOffset).mockResolvedValue({
       ...seasonBinding(1, { defaultOffset: 3 }),
       items: [],
       emptySlots: [],
     })
-    vi.mocked(refetchSeason).mockResolvedValue({ queued: 1, running: true })
+    vi.mocked(refetchSeasonBinding).mockResolvedValue({ queued: 1, running: true })
 
     renderRoutes('/catalog/1/11')
     const sbCard = await card('星海旅人 第一季')
@@ -231,10 +237,12 @@ describe('体验优化端到端交互', () => {
       }),
     )
 
-    // 按季批量重新拉取
-    fireEvent.click(screen.getByRole('button', { name: '批量重新拉取' }))
-    fireEvent.click(await screen.findByRole('button', { name: /全部远端绑定/ }))
-    await waitFor(() => expect(refetchSeason).toHaveBeenCalledWith(11, 'all'))
+    // 季绑定卡片上直接批量重新拉取（季面板顶部不再有旧入口）
+    expect(screen.queryByRole('button', { name: '批量重新拉取' })).not.toBeInTheDocument()
+    fireEvent.click(sbCard.getByRole('button', { name: '重新拉取' }))
+    await waitFor(() =>
+      expect(refetchSeasonBinding).toHaveBeenCalledWith(1, { scope: 'all', clear: false }),
+    )
   })
 
   it('季绑定条目表与空槽的集号可点击直达单集面板', async () => {

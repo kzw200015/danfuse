@@ -63,6 +63,8 @@ export interface CollectionSeasonBinding extends SeasonBindingBase {
   lastCheckedAt: string | null
   /** 正在补建 */
   running: boolean
+  /** 正在批量重新拉取 */
+  refetching: boolean
   /** 上次补建失败的条目数 */
   failedItemCount: number
   /** 待补建/待替换的条目数（详情返回） */

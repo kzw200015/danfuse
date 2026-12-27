@@ -202,6 +202,7 @@ export function seasonBinding(
     lastError: null,
     lastCheckedAt: '2026-10-05T08:00:00Z',
     running: false,
+    refetching: false,
     failedItemCount: 0,
     bindingCount: 1,
     createdAt: '2026-10-01T08:00:00Z',

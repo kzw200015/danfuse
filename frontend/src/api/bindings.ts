@@ -80,19 +80,27 @@ export function updateBinding(id: number, data: { offset?: number; title?: strin
   return request<Binding>({ url: `/bindings/${id}`, method: 'PATCH', data })
 }
 
-export type SeasonRefetchScope = 'all' | 'dead'
+export type SeasonBindingRefetchScope = 'all' | 'dead'
 
-export interface SeasonRefetchResult {
+export interface SeasonBindingRefetchResult {
   queued: number
   running: boolean
 }
 
-/** 按季在后台批量重新拉取远端绑定；scope 为 dead 时仅重试失效绑定 */
-export function refetchSeason(seasonId: number, scope: SeasonRefetchScope = 'all') {
-  return request<SeasonRefetchResult>({
-    url: `/seasons/${seasonId}/refetch`,
+export interface SeasonBindingRefetchOptions {
+  scope?: SeasonBindingRefetchScope
+  clear?: boolean
+}
+
+/** 按合集的季绑定在后台批量重新拉取其建出的远端绑定；scope 为 dead 时仅重试失效绑定，clear 为 true 时清空后重新拉取 */
+export function refetchSeasonBinding(
+  seasonBindingId: number,
+  { scope = 'all', clear = false }: SeasonBindingRefetchOptions = {},
+) {
+  return request<SeasonBindingRefetchResult>({
+    url: `/season-bindings/${seasonBindingId}/refetch`,
     method: 'POST',
-    data: { scope },
+    data: { scope, clear },
   })
 }
 

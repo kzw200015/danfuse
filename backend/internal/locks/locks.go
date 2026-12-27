@@ -19,8 +19,9 @@ const (
 	LeaseScheduledFetch = "scheduled_fetch"
 	// LeaseSeasonBackfillPrefix 按季绑定的键的前缀，见 LeaseSeasonBackfill；SQL 里判断"正在补建"时用它拼出同样的键。
 	LeaseSeasonBackfillPrefix = "season_backfill:"
-	// LeaseSeasonRefetchPrefix 按季批量重新拉取的键的前缀，见 LeaseSeasonRefetch。
-	LeaseSeasonRefetchPrefix = "season_refetch:"
+	// LeaseSeasonBindingRefetchPrefix 按季绑定批量重新拉取的键的前缀，见 LeaseSeasonBindingRefetch；
+	// SQL 里判断"正在批量重新拉取"时用它拼出同样的键。
+	LeaseSeasonBindingRefetchPrefix = "season_binding_refetch:"
 )
 
 // LeaseSeasonBackfill 同一个季绑定同一时间只跑一次补建，多实例同样成立；是否正在补建也以它为准。
@@ -28,9 +29,9 @@ func LeaseSeasonBackfill(id int64) string {
 	return LeaseSeasonBackfillPrefix + strconv.FormatInt(id, 10)
 }
 
-// LeaseSeasonRefetch 同一个季同一时间只跑一轮按季批量重新拉取，多实例同样成立。
-func LeaseSeasonRefetch(seasonID int64) string {
-	return LeaseSeasonRefetchPrefix + strconv.FormatInt(seasonID, 10)
+// LeaseSeasonBindingRefetch 同一个季绑定同一时间只跑一轮批量重新拉取，多实例同样成立；是否正在批量重新拉取也以它为准。
+func LeaseSeasonBindingRefetch(seasonBindingID int64) string {
+	return LeaseSeasonBindingRefetchPrefix + strconv.FormatInt(seasonBindingID, 10)
 }
 
 // 事务级咨询锁命名空间（pg_advisory_xact_lock 的 classid；调整已发布取值须停机切换）。
