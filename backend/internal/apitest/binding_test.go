@@ -35,7 +35,7 @@ func TestCreateBinding(t *testing.T) {
 	srv := catalogServer(t, pool)
 
 	// 201 和绑定：不含 ref 和 contentVersion
-	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": " fake/x "}`, http.StatusCreated)
+	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings/remote", `{"url": " fake/x "}`, http.StatusCreated)
 	binding := decodeObject(t, data)
 	popTime(t, binding, "lastFetchedAt") // 这次拉取的时间
 	popTime(t, binding, "fetchAttemptedAt")
@@ -45,14 +45,14 @@ func TestCreateBinding(t *testing.T) {
 	}`)
 
 	assertAPIErrors(t, srv, []apiError{
-		{http.MethodPost, "/api/episodes/2/bindings", `{"url": "fake/x"}`, http.StatusConflict, "这一集已经绑定过这个弹幕源"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"url": "https://example.com/v/1"}`, http.StatusBadRequest, "无法识别的链接"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"url": "  "}`, http.StatusBadRequest, "请粘贴弹幕源的链接"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"url": `, http.StatusBadRequest, "请求参数错误"},
-		{http.MethodPost, "/api/episodes/0/bindings", `{"url": "fake/x"}`, http.StatusBadRequest, "集 ID 不合法"},
-		{http.MethodPost, "/api/episodes/99/bindings", `{"url": "fake/x"}`, http.StatusNotFound, "集不存在"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"url": "fake/gone"}`, http.StatusUnprocessableEntity, "视频不存在、已删除或不可见"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"url": "fake/down"}`, http.StatusBadGateway, "B 站接口异常"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"url": "fake/x"}`, http.StatusConflict, "这一集已经绑定过这个弹幕源"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"url": "https://example.com/v/1"}`, http.StatusBadRequest, "无法识别的链接"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"url": "  "}`, http.StatusBadRequest, "请粘贴弹幕源的链接"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"url": `, http.StatusBadRequest, "请求参数错误"},
+		{http.MethodPost, "/api/episodes/0/bindings/remote", `{"url": "fake/x"}`, http.StatusBadRequest, "集 ID 不合法"},
+		{http.MethodPost, "/api/episodes/99/bindings/remote", `{"url": "fake/x"}`, http.StatusNotFound, "集不存在"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"url": "fake/gone"}`, http.StatusUnprocessableEntity, "视频不存在、已删除或不可见"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"url": "fake/down"}`, http.StatusBadGateway, "B 站接口异常"},
 	})
 }
 
@@ -78,7 +78,7 @@ func TestCreateBindingNullableDurationAndSourceURL(t *testing.T) {
 	env := testenv.NewWithPool(t, pool, adapter)
 	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits))}, nil)
 
-	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": "nodur/x"}`, http.StatusCreated)
+	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings/remote", `{"url": "nodur/x"}`, http.StatusCreated)
 	binding := decodeObject(t, data)
 	popTime(t, binding, "lastFetchedAt")
 	popTime(t, binding, "fetchAttemptedAt")
@@ -124,7 +124,7 @@ func TestCreateBindingFromTarget(t *testing.T) {
 	env := testenv.NewWithPool(t, pool, nonSearcher, searcher)
 	srv := newServer(app.Handlers{Binding: bindinghandler.NewHandler(env.Bindings, testutil.Static(uploadLimits))}, nil)
 
-	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"dandanplay","target":"ep:ep1"}`, http.StatusCreated)
+	_, _, data := call(t, srv, http.MethodPost, "/api/episodes/2/bindings/remote", `{"adapter":"dandanplay","target":"ep:ep1"}`, http.StatusCreated)
 	binding := decodeObject(t, data)
 	popTime(t, binding, "lastFetchedAt")
 	popTime(t, binding, "fetchAttemptedAt")
@@ -134,7 +134,7 @@ func TestCreateBindingFromTarget(t *testing.T) {
 	}`)
 
 	// 非搜索源（如 Animeko、B 站）同样支持经 {adapter, target} 创建普通绑定
-	_, _, aniData := call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"animeko","target":"ep:ep1"}`, http.StatusCreated)
+	_, _, aniData := call(t, srv, http.MethodPost, "/api/episodes/2/bindings/remote", `{"adapter":"animeko","target":"ep:ep1"}`, http.StatusCreated)
 	aniBinding := decodeObject(t, aniData)
 	popTime(t, aniBinding, "lastFetchedAt")
 	popTime(t, aniBinding, "fetchAttemptedAt")
@@ -144,15 +144,15 @@ func TestCreateBindingFromTarget(t *testing.T) {
 	}`)
 
 	assertAPIErrors(t, srv, []apiError{
-		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"dandanplay","target":"ep:ep1"}`, http.StatusConflict, "这一集已经绑定过这个弹幕源"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"animeko","target":"ep:ep1"}`, http.StatusConflict, "这一集已经绑定过这个弹幕源"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"url":"https://bgm.tv/ep/1","adapter":"dandanplay","target":"ep:ep1"}`, http.StatusBadRequest, "不能同时提供链接和目标弹幕源"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"dandanplay"}`, http.StatusBadRequest, "请同时指定弹幕源和分集目标"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"target":"ep:ep1"}`, http.StatusBadRequest, "请同时指定弹幕源和分集目标"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{}`, http.StatusBadRequest, "请粘贴弹幕源的链接"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"dandanplay","target":"invalid"}`, http.StatusBadRequest, "无效的分集目标"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"animeko","target":"invalid"}`, http.StatusBadRequest, "无效的分集目标"},
-		{http.MethodPost, "/api/episodes/2/bindings", `{"adapter":"missing","target":"ep:ep1"}`, http.StatusBadRequest, "找不到指定的弹幕源"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"adapter":"dandanplay","target":"ep:ep1"}`, http.StatusConflict, "这一集已经绑定过这个弹幕源"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"adapter":"animeko","target":"ep:ep1"}`, http.StatusConflict, "这一集已经绑定过这个弹幕源"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"url":"https://bgm.tv/ep/1","adapter":"dandanplay","target":"ep:ep1"}`, http.StatusBadRequest, "不能同时提供链接和目标弹幕源"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"adapter":"dandanplay"}`, http.StatusBadRequest, "请同时指定弹幕源和分集目标"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"target":"ep:ep1"}`, http.StatusBadRequest, "请同时指定弹幕源和分集目标"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{}`, http.StatusBadRequest, "请粘贴弹幕源的链接"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"adapter":"dandanplay","target":"invalid"}`, http.StatusBadRequest, "无效的分集目标"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"adapter":"animeko","target":"invalid"}`, http.StatusBadRequest, "无效的分集目标"},
+		{http.MethodPost, "/api/episodes/2/bindings/remote", `{"adapter":"missing","target":"ep:ep1"}`, http.StatusBadRequest, "找不到指定的弹幕源"},
 	})
 	testenv.AssertInvariants(t, pool)
 }
@@ -817,7 +817,7 @@ func TestCreateAnimekoBindingAndDandanPrefix(t *testing.T) {
 		Dandan:  dandanhandler.NewHandler(env.Dandan, env.Settings.DandanplayToken, slog.New(slog.DiscardHandler)),
 	}, nil)
 
-	call(t, srv, http.MethodPost, "/api/episodes/2/bindings", `{"url": "https://bgm.tv/ep/1227087"}`, http.StatusCreated)
+	call(t, srv, http.MethodPost, "/api/episodes/2/bindings/remote", `{"url": "https://bgm.tv/ep/1227087"}`, http.StatusCreated)
 
 	rec, body := pluginGet(t, srv, "/dandanplay/api/v2/comment/2?withRelated=true", nil)
 	if rec.Code != http.StatusOK {

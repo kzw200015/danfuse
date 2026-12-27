@@ -34,7 +34,7 @@ func (r *createBindingRequest) Validate() error {
 	return nil
 }
 
-// Create POST /api/episodes/{id}/bindings {url} 或 {adapter, target}
+// Create POST /api/episodes/{id}/bindings/remote {url} 或 {adapter, target}
 // 当场拉取这个弹幕源的全部弹幕（最长约 25 秒），成功后返回 201 和绑定；拉取失败时不创建。
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) error {
 	episodeID, err := request.PathID(r, "id", "集 ID 不合法")

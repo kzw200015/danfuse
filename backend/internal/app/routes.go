@@ -74,7 +74,7 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 			api.Put("/season-bindings/{id}/folder", s.Handle(h.SeasonBinding.SaveFolder))
 		}
 		if h.Binding != nil {
-			api.Post("/episodes/{id}/file-bindings", s.Handle(h.Binding.CreateFromFiles))
+			api.Post("/episodes/{id}/bindings/file", s.Handle(h.Binding.CreateFromFiles))
 			api.Post("/bindings/{id}/files", s.Handle(h.Binding.AppendFiles))
 		}
 
@@ -101,7 +101,7 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 				g.Post("/sources/resolve-link", s.Handle(h.Sources.ResolveLink))
 				g.Post("/sources/{id}/auth-check", s.Handle(h.Sources.CheckAuth))
 				g.Get("/sources/{id}/search", s.Handle(h.Sources.Search))
-				g.Get("/sources/{id}/search/{workId}/episodes", s.Handle(h.Sources.ListWorkEpisodes))
+				g.Get("/sources/{id}/works/{workId}/episodes", s.Handle(h.Sources.ListWorkEpisodes))
 			}
 
 			if h.Logs != nil {
@@ -149,7 +149,7 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 			}
 
 			if h.Binding != nil {
-				g.Post("/episodes/{id}/bindings", s.Handle(h.Binding.Create))
+				g.Post("/episodes/{id}/bindings/remote", s.Handle(h.Binding.Create))
 				g.Post("/season-bindings/{id}/refetch", s.Handle(h.Binding.RefetchSeasonBinding))
 				g.Patch("/bindings/{id}", s.Handle(h.Binding.Update))
 				g.Delete("/bindings/{id}", s.Handle(h.Binding.Delete))

@@ -687,7 +687,7 @@ func TestSourceSearch(t *testing.T) {
 	})
 
 	t.Run("展开作品分集列表与错误映射", func(t *testing.T) {
-		rec := serve(t, srv, http.MethodGet, "/api/sources/dandanplay/search/17617/episodes", "")
+		rec := serve(t, srv, http.MethodGet, "/api/sources/dandanplay/works/17617/episodes", "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200, body = %s", rec.Code, rec.Body)
 		}
@@ -701,11 +701,11 @@ func TestSourceSearch(t *testing.T) {
 			path string
 			want int
 		}{
-			{"作品不存在 422", "/api/sources/dandanplay/search/99999/episodes", http.StatusUnprocessableEntity},
-			{"作品 ID 非法 400", "/api/sources/dandanplay/search/bad/episodes", http.StatusBadRequest},
-			{"源不存在 404", "/api/sources/missing/search/17617/episodes", http.StatusNotFound},
-			{"源不支持搜索 400", "/api/sources/nosearch/search/17617/episodes", http.StatusBadRequest},
-			{"上游失败 502", "/api/sources/broken/search/17617/episodes", http.StatusBadGateway},
+			{"作品不存在 422", "/api/sources/dandanplay/works/99999/episodes", http.StatusUnprocessableEntity},
+			{"作品 ID 非法 400", "/api/sources/dandanplay/works/bad/episodes", http.StatusBadRequest},
+			{"源不存在 404", "/api/sources/missing/works/17617/episodes", http.StatusNotFound},
+			{"源不支持搜索 400", "/api/sources/nosearch/works/17617/episodes", http.StatusBadRequest},
+			{"上游失败 502", "/api/sources/broken/works/17617/episodes", http.StatusBadGateway},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				rec := serve(t, srv, http.MethodGet, tc.path, "")
@@ -1358,13 +1358,13 @@ func TestDanmakuFileLimitsHotEffect(t *testing.T) {
 
 	// 1. 单集上传（CreateFromFiles）：调小为最多 1 份 / 单份 1 MB / 合计 1 MB
 	setLimits(1, 1, 1, 1, 1)
-	if msg, _ := upload(t, srv, "/api/episodes/2/file-bindings",
+	if msg, _ := upload(t, srv, "/api/episodes/2/bindings/file",
 		[]danmakufile.File{danmakuXML("a.xml", "1"), danmakuXML("b.xml", "2")},
 		http.StatusBadRequest); msg != "一次最多上传 1 份文件" {
 		t.Errorf("CreateFromFiles 份数超限 message = %q", msg)
 	}
 	over1MB := xmlOfSize("over1mb.xml", 1<<20+128, "10")
-	if msg, _ := upload(t, srv, "/api/episodes/2/file-bindings",
+	if msg, _ := upload(t, srv, "/api/episodes/2/bindings/file",
 		[]danmakufile.File{over1MB},
 		http.StatusBadRequest); msg != "「over1mb.xml」超过 1 MB" {
 		t.Errorf("CreateFromFiles 单份超限 message = %q", msg)
@@ -1374,7 +1374,7 @@ func TestDanmakuFileLimitsHotEffect(t *testing.T) {
 	setLimits(2, 1, 1, 2, 1)
 	partA := xmlOfSize("partA.xml", 700<<10, "11")
 	partB := xmlOfSize("partB.xml", 700<<10, "12")
-	if msg, _ := upload(t, srv, "/api/episodes/2/file-bindings",
+	if msg, _ := upload(t, srv, "/api/episodes/2/bindings/file",
 		[]danmakufile.File{partA, partB},
 		http.StatusRequestEntityTooLarge); msg != "一次上传的文件合计不能超过 1 MB" {
 		t.Errorf("CreateFromFiles 合计超限 message = %q", msg)
@@ -1382,7 +1382,7 @@ func TestDanmakuFileLimitsHotEffect(t *testing.T) {
 
 	// 调大合计到 2 MB：同一批两份 700 KiB 文件立即放行 201
 	setLimits(2, 1, 2, 2, 1)
-	_, createdData := upload(t, srv, "/api/episodes/2/file-bindings",
+	_, createdData := upload(t, srv, "/api/episodes/2/bindings/file",
 		[]danmakufile.File{partA, partB},
 		http.StatusCreated)
 	var createdBinding struct {

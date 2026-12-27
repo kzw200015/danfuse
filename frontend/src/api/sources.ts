@@ -74,7 +74,7 @@ export function searchSourceWorks(sourceId: string, q: string) {
 /** 按作品标识展开指定源适配器的可选分集列表 */
 export function listSourceWorkEpisodes(sourceId: string, workId: string) {
   return request<{ items: SourceWorkEpisode[] }>({
-    url: `/sources/${encodeURIComponent(sourceId)}/search/${encodeURIComponent(workId)}/episodes`,
+    url: `/sources/${encodeURIComponent(sourceId)}/works/${encodeURIComponent(workId)}/episodes`,
     timeout: slowRequestTimeout,
   })
 }

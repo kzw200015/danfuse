@@ -69,7 +69,7 @@ func TestFileBinding(t *testing.T) {
 	srv := catalogServer(t, pool)
 
 	// 创建：201 和绑定，没有适配器、链接和时长
-	_, data := upload(t, srv, "/api/episodes/2/file-bindings",
+	_, data := upload(t, srv, "/api/episodes/2/bindings/file",
 		[]danmakufile.File{danmakuXML("20130709.xml", "1", "2"), danmakuXML("20130711.xml", "2", "3")}, http.StatusCreated)
 	testutil.AssertJSON(t, data, `{
 		"id": 5, "kind": "file", "adapter": null, "sourceUrl": null, "sourceLabel": "弹幕文件 · 2 份",
@@ -137,21 +137,21 @@ func TestFileBindingUploadErrors(t *testing.T) {
 		wantStatus  int
 		wantMessage string
 	}{
-		{"没有文件", "/api/episodes/2/file-bindings", nil, http.StatusBadRequest, "请选择要上传的文件"},
-		{"超过 50 份", "/api/episodes/2/file-bindings", many, http.StatusBadRequest, "一次最多上传 50 份文件"},
-		{"单份超过 10 MB", "/api/episodes/2/file-bindings", []danmakufile.File{big}, http.StatusBadRequest, "「大.xml」超过 10 MB"},
+		{"没有文件", "/api/episodes/2/bindings/file", nil, http.StatusBadRequest, "请选择要上传的文件"},
+		{"超过 50 份", "/api/episodes/2/bindings/file", many, http.StatusBadRequest, "一次最多上传 50 份文件"},
+		{"单份超过 10 MB", "/api/episodes/2/bindings/file", []danmakufile.File{big}, http.StatusBadRequest, "「大.xml」超过 10 MB"},
 		{
-			"合计超过 50 MB", "/api/episodes/2/file-bindings",
+			"合计超过 50 MB", "/api/episodes/2/bindings/file",
 			[]danmakufile.File{nineMB, nineMB, nineMB, nineMB, nineMB, nineMB},
 			http.StatusRequestEntityTooLarge, "一次上传的文件合计不能超过 50 MB",
 		},
 		{
-			"认不出", "/api/episodes/2/file-bindings",
+			"认不出", "/api/episodes/2/bindings/file",
 			[]danmakufile.File{danmakuXML("1.xml", "1"), {Name: "README.html", Data: []byte("<html></html>")}},
 			http.StatusUnprocessableEntity, "无法识别「README.html」：不支持的弹幕文件格式或文件不完整（支持：.xml、.json）",
 		},
-		{"集不存在", "/api/episodes/99/file-bindings", []danmakufile.File{danmakuXML("1.xml", "1")}, http.StatusNotFound, "集不存在"},
-		{"集 ID 不合法", "/api/episodes/0/file-bindings", []danmakufile.File{danmakuXML("1.xml", "1")}, http.StatusBadRequest, "集 ID 不合法"},
+		{"集不存在", "/api/episodes/99/bindings/file", []danmakufile.File{danmakuXML("1.xml", "1")}, http.StatusNotFound, "集不存在"},
+		{"集 ID 不合法", "/api/episodes/0/bindings/file", []danmakufile.File{danmakuXML("1.xml", "1")}, http.StatusBadRequest, "集 ID 不合法"},
 		{"绑定不存在", "/api/bindings/99/files", []danmakufile.File{danmakuXML("1.xml", "1")}, http.StatusNotFound, "绑定不存在"},
 	} {
 		if message, _ := upload(t, srv, tt.target, tt.files, tt.wantStatus); message != tt.wantMessage {

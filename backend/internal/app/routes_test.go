@@ -138,7 +138,7 @@ func TestBodyLimitAndUploadBypass(t *testing.T) {
 		method, path string
 	}{
 		{http.MethodPost, "/api/blocked-words"},
-		{http.MethodPost, "/api/episodes/1/bindings"},
+		{http.MethodPost, "/api/episodes/1/bindings/remote"},
 		{http.MethodPost, "/api/seasons/1/season-bindings/folder/preview"},
 		{http.MethodPost, "/api/season-bindings/1/folder/preview"},
 		{http.MethodPost, "/dandanplay/api/v2/match"},
@@ -158,7 +158,7 @@ func TestBodyLimitAndUploadBypass(t *testing.T) {
 	}{
 		{http.MethodPost, "/api/seasons/1/season-bindings/folder"},
 		{http.MethodPut, "/api/season-bindings/1/folder"},
-		{http.MethodPost, "/api/episodes/1/file-bindings"},
+		{http.MethodPost, "/api/episodes/1/bindings/file"},
 		{http.MethodPost, "/api/bindings/1/files"},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, strings.NewReader(oversized))

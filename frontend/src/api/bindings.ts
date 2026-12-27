@@ -49,7 +49,7 @@ interface BindingBase {
 /** 通过不透明分集目标（adapter + target）给一集创建绑定（搜索源与贴链接共用），当场拉取全部弹幕；拉取失败时不创建 */
 export function createTargetBinding(episodeId: number, adapter: string, target: string) {
   return request<Binding>({
-    url: `/episodes/${episodeId}/bindings`,
+    url: `/episodes/${episodeId}/bindings/remote`,
     method: 'POST',
     data: { adapter, target },
     timeout: slowRequestTimeout,
@@ -126,7 +126,7 @@ export function createFileBinding(
   onProgress?: (progress: number) => void,
 ) {
   return request<Binding>({
-    url: `/episodes/${episodeId}/file-bindings`,
+    url: `/episodes/${episodeId}/bindings/file`,
     method: 'POST',
     data: filesForm(files),
     timeout: uploadRequestTimeout,

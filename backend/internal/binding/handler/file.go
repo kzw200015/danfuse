@@ -24,7 +24,7 @@ func (h *Handler) readUploadedFiles(w http.ResponseWriter, r *http.Request) ([]d
 	return files, nil
 }
 
-// CreateFromFiles POST /api/episodes/{id}/file-bindings（multipart，字段 files 可以有多份）
+// CreateFromFiles POST /api/episodes/{id}/bindings/file（multipart，字段 files 可以有多份）
 // 一次上传的几份弹幕文件合起来是一个弹幕源，当场解析、写入，返回 201 和绑定；有一份认不出就不创建（422）。
 func (h *Handler) CreateFromFiles(w http.ResponseWriter, r *http.Request) error {
 	episodeID, err := request.PathID(r, "id", "集 ID 不合法")
