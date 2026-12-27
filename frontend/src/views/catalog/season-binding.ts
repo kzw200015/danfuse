@@ -6,7 +6,7 @@ import type {
   SeasonBinding,
   Summary,
 } from '@/api/season-bindings'
-import type { Season } from '@/api/series'
+import type { Episode, Season } from '@/api/series'
 
 /**
  * 条目表（详情，补建的语义）里一个条目的状态文字：对到的集写在前面；替换写出原来的绑定。
@@ -98,6 +98,20 @@ export function summaryTags(summary: Summary) {
 /** 季绑定的名称：文件夹的季绑定为文件夹名；合集的季绑定为合集标题，标题为空时用合集的标签 */
 export function seasonBindingName(sb: SeasonBinding) {
   return sb.kind === 'folder' ? sb.title : sb.title || sb.sourceLabel
+}
+
+/** 统计指定季绑定在当前季各集中已建出的远端绑定总数与失效数 */
+export function seasonBindingRemoteStats(episodes: Episode[], seasonBindingId: number) {
+  let remoteCount = 0
+  let deadCount = 0
+  for (const ep of episodes) {
+    for (const b of ep.bindings) {
+      if (b.seasonBindingId !== seasonBindingId || b.kind !== 'remote') continue
+      remoteCount++
+      if (b.status === 'dead') deadCount++
+    }
+  }
+  return { remoteCount, deadCount }
 }
 
 /**

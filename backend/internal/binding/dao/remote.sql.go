@@ -22,6 +22,20 @@ func (q *Queries) EpisodeExists(ctx context.Context, id int64) (bool, error) {
 	return exists, err
 }
 
+const getSeasonBindingKindForRefetch = `-- name: GetSeasonBindingKindForRefetch :one
+SELECT kind
+FROM season_bindings
+WHERE id = $1
+`
+
+// 按季绑定批量重新拉取前确认季绑定存在并区分种类（仅合集的季绑定支持重新拉取）。
+func (q *Queries) GetSeasonBindingKindForRefetch(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, getSeasonBindingKindForRefetch, id)
+	var kind string
+	err := row.Scan(&kind)
+	return kind, err
+}
+
 const insertBinding = `-- name: InsertBinding :one
 INSERT INTO bindings (episode_id, kind, title, offset_ms, season_binding_id, created_at)
 VALUES ($1, 'remote', $2, $3::int, $4::bigint, $5)
@@ -158,35 +172,37 @@ func (q *Queries) ListDueScheduledFetches(ctx context.Context, arg ListDueSchedu
 	return items, nil
 }
 
-const listSeasonRemoteBindings = `-- name: ListSeasonRemoteBindings :many
+const listSeasonBindingRemoteBindings = `-- name: ListSeasonBindingRemoteBindings :many
 SELECT br.binding_id AS id, br.adapter
-FROM binding_remotes br
-JOIN episodes e ON e.id = br.episode_id
-WHERE e.season_id = $1
+FROM bindings b
+JOIN binding_remotes br ON br.binding_id = b.id
+JOIN episodes e ON e.id = b.episode_id
+WHERE b.season_binding_id = $1::bigint
+  AND b.kind = 'remote'
   AND (NOT $2::boolean OR br.status = 'dead')
 ORDER BY e.number, br.binding_id
 `
 
-type ListSeasonRemoteBindingsParams struct {
-	SeasonID int64
-	DeadOnly bool
+type ListSeasonBindingRemoteBindingsParams struct {
+	SeasonBindingID int64
+	DeadOnly        bool
 }
 
-type ListSeasonRemoteBindingsRow struct {
+type ListSeasonBindingRemoteBindingsRow struct {
 	ID      int64
 	Adapter string
 }
 
-// 按季批量重新拉取：列出该季下所有（或仅失效的）远端绑定 ID 与适配器。
-func (q *Queries) ListSeasonRemoteBindings(ctx context.Context, arg ListSeasonRemoteBindingsParams) ([]ListSeasonRemoteBindingsRow, error) {
-	rows, err := q.db.Query(ctx, listSeasonRemoteBindings, arg.SeasonID, arg.DeadOnly)
+// 按季绑定批量重新拉取：列出该季绑定建出的全部（或仅失效的）远端绑定 ID 与适配器（含尚未清理的空槽位绑定）。
+func (q *Queries) ListSeasonBindingRemoteBindings(ctx context.Context, arg ListSeasonBindingRemoteBindingsParams) ([]ListSeasonBindingRemoteBindingsRow, error) {
+	rows, err := q.db.Query(ctx, listSeasonBindingRemoteBindings, arg.SeasonBindingID, arg.DeadOnly)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListSeasonRemoteBindingsRow
+	var items []ListSeasonBindingRemoteBindingsRow
 	for rows.Next() {
-		var i ListSeasonRemoteBindingsRow
+		var i ListSeasonBindingRemoteBindingsRow
 		if err := rows.Scan(&i.ID, &i.Adapter); err != nil {
 			return nil, err
 		}
@@ -335,17 +351,6 @@ type RemoteBindingExistsParams struct {
 // 这一集是否已经绑定过这个远端弹幕源。只用于在拉取前省掉一次注定 409 的拉取，并发时以唯一约束为准。
 func (q *Queries) RemoteBindingExists(ctx context.Context, arg RemoteBindingExistsParams) (bool, error) {
 	row := q.db.QueryRow(ctx, remoteBindingExists, arg.EpisodeID, arg.Adapter, arg.Ref)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
-const seasonExistsForRefetch = `-- name: SeasonExistsForRefetch :one
-SELECT EXISTS (SELECT 1 FROM seasons WHERE id = $1)
-`
-
-func (q *Queries) SeasonExistsForRefetch(ctx context.Context, id int64) (bool, error) {
-	row := q.db.QueryRow(ctx, seasonExistsForRefetch, id)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

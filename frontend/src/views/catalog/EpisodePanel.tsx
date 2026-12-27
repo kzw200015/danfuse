@@ -4,7 +4,6 @@ import { Link, useNavigate } from 'react-router'
 
 import { episodeExportUrl } from '@/api/export'
 import { deleteEpisode, type Episode, type Season, type SeriesDetail } from '@/api/series'
-import { ErrorNote } from '@/components/ErrorNote'
 import { Tip } from '@/components/Tip'
 import { Button, buttonVariants } from '@/components/ui/button'
 import {
@@ -17,7 +16,6 @@ import { formatDuration } from '@/lib/time'
 
 import AddFileBindingForm from './AddFileBindingForm'
 import AddLinkBindingForm from './AddLinkBindingForm'
-import { BatchRefetchButton, BatchRefetchMenuItems, useBatchRefetch } from './BatchRefetchButton'
 import BindingCard from './BindingCard'
 import {
   bangumiEpisodeUrl,
@@ -84,14 +82,6 @@ export default function EpisodePanel({
       autoResolve,
       seq: prev?.kind === 'remote' ? prev.seq + 1 : 1,
     }))
-
-  const batchRefetch = useBatchRefetch({
-    seasonId: season.id,
-    episodes: [episode],
-    enabled: movie,
-    minRemoteCount: 2,
-    subjectLabel: '这部电影',
-  })
 
   const currentIdx = season.episodes.findIndex((e) => e.id === episode.id)
   const prevEpisode = !movie && currentIdx > 0 ? season.episodes[currentIdx - 1] : undefined
@@ -218,7 +208,6 @@ export default function EpisodePanel({
             <h3 className="text-sm font-medium">绑定（{episode.bindings.length}）</h3>
             <div className="flex flex-wrap items-center gap-1">
               <div className="hidden items-center gap-1 @md:flex">
-                <BatchRefetchButton refetch={batchRefetch} />
                 <ExportButton
                   label="导出弹幕"
                   title="导出这一集的弹幕（可选原始 ZIP 或合并单 XML）"
@@ -246,19 +235,11 @@ export default function EpisodePanel({
                 <UploadIcon />
                 上传弹幕文件
               </Button>
-              <OverflowMenu
-                label="本集更多操作"
-                loading={batchRefetch.isPending}
-                contentClassName="w-auto min-w-56"
-              >
-                <BatchRefetchMenuItems refetch={batchRefetch} />
+              <OverflowMenu label="本集更多操作" contentClassName="w-auto min-w-56">
                 <ExportMenuItems label="导出弹幕" options={exportOptions} disabled={!canExport} />
               </OverflowMenu>
             </div>
           </div>
-          {batchRefetch.error && (
-            <ErrorNote onClose={batchRefetch.resetError}>{batchRefetch.error.message}</ErrorNote>
-          )}
           {open?.kind === 'remote' && (
             <AddLinkBindingForm
               key={open.seq}

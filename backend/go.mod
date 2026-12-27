@@ -5,8 +5,8 @@ go 1.27.1
 require (
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/google/go-cmp v0.7.0
-	github.com/jackc/pgx/v5 v5.13.0
-	github.com/kzw200015/gokit v0.2.0
+	github.com/jackc/pgx/v5 v5.14.0
+	github.com/kzw200015/gokit v0.2.1
 	github.com/longbridgeapp/opencc v0.3.13
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/spf13/viper v1.21.0
@@ -81,6 +81,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
+	go.yaml.in/yaml/v4 v4.0.0 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 )

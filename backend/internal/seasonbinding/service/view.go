@@ -43,6 +43,7 @@ type CollectionView struct {
 	LastError        *string    `json:"lastError"`        // 上次检查结束时的错误
 	LastCheckedAt    *time.Time `json:"lastCheckedAt"`    // 上次检查的开始时间
 	Running          bool       `json:"running"`          // 正在补建
+	Refetching       bool       `json:"refetching"`       // 正在批量重新拉取
 	FailedItemCount  int32      `json:"failedItemCount"`  // 上次补建失败的条目数
 	PendingItemCount int32      `json:"pendingItemCount"` // 当前待补建（新建或替换）的条目数
 }
@@ -240,6 +241,7 @@ func (s *Service) view(row dao.GetSeasonBindingSummaryRow, overrides []Override)
 		LastError:       row.LastError,
 		LastCheckedAt:   row.LastCheckedAt,
 		Running:         row.Running,
+		Refetching:      row.Refetching,
 		FailedItemCount: row.FailedItemCount,
 	}
 	return v, nil

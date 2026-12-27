@@ -49,7 +49,7 @@ interface BindingBase {
 /** 通过不透明分集目标（adapter + target）给一集创建绑定（搜索源与贴链接共用），当场拉取全部弹幕；拉取失败时不创建 */
 export function createTargetBinding(episodeId: number, adapter: string, target: string) {
   return request<Binding>({
-    url: `/episodes/${episodeId}/bindings`,
+    url: `/episodes/${episodeId}/bindings/remote`,
     method: 'POST',
     data: { adapter, target },
     timeout: slowRequestTimeout,
@@ -80,19 +80,27 @@ export function updateBinding(id: number, data: { offset?: number; title?: strin
   return request<Binding>({ url: `/bindings/${id}`, method: 'PATCH', data })
 }
 
-export type SeasonRefetchScope = 'all' | 'dead'
+export type SeasonBindingRefetchScope = 'all' | 'dead'
 
-export interface SeasonRefetchResult {
+export interface SeasonBindingRefetchResult {
   queued: number
   running: boolean
 }
 
-/** 按季在后台批量重新拉取远端绑定；scope 为 dead 时仅重试失效绑定 */
-export function refetchSeason(seasonId: number, scope: SeasonRefetchScope = 'all') {
-  return request<SeasonRefetchResult>({
-    url: `/seasons/${seasonId}/refetch`,
+export interface SeasonBindingRefetchOptions {
+  scope?: SeasonBindingRefetchScope
+  clear?: boolean
+}
+
+/** 按合集的季绑定在后台批量重新拉取其建出的远端绑定；scope 为 dead 时仅重试失效绑定，clear 为 true 时清空后重新拉取 */
+export function refetchSeasonBinding(
+  seasonBindingId: number,
+  { scope = 'all', clear = false }: SeasonBindingRefetchOptions = {},
+) {
+  return request<SeasonBindingRefetchResult>({
+    url: `/season-bindings/${seasonBindingId}/refetch`,
     method: 'POST',
-    data: { scope },
+    data: { scope, clear },
   })
 }
 
@@ -118,7 +126,7 @@ export function createFileBinding(
   onProgress?: (progress: number) => void,
 ) {
   return request<Binding>({
-    url: `/episodes/${episodeId}/file-bindings`,
+    url: `/episodes/${episodeId}/bindings/file`,
     method: 'POST',
     data: filesForm(files),
     timeout: uploadRequestTimeout,

@@ -35,7 +35,14 @@ import { durationMismatch, MAX_OFFSET, parseOffset } from './catalog'
 import ExportButton from './ExportButton'
 import OffsetInput from './OffsetInput'
 import { seasonBindingTag } from './season-binding'
-import { OverflowMenu, RelativeTime, SourceLink, StatusBadge, useCatalogPath } from './shared'
+import {
+  OverflowMenu,
+  RefetchSplitButton,
+  RelativeTime,
+  SourceLink,
+  StatusBadge,
+  useCatalogPath,
+} from './shared'
 
 const deadBindingTip = '上次拉取时弹幕源已不存在；已保存的弹幕仍照常输出'
 
@@ -105,7 +112,6 @@ export default function BindingCard({
   })
   // 经全局 MutationCache 追踪进行中的写操作，切集再切回仍保持锁定与拉取提示
   const busy = useIsMutating({ mutationKey: bindingKeys.write(binding.id) }) > 0
-  const refetching = useIsMutating({ mutationKey: bindingKeys.refetch(binding.id) }) > 0
 
   function commitOffset(text: string) {
     if (saveOffset.isPending) return
@@ -274,23 +280,24 @@ export default function BindingCard({
         />
         <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {binding.kind === 'remote' && (
-            <Tip content="只插入新弹幕，不删除已有的弹幕">
-              <Button
-                variant="outline"
-                size="sm"
+            <RefetchSplitButton
+              tip="只插入新弹幕，不删除已有的弹幕"
+              label={
+                sourceActions.refetching ? `拉取中 ${sourceActions.refetchElapsed}s` : '重新拉取'
+              }
+              loading={sourceActions.refetching}
+              disabled={busy}
+              onRefetch={sourceActions.triggerRefetch}
+            >
+              <DropdownMenuItem
+                variant="destructive"
                 disabled={busy}
-                onClick={sourceActions.triggerRefetch}
+                onClick={sourceActions.openClearRefetchConfirm}
               >
-                {sourceActions.refetchingIncremental ? (
-                  <Loader2Icon className="animate-spin" />
-                ) : (
-                  <RefreshCwIcon />
-                )}
-                {sourceActions.refetchingIncremental
-                  ? `拉取中 ${sourceActions.refetchElapsed}s`
-                  : '重新拉取'}
-              </Button>
-            </Tip>
+                <RefreshCwIcon />
+                清空后重新拉取
+              </DropdownMenuItem>
+            </RefetchSplitButton>
           )}
           <div className="hidden flex-wrap items-center justify-end gap-1 @md:flex">
             {binding.kind === 'file' && (
@@ -335,33 +342,18 @@ export default function BindingCard({
                 exportDisabled ? '这个绑定还没有弹幕' : '导出这个绑定保存的弹幕（XML，按偏移校正）'
               }
             />
-            {(binding.kind === 'remote' || !tag) && (
+            {!tag && (
               <div className="ml-1 flex items-center gap-1 border-l pl-1">
-                {binding.kind === 'remote' && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={sourceActions.openClearRefetchConfirm}
-                  >
-                    {sourceActions.refetchingClear && <Loader2Icon className="animate-spin" />}
-                    {sourceActions.refetchingClear
-                      ? `拉取中 ${sourceActions.refetchElapsed}s`
-                      : '清空后重新拉取'}
-                  </Button>
-                )}
-                {!tag && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-destructive"
-                    disabled={busy}
-                    onClick={() => setDeleteConfirmOpen(true)}
-                  >
-                    {remove.isPending && <Loader2Icon className="animate-spin" />}
-                    删除
-                  </Button>
-                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-destructive"
+                  disabled={busy}
+                  onClick={() => setDeleteConfirmOpen(true)}
+                >
+                  {remove.isPending && <Loader2Icon className="animate-spin" />}
+                  删除
+                </Button>
               </div>
             )}
           </div>
@@ -391,17 +383,7 @@ export default function BindingCard({
                 修改标题
               </DropdownMenuItem>
             )}
-            {(binding.kind === 'remote' || !tag) && <DropdownMenuSeparator />}
-            {binding.kind === 'remote' && (
-              <DropdownMenuItem
-                variant="destructive"
-                disabled={busy}
-                onClick={sourceActions.openClearRefetchConfirm}
-              >
-                <RefreshCwIcon />
-                清空后重新拉取
-              </DropdownMenuItem>
-            )}
+            {!tag && <DropdownMenuSeparator />}
             {!tag && (
               <DropdownMenuItem
                 variant="destructive"
@@ -431,7 +413,7 @@ export default function BindingCard({
         </ConfirmDialog>
       )}
       {sourceActions.progressBar}
-      {refetching && (
+      {sourceActions.refetching && (
         <p className="text-xs text-muted-foreground">正在拉取全部弹幕，最长约 25 秒…</p>
       )}
       {sourceActions.reparsing && (

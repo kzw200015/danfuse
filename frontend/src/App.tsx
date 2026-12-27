@@ -40,7 +40,10 @@ export default function App() {
         {!isMobile && (
           <header className="sticky top-0 z-30 shrink-0 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
             <div className="flex h-12 items-center gap-4 px-4">
-              <span className="font-semibold">Danfuse</span>
+              <span className="inline-flex items-center gap-2 font-semibold">
+                <img src="/favicon.svg" alt="" aria-hidden="true" className="size-6 shrink-0" />
+                Danfuse
+              </span>
               <nav aria-label="主导航" className="flex items-center gap-1">
                 {navItems.map((item) => (
                   <NavLink

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useIsMutating, useMutation } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { appendBindingFiles, refetchBinding, reparseBinding, type Binding } from '@/api/bindings'
@@ -77,7 +77,9 @@ export function useBindingSourceActions(
     onError,
   })
 
-  const refetchElapsed = useElapsed(refetch.isPending)
+  // 经全局 MutationCache 追踪进行中的拉取（含切集切回后），统一在组合按钮主按钮展示「拉取中 Ns」
+  const refetching = useIsMutating({ mutationKey: bindingKeys.refetch(binding.id) }) > 0
+  const refetchElapsed = useElapsed(refetching)
   const derived = binding.seasonBindingId !== null
 
   const fileInput =
@@ -120,8 +122,7 @@ export function useBindingSourceActions(
   ) : null
 
   return {
-    refetchingIncremental: refetch.isPending && !refetch.variables,
-    refetchingClear: refetch.isPending && Boolean(refetch.variables),
+    refetching,
     refetchElapsed,
     appending: append.isPending,
     appendProgress,

@@ -18,7 +18,6 @@ import {
   appendBindingFiles,
   deleteBinding,
   refetchBinding,
-  refetchSeason,
   reparseBinding,
   updateBinding,
   type RefetchResult,
@@ -111,42 +110,46 @@ beforeEach(() => {
   })
 })
 
-describe('绑定卡片（远端）收敛菜单与确认闭环', () => {
-  it('「更多操作」包含导出 XML、清空后重新拉取与删除；季绑定派生的远端绑定不提供删除', async () => {
+describe('绑定卡片（远端）收敛菜单与组合按钮确认闭环', () => {
+  it('「更多操作」不再包含清空后重新拉取；季绑定派生的远端绑定不提供删除', async () => {
     renderRoutes('/catalog/1/11/110')
 
     const standalone = await card('弹幕源 1')
+    expect(standalone.getByRole('button', { name: '重新拉取' })).toBeInTheDocument()
+    expect(standalone.getByRole('button', { name: '更多重新拉取操作' })).toBeInTheDocument()
     fireEvent.click(standalone.getByRole('button', { name: '更多操作' }))
 
     const exportItem = await screen.findByRole('menuitem', { name: '导出 XML' })
     expect(exportItem).toHaveAttribute('href', '/api/bindings/1/export')
     expect(exportItem).toHaveAttribute('download')
-    expect(screen.getByRole('menuitem', { name: '清空后重新拉取' })).toBeEnabled()
+    expect(screen.queryByRole('menuitem', { name: '清空后重新拉取' })).not.toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: '删除' })).toBeEnabled()
 
     // 关闭菜单，检查季绑定派生且 0 条弹幕的绑定
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     await waitFor(() =>
-      expect(screen.queryByRole('menuitem', { name: '清空后重新拉取' })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('menuitem', { name: '删除' })).not.toBeInTheDocument(),
     )
 
     const derived = await card('弹幕源 2')
+    expect(derived.getByRole('button', { name: '重新拉取' })).toBeInTheDocument()
+    expect(derived.getByRole('button', { name: '更多重新拉取操作' })).toBeInTheDocument()
     fireEvent.click(derived.getByRole('button', { name: '更多操作' }))
 
     const disabledExport = await screen.findByRole('menuitem', { name: '导出 XML' })
     expect(disabledExport).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByRole('menuitem', { name: '清空后重新拉取' })).toBeEnabled()
+    expect(screen.queryByRole('menuitem', { name: '清空后重新拉取' })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: '删除' })).not.toBeInTheDocument()
   })
 
-  it('经「更多操作」触发清空后重新拉取：完整经过确认框，确认后立即关闭并在卡片原地展示进行中与失败提示', async () => {
+  it('经组合按钮下拉触发清空后重新拉取：完整经过确认框，确认后立即关闭并在卡片原地展示进行中与失败提示', async () => {
     const pending = deferred<RefetchResult>()
     vi.mocked(refetchBinding).mockReturnValueOnce(pending.promise)
 
     renderRoutes('/catalog/1/11/110')
     const first = await card('弹幕源 1')
 
-    fireEvent.click(first.getByRole('button', { name: '更多操作' }))
+    fireEvent.click(first.getByRole('button', { name: '更多重新拉取操作' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '清空后重新拉取' }))
 
     const dialog = within(await screen.findByRole('alertdialog'))
@@ -157,8 +160,8 @@ describe('绑定卡片（远端）收敛菜单与确认闭环', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(refetchBinding).not.toHaveBeenCalled()
 
-    // 再次打开并确认：确认框立即关闭，卡片原地展示拉取中提示
-    fireEvent.click(first.getByRole('button', { name: '更多操作' }))
+    // 再次打开并确认：确认框立即关闭，组合按钮整体禁用且主按钮与卡片底部展示拉取中提示
+    fireEvent.click(first.getByRole('button', { name: '更多重新拉取操作' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '清空后重新拉取' }))
     fireEvent.click(
       within(await screen.findByRole('alertdialog')).getByRole('button', {
@@ -169,13 +172,15 @@ describe('绑定卡片（远端）收敛菜单与确认闭环', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(refetchBinding).toHaveBeenCalledWith(1, true)
     expect(await first.findByText('正在拉取全部弹幕，最长约 25 秒…')).toBeInTheDocument()
+    expect(first.getByRole('button', { name: /^拉取中/ })).toBeDisabled()
+    expect(first.getByRole('button', { name: '更多重新拉取操作' })).toBeDisabled()
 
     pending.resolve({ binding: binding(1, { danmakuCount: 88 }), added: 88 })
     expect(await screen.findByText('已清空并重新拉取，共 88 条弹幕')).toBeInTheDocument()
 
     // 失败时错误提示展示在卡片原地
     vi.mocked(refetchBinding).mockRejectedValueOnce(new ApiError('上游超时', 1, 502))
-    fireEvent.click(first.getByRole('button', { name: '更多操作' }))
+    fireEvent.click(first.getByRole('button', { name: '更多重新拉取操作' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '清空后重新拉取' }))
     fireEvent.click(
       within(await screen.findByRole('alertdialog')).getByRole('button', {
@@ -457,16 +462,12 @@ describe('集面板与季面板页头收敛菜单', () => {
     )
   })
 
-  it('季面板页头：外露绑定合集与上传弹幕文件夹，经「本季更多操作」菜单触发批量重新拉取与导出 ZIP', async () => {
-    vi.mocked(refetchSeason)
-      .mockResolvedValueOnce({ queued: 2, running: true })
-      .mockResolvedValueOnce({ queued: 1, running: true })
-      .mockRejectedValueOnce(new ApiError('批量拉取失败', 1, 500))
-
+  it('季面板页头：外露绑定合集与上传弹幕文件夹，「本季更多操作」仅含导出 ZIP，不再出现旧批量重新拉取', async () => {
     const { router } = renderRoutes('/catalog/1/11')
 
     expect(await screen.findByRole('button', { name: '绑定合集' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '上传弹幕文件夹' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '批量重新拉取' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '本季更多操作' }))
     const rawExport = await screen.findByRole('menuitem', { name: /原始导出（ZIP）/ })
@@ -475,23 +476,10 @@ describe('集面板与季面板页头收敛菜单', () => {
     const mergedExport = screen.getByRole('menuitem', { name: /合并导出（ZIP）/ })
     expect(mergedExport).toHaveAttribute('href', '/api/seasons/11/export?merged=true')
     expect(mergedExport).toHaveAttribute('download')
+    expect(screen.queryByRole('menuitem', { name: /全部远端绑定/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /仅重试失效绑定/ })).not.toBeInTheDocument()
 
-    // 批量重新拉取全部远端绑定
-    fireEvent.click(screen.getByRole('menuitem', { name: /全部远端绑定（2）/ }))
-    await waitFor(() => expect(refetchSeason).toHaveBeenCalledWith(11, 'all'))
-    expect(await screen.findByText('已在后台开始批量重新拉取 2 个远端绑定')).toBeInTheDocument()
-
-    // 仅重试失效绑定
-    fireEvent.click(screen.getByRole('button', { name: '本季更多操作' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: /仅重试失效绑定（1）/ }))
-    await waitFor(() => expect(refetchSeason).toHaveBeenCalledWith(11, 'dead'))
-
-    // 失败时错误留在季面板原地
-    fireEvent.click(screen.getByRole('button', { name: '本季更多操作' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: /全部远端绑定（2）/ }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('批量拉取失败')
-
-    // 无远端绑定且无弹幕的空季：不展示批量重新拉取项，导出项禁用
+    // 无弹幕的空季：导出项禁用
     await router.navigate('/catalog/1/12')
     expect(await screen.findByRole('heading', { name: '第 2 季空季' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '本季更多操作' }))

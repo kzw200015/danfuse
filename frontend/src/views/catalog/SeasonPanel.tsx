@@ -3,7 +3,6 @@ import { FolderUpIcon, PlusIcon } from 'lucide-react'
 
 import { seasonExportUrl } from '@/api/export'
 import { deleteSeason, type Season, type SeriesDetail } from '@/api/series'
-import { ErrorNote } from '@/components/ErrorNote'
 import { Button } from '@/components/ui/button'
 import { useSeries } from '@/hooks/use-series'
 import {
@@ -13,7 +12,6 @@ import {
   useSettings,
 } from '@/hooks/use-settings'
 
-import { BatchRefetchButton, BatchRefetchMenuItems, useBatchRefetch } from './BatchRefetchButton'
 import { bangumiSubjectUrl, bindingStats, hasDanmaku, seasonName } from './catalog'
 import { AddCollectionForm } from './CollectionForm'
 import DeleteButton from './DeleteButton'
@@ -23,7 +21,7 @@ import SeasonBindingCard from './SeasonBindingCard'
 import { BangumiQuickLink, OverflowMenu, useCatalogPath } from './shared'
 
 /**
- * 季面板：这一季的信息、批量重新拉取、季绑定，以及"删除这一季"。
+ * 季面板：这一季的信息、季绑定，以及"删除这一季"。
  * 桌面与平板挂在右栏，手机端嵌在季页的「整季绑定」Tab 内（embedded=true 时省略外层已展示的剧名行）。
  */
 export default function SeasonPanel({
@@ -58,12 +56,6 @@ export default function SeasonPanel({
       initialAdapter,
       seq: prev?.kind === 'collection' ? prev.seq + 1 : 1,
     }))
-
-  const batchRefetch = useBatchRefetch({
-    seasonId: season.id,
-    episodes: season.episodes,
-    subjectLabel: '这一季',
-  })
 
   const canExport = season.episodes.some(hasDanmaku)
   const exportOptions = [
@@ -110,7 +102,6 @@ export default function SeasonPanel({
           <h3 className="text-sm font-medium">季绑定（{season.seasonBindings.length}）</h3>
           <div className="flex flex-wrap items-center gap-1">
             <div className="hidden items-center gap-1 @md:flex">
-              <BatchRefetchButton refetch={batchRefetch} />
               <ExportButton
                 label="导出 ZIP"
                 title="导出这一季各集的弹幕（可选原始按绑定拆分或合并每集单 XML）"
@@ -138,19 +129,11 @@ export default function SeasonPanel({
               <FolderUpIcon />
               上传弹幕文件夹
             </Button>
-            <OverflowMenu
-              label="本季更多操作"
-              loading={batchRefetch.isPending}
-              contentClassName="w-auto min-w-56"
-            >
-              <BatchRefetchMenuItems refetch={batchRefetch} />
+            <OverflowMenu label="本季更多操作" contentClassName="w-auto min-w-56">
               <ExportMenuItems label="导出 ZIP" options={exportOptions} disabled={!canExport} />
             </OverflowMenu>
           </div>
         </div>
-        {batchRefetch.error && (
-          <ErrorNote onClose={batchRefetch.resetError}>{batchRefetch.error.message}</ErrorNote>
-        )}
         <p className="text-xs text-muted-foreground">
           {canCollection
             ? '把合集绑到这一季上，按集号对应在后台为各集建出绑定，开着追更时自动补建新出的集；手上有整季的弹幕存档时上传弹幕文件夹。季绑定建出的绑定只能在这里改。'

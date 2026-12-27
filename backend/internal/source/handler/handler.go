@@ -2,7 +2,7 @@
 //   - POST /api/sources/resolve-link：集面板统一只读链接解析
 //   - POST /api/sources/{id}/auth-check：按需检测指定源凭据健康状态
 //   - GET /api/sources/{id}/search：按关键词搜索可绑定的作品列表
-//   - GET /api/sources/{id}/search/{workId}/episodes：展开作品分集列表
+//   - GET /api/sources/{id}/works/{workId}/episodes：展开作品分集列表
 package handler
 
 import (
@@ -229,7 +229,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) error {
 	return response.OK(w, searchWorksResponse{Items: items})
 }
 
-// ListWorkEpisodes GET /api/sources/{id}/search/{workId}/episodes
+// ListWorkEpisodes GET /api/sources/{id}/works/{workId}/episodes
 // 按作品标识展开指定源适配器的可选分集列表，供单集绑定点选目标（只读，不访问数据库）。
 func (h *Handler) ListWorkEpisodes(w http.ResponseWriter, r *http.Request) error {
 	id := request.PathParam(r, "id")

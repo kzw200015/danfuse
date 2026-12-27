@@ -31,8 +31,8 @@ LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
 WHERE sb.id = $1;
 
 -- name: GetSeasonBindingSummary :one
--- 季绑定的 JSON：连同合集子表信息、它建出的绑定数、文件夹条目数（合集为 0），以及是否正在补建
--- （有没有没过期的、按季绑定的租约，见 database.LeaseSeasonBackfill，lease_prefix 为它的前缀）。不存在时没有行。
+-- 季绑定的 JSON：连同合集子表信息、它建出的绑定数、文件夹条目数（合集为 0），以及是否正在补建、是否正在批量重新拉取
+-- （有没有没过期的、按季绑定的租约，见 locks.LeaseSeasonBackfill / locks.LeaseSeasonBindingRefetch）。不存在时没有行。
 SELECT sqlc.embed(sb),
        sbc.adapter,
        sbc.ref,
@@ -55,10 +55,17 @@ SELECT sqlc.embed(sb),
        CASE WHEN sb.kind = 'collection'
             THEN EXISTS (SELECT 1
                          FROM leases l
-                         WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
+                         WHERE l.key = sqlc.arg(backfill_lease_prefix)::text || sb.id
                            AND l.expires_at > now())
             ELSE false
-       END::boolean                                                                                               AS running
+       END::boolean                                                                                               AS running,
+       CASE WHEN sb.kind = 'collection'
+            THEN EXISTS (SELECT 1
+                         FROM leases l
+                         WHERE l.key = sqlc.arg(refetch_lease_prefix)::text || sb.id
+                           AND l.expires_at > now())
+            ELSE false
+       END::boolean                                                                                               AS refetching
 FROM season_bindings sb
 LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
 WHERE sb.id = sqlc.arg(id);
@@ -87,10 +94,17 @@ SELECT sqlc.embed(sb),
        CASE WHEN sb.kind = 'collection'
             THEN EXISTS (SELECT 1
                          FROM leases l
-                         WHERE l.key = sqlc.arg(lease_prefix)::text || sb.id
+                         WHERE l.key = sqlc.arg(backfill_lease_prefix)::text || sb.id
                            AND l.expires_at > now())
             ELSE false
-       END::boolean                                                                                               AS running
+       END::boolean                                                                                               AS running,
+       CASE WHEN sb.kind = 'collection'
+            THEN EXISTS (SELECT 1
+                         FROM leases l
+                         WHERE l.key = sqlc.arg(refetch_lease_prefix)::text || sb.id
+                           AND l.expires_at > now())
+            ELSE false
+       END::boolean                                                                                               AS refetching
 FROM season_bindings sb
 JOIN seasons se ON se.id = sb.season_id
 LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id

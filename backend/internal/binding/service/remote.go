@@ -191,7 +191,7 @@ func (s *Service) Refetch(ctx context.Context, id int64, replace bool) (View, in
 	return view, added, err
 }
 
-// refetchBatchRound 一轮顺序批量拉取（定时拉取、按季批量重拉共用）的统计与适配器限流隔离。
+// refetchBatchRound 一轮顺序批量拉取（定时拉取、按季绑定批量重拉共用）的统计与适配器限流隔离。
 type refetchBatchRound struct {
 	fetched      int
 	failed       int
@@ -235,7 +235,7 @@ func (r *refetchBatchRound) record(ctx context.Context, adapter string, added in
 }
 
 // refetch Refetch 的实现，适配器的错误原样返回（*source.Error）。不依赖 HTTP 请求，
-// 定时拉取（ScheduledFetchService）和按季批量重拉（RefetchSeason）也复用它；
+// 定时拉取（ScheduledFetchService）和按季绑定批量重拉（RefetchSeasonBinding）也复用它；
 // 持租约的调用方传入 lease，所有数据库写入均经 lease.InTx 校验 fencing token。
 //   - replace 为 false（重新拉取）：只插入新弹幕，从不删除，平台上已经删掉的弹幕继续保留。
 //   - replace 为 true（清空后重新拉取，即管理 API 的 clear）：拉取成功后，在同一个事务里删掉这个绑定的全部弹幕、

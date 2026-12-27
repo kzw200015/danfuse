@@ -69,7 +69,7 @@ func TestSeasonBindingAPI(t *testing.T) {
 			`{"link": " fakelist/s ", "mappingFrom": 1, "mappingTo": 1, "episodePatterns": `+defaultPatterns+`}`, http.StatusCreated)
 		wantFields := []string{
 			"adapter", "bindingCount", "createdAt", "defaultOffset", "emptySlots", "episodePatterns", "failedItemCount", "finished", "follow", "id", "items", "kind", "lastCheckedAt", "lastError",
-			"link", "mappingFrom", "mappingTo", "numberedByRule", "overrides", "pendingItemCount", "running", "seasonId", "sourceLabel", "sourceUrl", "status", "title",
+			"link", "mappingFrom", "mappingTo", "numberedByRule", "overrides", "pendingItemCount", "refetching", "running", "seasonId", "sourceLabel", "sourceUrl", "status", "title",
 		}
 		if diff := cmp.Diff(wantFields, slices.Sorted(maps.Keys(decodeObject(t, data)))); diff != "" {
 			t.Errorf("季绑定的字段 (-want +got):\n%s", diff)
@@ -84,7 +84,7 @@ func TestSeasonBindingAPI(t *testing.T) {
 			"id": 1, "seasonId": 1, "kind": "collection", "adapter": "fake", "link": "fakelist/s",
 			"sourceUrl": "https://fake.test/list/s", "sourceLabel": "假合集 s",
 			"title": "合集 s", "mappingFrom": 1, "mappingTo": 1, "overrides": [], "defaultOffset": 0, "numberedByRule": false, "episodePatterns": `+defaultPatterns+`,
-			"finished": false, "follow": true, "status": "active", "lastError": null, "running": false, "bindingCount": 2, "failedItemCount": 0, "pendingItemCount": 0,
+			"finished": false, "follow": true, "status": "active", "lastError": null, "running": false, "refetching": false, "bindingCount": 2, "failedItemCount": 0, "pendingItemCount": 0,
 			"items": [
 				{"entryKey": "{\"name\":\"s1\"}", "label": "s1", "number": 1, "episodeNumber": 1, "status": "keep", "matchSource": "auto", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},
 				{"entryKey": "{\"name\":\"s2\"}", "label": "s2", "number": 2, "episodeNumber": 2, "status": "keep", "matchSource": "auto", "reason": null, "replaces": null, "lastError": null, "lastErrorAt": null},

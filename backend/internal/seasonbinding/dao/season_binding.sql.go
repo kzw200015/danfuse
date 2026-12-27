@@ -131,15 +131,23 @@ SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created
                          WHERE l.key = $1::text || sb.id
                            AND l.expires_at > now())
             ELSE false
-       END::boolean                                                                                               AS running
+       END::boolean                                                                                               AS running,
+       CASE WHEN sb.kind = 'collection'
+            THEN EXISTS (SELECT 1
+                         FROM leases l
+                         WHERE l.key = $2::text || sb.id
+                           AND l.expires_at > now())
+            ELSE false
+       END::boolean                                                                                               AS refetching
 FROM season_bindings sb
 LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
-WHERE sb.id = $2
+WHERE sb.id = $3
 `
 
 type GetSeasonBindingSummaryParams struct {
-	LeasePrefix string
-	ID          int64
+	BackfillLeasePrefix string
+	RefetchLeasePrefix  string
+	ID                  int64
 }
 
 type GetSeasonBindingSummaryRow struct {
@@ -157,12 +165,13 @@ type GetSeasonBindingSummaryRow struct {
 	FailedItemCount int32
 	EntryCount      int32
 	Running         bool
+	Refetching      bool
 }
 
-// 季绑定的 JSON：连同合集子表信息、它建出的绑定数、文件夹条目数（合集为 0），以及是否正在补建
-// （有没有没过期的、按季绑定的租约，见 database.LeaseSeasonBackfill，lease_prefix 为它的前缀）。不存在时没有行。
+// 季绑定的 JSON：连同合集子表信息、它建出的绑定数、文件夹条目数（合集为 0），以及是否正在补建、是否正在批量重新拉取
+// （有没有没过期的、按季绑定的租约，见 locks.LeaseSeasonBackfill / locks.LeaseSeasonBindingRefetch）。不存在时没有行。
 func (q *Queries) GetSeasonBindingSummary(ctx context.Context, arg GetSeasonBindingSummaryParams) (GetSeasonBindingSummaryRow, error) {
-	row := q.db.QueryRow(ctx, getSeasonBindingSummary, arg.LeasePrefix, arg.ID)
+	row := q.db.QueryRow(ctx, getSeasonBindingSummary, arg.BackfillLeasePrefix, arg.RefetchLeasePrefix, arg.ID)
 	var i GetSeasonBindingSummaryRow
 	err := row.Scan(
 		&i.SeasonBinding.ID,
@@ -187,6 +196,7 @@ func (q *Queries) GetSeasonBindingSummary(ctx context.Context, arg GetSeasonBind
 		&i.FailedItemCount,
 		&i.EntryCount,
 		&i.Running,
+		&i.Refetching,
 	)
 	return i, err
 }
@@ -266,17 +276,25 @@ SELECT sb.id, sb.season_id, sb.title, sb.mapping_from, sb.mapping_to, sb.created
                          WHERE l.key = $1::text || sb.id
                            AND l.expires_at > now())
             ELSE false
-       END::boolean                                                                                               AS running
+       END::boolean                                                                                               AS running,
+       CASE WHEN sb.kind = 'collection'
+            THEN EXISTS (SELECT 1
+                         FROM leases l
+                         WHERE l.key = $2::text || sb.id
+                           AND l.expires_at > now())
+            ELSE false
+       END::boolean                                                                                               AS refetching
 FROM season_bindings sb
 JOIN seasons se ON se.id = sb.season_id
 LEFT JOIN season_binding_collections sbc ON sbc.season_binding_id = sb.id
-WHERE se.series_id = $2
+WHERE se.series_id = $3
 ORDER BY sb.id
 `
 
 type ListSeasonBindingSummariesBySeriesParams struct {
-	LeasePrefix string
-	SeriesID    int64
+	BackfillLeasePrefix string
+	RefetchLeasePrefix  string
+	SeriesID            int64
 }
 
 type ListSeasonBindingSummariesBySeriesRow struct {
@@ -294,11 +312,12 @@ type ListSeasonBindingSummariesBySeriesRow struct {
 	FailedItemCount int32
 	EntryCount      int32
 	Running         bool
+	Refetching      bool
 }
 
 // 剧详情用：一部剧所有季的季绑定，列与 GetSeasonBindingSummary 相同，按创建顺序排列。
 func (q *Queries) ListSeasonBindingSummariesBySeries(ctx context.Context, arg ListSeasonBindingSummariesBySeriesParams) ([]ListSeasonBindingSummariesBySeriesRow, error) {
-	rows, err := q.db.Query(ctx, listSeasonBindingSummariesBySeries, arg.LeasePrefix, arg.SeriesID)
+	rows, err := q.db.Query(ctx, listSeasonBindingSummariesBySeries, arg.BackfillLeasePrefix, arg.RefetchLeasePrefix, arg.SeriesID)
 	if err != nil {
 		return nil, err
 	}
@@ -329,6 +348,7 @@ func (q *Queries) ListSeasonBindingSummariesBySeries(ctx context.Context, arg Li
 			&i.FailedItemCount,
 			&i.EntryCount,
 			&i.Running,
+			&i.Refetching,
 		); err != nil {
 			return nil, err
 		}

@@ -9,6 +9,7 @@ import {
   Loader2Icon,
   MoreHorizontalIcon,
   PanelLeftIcon,
+  RefreshCwIcon,
   SearchIcon,
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
@@ -124,6 +125,66 @@ export function OverflowMenu({
           </DropdownMenuTrigger>
         </Tip>
         <DropdownMenuContent align="end" className={contentClassName}>
+          {children}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+}
+
+/**
+ * 统一的「重新拉取 ▾」组合按钮（Split Button），供单集远端绑定卡片与合集的季绑定卡片共用：
+ * 左半主按钮一键触发增量重新拉取，右半下拉按钮展开次要及危险选项，共享禁用态并贴合圆角。
+ */
+export function RefetchSplitButton({
+  label = '重新拉取',
+  tip,
+  menuLabel = '更多重新拉取操作',
+  loading = false,
+  disabled = false,
+  onRefetch,
+  children,
+}: {
+  label?: string
+  tip?: ReactNode
+  menuLabel?: string
+  loading?: boolean
+  disabled?: boolean
+  onRefetch: () => void
+  children: ReactNode
+}) {
+  const mainButton = (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="rounded-r-none focus-visible:z-10"
+      disabled={disabled}
+      onClick={onRefetch}
+    >
+      {loading ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+      {label}
+    </Button>
+  )
+  return (
+    <div className="inline-flex items-center">
+      {tip ? <Tip content={tip}>{mainButton}</Tip> : mainButton}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              className="-ml-px w-6 rounded-l-none focus-visible:z-10 coarse:w-8"
+              aria-label={menuLabel}
+              disabled={disabled}
+            />
+          }
+        >
+          <ChevronDownIcon className="size-3.5" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-auto min-w-44">
           {children}
         </DropdownMenuContent>
       </DropdownMenu>

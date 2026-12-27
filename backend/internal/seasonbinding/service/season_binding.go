@@ -25,7 +25,9 @@ func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
 // getWith 使用指定 Queries（可在写事务内复用持锁连接）组装季绑定详情，避免事务提交后回读撞上并发删除。
 func (s *Service) getWith(ctx context.Context, q *dao.Queries, id int64) (Detail, error) {
 	row, err := q.GetSeasonBindingSummary(ctx, dao.GetSeasonBindingSummaryParams{
-		ID: id, LeasePrefix: locks.LeaseSeasonBackfillPrefix,
+		ID:                  id,
+		BackfillLeasePrefix: locks.LeaseSeasonBackfillPrefix,
+		RefetchLeasePrefix:  locks.LeaseSeasonBindingRefetchPrefix,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -102,7 +104,9 @@ func countPending(items []Item) int32 {
 // ListBySeries 一部剧的全部季绑定（不含条目表，两种季绑定都在内），按季 ID 分组，组内按创建顺序。剧详情用。
 func (s *Service) ListBySeries(ctx context.Context, seriesID int64) (map[int64][]View, error) {
 	rows, err := s.q.ListSeasonBindingSummariesBySeries(ctx, dao.ListSeasonBindingSummariesBySeriesParams{
-		SeriesID: seriesID, LeasePrefix: locks.LeaseSeasonBackfillPrefix,
+		SeriesID:            seriesID,
+		BackfillLeasePrefix: locks.LeaseSeasonBackfillPrefix,
+		RefetchLeasePrefix:  locks.LeaseSeasonBindingRefetchPrefix,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list season bindings of series %d: %w", seriesID, err)
