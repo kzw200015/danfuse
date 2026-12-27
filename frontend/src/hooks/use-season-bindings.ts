@@ -71,22 +71,27 @@ export function useSeasonBinding(
   expanded: boolean,
 ) {
   const reloadSeries = useReloadSeries()
+  const summaryBusy = isSeasonBindingBusy(binding)
   const query = useQuery({
     queryKey: seasonBindingKeys.detail(binding.id),
     queryFn: () => getSeasonBinding(binding.id),
-    enabled: (q) => expanded || isSeasonBindingBusy(binding) || isSeasonBindingBusy(q.state.data),
-    refetchInterval: (q) => (isSeasonBindingBusy(q.state.data) ? pollInterval : false),
+    enabled: (q) => expanded || summaryBusy || isSeasonBindingBusy(q.state.data),
+    refetchInterval: (q) =>
+      isSeasonBindingBusy(q.state.data) || (summaryBusy && q.state.dataUpdatedAt < summaryUpdatedAt)
+        ? pollInterval
+        : false,
   })
   const { refetch } = query
   const latest = query.data && query.dataUpdatedAt >= summaryUpdatedAt ? query.data : null
   const view: SeasonBinding = latest ?? binding
   const running = isRunning(view)
   const refetching = isRefetching(view)
-  const summaryBusy = isSeasonBindingBusy(binding)
+  // 当剧详情比当前详情缓存更新且处于运行态（含 running 与 refetching 衔接切换时）立即拉取最新详情
+  const summarySyncAt = summaryBusy && latest === null ? summaryUpdatedAt : null
 
   useEffect(() => {
-    if (summaryBusy) void refetch()
-  }, [summaryBusy, refetch])
+    if (summarySyncAt !== null) void refetch()
+  }, [summarySyncAt, refetch])
 
   const wasRunning = useRef(running)
   const wasRefetching = useRef(refetching)

@@ -45,7 +45,12 @@ import BatchOffsetPopover from './BatchOffsetPopover'
 import { EditCollectionForm } from './CollectionForm'
 import { EditFolderForm } from './FolderForm'
 import { EpisodeStatusLink, ItemTable, itemStatusClass } from './PreviewTable'
-import { episodeText, itemStatusText, seasonBindingName } from './season-binding'
+import {
+  episodeText,
+  itemStatusText,
+  seasonBindingName,
+  seasonBindingRemoteStats,
+} from './season-binding'
 import {
   OverflowMenu,
   RefetchSplitButton,
@@ -184,19 +189,13 @@ export default function SeasonBindingCard({
   const pendingCount = collection?.pendingItemCount ?? 0
   const name = seasonBindingName(view)
   const n = view.bindingCount
-  const { remoteCount, deadCount } = useMemo(() => {
-    if (!collection) return { remoteCount: 0, deadCount: 0 }
-    let remote = 0
-    let deadRemote = 0
-    for (const ep of season.episodes) {
-      for (const b of ep.bindings) {
-        if (b.seasonBindingId !== view.id || b.kind !== 'remote') continue
-        remote++
-        if (b.status === 'dead') deadRemote++
-      }
-    }
-    return { remoteCount: remote, deadCount: deadRemote }
-  }, [collection, season.episodes, view.id])
+  const { remoteCount, deadCount } = useMemo(
+    () =>
+      collection
+        ? seasonBindingRemoteStats(season.episodes, view.id)
+        : { remoteCount: 0, deadCount: 0 },
+    [collection, season.episodes, view.id],
+  )
   const refetchDisabled = batchRefetch.isPending || refetching || busy
   return (
     <article aria-label={name} className="@container grid min-w-0 gap-2 rounded-lg border p-3">

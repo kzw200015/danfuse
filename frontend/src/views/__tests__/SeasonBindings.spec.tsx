@@ -1996,4 +1996,30 @@ describe('合集的季绑定批量重新拉取', () => {
     await waitFor(() => expect(sbCard.queryByText(/^重新拉取中/)).not.toBeInTheDocument())
     expect(sbCard.getByRole('button', { name: '重新拉取' })).toBeEnabled()
   })
+
+  it('补建结束刷新剧详情时若刚好衔接进入批量重新拉取，仍能继续轮询直至重拉结束不卡死', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    Object.assign(serverBinding(1), { running: true, refetching: false })
+    renderRoutes('/catalog/1/11')
+
+    const sbCard = await card('星海旅人 第一季')
+    expect(await sbCard.findByText(/^补建中/)).toBeInTheDocument()
+
+    // 详情轮询观察到补建结束，触发 reloadSeries()；在剧详情返回前后台刚好开始了批量重新拉取
+    Object.assign(serverBinding(1), { running: false, refetching: false })
+    vi.mocked(getSeries).mockImplementationOnce(async () => {
+      Object.assign(serverBinding(1), { running: false, refetching: true })
+      return structuredClone(all[0]!)
+    })
+    await advance(1000)
+
+    // 应自动切换到「重新拉取中」并持续轮询，而非停滞
+    expect(await sbCard.findByText(/^重新拉取中/)).toBeInTheDocument()
+    expect(sbCard.getByRole('button', { name: '重新拉取' })).toBeDisabled()
+
+    Object.assign(serverBinding(1), { running: false, refetching: false })
+    await advance(1000)
+    await waitFor(() => expect(sbCard.queryByText(/^重新拉取中/)).not.toBeInTheDocument())
+    expect(sbCard.getByRole('button', { name: '重新拉取' })).toBeEnabled()
+  })
 })

@@ -22,6 +22,7 @@ import (
 	dandanhandler "github.com/kzw200015/danfuse/backend/internal/dandan/handler"
 	"github.com/kzw200015/danfuse/backend/internal/danmaku"
 	"github.com/kzw200015/danfuse/backend/internal/danmakufile"
+	"github.com/kzw200015/danfuse/backend/internal/seasonbinding"
 	seasonbindinghandler "github.com/kzw200015/danfuse/backend/internal/seasonbinding/handler"
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
@@ -579,7 +580,7 @@ func TestRefetchSeasonBindingAPI(t *testing.T) {
 			synctest.Wait()
 
 			if diff := cmp.Diff([]string{"a1", "a2", "a3"}, src.FetchedNames()[before:]); diff != "" {
-				t.Errorf("清空重拉遇局部失败应继续处理其余绑定 (-want +got):\n%s", diff)
+				t.Errorf("清空后重新拉取遇局部失败应继续处理其余绑定 (-want +got):\n%s", diff)
 			}
 			if diff := cmp.Diff([]string{"30", "40"}, readIDs(t, pool, bA1)); diff != "" {
 				t.Errorf("a1 应被清空并替换为新弹幕 (-want +got):\n%s", diff)
@@ -743,7 +744,27 @@ func TestRefetchSeasonBindingAPI(t *testing.T) {
 				t.Errorf("完成后详情 refetching = %s, want false", decodeObject(t, sbDetail)["refetching"])
 			}
 
-			// 5. 重拉中途删除季绑定：删除不被阻塞，放行后剩余绑定静默跳过，不留孤儿数据
+			// 5. 重拉中途保存合集表单删除部分槽位（移除了第 2 集条目）：保存不被阻塞，放行后安全跳过已删除槽位绑定
+			src.Collections["colA"] = source.Collection{
+				Title: "合集 A",
+				Items: []source.CollectionItem{
+					{Ref: source.Ref(`{"name":"a1"}`), Label: "a1", Number: 1},
+				},
+			}
+			src.Gate()
+			call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbA), `{}`, http.StatusAccepted)
+			if got := <-src.Started; got != "a1" {
+				t.Fatalf("fetched before save = %q, want a1", got)
+			}
+			call(t, srv, http.MethodPut, fmt.Sprintf("/api/season-bindings/%d/collection", sbA),
+				`{"link":"list/colA","collectionKind":"list","mappingFrom":1,"mappingTo":1,"episodePatterns":`+jsonString(seasonbinding.DefaultEpisodeRule().Patterns())+`}`, http.StatusOK)
+			close(src.Release)
+			synctest.Wait()
+			if n := dbtest.QueryInt(t, pool, `SELECT count(*) FROM bindings WHERE season_binding_id = $1`, sbA); n != 1 {
+				t.Errorf("保存表单删除槽位后应仅剩 1 个绑定，got %d", n)
+			}
+
+			// 6. 重拉中途删除季绑定：删除不被阻塞，放行后剩余绑定静默跳过，不留孤儿数据
 			src.Gate()
 			call(t, srv, http.MethodPost, fmt.Sprintf("/api/season-bindings/%d/refetch", sbA), `{}`, http.StatusAccepted)
 			if got := <-src.Started; got != "a1" {

@@ -121,20 +121,7 @@ func (s *Service) runSeasonBindingRefetch(lease *database.Lease, seasonBindingID
 			)
 		}
 	}
-	if ctx.Err() != nil {
-		s.logger.Info("season binding refetch interrupted",
-			"season_binding_id", seasonBindingID,
-			"dead_only", deadOnly,
-			"clear", replace,
-			"cause", context.Cause(ctx),
-		)
-		return
-	}
-	level := slog.LevelInfo
-	if r.failed > 0 || r.isRateLimited() {
-		level = slog.LevelWarn
-	}
-	s.logger.LogAttrs(ctx, level, "season binding refetch finished",
+	attrs := []slog.Attr{
 		slog.Int64("season_binding_id", seasonBindingID),
 		slog.Bool("dead_only", deadOnly),
 		slog.Bool("clear", replace),
@@ -145,5 +132,15 @@ func (s *Service) runSeasonBindingRefetch(lease *database.Lease, seasonBindingID
 		slog.Int("dead", r.dead),
 		slog.Int64("danmaku_added", r.danmakuAdded),
 		slog.Bool("rate_limited", r.isRateLimited()),
-	)
+	}
+	if ctx.Err() != nil {
+		attrs = append(attrs, slog.Any("cause", context.Cause(ctx)))
+		s.logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "season binding refetch interrupted", attrs...)
+		return
+	}
+	level := slog.LevelInfo
+	if r.failed > 0 || r.isRateLimited() {
+		level = slog.LevelWarn
+	}
+	s.logger.LogAttrs(ctx, level, "season binding refetch finished", attrs...)
 }
