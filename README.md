@@ -1,4 +1,4 @@
-# danfuse
+# <img src="frontend/public/favicon.svg" width="32" height="32" align="absmiddle" alt="danfuse" /> danfuse
 
 自托管的弹幕聚合服务：从 Jellyfin 同步媒体目录，为单集或整季绑定多平台弹幕源并将弹幕保存在本地 PostgreSQL，通过兼容弹弹play 协议的 API 供 [jellyfin-danmaku](https://github.com/Izumiko/jellyfin-danmaku) 插件及其他播放器加载弹幕。
 
