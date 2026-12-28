@@ -157,9 +157,10 @@ export function reduceCollectionSource(
       }
 
     case 'switchMode':
+      // 仅切换输入 Tab（未选新作品/未提交新链接）时不清空条目覆盖，避免查看搜索源后切回原链接丢失已保存覆盖
       return {
         state: { ...state, choice: { ...emptyChoice } },
-        overridesEffect: 'clear',
+        overridesEffect: null,
       }
 
     case 'pickWork':

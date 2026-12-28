@@ -28,6 +28,8 @@ import {
   useWatchSeasonBinding,
 } from '@/hooks/use-season-bindings'
 
+import { seriesKeys } from '@/hooks/use-series'
+
 vi.mock('@/api/season-bindings')
 
 function makePreview(title: string): Preview {
@@ -417,5 +419,67 @@ describe('useSeasonBindingRuntime', () => {
     await flushQuery()
     expect(queryClient.getQueryData(seasonBindingKeys.detail(1))).toBeUndefined()
     expect(seriesInvalidated()).toEqual([true, true])
+  })
+
+  it('展开态删除返回 404 时不会因移除缓存而对已删季绑定重发 getSeasonBinding', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getSeasonBinding).mockReset()
+    const queryClient = newQueryClient()
+    const seriesInvalidated = seedSeries(queryClient)
+    const sb = seasonBinding(1, { running: false, refetching: false })
+    vi.mocked(getSeasonBinding).mockResolvedValueOnce({ ...sb, items: [], emptySlots: [] })
+    vi.mocked(deleteSeasonBinding).mockRejectedValueOnce(new ApiError('季绑定不存在', 1, 404))
+
+    const { result } = renderHook(() => useSeasonBindingRuntime(1, sb, true), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    })
+    await flushQuery()
+    expect(getSeasonBinding).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      result.current.remove.mutate()
+    })
+    await flushQuery()
+    await advance(1)
+    expect(result.current.error).toBe('季绑定不存在')
+    expect(getSeasonBinding).toHaveBeenCalledTimes(1)
+    expect(queryClient.getQueryData(seasonBindingKeys.detail(1))).toBeUndefined()
+    expect(seriesInvalidated()).toEqual([true, true])
+  })
+
+  it('剧详情结构相同但 dataUpdatedAt 推进时，响应式感知更新并恢复轮询', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getSeasonBinding).mockReset()
+    const queryClient = newQueryClient()
+    const sbRunning = seasonBinding(1, { running: true, refetching: false })
+    const initialSeries = { id: 1 }
+    queryClient.setQueryData(seriesKeys.detail(1), initialSeries)
+
+    // T0：首次拉详情时已观察到运行结束（running: false）
+    vi.mocked(getSeasonBinding)
+      .mockResolvedValueOnce({ ...sbRunning, running: false, items: [], emptySlots: [] })
+      .mockResolvedValueOnce({ ...sbRunning, running: true, items: [], emptySlots: [] })
+
+    const { result } = renderHook(() => useSeasonBindingRuntime(1, sbRunning, false), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    })
+    await flushQuery()
+    await advance(1)
+    expect(result.current.running).toBe(false)
+    expect(getSeasonBinding).toHaveBeenCalledTimes(1)
+
+    // T2：父级未重渲染（binding 引用不变），仅剧详情缓存推进 dataUpdatedAt（结构相同）
+    await advance(100)
+    act(() => {
+      queryClient.setQueryData(seriesKeys.detail(1), { id: 1 })
+    })
+    await flushQuery()
+    await advance(1)
+    expect(getSeasonBinding).toHaveBeenCalledTimes(2)
+    expect(result.current.running).toBe(true)
   })
 })

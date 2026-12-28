@@ -48,12 +48,12 @@ describe('reduceCollectionSource', () => {
     expect(replacing.state.replacingLinkless).toBe(true)
     expect(replacing.state.choice.kind).toBeNull()
 
-    // 切 Tab 模式 → 清空 choice + clear overrides
+    // 仅切 Tab 模式（未选新作品）→ 清空 choice 但不清空条目覆盖，避免切回原链接丢失已保存覆盖
     const switched = reduceCollectionSource(
       { ...replacing.state, choice: { kind: 'multi', follow: false } },
       { type: 'switchMode' },
     )
-    expect(switched.overridesEffect).toBe('clear')
+    expect(switched.overridesEffect).toBeNull()
     expect(switched.state.choice).toEqual({ kind: null, follow: null })
 
     // 选中搜索作品 / 点「更换作品」清空已选作品 → 均 clear overrides

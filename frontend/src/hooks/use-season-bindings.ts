@@ -22,6 +22,7 @@ import {
   type SeasonBindingDetail,
   type SeasonBindingRefetchScope,
 } from '@/api/season-bindings'
+import { getSeries } from '@/api/series'
 import { seriesKeys, useReloadSeries } from '@/hooks/use-series'
 
 /** 季绑定表单的预览：新建的按季 ID，编辑的按季绑定 ID */
@@ -84,15 +85,24 @@ export function useSeasonBindingRuntime(
   const clearError = () => setError(null)
   const showError = (e: Error) => setError(e.message)
 
-  const summaryUpdatedAt =
-    queryClient.getQueryState(seriesKeys.detail(seriesId))?.dataUpdatedAt ?? 0
+  const [removed, setRemoved] = useState(false)
+
+  // 响应式订阅剧详情缓存的 dataUpdatedAt（传真实 queryFn 且 enabled: false，不触发额外请求也不覆盖上游 queryFn）：
+  // 当 reloadSeries 返回结构相同的新一轮运行态（replaceEqualDeep 复用 data 引用）时仍能感知时间戳推进并恢复轮询
+  const { dataUpdatedAt: summaryUpdatedAt } = useQuery({
+    queryKey: seriesKeys.detail(seriesId),
+    queryFn: () => getSeries(seriesId),
+    enabled: false,
+  })
   const summaryBusy = isSeasonBindingBusy(binding)
   const query = useQuery({
     queryKey: seasonBindingKeys.detail(binding.id),
     queryFn: () => getSeasonBinding(binding.id),
-    enabled: (q) => expanded || summaryBusy || isSeasonBindingBusy(q.state.data),
+    enabled: (q) => !removed && (expanded || summaryBusy || isSeasonBindingBusy(q.state.data)),
     refetchInterval: (q) =>
-      isSeasonBindingBusy(q.state.data) || (summaryBusy && q.state.dataUpdatedAt < summaryUpdatedAt)
+      !removed &&
+      (isSeasonBindingBusy(q.state.data) ||
+        (summaryBusy && q.state.dataUpdatedAt < summaryUpdatedAt))
         ? pollInterval
         : false,
   })
@@ -102,7 +112,7 @@ export function useSeasonBindingRuntime(
   const running = isRunning(view)
   const refetching = isRefetching(view)
   // 当剧详情比当前详情缓存更新且处于运行态（含 running 与 refetching 衔接切换时）立即拉取最新详情
-  const summarySyncAt = summaryBusy && latest === null ? summaryUpdatedAt : null
+  const summarySyncAt = !removed && summaryBusy && latest === null ? summaryUpdatedAt : null
 
   useEffect(() => {
     if (summarySyncAt !== null) void refetch()
@@ -182,17 +192,19 @@ export function useSeasonBindingRuntime(
   const remove = useMutation({
     mutationFn: () => deleteSeasonBinding(binding.id),
     onMutate: clearError,
-    onSuccess: () => {
+    onSuccess: async () => {
+      setRemoved(true)
       toast.success('已删除季绑定')
+      await reloadSeries()
       queryClient.removeQueries({ queryKey: seasonBindingKeys.detail(binding.id) })
-      return reloadSeries()
     },
-    onError: (e) => {
+    onError: async (e) => {
       showError(e)
-      // 已经不在了（例如在别处删掉了）：重新加载，卡片随之消失
+      // 已经不在了（例如在别处删掉了）：先禁用详情查询再刷新剧详情，最后移除缓存，避免卸载前误发 404 请求
       if (isApiStatus(e, 404)) {
+        setRemoved(true)
+        await reloadSeries()
         queryClient.removeQueries({ queryKey: seasonBindingKeys.detail(binding.id) })
-        return reloadSeries()
       }
     },
   })
