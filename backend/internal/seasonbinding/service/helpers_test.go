@@ -118,7 +118,7 @@ func (e *seasonEnv) start() {
 	}
 	bg := background.NewManager()
 	e.settings = settingssvc.NewService(e.pool, bg, snap, nil, logger)
-	e.bindingSvc = bindingsvc.NewService(e.pool, sources, bg, logger)
+	e.bindingSvc = bindingsvc.NewService(e.pool, sources, logger)
 	e.svc = service.NewService(e.pool, sources, e.bindingSvc, bg, e.settings.Follow, logger)
 	e.settings.Subscribe(settingssvc.GroupFollow, func(settingssvc.Snapshot) { e.svc.WakeFollow() })
 	e.catalogSvc = catalogsvc.NewService(e.pool, nil, e.bindingSvc, e.svc)

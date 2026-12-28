@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync/atomic"
 	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/locks"
@@ -70,7 +69,6 @@ type SyncService struct {
 	bg            *background.Manager
 	logger        *slog.Logger
 	waker         *background.Waker
-	taskSeq       atomic.Uint64
 }
 
 func NewSyncService(pool *pgxpool.Pool, catalogSource catalog.SourceProvider, syncSettings func() settings.Sync, bg *background.Manager, logger *slog.Logger) *SyncService {
@@ -151,7 +149,7 @@ func (s *SyncService) runSchedule(ctx context.Context) {
 		}
 
 		backoffBase = time.Time{}
-		next, needBackoff, err := s.startScheduled()
+		next, needBackoff, err := s.startScheduled(ctx)
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, background.ErrStopped) {
 				return
@@ -169,10 +167,6 @@ func (s *SyncService) runSchedule(ctx context.Context) {
 			return
 		}
 	}
-}
-
-func (s *SyncService) nextTaskID(trigger string) string {
-	return fmt.Sprintf("catalog:sync:%s:%d", trigger, s.taskSeq.Add(1))
 }
 
 // untilDue 距下一次定时同步还有多久：最近一次同步的开始时间加一个间隔，减去现在；已经到期时不大于 0，从没同步过时为 0。
@@ -202,48 +196,29 @@ func (s *SyncService) Trigger(ctx context.Context) (int64, error) {
 	if src == nil {
 		return 0, errNoCatalogSource
 	}
-	type triggerResult struct {
-		runID int64
-		err   error
-	}
-	ready := make(chan triggerResult, 1)
-	err := s.bg.Add(s.nextTaskID(triggerManual), func(taskCtx context.Context) {
+	runID, err := background.Start(ctx, s.bg, "catalog:sync:"+triggerManual, func(taskCtx context.Context) (int64, func(), error) {
 		lease, err := s.acquire(taskCtx)
 		if err != nil {
-			if taskCtx.Err() != nil {
-				ready <- triggerResult{err: errShuttingDown.Wrap(err)}
-				return
-			}
-			ready <- triggerResult{err: err}
-			return
+			return 0, nil, err
 		}
 		cfg := s.syncSettings()
 		runID, err := s.createRun(lease, triggerManual, cfg.KeepRuns)
 		if err != nil {
 			lease.Release()
-			if taskCtx.Err() != nil {
-				ready <- triggerResult{err: errShuttingDown.Wrap(err)}
-				return
-			}
-			ready <- triggerResult{err: err}
-			return
+			return 0, nil, err
 		}
-		ready <- triggerResult{runID: runID}
-		defer lease.Release()
-		s.execute(lease, runID, src)
+		return runID, func() {
+			defer lease.Release()
+			s.execute(lease, runID, src)
+		}, nil
 	})
 	if errors.Is(err, background.ErrStopped) {
 		return 0, errShuttingDown.Wrap(err)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("start manual sync task: %w", err)
+		return 0, err
 	}
-	select {
-	case res := <-ready:
-		return res.runID, res.err
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	}
+	return runID, nil
 }
 
 // SyncRunSummary 同步记录的列表项，不含警告正文。
@@ -353,25 +328,25 @@ func (s *SyncService) interruptStaleInTx(ctx context.Context, q *dao.Queries) er
 // 业务出错（包括已有同步在跑）只记日志。
 // 拿到租约之后再确认一次仍然到期（判定到期之后、拿到租约之前，其他实例可能刚做完一次同步），不到期时什么都不做，
 // 多实例同时到点时不会接连同步两次。
-func (s *SyncService) startScheduled() (time.Duration, bool, error) {
+func (s *SyncService) startScheduled(ctx context.Context) (time.Duration, bool, error) {
 	type prepared struct {
 		next    time.Duration
 		backoff bool
 	}
-	ready := make(chan prepared, 1)
-	err := s.bg.Add(s.nextTaskID(triggerSchedule), func(taskCtx context.Context) {
+	res, err := background.Start(ctx, s.bg, "catalog:sync:"+triggerSchedule, func(taskCtx context.Context) (prepared, func(), error) {
 		lease, runID, src, next, backoff := s.prepareScheduled(taskCtx)
-		ready <- prepared{next: next, backoff: backoff}
+		p := prepared{next: next, backoff: backoff}
 		if lease == nil {
-			return
+			return p, nil, nil
 		}
-		defer lease.Release()
-		s.execute(lease, runID, src)
+		return p, func() {
+			defer lease.Release()
+			s.execute(lease, runID, src)
+		}, nil
 	})
 	if err != nil {
 		return 0, false, err
 	}
-	res := <-ready
 	return res.next, res.backoff, nil
 }
 

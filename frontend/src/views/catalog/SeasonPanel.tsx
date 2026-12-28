@@ -4,7 +4,6 @@ import { FolderUpIcon, PlusIcon } from 'lucide-react'
 import { seasonExportUrl } from '@/api/export'
 import { deleteSeason, type Season, type SeriesDetail } from '@/api/series'
 import { Button } from '@/components/ui/button'
-import { useSeries } from '@/hooks/use-series'
 import {
   bangumiCollectionSources,
   hasSourceCapability,
@@ -35,8 +34,6 @@ export default function SeasonPanel({
 }) {
   const path = useCatalogPath()
   const stats = bindingStats(season.episodes)
-  // 与剧详情同一份缓存，不另外请求；季绑定卡片用它判断剧详情和轮询到的详情哪个新
-  const { dataUpdatedAt } = useSeries(series.id)
   const { data: settings } = useSettings()
   const canCollection =
     hasSourceCapability(settings, 'collectionLink') || usableSearchSources(settings).length > 0
@@ -158,7 +155,6 @@ export default function SeasonPanel({
           <SeasonBindingCard
             key={sb.id}
             binding={sb}
-            summaryUpdatedAt={dataUpdatedAt}
             seriesId={series.id}
             seriesTitle={series.title}
             originalTitle={series.originalTitle}

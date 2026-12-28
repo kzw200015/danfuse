@@ -234,8 +234,61 @@ func (r *refetchBatchRound) record(ctx context.Context, adapter string, added in
 	return nil
 }
 
+// BatchRefetchTarget 一条待批量重新拉取的远端绑定（附带适配器 ID 以按适配器隔离限流）。
+type BatchRefetchTarget struct {
+	ID      int64
+	Adapter string
+}
+
+// BatchRefetchReport 一轮批量重新拉取的统计结果。
+type BatchRefetchReport struct {
+	Fetched      int
+	Failed       int
+	Dead         int
+	DanmakuAdded int64
+	RateLimited  bool
+}
+
+// RefetchBatch 在已持租约下顺序重新拉取一组远端绑定（replace 为 true 时清空后重新拉取）：
+// 按适配器隔离限流、跳过已删除的绑定，遇到非预期内部错误时交由 onItemError 记录并计入 Failed 后继续下一条，
+// 直到全部处理完或 lease.Context() 取消。
+func (s *Service) RefetchBatch(
+	lease *database.Lease,
+	targets []BatchRefetchTarget,
+	replace bool,
+	onItemError func(bindingID int64, err error),
+) BatchRefetchReport {
+	ctx := lease.Context()
+	r := newRefetchBatchRound()
+	for _, target := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		if r.skipped(target.Adapter) {
+			continue
+		}
+		added, err := s.refetch(ctx, lease, target.ID, replace, false)
+		if err := r.record(ctx, target.Adapter, added, err); err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			r.failed++
+			if onItemError != nil {
+				onItemError(target.ID, err)
+			}
+		}
+	}
+	return BatchRefetchReport{
+		Fetched:      r.fetched,
+		Failed:       r.failed,
+		Dead:         r.dead,
+		DanmakuAdded: r.danmakuAdded,
+		RateLimited:  r.isRateLimited(),
+	}
+}
+
 // refetch Refetch 的实现，适配器的错误原样返回（*source.Error）。不依赖 HTTP 请求，
-// 定时拉取（ScheduledFetchService）和按季绑定批量重拉（RefetchSeasonBinding）也复用它；
+// 定时拉取（ScheduledFetchService）和批量重拉（RefetchBatch）也复用它；
 // 持租约的调用方传入 lease，所有数据库写入均经 lease.InTx 校验 fencing token。
 //   - replace 为 false（重新拉取）：只插入新弹幕，从不删除，平台上已经删掉的弹幕继续保留。
 //   - replace 为 true（清空后重新拉取，即管理 API 的 clear）：拉取成功后，在同一个事务里删掉这个绑定的全部弹幕、

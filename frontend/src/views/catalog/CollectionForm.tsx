@@ -1,5 +1,4 @@
 import { useId, useState, type ReactNode } from 'react'
-import { useMutation } from '@tanstack/react-query'
 import { RefreshCwIcon, SearchIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -8,8 +7,6 @@ import {
   previewCollectionEdit,
   previewNewCollection,
   saveCollection,
-  type AdapterOption,
-  type Candidate,
   type CollectionForm,
   type CollectionPreviewForm,
   type CollectionSeasonBinding,
@@ -20,11 +17,7 @@ import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import {
-  seasonBindingKeys,
-  useSeasonBindingPreview,
-  useWatchSeasonBinding,
-} from '@/hooks/use-season-bindings'
+import { seasonBindingKeys } from '@/hooks/use-season-bindings'
 import {
   bangumiCollectionSources,
   hasSourceCapability,
@@ -34,15 +27,23 @@ import {
 import { followRuleText } from '@/lib/follow'
 import { cn } from '@/lib/utils'
 
-import { isIntermediateOffset, MAX_OFFSET, parseOffset } from './catalog'
+import { isIntermediateOffset, MAX_OFFSET } from './catalog'
 import type { EpisodeOption } from './PreviewTable'
 import { candidateText, defaultRules, savedRules } from './season-binding'
+import {
+  deriveCollectionSource,
+  initialCollectionSourceState,
+  reduceCollectionSource,
+  selectCandidate,
+  type CollectionSourceAction,
+  type CollectionTarget,
+} from './season-binding-session'
 import {
   AddFormFrame,
   PreviewSection,
   RuleFields,
-  useCandidateOverrides,
   useRuleDraft,
+  useSeasonBindingFormSession,
 } from './SeasonBindingFormParts'
 import {
   FormFrame,
@@ -128,29 +129,6 @@ export function EditCollectionForm({
   )
 }
 
-type CollectionTarget =
-  | {
-      kind: 'add'
-      seasonId: number
-      seriesTitle: string
-      originalTitle?: string | null
-      initialLink?: string
-      initialAdapter?: string
-    }
-  | {
-      kind: 'edit'
-      binding: CollectionSeasonBinding
-      seriesTitle: string
-      originalTitle?: string | null
-    }
-
-interface PickedWork {
-  adapter: string
-  adapterName: string
-  workId: string
-  title: string
-}
-
 /**
  * 表单从上到下：来源选择（链接 / 搜索源 / 无链接摘要）、多源消歧与候选、集号规则、集号对应、新建选项、预览、保存。
  */
@@ -170,169 +148,93 @@ function CollectionFormBody({
   const canCollectionLink = hasSourceCapability(settings, 'collectionLink')
   const searchSources = usableSearchSources(settings)
   const bangumiSources = bangumiCollectionSources(settings)
+  const bangumiOptions = bangumiSources.map((s) => ({ id: s.id, name: s.name }))
 
-  const isLinklessSaved = target.kind === 'edit' && !target.binding.link
-  const savedLink =
-    target.kind === 'edit' ? (target.binding.link ?? '').trim() : (target.initialLink ?? '').trim()
-  const initialAdapter =
-    target.kind === 'edit'
-      ? target.binding.link
-        ? target.binding.adapter
-        : null
-      : (target.initialAdapter ?? null)
-
-  // 无链接季绑定编辑态默认保持当前作品，点「更换作品」后才切入搜索/链接重选
-  const [replacingLinkless, setReplacingLinkless] = useState(false)
-  const keepingLinkless = isLinklessSaved && !replacingLinkless
-
+  const [sourceState, setSourceState] = useState(() => initialCollectionSourceState(target))
   const [activeSourceMode, setSourceMode] = useSourceInputMode(
     canCollectionLink,
     searchSources.length > 0,
-    Boolean(savedLink),
+    Boolean(sourceState.submittedLink),
   )
-
-  const [link, setLink] = useState(savedLink)
-  const [submittedLink, setSubmittedLink] = useState(savedLink)
-  const [selectedAdapter, setSelectedAdapter] = useState<string | null>(initialAdapter)
-  // 用户在多源消歧后选中某一源时记住该链接对应的候选源，防止带 adapter 重发预览后切换条消失
-  const [savedAdapters, setSavedAdapters] = useState<{
-    link: string
-    adapters: AdapterOption[]
-  } | null>(null)
-  const [pickedWork, setPickedWork] = useState<PickedWork | null>(null)
-
-  // 手选的候选与新建态追更开关（null 表示自动取默认）；切换来源/模式/作品时经 resetChoice 同步清空
-  const [choice, setChoice] = useState<{ kind: string | null; follow: boolean | null }>({
-    kind: null,
-    follow: null,
-  })
-  const resetChoice = () => setChoice({ kind: null, follow: null })
-  // 新建态默认偏移输入
-  const [offsetText, setOffsetText] = useState('0')
-  const parsedDefaultOffset = parseOffset(offsetText)
-
   const rules = useRuleDraft(initialRules)
-  const linkDirty = !keepingLinkless && activeSourceMode === 'link' && link.trim() !== submittedLink
 
-  const location: Pick<CollectionForm, 'link' | 'adapter' | 'workId'> | null = keepingLinkless
-    ? {}
-    : activeSourceMode === 'search'
-      ? pickedWork
-        ? { adapter: pickedWork.adapter, workId: pickedWork.workId }
-        : null
-      : submittedLink
-        ? { link: submittedLink, ...(selectedAdapter ? { adapter: selectedAdapter } : {}) }
-        : null
-  const input: CollectionPreviewForm | null =
-    location && rules.form ? { ...location, ...rules.form } : null
+  const dispatchSource = (action: CollectionSourceAction) => {
+    const { state: next, overridesEffect } = reduceCollectionSource(sourceState, action)
+    setSourceState(next)
+    if (overridesEffect === 'clear') {
+      rules.resetOverrides()
+    } else if (overridesEffect === 'restore') {
+      rules.resetOverrides(initialRules.overrides ?? [])
+    }
+  }
 
-  // 把来源定位纳入 previewKey，切源、换作品、切模式时立刻清空上一次成功的预览缓存，避免残留旧源候选
-  const sourceIdentity = keepingLinkless
-    ? 'saved-ref'
-    : activeSourceMode === 'search'
-      ? pickedWork
-        ? `work:${pickedWork.adapter}:${pickedWork.workId}`
-        : 'search-empty'
-      : `link:${selectedAdapter ?? ''}:${submittedLink}`
-
-  const { kind, follow: followChoice } = choice
+  // 先基于来源状态算出预览入参（尚未有本轮 preview），再经统一表单会话取 preview 与有效条目覆盖
+  const preDerived = deriveCollectionSource({
+    state: sourceState,
+    target,
+    activeSourceMode,
+    bangumiSources: bangumiOptions,
+    preview: undefined,
+    forcing: false,
+  })
+  const previewInput: CollectionPreviewForm | null =
+    preDerived.location && rules.form ? { ...preDerived.location, ...rules.form } : null
 
   const previewKey = [
     ...(target.kind === 'edit'
       ? seasonBindingKeys.preview('collection', target.binding.id)
       : seasonBindingKeys.preview('new-collection', target.seasonId)),
-    sourceIdentity,
+    preDerived.sourceIdentity,
   ]
-  const result = useSeasonBindingPreview(
+
+  const session = useSeasonBindingFormSession({
+    rules,
+    episodes,
     previewKey,
-    (form, options) =>
+    previewInput,
+    previewFn: (form, options) =>
       target.kind === 'edit'
         ? previewCollectionEdit(target.binding.id, { ...form, refresh: Boolean(options?.force) })
         : previewNewCollection(target.seasonId, form),
-    input,
-  )
-
-  const returnedAdapters = result.preview?.adapters
-  const initialBangumiAdapters =
-    target.kind === 'add' &&
-    target.initialAdapter &&
-    submittedLink === savedLink &&
-    bangumiSources.length > 1
-      ? bangumiSources.map((s) => ({ id: s.id, name: s.name }))
-      : null
-  const activeAdapters =
-    !keepingLinkless && activeSourceMode === 'link' && submittedLink
-      ? ((returnedAdapters && returnedAdapters.length > 1 ? returnedAdapters : null) ??
-        (savedAdapters?.link === submittedLink ? savedAdapters.adapters : null) ??
-        initialBangumiAdapters)
-      : null
-
-  const isFromSavedItems = Boolean(result.preview?.fromSavedItems)
-  const isFastPreview =
-    target.kind === 'edit' &&
-    !result.forcing &&
-    (keepingLinkless ||
-      (activeSourceMode === 'link' &&
-        submittedLink === savedLink &&
-        (!selectedAdapter || selectedAdapter === target.binding.adapter)))
-  const candidates = result.preview?.candidates ?? []
-  const selected = selectCandidate(candidates, kind)
-  const hasMissingEpisode = selected?.items.some((item) => item.status === 'noEpisode') ?? false
-  const defaultFollow = !(selected?.finished ?? false) || hasMissingEpisode
-  const effectiveFollow =
-    target.kind === 'add' ? (followChoice ?? defaultFollow) : target.binding.follow
-
-  const watch = useWatchSeasonBinding()
-  const save = useMutation({
-    mutationFn: (form: CollectionForm) =>
+    selectCandidate: (preview) =>
+      selectCandidate(preview?.candidates ?? [], sourceState.choice.kind),
+    saveFn: (form: CollectionForm) =>
       target.kind === 'edit'
         ? saveCollection(target.binding.id, form)
         : createCollection(target.seasonId, form),
-    onSuccess: (detail) => {
+    onSaved: () => {
       toast.success(target.kind === 'edit' ? '已保存，正在后台补建' : '已创建季绑定，正在后台补建')
       onClose()
-      // 季面板显示新的（或改过的）季绑定卡片；保存时删掉了没有条目的槽位，各集的绑定也随剧详情刷新
-      return watch(detail)
     },
   })
 
-  const candidateOverrides = useCandidateOverrides(rules, selected, episodes, save.isPending)
+  const derived = deriveCollectionSource({
+    state: sourceState,
+    target,
+    activeSourceMode,
+    bangumiSources: bangumiOptions,
+    preview: session.preview,
+    forcing: session.forcing,
+  })
 
-  const saveDisabledReason = linkDirty
+  const saveDisabledReason = derived.linkDirty
     ? '链接已修改，请先点击「预览」确认新合集后再保存'
-    : (candidateOverrides.pinConflictReason ??
-      (target.kind === 'add' && parsedDefaultOffset === null
+    : (session.pinConflictReason ??
+      (target.kind === 'add' && derived.parsedDefaultOffset === null
         ? `默认偏移必须是 -${MAX_OFFSET} 到 ${MAX_OFFSET} 之间的秒数`
         : null))
 
   const showModeTabs = canCollectionLink && searchSources.length > 0
-  const hasResultSection = Boolean(activeAdapters) || candidates.length > 0
+  const hasResultSection = Boolean(derived.activeAdapters) || derived.candidates.length > 0
 
-  const handleAdapterChange = (nextAdapter: string) => {
-    if (!activeAdapters) return
-    setSavedAdapters({ link: submittedLink, adapters: activeAdapters })
-    rules.resetOverrides()
-    setSelectedAdapter(nextAdapter)
-    resetChoice()
-  }
-
-  const keepOriginalButton = isLinklessSaved ? (
+  const keepOriginalButton = derived.isLinklessSaved ? (
     <Button
       type="button"
       variant="ghost"
       size="xs"
       className="ml-auto shrink-0"
-      disabled={save.isPending}
-      onClick={() => {
-        setReplacingLinkless(false)
-        setPickedWork(null)
-        setLink('')
-        setSubmittedLink('')
-        setSelectedAdapter(null)
-        setSavedAdapters(null)
-        resetChoice()
-        rules.resetOverrides(initialRules.overrides ?? [])
-      }}
+      disabled={session.saving}
+      onClick={() => dispatchSource({ type: 'keepOriginalLinkless' })}
     >
       保持原作品
     </Button>
@@ -340,29 +242,27 @@ function CollectionFormBody({
 
   return (
     <>
-      {keepingLinkless ? (
+      {derived.keepingLinkless ? (
         <SelectedWorkCard
           label="当前无链接合集"
-          title={target.binding.title || '未命名合集'}
-          subtitle={target.binding.sourceLabel}
+          title={(target.kind === 'edit' && target.binding.title) || '未命名合集'}
+          subtitle={target.kind === 'edit' ? target.binding.sourceLabel : ''}
           actions={
             <>
               <RefreshCollectionButton
                 size="sm"
-                disabled={save.isPending}
-                onClick={result.forceRefresh}
+                disabled={session.saving}
+                onClick={session.forceRefresh}
               />
               {(searchSources.length > 0 || canCollectionLink) && (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={save.isPending}
+                  disabled={session.saving}
                   onClick={() => {
-                    setReplacingLinkless(true)
-                    setPickedWork(null)
+                    dispatchSource({ type: 'startReplaceLinkless' })
                     setSourceMode(searchSources.length > 0 ? 'search' : 'link')
-                    resetChoice()
                   }}
                 >
                   更换作品
@@ -376,12 +276,12 @@ function CollectionFormBody({
           {showModeTabs ? (
             <SourceModeTabs
               mode={activeSourceMode}
-              disabled={save.isPending}
+              disabled={session.saving}
               trailing={keepOriginalButton}
               onChange={(nextMode) => {
                 if (nextMode === activeSourceMode) return
                 setSourceMode(nextMode)
-                resetChoice()
+                dispatchSource({ type: 'switchMode' })
               }}
             />
           ) : (
@@ -393,57 +293,50 @@ function CollectionFormBody({
               className="flex flex-col gap-2 sm:flex-row sm:items-center"
               onSubmit={(e) => {
                 e.preventDefault()
-                const nextLink = link.trim()
-                if (!nextLink) return
-                if (nextLink !== submittedLink) {
-                  rules.resetOverrides()
-                  setSelectedAdapter(
-                    target.kind === 'edit' && nextLink === savedLink
-                      ? target.binding.adapter
-                      : null,
-                  )
-                  setSavedAdapters(null)
-                }
-                resetChoice()
-                setSubmittedLink(nextLink)
+                dispatchSource({
+                  type: 'submitLink',
+                  savedLink: derived.savedLink,
+                  savedAdapter: target.kind === 'edit' ? target.binding.adapter : null,
+                })
               }}
             >
               <Input
                 autoFocus={target.kind === 'add'}
                 aria-label="合集的链接"
                 placeholder="粘贴合集、番剧链接或分享文本"
-                value={link}
-                disabled={save.isPending}
-                onChange={(e) => setLink(e.target.value)}
+                value={sourceState.link}
+                disabled={session.saving}
+                onChange={(e) => dispatchSource({ type: 'setLink', value: e.target.value })}
               />
               <div className="flex shrink-0 items-center gap-1.5">
-                <Button type="submit" variant="outline" disabled={save.isPending || !link.trim()}>
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={session.saving || !sourceState.link.trim()}
+                >
                   <SearchIcon />
                   预览
                 </Button>
-                {target.kind === 'edit' && savedLink && !linkDirty && (
+                {target.kind === 'edit' && derived.savedLink && !derived.linkDirty && (
                   <RefreshCollectionButton
-                    disabled={save.isPending}
-                    onClick={result.forceRefresh}
+                    disabled={session.saving}
+                    onClick={session.forceRefresh}
                   />
                 )}
               </div>
             </form>
-          ) : pickedWork ? (
+          ) : sourceState.pickedWork ? (
             <SelectedWorkCard
               label="已选搜索作品"
-              title={pickedWork.title}
-              subtitle={pickedWork.adapterName}
+              title={sourceState.pickedWork.title}
+              subtitle={sourceState.pickedWork.adapterName}
               actions={
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={save.isPending}
-                  onClick={() => {
-                    setPickedWork(null)
-                    resetChoice()
-                  }}
+                  disabled={session.saving}
+                  onClick={() => dispatchSource({ type: 'clearPickedWork' })}
                 >
                   更换作品
                 </Button>
@@ -454,17 +347,18 @@ function CollectionFormBody({
               sources={searchSources}
               seriesTitle={target.seriesTitle}
               originalTitle={target.originalTitle}
-              disabled={save.isPending}
-              onSelectWork={(source, work) => {
-                rules.resetOverrides()
-                resetChoice()
-                setPickedWork({
-                  adapter: source.id,
-                  adapterName: source.name,
-                  workId: work.workId,
-                  title: work.title,
+              disabled={session.saving}
+              onSelectWork={(source, work) =>
+                dispatchSource({
+                  type: 'pickWork',
+                  work: {
+                    adapter: source.id,
+                    adapterName: source.name,
+                    workId: work.workId,
+                    title: work.title,
+                  },
                 })
-              }}
+              }
             />
           )}
         </div>
@@ -472,32 +366,40 @@ function CollectionFormBody({
 
       {hasResultSection && (
         <div className="grid gap-3 border-t pt-3">
-          {activeAdapters && (
+          {derived.activeAdapters && (
             <SourceToggleGroup
               label="选择弹幕源"
-              prompt={selectedAdapter ? '弹幕源' : '该链接支持多个弹幕源，请选择来源：'}
-              options={activeAdapters}
-              value={selectedAdapter}
-              disabled={save.isPending}
-              onChange={handleAdapterChange}
+              prompt={sourceState.selectedAdapter ? '弹幕源' : '该链接支持多个弹幕源，请选择来源：'}
+              options={derived.activeAdapters}
+              value={sourceState.selectedAdapter}
+              disabled={session.saving}
+              onChange={(nextAdapter) =>
+                dispatchSource({
+                  type: 'selectAdapter',
+                  adapter: nextAdapter,
+                  activeAdapters: derived.activeAdapters!,
+                })
+              }
             />
           )}
 
-          {candidates.length > 1 && (
+          {derived.candidates.length > 1 && (
             <div role="radiogroup" aria-label="选择要绑定的合集" className="grid gap-1.5">
               <p className="text-xs text-muted-foreground">这个作品对应多个合集，选一个：</p>
-              {candidates.map((c) => (
+              {derived.candidates.map((c) => (
                 <button
                   key={c.collectionKind}
                   type="button"
                   role="radio"
-                  aria-checked={c === selected}
-                  disabled={save.isPending}
+                  aria-checked={c === derived.selected}
+                  disabled={session.saving}
                   className={cn(
                     'rounded-md border px-3 py-2 text-left text-sm hover:bg-muted',
-                    c === selected && 'border-primary bg-muted',
+                    c === derived.selected && 'border-primary bg-muted',
                   )}
-                  onClick={() => setChoice({ kind: c.collectionKind, follow: null })}
+                  onClick={() =>
+                    dispatchSource({ type: 'selectCandidate', kind: c.collectionKind })
+                  }
                 >
                   {candidateText(c)}
                   <span className="block text-xs text-muted-foreground">
@@ -510,19 +412,19 @@ function CollectionFormBody({
             </div>
           )}
 
-          {selected && (
+          {derived.selected && (
             <div>
-              {selected.sourceUrl ? (
-                <SourceLink href={selected.sourceUrl}>{selected.title}</SourceLink>
+              {derived.selected.sourceUrl ? (
+                <SourceLink href={derived.selected.sourceUrl}>{derived.selected.title}</SourceLink>
               ) : (
-                <span className="font-medium break-all">{selected.title}</span>
+                <span className="font-medium break-all">{derived.selected.title}</span>
               )}
               <div className="text-xs text-muted-foreground">
-                {selected.sourceLabel} · 共 {selected.items.length} 条
-                {selected.finished && ' · 已完结'}
-                {isFromSavedItems && ' · 基于已保存条目本地预览'}
+                {derived.selected.sourceLabel} · 共 {derived.selected.items.length} 条
+                {derived.selected.finished && ' · 已完结'}
+                {derived.isFromSavedItems && ' · 基于已保存条目本地预览'}
               </div>
-              {target.kind === 'edit' && selected.finished && target.binding.follow && (
+              {target.kind === 'edit' && derived.selected.finished && target.binding.follow && (
                 <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
                   已完结，全集补齐后会自动关闭追更，也可手动关闭。
                 </p>
@@ -530,25 +432,25 @@ function CollectionFormBody({
             </div>
           )}
 
-          {candidates.length > 0 && (
+          {derived.candidates.length > 0 && (
             <RuleFields
               draft={rules}
               // 番剧的集号由平台给出，只有按规则编号的合集要集号规则
-              showPatterns={selected?.numberedByRule ?? false}
+              showPatterns={derived.selected?.numberedByRule ?? false}
               prefix="合集"
-              disabled={save.isPending}
+              disabled={session.saving}
             />
           )}
 
-          {target.kind === 'add' && selected && (
+          {target.kind === 'add' && derived.selected && (
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md border bg-background/60 px-3 py-2 text-xs">
               <div className="flex items-center gap-1.5">
                 <label className="flex cursor-pointer items-center gap-1.5">
                   <Switch
                     size="sm"
-                    checked={effectiveFollow}
-                    disabled={save.isPending}
-                    onCheckedChange={(on) => setChoice((prev) => ({ ...prev, follow: on }))}
+                    checked={derived.effectiveFollow}
+                    disabled={session.saving}
+                    onCheckedChange={(on) => dispatchSource({ type: 'setFollow', follow: on })}
                   />
                   开启追更
                 </label>
@@ -558,12 +460,16 @@ function CollectionFormBody({
                     content={`开着时${followRuleText(settings.follow)}。已完结且目录无缺集时默认关闭，也可以按需开启；全集补齐后会自动关闭。`}
                   />
                 )}
-                {selected.finished && !hasMissingEpisode && !effectiveFollow && (
-                  <span className="text-muted-foreground">（已完结，默认关闭）</span>
-                )}
-                {selected.finished && hasMissingEpisode && effectiveFollow && (
-                  <span className="text-muted-foreground">（已完结但目录缺集，默认开启）</span>
-                )}
+                {derived.selected.finished &&
+                  !derived.hasMissingEpisode &&
+                  !derived.effectiveFollow && (
+                    <span className="text-muted-foreground">（已完结，默认关闭）</span>
+                  )}
+                {derived.selected.finished &&
+                  derived.hasMissingEpisode &&
+                  derived.effectiveFollow && (
+                    <span className="text-muted-foreground">（已完结但目录缺集，默认开启）</span>
+                  )}
               </div>
               <div className="flex items-center gap-1.5">
                 <label htmlFor={defaultOffsetId} className="text-muted-foreground">
@@ -574,10 +480,13 @@ function CollectionFormBody({
                   aria-label="默认偏移（秒）"
                   className="h-8 w-20 text-right tabular-nums md:h-7"
                   inputMode="decimal"
-                  aria-invalid={parsedDefaultOffset === null && !isIntermediateOffset(offsetText)}
-                  value={offsetText}
-                  disabled={save.isPending}
-                  onChange={(e) => setOffsetText(e.target.value)}
+                  aria-invalid={
+                    derived.parsedDefaultOffset === null &&
+                    !isIntermediateOffset(sourceState.offsetText)
+                  }
+                  value={sourceState.offsetText}
+                  disabled={session.saving}
+                  onChange={(e) => dispatchSource({ type: 'setOffsetText', value: e.target.value })}
                 />
                 <span className="text-muted-foreground">秒</span>
               </div>
@@ -587,31 +496,31 @@ function CollectionFormBody({
       )}
 
       <PreviewSection
-        candidate={selected}
-        overrideControls={candidateOverrides.overrideControls}
-        ready={input !== null}
-        current={result.current}
-        previewError={result.error}
-        waitingText={isFastPreview ? localWaitingText : remoteWaitingText}
+        session={session}
+        waitingText={derived.isFastPreview ? localWaitingText : remoteWaitingText}
         verb={target.kind === 'edit' ? '保存' : '创建'}
-        saving={save.isPending}
-        saveError={save.error}
         saveDisabledReason={saveDisabledReason}
         onSave={() => {
-          if (!location || !candidateOverrides.form || !selected || linkDirty) return
-          save.mutate({
-            ...location,
-            ...candidateOverrides.form,
-            collectionKind: selected.collectionKind ?? undefined,
+          if (
+            !derived.location ||
+            !session.filteredForm ||
+            !derived.selected ||
+            derived.linkDirty
+          ) {
+            return
+          }
+          session.submit({
+            ...derived.location,
+            ...session.filteredForm,
+            collectionKind: derived.selected.collectionKind ?? undefined,
             ...(target.kind === 'add'
               ? {
-                  follow: effectiveFollow,
-                  defaultOffset: parsedDefaultOffset ?? 0,
+                  follow: derived.effectiveFollow,
+                  defaultOffset: derived.parsedDefaultOffset ?? 0,
                 }
               : {}),
           })
         }}
-        onDismissSaveError={save.reset}
         onCancel={onClose}
       />
     </>
@@ -660,14 +569,4 @@ function RefreshCollectionButton({
       </Button>
     </Tip>
   )
-}
-
-/**
- * 选中的候选：单候选或用户已手选优先；否则遵循后端预览标出的 current / defaultSelected，
- * 无默认选中（如 B 站稿件的多 P 与投稿合集）时保持未选中，等待用户明确选择。
- */
-function selectCandidate(candidates: Candidate[], kind: string | null) {
-  if (candidates.length === 1) return candidates[0]
-  if (kind !== null) return candidates.find((c) => c.collectionKind === kind)
-  return candidates.find((c) => c.current) ?? candidates.find((c) => c.defaultSelected)
 }

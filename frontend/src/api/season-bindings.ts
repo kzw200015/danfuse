@@ -396,6 +396,30 @@ export function backfillSeasonBinding(id: number) {
   })
 }
 
+export type SeasonBindingRefetchScope = 'all' | 'dead'
+
+export interface SeasonBindingRefetchResult {
+  queued: number
+  running: boolean
+}
+
+export interface SeasonBindingRefetchOptions {
+  scope?: SeasonBindingRefetchScope
+  clear?: boolean
+}
+
+/** 按合集的季绑定在后台批量重新拉取其建出的远端绑定；scope 为 dead 时仅重试失效绑定，clear 为 true 时清空后重新拉取 */
+export function refetchSeasonBinding(
+  seasonBindingId: number,
+  { scope = 'all', clear = false }: SeasonBindingRefetchOptions = {},
+) {
+  return request<SeasonBindingRefetchResult>({
+    url: `/season-bindings/${seasonBindingId}/refetch`,
+    method: 'POST',
+    data: { scope, clear },
+  })
+}
+
 /** 删除季绑定（两种都可以），它建出的绑定连同弹幕一起删除；文件夹的上传的文件也一起删除 */
 export function deleteSeasonBinding(id: number) {
   return request<null>({ url: `/season-bindings/${id}`, method: 'DELETE' })

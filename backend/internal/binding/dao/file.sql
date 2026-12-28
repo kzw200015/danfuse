@@ -14,6 +14,12 @@ ON CONFLICT (file_set_id, sha256) DO NOTHING;
 DELETE FROM file_sets
 WHERE id = ANY(@ids::bigint[]);
 
+-- name: ReclaimOrphanFileSets :exec
+-- 回收已不再被任何文件绑定或文件夹季绑定条目引用的孤儿文件集（须在结构排他锁事务内调用）。
+DELETE FROM file_sets fs
+WHERE NOT EXISTS (SELECT 1 FROM binding_file_sources bfs WHERE bfs.file_set_id = fs.id)
+  AND NOT EXISTS (SELECT 1 FROM season_binding_folder_entries fe WHERE fe.file_set_id = fs.id);
+
 -- name: InsertFileBinding :one
 -- 插入用弹幕文件建出的绑定（单集上传或季绑定文件夹槽位），随后写入 binding_file_sources 与弹幕。
 INSERT INTO bindings (episode_id, kind, title, offset_ms, season_binding_id)

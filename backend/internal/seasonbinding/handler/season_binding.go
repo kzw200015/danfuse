@@ -185,6 +185,43 @@ func (h *Handler) Backfill(w http.ResponseWriter, r *http.Request) error {
 	return response.OK(w, detail)
 }
 
+type refetchSeasonBindingRequest struct {
+	Scope string `json:"scope"` // "all"（默认）| "dead"
+	Clear bool   `json:"clear"` // true 为清空后重新拉取，默认 false
+}
+
+func (r *refetchSeasonBindingRequest) Validate() error {
+	r.Scope = strings.TrimSpace(r.Scope)
+	if r.Scope == "" {
+		r.Scope = "all"
+	}
+	if r.Scope != "all" && r.Scope != "dead" {
+		return request.InvalidParam("scope 只能为 all 或 dead")
+	}
+	return nil
+}
+
+// Refetch POST /api/season-bindings/{id}/refetch {scope, clear}
+// 按合集的季绑定在后台批量重新拉取其建出的远端绑定；有待处理绑定时返回 202，没有时返回 200，正在重拉时 409。
+func (h *Handler) Refetch(w http.ResponseWriter, r *http.Request) error {
+	id, err := request.PathID(r, "id", "季绑定 ID 不合法")
+	if err != nil {
+		return err
+	}
+	req, err := request.BindJSON[refetchSeasonBindingRequest](r)
+	if err != nil {
+		return err
+	}
+	res, err := h.svc.Refetch(r.Context(), id, req.Scope == "dead", req.Clear)
+	if err != nil {
+		return err
+	}
+	if res.Running {
+		return response.Accepted(w, res)
+	}
+	return response.OK(w, res)
+}
+
 // Delete DELETE /api/season-bindings/{id}
 // 它建出的绑定连同弹幕、文件夹的条目和文件一起删除；进行中的补建随即停下。
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) error {

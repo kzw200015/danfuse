@@ -150,80 +150,6 @@ func (q *Queries) ListEpisodesBySeries(ctx context.Context, seriesID int64) ([]E
 	return items, nil
 }
 
-const listFileSetIDsBySeason = `-- name: ListFileSetIDsBySeason :many
-SELECT bfs.file_set_id
-FROM binding_file_sources bfs
-JOIN bindings b ON b.id = bfs.binding_id
-JOIN episodes e ON e.id = b.episode_id
-WHERE e.season_id = $1
-  AND b.season_binding_id IS NULL
-UNION
-SELECT fe.file_set_id
-FROM season_binding_folder_entries fe
-JOIN season_bindings sb ON sb.id = fe.season_binding_id
-WHERE sb.season_id = $1
-ORDER BY file_set_id
-`
-
-// 删季前收集本季全部独立文件绑定与文件夹条目的 file_set_id，删季后由 binding.Service.DeleteFileSetsInTx 回收。
-func (q *Queries) ListFileSetIDsBySeason(ctx context.Context, seasonID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, listFileSetIDsBySeason, seasonID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var file_set_id int64
-		if err := rows.Scan(&file_set_id); err != nil {
-			return nil, err
-		}
-		items = append(items, file_set_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listFileSetIDsBySeries = `-- name: ListFileSetIDsBySeries :many
-SELECT bfs.file_set_id
-FROM binding_file_sources bfs
-JOIN bindings b ON b.id = bfs.binding_id
-JOIN episodes e ON e.id = b.episode_id
-JOIN seasons se ON se.id = e.season_id
-WHERE se.series_id = $1
-  AND b.season_binding_id IS NULL
-UNION
-SELECT fe.file_set_id
-FROM season_binding_folder_entries fe
-JOIN season_bindings sb ON sb.id = fe.season_binding_id
-JOIN seasons se ON se.id = sb.season_id
-WHERE se.series_id = $1
-ORDER BY file_set_id
-`
-
-// 删剧前收集本剧全部独立文件绑定与文件夹条目的 file_set_id，删剧后由 binding.Service.DeleteFileSetsInTx 回收。
-func (q *Queries) ListFileSetIDsBySeries(ctx context.Context, seriesID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, listFileSetIDsBySeries, seriesID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var file_set_id int64
-		if err := rows.Scan(&file_set_id); err != nil {
-			return nil, err
-		}
-		items = append(items, file_set_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listSeasonsBySeries = `-- name: ListSeasonsBySeries :many
 SELECT id, number, title, bangumi_subject_id
 FROM seasons
@@ -355,37 +281,6 @@ func (q *Queries) ListSeries(ctx context.Context) ([]ListSeriesRow, error) {
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listStandaloneFileSetIDsByEpisode = `-- name: ListStandaloneFileSetIDsByEpisode :many
-SELECT bfs.file_set_id
-FROM binding_file_sources bfs
-JOIN bindings b ON b.id = bfs.binding_id
-WHERE b.episode_id = $1
-  AND b.season_binding_id IS NULL
-ORDER BY bfs.file_set_id
-`
-
-// 删集前只收集这一集的独立文件绑定（season_binding_id IS NULL）的 file_set_id；
-// 绝不收集季绑定槽位引用的文件夹条目 file_set。
-func (q *Queries) ListStandaloneFileSetIDsByEpisode(ctx context.Context, episodeID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, listStandaloneFileSetIDsByEpisode, episodeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var file_set_id int64
-		if err := rows.Scan(&file_set_id); err != nil {
-			return nil, err
-		}
-		items = append(items, file_set_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

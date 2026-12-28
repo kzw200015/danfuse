@@ -51,14 +51,12 @@ func (s *Service) CreateFileSetInTx(ctx context.Context, tx pgx.Tx, files []danm
 	return fileSetID, err
 }
 
-// DeleteFileSetsInTx 在调用方事务内批量删除文件集；fileSetIDs 为空时直接返回 nil。
-// 存在仍被 binding_file_sources / season_binding_folder_entries 引用的 file_set 时受 ON DELETE RESTRICT 拦截。
-func (s *Service) DeleteFileSetsInTx(ctx context.Context, tx pgx.Tx, fileSetIDs []int64) error {
-	if len(fileSetIDs) == 0 {
-		return nil
-	}
-	if err := s.q.WithTx(tx).DeleteFileSets(ctx, fileSetIDs); err != nil {
-		return fmt.Errorf("delete file sets %v: %w", fileSetIDs, err)
+// ReclaimOrphanFileSetsInTx 在调用方已持结构排他锁（locks.LockStructure Exclusive）的删除事务内，
+// 回收不再被任何文件绑定或文件夹季绑定条目引用的孤儿 file_set。
+// 结构排他锁排空了所有并发上传与写入事务，且调用时本事务尚未新建未挂接的 file_set，因此无误删风险。
+func (s *Service) ReclaimOrphanFileSetsInTx(ctx context.Context, tx pgx.Tx) error {
+	if err := s.q.WithTx(tx).ReclaimOrphanFileSets(ctx); err != nil {
+		return fmt.Errorf("reclaim orphan file sets: %w", err)
 	}
 	return nil
 }

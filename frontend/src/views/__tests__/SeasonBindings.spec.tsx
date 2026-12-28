@@ -17,7 +17,6 @@ import {
   seasonBinding,
   settings,
 } from '@/__tests__/utils'
-import { refetchSeasonBinding } from '@/api/bindings'
 import { ApiError } from '@/api/request'
 import {
   backfillSeasonBinding,
@@ -30,6 +29,7 @@ import {
   previewFolderEdit,
   previewNewCollection,
   previewNewFolder,
+  refetchSeasonBinding,
   saveCollection,
   saveFolder,
   setFollow,

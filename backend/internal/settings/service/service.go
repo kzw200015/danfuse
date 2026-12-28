@@ -12,6 +12,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"sync"
@@ -21,11 +22,23 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/kzw200015/gokit/background"
+	"github.com/kzw200015/gokit/httpx/apierr"
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
 )
+
+// validationAPIError 将 settings 根包的 *settings.ValidationError 统一转换为 400 apierr.Error。
+func validationAPIError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if ve, ok := errors.AsType[*settings.ValidationError](err); ok {
+		return apierr.ErrBadRequest.WithMessage(ve.UserMessage)
+	}
+	return err
+}
 
 const (
 	// RefreshInterval 进程内唯一的系统设置数据库兜底刷新周期（用于多实例收敛）。

@@ -61,7 +61,7 @@ func newFetchEnvWithRule(t *testing.T, pool *pgxpool.Pool, initial settings.Sche
 	}
 	bg := background.NewManager()
 	e.settings = settingssvc.NewService(pool, bg, initialSnap, nil, logger)
-	e.bindings = service.NewService(pool, source.NewRegistry(adapters...), bg, logger)
+	e.bindings = service.NewService(pool, source.NewRegistry(adapters...), logger)
 	e.scheduledFetch = service.NewScheduledFetchService(pool, e.bindings, bg, e.settings.ScheduledFetch, logger)
 	e.settings.Subscribe(settingssvc.GroupScheduledFetch, func(settingssvc.Snapshot) { e.scheduledFetch.Wake() })
 	testutil.StartBackground(t, bg, e.settings, e.scheduledFetch)

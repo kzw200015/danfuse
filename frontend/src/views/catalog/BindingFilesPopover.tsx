@@ -1,14 +1,12 @@
-import { useMutation } from '@tanstack/react-query'
 import { Loader2Icon, Trash2Icon } from 'lucide-react'
-import { toast } from 'sonner'
 
-import { deleteBindingFile, type FileBinding } from '@/api/bindings'
+import type { FileBinding } from '@/api/bindings'
 import { ConfirmButton } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
 import { ResponsivePopover } from '@/components/ResponsivePopover'
 import { Tip } from '@/components/Tip'
 import { Button } from '@/components/ui/button'
-import { bindingKeys, useBindingFiles, useRefreshBindingFiles } from '@/hooks/use-bindings'
+import { useBindingFiles, useDeleteBindingFile } from '@/hooks/use-bindings'
 import { formatDateTime } from '@/lib/time'
 
 import { formatFileSize } from './catalog'
@@ -36,17 +34,8 @@ export default function BindingFilesPopover({ binding }: { binding: FileBinding 
 
 function FileList({ binding }: { binding: FileBinding }) {
   const { data, error } = useBindingFiles(binding.id)
-  const refreshFiles = useRefreshBindingFiles(binding.id)
   const standalone = binding.seasonBindingId === null
-
-  const removeFile = useMutation({
-    mutationKey: bindingKeys.write(binding.id),
-    mutationFn: (fileId: number) => deleteBindingFile(binding.id, fileId),
-    onSuccess: (updated) => {
-      toast.success(`已删除文件并重新解析，共 ${updated.danmakuCount.toLocaleString()} 条弹幕`)
-      return refreshFiles()
-    },
-  })
+  const removeFile = useDeleteBindingFile(binding.id)
 
   if (error) return <ErrorNote>{error.message}</ErrorNote>
   if (!data) return <p className="text-xs text-muted-foreground">加载中…</p>

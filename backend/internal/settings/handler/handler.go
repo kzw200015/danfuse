@@ -323,14 +323,11 @@ func redactProxy(raw string) (string, bool) {
 
 const maxDurationMillis = math.MaxInt64 / int64(time.Millisecond)
 
-// parseMillisDuration 将 JSON 传入的整数毫秒安全换算为 time.Duration。
-// allowZero 为 true 时接受 0（表示关闭）；非零值必须 >= 1ms 且不超过 time.Duration 上限。
-func parseMillisDuration(ms int64, allowZero bool) (time.Duration, bool) {
-	if ms < 0 || ms > maxDurationMillis {
-		return 0, false
+// parseMillisDuration 将 JSON 传入的整数毫秒安全换算为 time.Duration；
+// 超出 int64 时长上下限时返回 -1，统一交由 settings 根包 Validate 返回对应字段的中文校验提示。
+func parseMillisDuration(ms int64) time.Duration {
+	if ms < -maxDurationMillis || ms > maxDurationMillis {
+		return -1
 	}
-	if ms == 0 {
-		return 0, allowZero
-	}
-	return time.Duration(ms) * time.Millisecond, true
+	return time.Duration(ms) * time.Millisecond
 }

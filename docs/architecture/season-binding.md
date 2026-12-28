@@ -86,7 +86,7 @@
   - 保存合集/文件夹表单、文件夹立即补建、删除季绑定、合集补建替换已有槽位（涉及删槽位或级联删绑定及回收 `file_sets`）持 `LockStructureExclusive` → `LockSeasonBinding(id)`，排空在途子写入并与目录删除统一排队，杜绝死锁。
 - `binding.Service` 给季绑定与目录领域的事务内方法在 `binding/service/season_slot.go`。调用方开事务并已持对应事务级咨询锁，这些方法只做存在性检查与纯读写：
   - `CreateFileSetInTx(ctx, tx, files, uploadedAt)`：在调用方事务内创建文件集并写入文件（`files` 为空返回错误）。
-  - `DeleteFileSetsInTx(ctx, tx, fileSetIDs)`：批量删除不再被引用的文件集（空切片直接返回 `nil`；仍被引用时由外键 `ON DELETE RESTRICT` 拦截）。
+  - `ReclaimOrphanFileSetsInTx(ctx, tx)`：在已持结构排他锁的删除事务内按反连接回收不再被任何文件绑定或文件夹条目引用的孤儿文件集。
   - `CreateRemoteSlotInTx(ctx, tx, RemoteSlot)`：两步插入 `bindings` + `binding_remotes`；集已被删除时返回 `ErrEpisodeGone`，集上已有同一个弹幕源时删除主表行并返回 `ErrSourceBound`。提交之后调用方调用 `LogFetched`。
   - `CreateFileSlotInTx(ctx, tx, FileSlot)`：插入文件绑定并在 `binding_file_sources` 关联条目的 `FileSetID`，写入由条目文件解析合并后的弹幕（按主键去重）。集上已有别的绑定时照常建（文件没有"同源"）。
   - `DeleteSlotsInTx(ctx, tx, 季绑定 ID, 集 ID)`：在调用方已持结构排他锁与季绑定锁的事务内直接删绑定，弹幕与子表行随之级联删除。
@@ -161,7 +161,7 @@
      1. 定出条目：换文件夹（和创建）时为这次上传的，由 `matchEntries` 按"名称 + 文件哈希的集合"对上保存的条目，对上的沿用条目 ID 与 `fileSetID`，没对上的用临时身份 `new:<名称>`，它不会与任何槽位相同；文件夹名不参与，改名后照样对得上。不换文件夹时为保存的条目。
      2. 派生。
      3. 先用 `DeleteSlotsInTx` 删掉要替换的槽位，以及（立即补建以外）没有条目的槽位。没对上的条目建出的绑定都在这两类里。
-     4. 换文件夹时由 `writeEntries` 写条目：先删掉没对上的条目并调用 `binding.Service.DeleteFileSetsInTx` 回收旧 `file_set`，沿用的改位置，新的经 `binding.Service.CreateFileSetInTx(..., nil)` 创建 `file_set` 后连同 `file_set_id` 插入条目表。
+     4. 换文件夹时由 `writeEntries` 写条目：先删掉没对上的条目并调用 `binding.Service.ReclaimOrphanFileSetsInTx` 回收孤儿 `file_set`，沿用的改位置，新的经 `binding.Service.CreateFileSetInTx(..., nil)` 创建 `file_set` 后连同 `file_set_id` 插入条目表。
      5. 新建、替换：从 `file_set_files` 读出并经 `danmakufile.Parse` 解析（这次上传的直接复用已解析结果），用 `CreateFileSlotInTx` 写入；集已被删除时跳过。
   3. 记一条 info 日志（建出、替换、删除的槽位数），返回详情：创建是 201，其余是 200。
 - 对不上的条目也保存，以后改了集号规则或集号对应可能就对上了。
@@ -173,7 +173,7 @@
 
 ### 删除
 
-`Delete` 两种一样，不拿租约：一个事务里先拿结构排他锁与季绑定锁（`lockSeasonBindingExclusive`；进行中的补建写入事务先提交，之后补建再也查不到季绑定，随即结束这一轮），若为文件夹季绑定先收集各条目的 `file_set_id`（`ListFolderEntryFileSetIDs`），再删掉季绑定（建出的绑定连同弹幕、合集子表、合集条目表、文件夹条目随外键级联删除），最后由 `binding.Service.DeleteFileSetsInTx` 显式回收 `file_sets`。
+`Delete` 两种一样，不拿租约：一个事务里先拿结构排他锁与季绑定锁（`lockSeasonBindingExclusive`；进行中的补建写入事务先提交，之后补建再也查不到季绑定，随即结束这一轮），删掉季绑定（建出的绑定连同弹幕、合集子表、合集条目表、文件夹条目随外键级联删除），若为文件夹季绑定再由 `binding.Service.ReclaimOrphanFileSetsInTx` 显式回收孤儿 `file_sets`。
 
 ## 管理 API
 
@@ -227,7 +227,7 @@ DELETE /api/season-bindings/:id
   - 合集的季绑定在已建出至少 1 个远端绑定时，宽窄容器均直接外露统一的「重新拉取 ▾」组合按钮（`RefetchSplitButton`）：主按钮一键增量重拉全部建出远端绑定（含空槽位），下拉菜单按失效数条件显示「仅重试失效绑定（N）」与带风险确认框的「清空后重新拉取（N）」。批量重新拉取进行中仅禁用该组合按钮，不阻塞批量偏移、编辑、立即补建或删除；季面板顶部不再提供旧的整季批量重新拉取入口。
   - 删除的确认框写明建出的绑定会连同弹幕一起删除，文件夹另加"上传的文件也一起删除"。
   - `EntryTable` 用 `itemStatusText` 写出各条目的状态，上次失败的以琥珀色写出原因；表下用黄色提示列出 `emptySlots`。
-- 季绑定的详情（`useSeasonBinding`，键 `['season-bindings', id]`）只在展开条目表、或合集正在补建 / 批量重新拉取时取。任一运行态（`running` / `refetching`）为 `true` 时每秒轮询，任一运行态从 `true` 变为 `false` 后自动刷新剧详情；季绑定的列表在剧详情里。
+- 季绑定的运行态与生命周期（`useSeasonBindingRuntime`，详情键 `['season-bindings', id]`）只在展开条目表、或合集正在补建 / 批量重新拉取时取详情，内部直读剧详情缓存时间戳并收口追更、补建、批量重拉与删除四项写操作。任一运行态（`running` / `refetching`）为 `true` 时每秒轮询，任一运行态从 `true` 变为 `false` 后自动刷新剧详情；季绑定的列表在剧详情里。
 - 写入成功后用 `useWatchSeasonBinding` 把返回的详情放进缓存，合集的轮询随即开始；两种季绑定都另外重新加载剧详情（文件夹的写入当场建出绑定，合集保存时当场删除没有条目的槽位）。
 
 ## 测试

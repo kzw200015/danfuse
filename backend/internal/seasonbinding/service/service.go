@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/kzw200015/danfuse/backend/internal/locks"
@@ -33,7 +32,9 @@ var (
 	errMovieSeasonUnsupported = apierr.ErrBadRequest.WithMessage("电影不支持季绑定，请在正片直接绑定")
 	errSeasonBindingNotFound  = apierr.ErrNotFound.WithMessage("季绑定不存在")
 	errBackfillRunning        = apierr.ErrConflict.WithMessage("正在补建")
+	errRefetchRunning         = apierr.ErrConflict.WithMessage("这个季绑定正在批量重新拉取")
 	errNotCollection          = apierr.ErrBadRequest.WithMessage("这不是合集的季绑定")
+	errNotCollectionRefetch   = apierr.ErrBadRequest.WithMessage("文件夹的季绑定不能重新拉取")
 	errShuttingDown           = apierr.ErrServiceUnavailable.WithMessage("服务正在关闭")
 )
 
@@ -48,7 +49,7 @@ const (
 // 每个条目按集号对应落到哪一集、槽位要新建还是替换，都由派生函数 Derive 算出，输入的组装见 derive_input.go。
 //
 // 文件划分：service.go 是 Service、错误、预览缓存与共用的取、锁；season_binding.go 是不分种类的操作（详情、剧详情里的列表、开关追更、
-// 按种类分派的立即补建、批量改偏移、删除）；collection.go、backfill.go 是合集（列出、创建、后台补建与追更），
+// 按种类分派的立即补建、批量改偏移、删除）；collection.go、backfill.go、refetch.go 是合集（列出、创建、后台补建、追更与批量重新拉取），
 // folder.go 与 folder_upload.go 是文件夹与上传分组；条目覆盖的校验、过滤与持久化在 override.go；
 // 派生在 derive.go（纯计算）与 derive_input.go（组装输入）；JSON 的形状在 view.go。
 //
@@ -84,7 +85,6 @@ type Service struct {
 	loadFollow  func() settings.Follow // 无锁同步读取最新追更时间规则
 	followWaker *background.Waker      // 非阻塞唤醒追更调度循环
 	logger      *slog.Logger
-	taskSeq     atomic.Uint64
 
 	previewMu    sync.Mutex
 	previewCache map[string]cachedPreview // 预览结果短时缓存（按链接），调整集号规则/集号对应时零远端请求

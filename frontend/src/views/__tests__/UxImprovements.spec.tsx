@@ -19,7 +19,6 @@ import {
   deleteBindingFile,
   listBindingDanmaku,
   listBindingFiles,
-  refetchSeasonBinding,
   updateBinding,
 } from '@/api/bindings'
 import {
@@ -34,6 +33,7 @@ import {
   getSeasonBinding,
   previewCollectionEdit,
   previewNewCollection,
+  refetchSeasonBinding,
   updateSeasonBindingOffset,
 } from '@/api/season-bindings'
 import type { SeriesDetail } from '@/api/series'

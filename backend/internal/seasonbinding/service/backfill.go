@@ -84,33 +84,28 @@ func (s *Service) runFollow(ctx context.Context) {
 }
 
 // trigger 立即向后台任务管理器提交一次补建子任务。正在补建时返回 errBackfillRunning；
-// 管理器停止接收（服务正在关闭）时返回 errShuttingDown（503），它包着 background.ErrStopped。
-func (s *Service) trigger(id int64, initial *listedSnapshot) error {
-	ready := make(chan error, 1)
-	taskID := fmt.Sprintf("season-binding:backfill:%d:%d", id, s.taskSeq.Add(1))
-	err := s.bg.Add(taskID, func(taskCtx context.Context) {
+// 调用方 ctx 取消时返回 ctx.Err()；管理器停止接收或停机竞态时返回 errShuttingDown（503），它包着 background.ErrStopped。
+func (s *Service) trigger(ctx context.Context, id int64, initial *listedSnapshot) error {
+	_, err := background.Start(ctx, s.bg, fmt.Sprintf("season-binding:backfill:%d", id), func(taskCtx context.Context) (struct{}, func(), error) {
 		lease, err := s.tryBackfillLease(taskCtx, id)
 		if err != nil {
-			ready <- err
-			return
+			return struct{}{}, nil, err
 		}
-		ready <- nil
-		defer lease.Release()
-		s.backfill(lease, id, triggerManual, nil, initial)
+		return struct{}{}, func() {
+			defer lease.Release()
+			s.backfill(lease, id, triggerManual, nil, initial)
+		}, nil
 	})
 	if errors.Is(err, background.ErrStopped) {
 		return errShuttingDown.Wrap(err)
 	}
-	if err != nil {
-		return fmt.Errorf("start backfill task %d: %w", id, err)
-	}
-	return <-ready
+	return err
 }
 
 // startBackfill 创建、保存、打开追更之后随即在后台补建一次：正在补建时不另起一轮；服务正在关闭时不补建，
 // 追更开着的季绑定重启后由扫描接着做。都不是这次请求的错误，只记日志。
 func (s *Service) startBackfill(ctx context.Context, id int64, initial *listedSnapshot) {
-	err := s.trigger(id, initial)
+	err := s.trigger(ctx, id, initial)
 	if err != nil && !errors.Is(err, errBackfillRunning) && !errors.Is(err, background.ErrStopped) && ctx.Err() == nil {
 		s.logger.ErrorContext(ctx, "start backfill failed", "season_binding_id", id, "error", err)
 	}
@@ -146,8 +141,7 @@ func (s *Service) scan(ctx context.Context, cfg settings.Follow) {
 	if len(due) == 0 || ctx.Err() != nil {
 		return
 	}
-	taskID := fmt.Sprintf("season-binding:follow-scan:%d", s.taskSeq.Add(1))
-	if err := s.bg.Add(taskID, func(taskCtx context.Context) {
+	if err := s.bg.Go("season-binding:follow-scan", func(taskCtx context.Context) {
 		s.backfillDue(taskCtx, due, start)
 	}); err != nil && ctx.Err() == nil && !errors.Is(err, background.ErrStopped) {
 		s.logger.ErrorContext(ctx, "start follow scan failed", "error", err)

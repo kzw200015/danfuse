@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { useIsMutating, useMutation } from '@tanstack/react-query'
+import { useRef, useState } from 'react'
 import {
   CheckIcon,
   DownloadIcon,
@@ -12,9 +11,8 @@ import {
   XIcon,
 } from 'lucide-react'
 import { Link } from 'react-router'
-import { toast } from 'sonner'
 
-import { deleteBinding, updateBinding, type Binding } from '@/api/bindings'
+import type { Binding } from '@/api/bindings'
 import { bindingExportUrl } from '@/api/export'
 import type { Season } from '@/api/series'
 import { ConfirmDialog } from '@/components/ConfirmButton'
@@ -24,13 +22,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import { bindingKeys } from '@/hooks/use-bindings'
-import { useReloadSeries } from '@/hooks/use-series'
+import { useBindingActions } from '@/hooks/use-bindings'
+import { useElapsed } from '@/hooks/use-elapsed'
+import { danmakuFileAccept, useSettings } from '@/hooks/use-settings'
 import { formatDuration } from '@/lib/time'
 
 import BindingDanmakuDialog from './BindingDanmakuDialog'
 import BindingFilesPopover from './BindingFilesPopover'
-import { useBindingSourceActions } from './BindingSourceActions'
 import { durationMismatch, MAX_OFFSET, parseOffset } from './catalog'
 import ExportButton from './ExportButton'
 import OffsetInput from './OffsetInput'
@@ -41,6 +39,8 @@ import {
   RelativeTime,
   SourceLink,
   StatusBadge,
+  takeFiles,
+  UploadProgress,
   useCatalogPath,
 } from './shared'
 
@@ -68,50 +68,35 @@ export default function BindingCard({
   season: Season
   seriesId: number
 }) {
-  const [error, setError] = useState<string | null>(null)
   const [titleDraft, setTitleDraft] = useState<string | null>(null)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
-  const clearError = () => setError(null)
-  const showError = (e: Error) => setError(e.message)
-  // 卡片显示最新的绑定
-  const reload = useReloadSeries()
+  const [clearRefetchConfirmOpen, setClearRefetchConfirmOpen] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const path = useCatalogPath()
+  const { data: settings } = useSettings()
+  const accept = danmakuFileAccept(settings)
 
-  // 弹窗调用 mutateAsync 时错误由弹窗自行展示，避免背后卡片同时重复报错
-  const saveOffset = useMutation({
-    mutationFn: (offset: number) => updateBinding(binding.id, { offset }),
-    onMutate: clearError,
-    onSuccess: ({ offset }) => {
-      toast.success(`偏移已改为 ${offset} 秒`)
-      return reload()
-    },
+  const {
+    error,
+    setError,
+    clearError,
+    showError,
+    busy,
+    refetching,
+    appending,
+    appendProgress,
+    reparsing,
+    removing,
+    saveOffset,
+    saveTitle,
+    remove,
+    refetch,
+    append,
+    reparse,
+  } = useBindingActions(binding, {
+    onTitleSaved: () => setTitleDraft(null),
   })
-  const saveTitle = useMutation({
-    mutationFn: (title: string) => updateBinding(binding.id, { title }),
-    onMutate: clearError,
-    onSuccess: ({ title }) => {
-      toast.success(`标题已改为「${title}」`)
-      setTitleDraft(null)
-      return reload()
-    },
-    onError: showError,
-  })
-  const remove = useMutation({
-    mutationKey: bindingKeys.write(binding.id),
-    mutationFn: () => deleteBinding(binding.id),
-    onMutate: clearError,
-    onSuccess: () => {
-      toast.success('已删除绑定')
-      return reload()
-    },
-    onError: showError,
-  })
-  const sourceActions = useBindingSourceActions(binding, {
-    onStart: clearError,
-    onError: showError,
-  })
-  // 经全局 MutationCache 追踪进行中的写操作，切集再切回仍保持锁定与拉取提示
-  const busy = useIsMutating({ mutationKey: bindingKeys.write(binding.id) }) > 0
+  const refetchElapsed = useElapsed(refetching)
 
   function commitOffset(text: string) {
     if (saveOffset.isPending) return
@@ -156,7 +141,20 @@ export default function BindingCard({
       aria-label={binding.title}
       className="@container grid min-w-0 gap-2 rounded-lg border p-3"
     >
-      {sourceActions.fileInput}
+      {binding.kind === 'file' && binding.seasonBindingId === null && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={accept}
+          className="hidden"
+          aria-label="追加文件"
+          onChange={(e) => {
+            const files = takeFiles(e.target)
+            if (files.length > 0) append.mutate(files)
+          }}
+        />
+      )}
       <div className="flex flex-wrap items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
           {titleDraft !== null ? (
@@ -282,17 +280,15 @@ export default function BindingCard({
           {binding.kind === 'remote' && (
             <RefetchSplitButton
               tip="只插入新弹幕，不删除已有的弹幕"
-              label={
-                sourceActions.refetching ? `拉取中 ${sourceActions.refetchElapsed}s` : '重新拉取'
-              }
-              loading={sourceActions.refetching}
+              label={refetching ? `拉取中 ${refetchElapsed}s` : '重新拉取'}
+              loading={refetching}
               disabled={busy}
-              onRefetch={sourceActions.triggerRefetch}
+              onRefetch={() => refetch.mutate(false)}
             >
               <DropdownMenuItem
                 variant="destructive"
                 disabled={busy}
-                onClick={sourceActions.openClearRefetchConfirm}
+                onClick={() => setClearRefetchConfirmOpen(true)}
               >
                 <RefreshCwIcon />
                 清空后重新拉取
@@ -308,16 +304,10 @@ export default function BindingCard({
                       variant="outline"
                       size="sm"
                       disabled={busy}
-                      onClick={sourceActions.triggerAppendFiles}
+                      onClick={() => fileInputRef.current?.click()}
                     >
-                      {sourceActions.appending ? (
-                        <Loader2Icon className="animate-spin" />
-                      ) : (
-                        <FilePlusIcon />
-                      )}
-                      {sourceActions.appending
-                        ? `上传中 ${sourceActions.appendProgress}%`
-                        : '追加文件'}
+                      {appending ? <Loader2Icon className="animate-spin" /> : <FilePlusIcon />}
+                      {appending ? `上传中 ${appendProgress}%` : '追加文件'}
                     </Button>
                   </Tip>
                 )}
@@ -326,9 +316,9 @@ export default function BindingCard({
                     variant="ghost"
                     size="sm"
                     disabled={busy}
-                    onClick={sourceActions.triggerReparse}
+                    onClick={() => reparse.mutate(binding.danmakuCount)}
                   >
-                    {sourceActions.reparsing && <Loader2Icon className="animate-spin" />}
+                    {reparsing && <Loader2Icon className="animate-spin" />}
                     重新解析
                   </Button>
                 </Tip>
@@ -351,7 +341,7 @@ export default function BindingCard({
                   disabled={busy}
                   onClick={() => setDeleteConfirmOpen(true)}
                 >
-                  {remove.isPending && <Loader2Icon className="animate-spin" />}
+                  {removing && <Loader2Icon className="animate-spin" />}
                   删除
                 </Button>
               </div>
@@ -359,13 +349,16 @@ export default function BindingCard({
           </div>
           <OverflowMenu>
             {binding.kind === 'file' && !tag && (
-              <DropdownMenuItem disabled={busy} onClick={sourceActions.triggerAppendFiles}>
+              <DropdownMenuItem disabled={busy} onClick={() => fileInputRef.current?.click()}>
                 <FilePlusIcon />
                 追加文件
               </DropdownMenuItem>
             )}
             {binding.kind === 'file' && (
-              <DropdownMenuItem disabled={busy} onClick={sourceActions.triggerReparse}>
+              <DropdownMenuItem
+                disabled={busy}
+                onClick={() => reparse.mutate(binding.danmakuCount)}
+              >
                 <RefreshCwIcon />
                 重新解析
               </DropdownMenuItem>
@@ -397,7 +390,19 @@ export default function BindingCard({
           </OverflowMenu>
         </div>
       </div>
-      {sourceActions.clearConfirmDialog}
+      {binding.kind === 'remote' && (
+        <ConfirmDialog
+          open={clearRefetchConfirmOpen}
+          onOpenChange={setClearRefetchConfirmOpen}
+          title="清空后重新拉取？"
+          confirmLabel="清空并重新拉取"
+          onConfirm={() => refetch.mutate(true)}
+        >
+          <p>先完整拉取一遍，成功后替换现有弹幕。</p>
+          <p className="font-medium text-destructive">源上已经删除或不可用的弹幕可能会丢失。</p>
+          <p>拉取失败时不做任何改动。</p>
+        </ConfirmDialog>
+      )}
       {!tag && (
         <ConfirmDialog
           open={deleteConfirmOpen}
@@ -412,17 +417,23 @@ export default function BindingCard({
           </p>
         </ConfirmDialog>
       )}
-      {sourceActions.progressBar}
-      {sourceActions.refetching && (
+      {appending && (
+        <UploadProgress
+          progress={appendProgress}
+          label="追加上传进度"
+          text={appendProgress >= 100 ? '正在解析…' : undefined}
+        />
+      )}
+      {refetching && (
         <p className="text-xs text-muted-foreground">正在拉取全部弹幕，最长约 25 秒…</p>
       )}
-      {sourceActions.reparsing && (
+      {reparsing && (
         <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
           <Loader2Icon className="size-3 animate-spin" />
           正在重新解析弹幕…
         </p>
       )}
-      {remove.isPending && (
+      {removing && (
         <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
           <Loader2Icon className="size-3 animate-spin" />
           正在删除绑定…

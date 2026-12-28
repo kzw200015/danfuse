@@ -222,39 +222,32 @@ func (s *Service) GetSeriesPoster(ctx context.Context, seriesID int64) (Poster, 
 }
 
 // deleteWithFileSets 目录级联删除共用骨架：事务内先拿结构排他锁排空在途子写入，
-// 收集待回收的 file_set_id，删除目标行（0 行说明不存在，返回 404），再显式回收 file_sets。
+// 删除目标行（0 行说明不存在，返回 404），再由 binding.Service 回收孤儿 file_sets。
 func (s *Service) deleteWithFileSets(
 	ctx context.Context,
 	entity string,
 	id int64,
 	notFound error,
-	listFileSets func(*dao.Queries) ([]int64, error),
 	deleteRow func(*dao.Queries) (int64, error),
 ) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(locks.LockStructure)); err != nil {
 			return err
 		}
-		q := s.q.WithTx(tx)
-		fileSetIDs, err := listFileSets(q)
-		if err != nil {
-			return fmt.Errorf("list file sets of %s %d: %w", entity, id, err)
-		}
-		n, err := deleteRow(q)
+		n, err := deleteRow(s.q.WithTx(tx))
 		if err != nil {
 			return fmt.Errorf("delete %s %d: %w", entity, id, err)
 		}
 		if n == 0 {
 			return notFound
 		}
-		return s.bindings.DeleteFileSetsInTx(ctx, tx, fileSetIDs)
+		return s.bindings.ReclaimOrphanFileSetsInTx(ctx, tx)
 	})
 }
 
 // DeleteSeries 删除一部剧，连同内联海报与关联文件集。剧不存在时返回 404。
 func (s *Service) DeleteSeries(ctx context.Context, id int64) error {
 	return s.deleteWithFileSets(ctx, "series", id, errSeriesNotFound,
-		func(q *dao.Queries) ([]int64, error) { return q.ListFileSetIDsBySeries(ctx, id) },
 		func(q *dao.Queries) (int64, error) { return q.DeleteSeries(ctx, id) },
 	)
 }
@@ -262,15 +255,13 @@ func (s *Service) DeleteSeries(ctx context.Context, id int64) error {
 // DeleteSeason 删除一季（集、季绑定、绑定随外键级联删除）并回收本季全部关联文件集。季不存在时返回 404。
 func (s *Service) DeleteSeason(ctx context.Context, id int64) error {
 	return s.deleteWithFileSets(ctx, "season", id, errSeasonNotFound,
-		func(q *dao.Queries) ([]int64, error) { return q.ListFileSetIDsBySeason(ctx, id) },
 		func(q *dao.Queries) (int64, error) { return q.DeleteSeason(ctx, id) },
 	)
 }
 
-// DeleteEpisode 删除一集，仅回收独立文件绑定（season_binding_id IS NULL）的文件集，绝不回收季绑定文件夹条目文件集。集不存在时返回 404。
+// DeleteEpisode 删除一集，并回收因级联删绑定而成为孤儿的独立文件集（槽位引用的文件夹条目仍受引用不被回收）。集不存在时返回 404。
 func (s *Service) DeleteEpisode(ctx context.Context, id int64) error {
 	return s.deleteWithFileSets(ctx, "episode", id, errEpisodeNotFound,
-		func(q *dao.Queries) ([]int64, error) { return q.ListStandaloneFileSetIDsByEpisode(ctx, id) },
 		func(q *dao.Queries) (int64, error) { return q.DeleteEpisode(ctx, id) },
 	)
 }

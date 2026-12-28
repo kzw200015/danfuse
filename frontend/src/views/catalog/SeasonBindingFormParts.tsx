@@ -1,13 +1,24 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import { useMutation, type QueryKey } from '@tanstack/react-query'
 import { Loader2Icon } from 'lucide-react'
 
-import type { Candidate, EntryOverride, EpisodeRuleForm } from '@/api/season-bindings'
+import type {
+  Candidate,
+  EntryOverride,
+  EpisodeRuleForm,
+  Preview,
+  SeasonBindingDetail,
+} from '@/api/season-bindings'
 import { ConfirmButton } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useElapsed } from '@/hooks/use-elapsed'
-import { useDefaultEpisodePatterns } from '@/hooks/use-season-bindings'
+import {
+  useDefaultEpisodePatterns,
+  useSeasonBindingPreview,
+  useWatchSeasonBinding,
+} from '@/hooks/use-season-bindings'
 
 import EpisodeRuleInput from './EpisodeRuleInput'
 import MappingInputs from './MappingInputs'
@@ -102,19 +113,50 @@ export function useRuleDraft(initial: EpisodeRuleForm) {
 export type RuleDraft = ReturnType<typeof useRuleDraft>
 
 /**
- * 基于当前预览候选（选中的候选合集或文件夹那一组）过滤出有效条目覆盖，
- * 统一计算同层 pin 冲突禁用原因、提交保存用的表单负载与预览表行内覆盖控件参数，
- * 隔离已消失条目的过期覆盖以及多候选切换时其他候选的覆盖。
+ * 季绑定表单的统一会话编排（合集与文件夹共用）：
+ * 串联防抖预览缓存、基于当前候选的有效条目覆盖过滤与 pin 冲突判定、保存提交及保存后 watch 刷新，
+ * 对 PreviewSection 输出单一 session 视图对象，避免在每个表单里手拼 14 个 props。
  */
-export function useCandidateOverrides(
-  draft: RuleDraft,
-  candidate: Candidate | undefined,
-  episodes: EpisodeOption[],
-  disabled: boolean,
-) {
+export function useSeasonBindingFormSession<
+  TPreviewInput,
+  TSaveInput,
+  TDetail extends SeasonBindingDetail,
+>({
+  rules,
+  episodes,
+  previewKey,
+  previewInput,
+  previewFn,
+  selectCandidate,
+  saveFn,
+  onMutateSave,
+  onSaved,
+}: {
+  rules: RuleDraft
+  episodes: EpisodeOption[]
+  previewKey: QueryKey
+  previewInput: TPreviewInput | null
+  previewFn: (input: TPreviewInput, options?: { force?: boolean }) => Promise<Preview>
+  selectCandidate: (preview: Preview | undefined) => Candidate | undefined
+  saveFn: (input: TSaveInput) => Promise<TDetail>
+  onMutateSave?: () => void
+  onSaved: (detail: TDetail) => void
+}) {
+  const result = useSeasonBindingPreview(previewKey, previewFn, previewInput)
+  const watch = useWatchSeasonBinding()
+  const save = useMutation({
+    mutationFn: saveFn,
+    onMutate: onMutateSave,
+    onSuccess: (detail) => {
+      onSaved(detail)
+      return watch(detail)
+    },
+  })
+
+  const candidate = selectCandidate(result.preview)
   const activeOverrides = useMemo(
-    () => filterActiveOverrides(draft.overrides, candidate),
-    [draft.overrides, candidate],
+    () => filterActiveOverrides(rules.overrides, candidate),
+    [rules.overrides, candidate],
   )
   const pinConflictEpisodes = useMemo(
     () => findPinConflictEpisodes(activeOverrides),
@@ -124,26 +166,55 @@ export function useCandidateOverrides(
     pinConflictEpisodes.size > 0 || candidate?.hasPinConflict
       ? '存在手动指定的集号重复，请调整后再保存'
       : null
-  const form: EpisodeRuleForm | null = draft.form
+
+  const filteredForm: EpisodeRuleForm | null = rules.form
     ? withOverrides(
         {
-          episodePatterns: draft.form.episodePatterns,
-          mappingFrom: draft.form.mappingFrom,
-          mappingTo: draft.form.mappingTo,
+          episodePatterns: rules.form.episodePatterns,
+          mappingFrom: rules.form.mappingFrom,
+          mappingTo: rules.form.mappingTo,
         },
         activeOverrides,
       )
     : null
+
   const overrideControls: OverrideControls = {
     episodes,
     overrides: activeOverrides,
     pinConflictEpisodes,
-    disabled,
-    onPin: draft.setPin,
-    onIgnore: draft.setIgnore,
-    onClear: draft.clearOverride,
+    disabled: save.isPending,
+    onPin: rules.setPin,
+    onIgnore: rules.setIgnore,
+    onClear: rules.clearOverride,
   }
-  return { pinConflictReason, form, overrideControls }
+
+  return {
+    preview: result.preview,
+    candidate,
+    ready: previewInput !== null,
+    current: result.current,
+    previewError: result.error,
+    forcing: result.forcing,
+    forceRefresh: result.forceRefresh,
+    overrideControls,
+    filteredForm,
+    pinConflictReason,
+    saving: save.isPending,
+    saveError: save.error,
+    dismissSaveError: save.reset,
+    submit: save.mutate,
+  }
+}
+
+export interface PreviewSessionView {
+  candidate: Candidate | undefined
+  overrideControls: OverrideControls
+  ready: boolean
+  current: boolean
+  previewError: Error | null
+  saving: boolean
+  saveError: Error | null
+  dismissSaveError: () => void
 }
 
 /**
@@ -177,43 +248,35 @@ export function RuleFields({
  * 有删除或替换时先弹确认框，逐条列出要删的绑定，并说明替换的集偏移归零；没有时直接保存
  */
 export function PreviewSection({
-  candidate,
-  overrideControls,
-  ready,
-  current,
-  previewError,
+  session,
   waitingText,
   verb,
-  saving,
-  saveError,
   saveDisabledReason,
   onSave,
-  onDismissSaveError,
   progress,
   onCancel,
 }: {
-  /** 要显示的预览（选中的候选，或文件夹的那一组）；还没有预览时为 undefined */
-  candidate: Candidate | undefined
-  /** 预览表行内条目覆盖控件 */
-  overrideControls: OverrideControls
-  /** 表单已经完整（能预览） */
-  ready: boolean
-  /** 预览是按当前的表单算的，能保存 */
-  current: boolean
-  previewError: Error | null
+  session: PreviewSessionView
   waitingText: string
   /** 保存按钮上的动词 */
   verb: string
-  saving: boolean
-  saveError: Error | null
-  /** 存在时禁用保存并向用户展示原因（例如链接已修改但尚未重新预览） */
+  /** 存在时禁用保存并向用户展示原因（例如链接已修改但尚未重新预览或手动集号冲突） */
   saveDisabledReason?: string | null
   onSave: () => void
-  onDismissSaveError: () => void
   /** saving 时显示的上传进度（上传的文件夹） */
   progress?: ReactNode
   onCancel: () => void
 }) {
+  const {
+    candidate,
+    overrideControls,
+    ready,
+    current,
+    previewError,
+    saving,
+    saveError,
+    dismissSaveError,
+  } = session
   const waiting = ready && !current && !previewError
   const elapsed = useElapsed(saving && !progress)
   const disabled = !current || !candidate || saving || Boolean(saveDisabledReason)
@@ -281,7 +344,7 @@ export function PreviewSection({
           <span className="text-xs text-amber-700 dark:text-amber-400">{saveDisabledReason}</span>
         )}
       </div>
-      {saveError && <ErrorNote onClose={onDismissSaveError}>{saveError.message}</ErrorNote>}
+      {saveError && <ErrorNote onClose={dismissSaveError}>{saveError.message}</ErrorNote>}
     </div>
   )
 }

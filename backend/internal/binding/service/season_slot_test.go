@@ -189,7 +189,7 @@ func TestFileSlot(t *testing.T) {
 	}
 }
 
-// TestFileSetInTx 校验 CreateFileSetInTx 拒绝空文件切片，以及 DeleteFileSetsInTx 对空切片幂等、对未引用文件集正确回收。
+// TestFileSetInTx 校验 CreateFileSetInTx 拒绝空文件切片，以及 ReclaimOrphanFileSetsInTx 只回收未引用的孤儿文件集。
 func TestFileSetInTx(t *testing.T) {
 	t.Parallel()
 	svc, pool := newBindingService(t, &fakeAdapter{}, testutil.Logger(t))
@@ -202,9 +202,31 @@ func TestFileSetInTx(t *testing.T) {
 		t.Fatal("CreateFileSetInTx(nil) 应报错")
 	}
 
+	// 创建一个已绑定文件集与一个孤儿文件集，验证 ReclaimOrphanFileSetsInTx 仅回收孤儿
+	if _, err := svc.CreateFromFiles(t.Context(), 1, []danmakufile.File{snapshot1}); err != nil {
+		t.Fatalf("CreateFromFiles: %v", err)
+	}
+	parsed, err := danmakufile.ParseAll([]danmakufile.File{snapshot2})
+	if err != nil {
+		t.Fatalf("ParseAll: %v", err)
+	}
+	var orphanID int64
 	if err := testenv.InTx(t, pool, func(tx pgx.Tx) error {
-		return svc.DeleteFileSetsInTx(t.Context(), tx, nil)
+		var err error
+		orphanID, err = svc.CreateFileSetInTx(t.Context(), tx, parsed, nil)
+		return err
 	}); err != nil {
-		t.Fatalf("DeleteFileSetsInTx(nil): %v", err)
+		t.Fatalf("CreateFileSetInTx: %v", err)
+	}
+	if err := testenv.InTx(t, pool, func(tx pgx.Tx) error {
+		return svc.ReclaimOrphanFileSetsInTx(t.Context(), tx)
+	}); err != nil {
+		t.Fatalf("ReclaimOrphanFileSetsInTx: %v", err)
+	}
+	if got := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets WHERE id = $1`, orphanID); got != 0 {
+		t.Fatalf("孤儿 file_set %d 未被回收", orphanID)
+	}
+	if got := dbtest.QueryInt(t, pool, `SELECT count(*) FROM file_sets`); got != 1 {
+		t.Fatalf("已引用 file_set 被误删：count = %d, want 1", got)
 	}
 }

@@ -1,4 +1,3 @@
-import type { AppendFilesResult } from '@/api/bindings'
 import type { Episode, Season, SeriesDetail, SeriesSummary, SeriesType } from '@/api/series'
 
 /**
@@ -414,13 +413,4 @@ export function formatFileSize(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-/** 追加文件的结果提示：新加入几份、新增几条，已在绑定里的跳过几份 */
-export function appendFilesMessage({
-  files,
-  skipped,
-  added,
-}: Pick<AppendFilesResult, 'files' | 'skipped' | 'added'>) {
-  if (files === 0) return `没有新文件：${skipped} 份都已在这个绑定里`
-  const message = `已加入 ${files} 份文件，新增 ${added.toLocaleString()} 条弹幕`
-  return skipped > 0 ? `${message}；${skipped} 份已在绑定里，跳过` : message
-}
+export { appendFilesMessage } from '@/hooks/use-bindings'

@@ -2,7 +2,6 @@ package handler
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/kzw200015/gokit/httpx/request"
 
@@ -15,8 +14,6 @@ type updateSourceBilibiliRequest struct {
 	Burst             *int     `json:"burst"`
 	FetchConcurrency  *int     `json:"fetchConcurrency"`
 	RequestTimeoutMs  *int64   `json:"requestTimeoutMs"`
-
-	timeout time.Duration
 }
 
 func (r *updateSourceBilibiliRequest) Validate() error {
@@ -32,11 +29,6 @@ func (r *updateSourceBilibiliRequest) Validate() error {
 	if r.RequestTimeoutMs == nil {
 		return request.InvalidParam("缺少 requestTimeoutMs 参数")
 	}
-	timeout, ok := parseMillisDuration(*r.RequestTimeoutMs, false)
-	if !ok {
-		return request.InvalidParam(service.ErrInvalidRequestTimeoutMessage)
-	}
-	r.timeout = timeout
 	return nil
 }
 
@@ -48,7 +40,7 @@ func (h *Handler) UpdateSourceBilibili(w http.ResponseWriter, r *http.Request) e
 			RequestsPerSecond: *req.RequestsPerSecond,
 			Burst:             *req.Burst,
 			FetchConcurrency:  *req.FetchConcurrency,
-			RequestTimeout:    req.timeout,
+			RequestTimeout:    parseMillisDuration(*req.RequestTimeoutMs),
 		})
 	})
 }
@@ -58,8 +50,6 @@ type updateSourceBahamutRequest struct {
 	Burst             *int     `json:"burst"`
 	RequestTimeoutMs  *int64   `json:"requestTimeoutMs"`
 	Proxy             *string  `json:"proxy"`
-
-	timeout time.Duration
 }
 
 func (r *updateSourceBahamutRequest) Validate() error {
@@ -72,11 +62,6 @@ func (r *updateSourceBahamutRequest) Validate() error {
 	if r.RequestTimeoutMs == nil {
 		return request.InvalidParam("缺少 requestTimeoutMs 参数")
 	}
-	timeout, ok := parseMillisDuration(*r.RequestTimeoutMs, false)
-	if !ok {
-		return request.InvalidParam(service.ErrInvalidRequestTimeoutMessage)
-	}
-	r.timeout = timeout
 	return nil
 }
 
@@ -86,7 +71,7 @@ func (h *Handler) UpdateSourceBahamut(w http.ResponseWriter, r *http.Request) er
 		return h.svc.UpdateSourceBahamut(r.Context(), service.UpdateSourceBahamutParams{
 			RequestsPerSecond: *req.RequestsPerSecond,
 			Burst:             *req.Burst,
-			RequestTimeout:    req.timeout,
+			RequestTimeout:    parseMillisDuration(*req.RequestTimeoutMs),
 			Proxy:             req.Proxy,
 		})
 	})
@@ -96,8 +81,6 @@ type updateSourceAnimekoRequest struct {
 	BaseURL     *string `json:"baseUrl"`
 	RateLimitMs *int64  `json:"rateLimitMs"`
 	Proxy       *string `json:"proxy"`
-
-	rateLimit time.Duration
 }
 
 func (r *updateSourceAnimekoRequest) Validate() error {
@@ -107,11 +90,6 @@ func (r *updateSourceAnimekoRequest) Validate() error {
 	if r.RateLimitMs == nil {
 		return request.InvalidParam("缺少 rateLimitMs 参数")
 	}
-	rateLimit, ok := parseMillisDuration(*r.RateLimitMs, false)
-	if !ok {
-		return request.InvalidParam(service.ErrInvalidRateLimitMessage)
-	}
-	r.rateLimit = rateLimit
 	return nil
 }
 
@@ -120,7 +98,7 @@ func (h *Handler) UpdateSourceAnimeko(w http.ResponseWriter, r *http.Request) er
 	return handleUpdate[updateSourceAnimekoRequest](h, w, r, func(req *updateSourceAnimekoRequest) error {
 		return h.svc.UpdateSourceAnimeko(r.Context(), service.UpdateSourceAnimekoParams{
 			BaseURL:   *req.BaseURL,
-			RateLimit: req.rateLimit,
+			RateLimit: parseMillisDuration(*req.RateLimitMs),
 			Proxy:     req.Proxy,
 		})
 	})
@@ -133,8 +111,6 @@ type updateSourceDandanplayRequest struct {
 	BaseURL     *string `json:"baseUrl"`
 	RateLimitMs *int64  `json:"rateLimitMs"`
 	Proxy       *string `json:"proxy"`
-
-	rateLimit time.Duration
 }
 
 func (r *updateSourceDandanplayRequest) Validate() error {
@@ -147,11 +123,6 @@ func (r *updateSourceDandanplayRequest) Validate() error {
 	if r.RateLimitMs == nil {
 		return request.InvalidParam("缺少 rateLimitMs 参数")
 	}
-	rateLimit, ok := parseMillisDuration(*r.RateLimitMs, false)
-	if !ok {
-		return request.InvalidParam(service.ErrInvalidRateLimitMessage)
-	}
-	r.rateLimit = rateLimit
 	return nil
 }
 
@@ -163,7 +134,7 @@ func (h *Handler) UpdateSourceDandanplay(w http.ResponseWriter, r *http.Request)
 			AppSecret:   req.AppSecret,
 			WithRelated: *req.WithRelated,
 			BaseURL:     *req.BaseURL,
-			RateLimit:   req.rateLimit,
+			RateLimit:   parseMillisDuration(*req.RateLimitMs),
 			Proxy:       req.Proxy,
 		})
 	})
