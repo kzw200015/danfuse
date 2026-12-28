@@ -101,20 +101,3 @@ WHERE b.kind = 'remote'
   )
   AND (sqlc.narg(id)::bigint IS NULL OR b.id = sqlc.narg(id)::bigint)
 ORDER BY COALESCE(br.retry_after, br.fetch_attempted_at), br.binding_id;
-
--- name: GetSeasonBindingKindForRefetch :one
--- 按季绑定批量重新拉取前确认季绑定存在并区分种类（仅合集的季绑定支持重新拉取）。
-SELECT kind
-FROM season_bindings
-WHERE id = $1;
-
--- name: ListSeasonBindingRemoteBindings :many
--- 按季绑定批量重新拉取：列出该季绑定建出的全部（或仅失效的）远端绑定 ID 与适配器（含尚未清理的空槽位绑定）。
-SELECT br.binding_id AS id, br.adapter
-FROM bindings b
-JOIN binding_remotes br ON br.binding_id = b.id
-JOIN episodes e ON e.id = b.episode_id
-WHERE b.season_binding_id = @season_binding_id::bigint
-  AND b.kind = 'remote'
-  AND (NOT @dead_only::boolean OR br.status = 'dead')
-ORDER BY e.number, br.binding_id;

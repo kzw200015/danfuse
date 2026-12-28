@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kzw200015/gokit/database/dbtest"
+	"github.com/kzw200015/gokit/httpx/apierr"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -839,6 +841,35 @@ func TestFollowHotReloadDoesNotInterruptInFlightBackfill(t *testing.T) {
 		assertStrings(t, "最终绑定", env.bindings(), []string{"1 s1 1", "1 t1 2", "2 s2 1", "3 t3 2"})
 		if logs := env.logs.String(); strings.Contains(logs, "interrupted") || strings.Contains(logs, "level=ERROR") {
 			t.Errorf("重调度不应中断在途补建或报错：\n%s", logs)
+		}
+	})
+}
+
+func TestBackfillShutdownReturns503AndRespectsCanceledCtx(t *testing.T) {
+	t.Parallel()
+	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
+		src := &testenv.FakeCollector{
+			Collections: map[string]source.Collection{
+				"s": {Items: []source.CollectionItem{entry("s1", 1)}},
+			},
+			Videos: testenv.FakeVideos("s1"),
+		}
+		env := newSeasonEnv(t, pool, src, 1)
+		sb := env.create()
+
+		// 调用方 ctx 已取消时直接返回取消错误，不启动补建
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := env.svc.Backfill(canceledCtx, sb.ID); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Backfill with canceled ctx = %v, want context.Canceled", err)
+		}
+
+		// 后台管理器停机后手动补建返回 503
+		env.stop()
+		_, err := env.svc.Backfill(t.Context(), sb.ID)
+		apiErr, ok := errors.AsType[*apierr.Error](err)
+		if !ok || apiErr.HTTPStatus != http.StatusServiceUnavailable {
+			t.Fatalf("Backfill after shutdown = %v, want 503", err)
 		}
 	})
 }

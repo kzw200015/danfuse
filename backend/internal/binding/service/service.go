@@ -1,14 +1,13 @@
 // Package service 绑定的业务层。绑定：一集与一个弹幕源的对应关系。HTTP 在同级的 handler 包，查询在 dao 包（sqlc）。
 //   - service.go：Service、错误，以及包内共用的取、锁；
 //   - binding.go：不分种类的绑定操作：JSON 视图、剧详情里按集列出、改偏移、删除；
-//   - remote.go：贴链接创建（拉取弹幕源的全部弹幕落库）、重新拉取、失效与恢复；
+//   - remote.go：贴链接创建（拉取弹幕源的全部弹幕落库）、重新拉取、批量重新拉取（RefetchBatch）、失效与恢复；
 //   - file.go：用弹幕文件建的绑定（创建、追加文件、重新解析、列出与删除单份文件）；
 //   - danmaku_write.go：把弹幕写进绑定，远端、文件、槽位共用；danmaku_read.go：查看保存的弹幕、读取一集各绑定的弹幕；
-//   - season_slot.go：供季绑定与目录领域调用的事务内方法（CreateFileSetInTx、DeleteFileSetsInTx、
+//   - season_slot.go：供季绑定与目录领域调用的事务内方法（CreateFileSetInTx、ReclaimOrphanFileSetsInTx、
 //     CreateRemoteSlotInTx、CreateFileSlotInTx、DeleteSlotsInTx、SetSeasonBindingSlotOffsetsInTx、
 //     DeltaSeasonBindingSlotOffsetsInTx）；建出的绑定不能单独删除、追加文件；
-//   - scheduled_fetch.go：定时拉取；
-//   - season_binding_refetch.go：按季绑定批量重新拉取（按季绑定租约防重入、支持清空后重新拉取、按适配器遇限流中止）。
+//   - scheduled_fetch.go：定时拉取。
 package service
 
 import (
@@ -16,14 +15,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync/atomic"
 
 	"github.com/kzw200015/danfuse/backend/internal/locks"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/kzw200015/gokit/background"
 	"github.com/kzw200015/gokit/database"
 	"github.com/kzw200015/gokit/httpx/apierr"
 
@@ -32,18 +29,14 @@ import (
 )
 
 var (
-	errSeasonBindingNotFound       = apierr.ErrNotFound.WithMessage("季绑定不存在")
-	errNotCollectionSeasonBinding  = apierr.ErrBadRequest.WithMessage("文件夹的季绑定不能重新拉取")
-	errEpisodeNotFound             = apierr.ErrNotFound.WithMessage("集不存在")
-	errEpisodeDeleted              = apierr.ErrNotFound.WithMessage("这一集已被删除")
-	errBindingExists               = apierr.ErrConflict.WithMessage("这一集已经绑定过这个弹幕源")
-	errBindingNotFound             = apierr.ErrNotFound.WithMessage("绑定不存在")
-	errBindingDeleted              = apierr.ErrNotFound.WithMessage("绑定已被删除")
-	errNotRemoteBinding            = apierr.ErrBadRequest.WithMessage("用弹幕文件建的绑定不能重新拉取")
-	errSeasonBindingRefetchRunning = apierr.ErrConflict.WithMessage("这个季绑定正在批量重新拉取")
-	errShuttingDown                = apierr.ErrServiceUnavailable.WithMessage("服务正在关闭")
-	errInvalidOffset               = apierr.ErrBadRequest.WithMessage("偏移须在正负一天以内")
-	errBatchOffsetOutOfRange       = apierr.ErrBadRequest.WithMessage("批量叠加后部分绑定的偏移超出正负一天范围，未做修改")
+	errEpisodeNotFound       = apierr.ErrNotFound.WithMessage("集不存在")
+	errEpisodeDeleted        = apierr.ErrNotFound.WithMessage("这一集已被删除")
+	errBindingExists         = apierr.ErrConflict.WithMessage("这一集已经绑定过这个弹幕源")
+	errBindingNotFound       = apierr.ErrNotFound.WithMessage("绑定不存在")
+	errBindingDeleted        = apierr.ErrNotFound.WithMessage("绑定已被删除")
+	errNotRemoteBinding      = apierr.ErrBadRequest.WithMessage("用弹幕文件建的绑定不能重新拉取")
+	errInvalidOffset         = apierr.ErrBadRequest.WithMessage("偏移须在正负一天以内")
+	errBatchOffsetOutOfRange = apierr.ErrBadRequest.WithMessage("批量叠加后部分绑定的偏移超出正负一天范围，未做修改")
 )
 
 // errBuiltBinding 季绑定建出的绑定不能单独删除、追加文件，title 是建出它的季绑定的名称。
@@ -65,13 +58,11 @@ type Service struct {
 	pool    *pgxpool.Pool
 	q       *dao.Queries
 	sources *source.Registry
-	bg      *background.Manager
 	logger  *slog.Logger
-	taskSeq atomic.Uint64
 }
 
-func NewService(pool *pgxpool.Pool, sources *source.Registry, bg *background.Manager, logger *slog.Logger) *Service {
-	return &Service{pool: pool, q: dao.New(pool), sources: sources, bg: bg, logger: logger}
+func NewService(pool *pgxpool.Pool, sources *source.Registry, logger *slog.Logger) *Service {
+	return &Service{pool: pool, q: dao.New(pool), sources: sources, logger: logger}
 }
 
 // inTx 在短事务里执行 fn；持有租约时先校验 fencing token 并收紧服务端事务超时。

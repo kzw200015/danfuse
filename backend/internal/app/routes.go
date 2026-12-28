@@ -142,6 +142,7 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 				g.Patch("/season-bindings/{id}/offset", s.Handle(h.SeasonBinding.UpdateOffset))
 				g.Delete("/season-bindings/{id}", s.Handle(h.SeasonBinding.Delete))
 				g.Post("/season-bindings/{id}/backfill", s.Handle(h.SeasonBinding.Backfill))
+				g.Post("/season-bindings/{id}/refetch", s.Handle(h.SeasonBinding.Refetch))
 				g.Post("/season-bindings/{id}/collection/preview", s.Handle(h.SeasonBinding.PreviewCollectionEdit))
 				g.Put("/season-bindings/{id}/collection", s.Handle(h.SeasonBinding.SaveCollection))
 				g.Post("/season-bindings/{id}/folder/preview", s.Handle(h.SeasonBinding.PreviewFolderEdit))
@@ -150,7 +151,6 @@ func (h Handlers) registerAPI(maxBodyBytes int64) server.RegisterFunc {
 
 			if h.Binding != nil {
 				g.Post("/episodes/{id}/bindings/remote", s.Handle(h.Binding.Create))
-				g.Post("/season-bindings/{id}/refetch", s.Handle(h.Binding.RefetchSeasonBinding))
 				g.Patch("/bindings/{id}", s.Handle(h.Binding.Update))
 				g.Delete("/bindings/{id}", s.Handle(h.Binding.Delete))
 				g.Post("/bindings/{id}/refetch", s.Handle(h.Binding.Refetch))

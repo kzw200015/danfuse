@@ -124,14 +124,18 @@ UPDATE season_bindings
 SET default_offset_ms = @default_offset_ms::int
 WHERE id = @id;
 
--- name: ListFolderEntryFileSetIDs :many
--- 删除文件夹季绑定前在锁后收集全部条目的 file_set_id，删掉季绑定后交给 binding.Service.DeleteFileSetsInTx 回收。
-SELECT file_set_id
-FROM season_binding_folder_entries
-WHERE season_binding_id = $1
-ORDER BY id;
-
 -- name: DeleteSeasonBinding :exec
--- 删除季绑定：它建出的绑定、合集子表、合集条目表、文件夹条目随外键级联删除；file_sets 由调用方在同事务内显式回收。
+-- 删除季绑定：它建出的绑定、合集子表、合集条目表、文件夹条目随外键级联删除；孤儿 file_sets 由调用方在同事务内经 binding.Service 回收。
 DELETE FROM season_bindings
 WHERE id = $1;
+
+-- name: ListSeasonBindingRemoteBindings :many
+-- 按季绑定批量重新拉取：列出该季绑定建出的全部（或仅失效的）远端绑定 ID 与适配器（含尚未清理的空槽位绑定）。
+SELECT br.binding_id AS id, br.adapter
+FROM bindings b
+JOIN binding_remotes br ON br.binding_id = b.id
+JOIN episodes e ON e.id = b.episode_id
+WHERE b.season_binding_id = @season_binding_id::bigint
+  AND b.kind = 'remote'
+  AND (NOT @dead_only::boolean OR br.status = 'dead')
+ORDER BY e.number, br.binding_id;

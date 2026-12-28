@@ -14,7 +14,7 @@ DELETE FROM season_binding_folder_entries
 WHERE id = ANY ($1::bigint[])
 `
 
-// 换文件夹时删掉没对上的条目；它们建出的绑定由调用方事先删掉（DeleteSlotsInTx），关联的 file_set 由调用方在删条目后调用 DeleteFileSetsInTx 回收。
+// 换文件夹时删掉没对上的条目；它们建出的绑定由调用方事先删掉（DeleteSlotsInTx），孤儿 file_set 由调用方在删条目后调用 ReclaimOrphanFileSetsInTx 回收。
 func (q *Queries) DeleteSeasonBindingEntries(ctx context.Context, ids []int64) error {
 	_, err := q.db.Exec(ctx, deleteSeasonBindingEntries, ids)
 	return err

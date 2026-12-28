@@ -233,7 +233,7 @@ func (s *Service) Backfill(ctx context.Context, id int64) (Detail, error) {
 	}
 	switch row.SeasonBinding.Kind {
 	case KindCollection:
-		err = s.trigger(id, nil)
+		err = s.trigger(ctx, id, nil)
 	case KindFolder:
 		err = s.backfillFolder(ctx, id)
 	default:
@@ -312,8 +312,8 @@ func (s *Service) UpdateOffset(ctx context.Context, id int64, p OffsetUpdate) (D
 }
 
 // Delete 删除季绑定，两种一样，不拿租约：一个事务里先拿结构排他锁与季绑定锁（进行中的补建写入事务先提交，
-// 之后补建再也查不到它，随即结束），若为文件夹季绑定先收集条目的 file_set_id，再删掉季绑定（建出的绑定、子表、条目随外键级联删除），
-// 最后由 binding.Service.DeleteFileSetsInTx 显式回收 file_sets。
+// 之后补建再也查不到它，随即结束），删掉季绑定（建出的绑定、子表、条目随外键级联删除），
+// 若为文件夹季绑定再由 binding.Service.ReclaimOrphanFileSetsInTx 回收孤儿 file_sets。
 // 不存在时返回 404（删除前季被删除也是）。
 func (s *Service) Delete(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -322,16 +322,12 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 		if err != nil {
 			return err
 		}
-		var fileSetIDs []int64
-		if locked.Kind == KindFolder {
-			fileSetIDs, err = q.ListFolderEntryFileSetIDs(ctx, id)
-			if err != nil {
-				return fmt.Errorf("list file sets of season binding %d: %w", id, err)
-			}
-		}
 		if err := q.DeleteSeasonBinding(ctx, id); err != nil {
 			return fmt.Errorf("delete season binding %d: %w", id, err)
 		}
-		return s.bindings.DeleteFileSetsInTx(ctx, tx, fileSetIDs)
+		if locked.Kind == KindFolder {
+			return s.bindings.ReclaimOrphanFileSetsInTx(ctx, tx)
+		}
+		return nil
 	})
 }

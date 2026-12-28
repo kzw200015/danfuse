@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/kzw200015/gokit/background"
 	"github.com/kzw200015/gokit/database/dbtest"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/dao"
@@ -161,9 +160,7 @@ func newBindingService(t *testing.T, adapter source.Adapter, logger *slog.Logger
 	pool := testenv.DB.Pool(t)
 	testenv.SeedEpisodes(t, pool)
 	t.Cleanup(func() { testenv.AssertInvariants(t, pool) }) // 在关闭连接池之前
-	bg := background.NewManager()
-	t.Cleanup(bg.Shutdown)
-	return service.NewService(pool, source.NewRegistry(adapter), bg, logger), pool
+	return service.NewService(pool, source.NewRegistry(adapter), logger), pool
 }
 
 // readDanmaku 一个绑定落库的弹幕，按 (platform, source_id) 排序。

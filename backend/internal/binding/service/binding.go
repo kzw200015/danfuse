@@ -177,7 +177,9 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 			return fmt.Errorf("delete binding %d: %w", id, err)
 		}
 		if b.Kind == KindFile && b.FileSetID != nil {
-			return s.DeleteFileSetsInTx(ctx, tx, []int64{*b.FileSetID})
+			if err := q.DeleteFileSets(ctx, []int64{*b.FileSetID}); err != nil {
+				return fmt.Errorf("delete file set %d: %w", *b.FileSetID, err)
+			}
 		}
 		return nil
 	})

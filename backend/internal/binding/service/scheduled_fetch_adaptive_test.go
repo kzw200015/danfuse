@@ -153,7 +153,7 @@ func TestScheduledFetchTieredAndConvergenceAndRateLimitBackoff(t *testing.T) {
 			src := &testenv.FakeCollector{Videos: testenv.FakeVideos("tier2", "tier3", "tier4")}
 			logger := testutil.Logger(t)
 			bg := background.NewManager()
-			bindings := service.NewService(pool, source.NewRegistry(src), bg, logger)
+			bindings := service.NewService(pool, source.NewRegistry(src), logger)
 			hugeRule := settings.ScheduledFetch{
 				// 乘以 2/4/8 均会超出 int64 上限；若未做饱和钳位会回绕为负，导致 Due2/Due3/Due4 落到未来并立刻误触发拉取
 				Interval: time.Duration(math.MaxInt64 / 2),

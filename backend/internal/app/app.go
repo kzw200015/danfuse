@@ -56,7 +56,7 @@ func New(cfg *config.Config, log *slog.Logger, logBuf *logger.Buffer, pool *pgxp
 	sources := newSourceRegistry(settings, log)
 	catalogSource := NewCatalogSourceProvider(settings)
 
-	bindings := bindingsvc.NewService(pool, sources, bg, log)
+	bindings := bindingsvc.NewService(pool, sources, log)
 	scheduledFetch := bindingsvc.NewScheduledFetchService(pool, bindings, bg, settings.ScheduledFetch, log)
 	settings.Subscribe(settingssvc.GroupScheduledFetch, func(settingssvc.Snapshot) { scheduledFetch.Wake() })
 

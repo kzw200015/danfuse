@@ -49,7 +49,7 @@ FROM (SELECT unnest(@ids::bigint[]) AS id, unnest(@positions::int[]) AS "positio
 WHERE fe.id = p.id;
 
 -- name: DeleteSeasonBindingEntries :exec
--- 换文件夹时删掉没对上的条目；它们建出的绑定由调用方事先删掉（DeleteSlotsInTx），关联的 file_set 由调用方在删条目后调用 DeleteFileSetsInTx 回收。
+-- 换文件夹时删掉没对上的条目；它们建出的绑定由调用方事先删掉（DeleteSlotsInTx），孤儿 file_set 由调用方在删条目后调用 ReclaimOrphanFileSetsInTx 回收。
 DELETE FROM season_binding_folder_entries
 WHERE id = ANY (@ids::bigint[]);
 

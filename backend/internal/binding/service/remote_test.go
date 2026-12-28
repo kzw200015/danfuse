@@ -14,7 +14,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/kzw200015/gokit/background"
 	"github.com/kzw200015/gokit/database/dbtest"
 	"github.com/kzw200015/gokit/testutil"
 
@@ -206,9 +205,7 @@ func TestCreateBindingTimeout(t *testing.T) {
 			t.Parallel()
 			testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 				testenv.SeedEpisodes(t, pool)
-				bg := background.NewManager()
-				t.Cleanup(bg.Shutdown)
-				svc := service.NewService(pool, source.NewRegistry(tt.adapter), bg, testutil.Logger(t))
+				svc := service.NewService(pool, source.NewRegistry(tt.adapter), testutil.Logger(t))
 
 				start := time.Now()
 				_, err := svc.Create(t.Context(), 1, "fake/s1")
@@ -480,9 +477,7 @@ func TestRefetchTimeout(t *testing.T) {
 	testenv.SyncTest(t, func(t *testing.T, pool *pgxpool.Pool) {
 		testenv.SeedEpisodes(t, pool)
 		adapter := &fakeAdapter{sources: map[string]source.Fetched{"s1": video}}
-		bg := background.NewManager()
-		t.Cleanup(bg.Shutdown)
-		svc := service.NewService(pool, source.NewRegistry(adapter), bg, testutil.Logger(t))
+		svc := service.NewService(pool, source.NewRegistry(adapter), testutil.Logger(t))
 		id := createS1(t, svc)
 		before := getBinding(t, pool, id)
 		adapter.hang = true

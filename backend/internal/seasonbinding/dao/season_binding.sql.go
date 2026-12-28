@@ -15,7 +15,7 @@ DELETE FROM season_bindings
 WHERE id = $1
 `
 
-// 删除季绑定：它建出的绑定、合集子表、合集条目表、文件夹条目随外键级联删除；file_sets 由调用方在同事务内显式回收。
+// 删除季绑定：它建出的绑定、合集子表、合集条目表、文件夹条目随外键级联删除；孤儿 file_sets 由调用方在同事务内经 binding.Service 回收。
 func (q *Queries) DeleteSeasonBinding(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, deleteSeasonBinding, id)
 	return err
@@ -222,27 +222,41 @@ func (q *Queries) GetSeasonMeta(ctx context.Context, id int64) (GetSeasonMetaRow
 	return i, err
 }
 
-const listFolderEntryFileSetIDs = `-- name: ListFolderEntryFileSetIDs :many
-SELECT file_set_id
-FROM season_binding_folder_entries
-WHERE season_binding_id = $1
-ORDER BY id
+const listSeasonBindingRemoteBindings = `-- name: ListSeasonBindingRemoteBindings :many
+SELECT br.binding_id AS id, br.adapter
+FROM bindings b
+JOIN binding_remotes br ON br.binding_id = b.id
+JOIN episodes e ON e.id = b.episode_id
+WHERE b.season_binding_id = $1::bigint
+  AND b.kind = 'remote'
+  AND (NOT $2::boolean OR br.status = 'dead')
+ORDER BY e.number, br.binding_id
 `
 
-// 删除文件夹季绑定前在锁后收集全部条目的 file_set_id，删掉季绑定后交给 binding.Service.DeleteFileSetsInTx 回收。
-func (q *Queries) ListFolderEntryFileSetIDs(ctx context.Context, seasonBindingID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, listFolderEntryFileSetIDs, seasonBindingID)
+type ListSeasonBindingRemoteBindingsParams struct {
+	SeasonBindingID int64
+	DeadOnly        bool
+}
+
+type ListSeasonBindingRemoteBindingsRow struct {
+	ID      int64
+	Adapter string
+}
+
+// 按季绑定批量重新拉取：列出该季绑定建出的全部（或仅失效的）远端绑定 ID 与适配器（含尚未清理的空槽位绑定）。
+func (q *Queries) ListSeasonBindingRemoteBindings(ctx context.Context, arg ListSeasonBindingRemoteBindingsParams) ([]ListSeasonBindingRemoteBindingsRow, error) {
+	rows, err := q.db.Query(ctx, listSeasonBindingRemoteBindings, arg.SeasonBindingID, arg.DeadOnly)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []int64
+	var items []ListSeasonBindingRemoteBindingsRow
 	for rows.Next() {
-		var file_set_id int64
-		if err := rows.Scan(&file_set_id); err != nil {
+		var i ListSeasonBindingRemoteBindingsRow
+		if err := rows.Scan(&i.ID, &i.Adapter); err != nil {
 			return nil, err
 		}
-		items = append(items, file_set_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

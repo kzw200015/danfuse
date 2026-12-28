@@ -502,7 +502,7 @@ type entryKey struct {
 }
 
 // writeEntries 新建或换文件夹时写条目：先删掉 saved 里没对上的条目（它们建出的槽位绑定已由 DeleteSlotsInTx 删掉），
-// 再调用 DeleteFileSetsInTx 回收不再使用的 file_set；沿用的改位置；新的条目经 CreateFileSetInTx 建出 file_set 后插入条目表，
+// 再调用 ReclaimOrphanFileSetsInTx 回收不再使用的孤儿 file_set；沿用的改位置；新的条目经 CreateFileSetInTx 建出 file_set 后插入条目表，
 // 返回补齐 fileSetID 后的新条目切片（不修改入参 entries）。
 func writeEntries(
 	ctx context.Context,
@@ -520,18 +520,17 @@ func writeEntries(
 				kept[e.id] = true
 			}
 		}
-		var staleIDs, staleFileSetIDs []int64
+		var staleIDs []int64
 		for _, e := range saved {
 			if !kept[e.id] {
 				staleIDs = append(staleIDs, e.id)
-				staleFileSetIDs = append(staleFileSetIDs, e.fileSetID)
 			}
 		}
 		if len(staleIDs) > 0 {
 			if err := q.DeleteSeasonBindingEntries(ctx, staleIDs); err != nil {
 				return nil, fmt.Errorf("delete entries of season binding %d: %w", id, err)
 			}
-			if err := bindings.DeleteFileSetsInTx(ctx, tx, staleFileSetIDs); err != nil {
+			if err := bindings.ReclaimOrphanFileSetsInTx(ctx, tx); err != nil {
 				return nil, err
 			}
 		}

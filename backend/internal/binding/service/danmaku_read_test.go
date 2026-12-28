@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/kzw200015/gokit/background"
 	"github.com/kzw200015/gokit/testutil"
 
 	"github.com/kzw200015/danfuse/backend/internal/binding/service"
@@ -176,9 +175,7 @@ func newDanmakuService(t *testing.T, sql string) *service.Service {
 	if _, err := pool.Exec(t.Context(), sql); err != nil {
 		t.Fatal(err)
 	}
-	bg := background.NewManager()
-	t.Cleanup(bg.Shutdown)
-	return service.NewService(pool, source.NewRegistry(), bg, testutil.Logger(t))
+	return service.NewService(pool, source.NewRegistry(), testutil.Logger(t))
 }
 
 // TestEpisodeTracks 一集各绑定的弹幕，合并后就是弹弹 API 的 comment（屏蔽词由 danmaku 的测试覆盖）。
