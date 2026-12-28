@@ -11,13 +11,24 @@ import {
   seasonBinding,
   seedSeries,
 } from '@/__tests__/utils'
-import type { Preview, SeasonBindingDetail } from '@/api/season-bindings'
+import { ApiError } from '@/api/request'
+import {
+  backfillSeasonBinding,
+  deleteSeasonBinding,
+  getSeasonBinding,
+  refetchSeasonBinding,
+  type Preview,
+  type SeasonBindingDetail,
+} from '@/api/season-bindings'
 import {
   previewDebounce,
   seasonBindingKeys,
   useSeasonBindingPreview,
+  useSeasonBindingRuntime,
   useWatchSeasonBinding,
 } from '@/hooks/use-season-bindings'
+
+vi.mock('@/api/season-bindings')
 
 function makePreview(title: string): Preview {
   return {
@@ -337,5 +348,74 @@ describe('useSeasonBindingPreview', () => {
     )
     await flushQuery()
     expect(fetcher).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('useSeasonBindingRuntime', () => {
+  it('backfill / batchRefetch 遇 409 自动拉详情并进入轮询，不依赖外部 refetch 后门', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getSeasonBinding).mockReset()
+    const queryClient = newQueryClient()
+    seedSeries(queryClient)
+    const sb = seasonBinding(1, { running: false, refetching: false })
+    vi.mocked(backfillSeasonBinding).mockRejectedValueOnce(new ApiError('正在补建', 1, 409))
+    vi.mocked(getSeasonBinding)
+      .mockResolvedValueOnce({ ...sb, running: true, items: [], emptySlots: [] })
+      .mockResolvedValueOnce({ ...sb, running: false, items: [], emptySlots: [] })
+
+    const { result } = renderHook(() => useSeasonBindingRuntime(1, sb, false), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    })
+
+    act(() => {
+      result.current.backfill.mutate()
+    })
+    await flushQuery()
+    expect(getSeasonBinding).toHaveBeenCalledTimes(1)
+    expect(result.current.running).toBe(true)
+    expect(result.current.error).toBeNull()
+
+    await advance(1000)
+    await advance(1)
+    expect(getSeasonBinding).toHaveBeenCalledTimes(2)
+    expect(result.current.running).toBe(false)
+  })
+
+  it('batchRefetch 遇 409 拉取详情进入 refetching 轮询；删除成功会移除详情缓存并刷新剧详情', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getSeasonBinding).mockReset()
+    const queryClient = newQueryClient()
+    const seriesInvalidated = seedSeries(queryClient)
+    const sb = seasonBinding(1, { running: false, refetching: false })
+    vi.mocked(refetchSeasonBinding).mockRejectedValueOnce(new ApiError('正在批量重拉', 1, 409))
+    vi.mocked(getSeasonBinding).mockResolvedValueOnce({
+      ...sb,
+      refetching: true,
+      items: [],
+      emptySlots: [],
+    })
+    vi.mocked(deleteSeasonBinding).mockResolvedValueOnce(null)
+
+    const { result } = renderHook(() => useSeasonBindingRuntime(1, sb, false), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    })
+
+    act(() => {
+      result.current.batchRefetch.mutate({ scope: 'all', clear: false })
+    })
+    await flushQuery()
+    expect(result.current.refetching).toBe(true)
+    expect(queryClient.getQueryData(seasonBindingKeys.detail(1))).toBeDefined()
+
+    act(() => {
+      result.current.remove.mutate()
+    })
+    await flushQuery()
+    expect(queryClient.getQueryData(seasonBindingKeys.detail(1))).toBeUndefined()
+    expect(seriesInvalidated()).toEqual([true, true])
   })
 })

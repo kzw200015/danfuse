@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
 import { FolderOpenIcon, Loader2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -17,23 +16,20 @@ import {
 import { ErrorNote } from '@/components/ErrorNote'
 import { InfoTip } from '@/components/InfoTip'
 import { useElapsed } from '@/hooks/use-elapsed'
-import {
-  seasonBindingKeys,
-  useSeasonBindingPreview,
-  useWatchSeasonBinding,
-} from '@/hooks/use-season-bindings'
+import { seasonBindingKeys } from '@/hooks/use-season-bindings'
 import { danmakuFileExtensions, useSettings } from '@/hooks/use-settings'
 import { cn } from '@/lib/utils'
 
 import type { EpisodeOption } from './PreviewTable'
 import { defaultRules, savedRules } from './season-binding'
+import { folderPreviewIdentity } from './season-binding-session'
 import { groupFolderFiles, hashEntries, type UploadEntry } from './season-upload'
 import {
   AddFormFrame,
   PreviewSection,
   RuleFields,
-  useCandidateOverrides,
   useRuleDraft,
+  useSeasonBindingFormSession,
 } from './SeasonBindingFormParts'
 import { FormFrame, takeFiles, UploadProgress } from './shared'
 
@@ -151,46 +147,52 @@ function FolderFormBody({
     }
   }
 
-  const previewKey =
-    target.kind === 'edit'
+  // 将所选文件夹身份纳入 previewKey，切换文件夹时立即隔离上一次预览缓存
+  const previewKey = [
+    ...(target.kind === 'edit'
       ? seasonBindingKeys.preview('folder', target.binding.id)
-      : seasonBindingKeys.preview('new-folder', target.seasonId)
-  const result = useSeasonBindingPreview(
-    previewKey,
-    (input) =>
-      input.mode === 'edit'
-        ? previewFolderEdit(input.bindingId, input.form)
-        : previewNewFolder(input.seasonId, input.form),
-    previewInput,
-  )
+      : seasonBindingKeys.preview('new-folder', target.seasonId)),
+    folderPreviewIdentity(picked),
+  ]
 
   // 上传的进度（整数百分比，同一个百分比不重复渲染），上传完是"正在保存"
   const [progress, setProgress] = useState(0)
   const onProgress = (p: number) => setProgress(Math.floor(p * 100))
-  const watch = useWatchSeasonBinding()
-  const save = useMutation({
-    mutationFn: (input: FolderSaveInput) =>
+
+  const session = useSeasonBindingFormSession({
+    rules,
+    episodes,
+    previewKey,
+    previewInput,
+    previewFn: (input) =>
+      input.mode === 'edit'
+        ? previewFolderEdit(input.bindingId, input.form)
+        : previewNewFolder(input.seasonId, input.form),
+    selectCandidate: (preview) => preview?.candidates[0],
+    saveFn: (input: FolderSaveInput) =>
       input.mode === 'edit'
         ? saveFolder(input.bindingId, input.files, input.rules, onProgress)
         : createFolder(input.seasonId, input.files, input.rules, onProgress),
-    onMutate: () => setProgress(0),
-    onSuccess: (detail) => {
+    onMutateSave: () => setProgress(0),
+    onSaved: (detail) => {
       toast.success(
         target.kind === 'edit'
           ? `已保存「${detail.title}」`
           : `已上传「${detail.title}」，建出 ${detail.bindingCount} 个绑定`,
       )
       onClose()
-      // 当场建出了各集的绑定：剧详情随之重新加载
-      return watch(detail)
     },
   })
-  const uploading = save.isPending && picked !== null
+
+  const uploading = session.saving && picked !== null
   const savingElapsed = useElapsed(uploading && progress >= 100)
 
   async function pick(files: File[]) {
     if (files.length === 0) return
     setPicked(null)
+    if (target.kind === 'add') {
+      rules.resetOverrides()
+    }
     const grouped = groupFolderFiles(files, extensions)
     if (!grouped.ok) {
       setPickError(grouped.error)
@@ -210,22 +212,20 @@ function FolderFormBody({
     }
   }
 
-  const busy = hashing || save.isPending
-  const candidate = result.preview?.candidates[0]
-  const candidateOverrides = useCandidateOverrides(rules, candidate, episodes, save.isPending)
+  const busy = hashing || session.saving
 
   function handleSave() {
-    if (!candidateOverrides.form) return
+    if (!session.filteredForm) return
     const files = picked && picked.entries.flatMap((e) => e.files)
     if (target.kind === 'edit') {
-      save.mutate({
+      session.submit({
         mode: 'edit',
         bindingId: target.binding.id,
         files,
-        rules: candidateOverrides.form,
+        rules: session.filteredForm,
       })
     } else if (files) {
-      save.mutate({ mode: 'add', seasonId: target.seasonId, files, rules: candidateOverrides.form })
+      session.submit({ mode: 'add', seasonId: target.seasonId, files, rules: session.filteredForm })
     }
   }
 
@@ -276,22 +276,15 @@ function FolderFormBody({
       </div>
 
       {(picked || target.kind === 'edit') && (
-        <RuleFields draft={rules} showPatterns prefix="" disabled={save.isPending} />
+        <RuleFields draft={rules} showPatterns prefix="" disabled={session.saving} />
       )}
 
       <PreviewSection
-        candidate={candidate}
-        overrideControls={candidateOverrides.overrideControls}
-        ready={previewInput !== null}
-        current={result.current}
-        previewError={result.error}
+        session={session}
         waitingText="正在预览…"
         verb={target.kind === 'edit' ? '保存' : '上传'}
-        saving={save.isPending}
-        saveError={save.error}
-        saveDisabledReason={candidateOverrides.pinConflictReason}
+        saveDisabledReason={session.pinConflictReason}
         onSave={handleSave}
-        onDismissSaveError={save.reset}
         progress={
           uploading &&
           (progress >= 100 ? (

@@ -2,19 +2,27 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   hashKey,
   queryOptions,
+  useMutation,
   useQuery,
   useQueryClient,
   type QueryKey,
 } from '@tanstack/react-query'
+import { toast } from 'sonner'
 
+import { isApiStatus } from '@/api/request'
 import {
+  backfillSeasonBinding,
+  deleteSeasonBinding,
   getDefaultEpisodePatterns,
   getSeasonBinding,
+  refetchSeasonBinding,
+  setFollow,
   type Preview,
   type SeasonBinding,
   type SeasonBindingDetail,
+  type SeasonBindingRefetchScope,
 } from '@/api/season-bindings'
-import { useReloadSeries } from '@/hooks/use-series'
+import { seriesKeys, useReloadSeries } from '@/hooks/use-series'
 
 /** 季绑定表单的预览：新建的按季 ID，编辑的按季绑定 ID */
 export type PreviewKind = 'new-collection' | 'collection' | 'new-folder' | 'folder'
@@ -58,19 +66,26 @@ export function isSeasonBindingBusy(sb: SeasonBinding | undefined) {
 }
 
 /**
- * 一个季绑定（两种都用）的详情与后台运行进度。binding 是剧详情里的这个季绑定（不含条目），summaryUpdatedAt 是剧详情取到的时间。
- * 详情在展开条目表，或合集正在补建 / 批量重新拉取时取，并在任一运行态为 true 时每秒轮询。
- * 返回的 view 是剧详情与详情里较新的那一份：补建进行中建出的绑定数等随轮询逐条更新；
- * 剧详情重新加载后显示正在补建或批量重新拉取时，重新取一次详情。
- * 任一运行态（running 或 refetching）由 true 变为 false 后让剧详情失效，各集的绑定数与弹幕条数随之更新。
- * refetch 立即取一次详情（没展开、没在运行时也取），显示正在补建或批量重新拉取时随即开始轮询。
+ * 季绑定的运行态与生命周期协调模块（合集与文件夹共用）：
+ * - 直接从 QueryClient 读取所属剧详情的 dataUpdatedAt，不再要求父组件透传缓存时间戳；
+ * - 统一驱动展开拉详情、补建（running）与批量重拉（refetching）双态轮询及衔接切换，任一结束时刷新剧详情；
+ * - 收口追更开关、立即补建、批量重新拉取与删除四项写操作，封闭 409 自动拉详情进轮询、404 重载与删除清缓存策略，
+ *   不对外暴露裸 refetch 后门。
  */
-export function useSeasonBinding(
+export function useSeasonBindingRuntime(
+  seriesId: number,
   binding: SeasonBinding,
-  summaryUpdatedAt: number,
   expanded: boolean,
 ) {
+  const queryClient = useQueryClient()
   const reloadSeries = useReloadSeries()
+  const watch = useWatchSeasonBinding()
+  const [error, setError] = useState<string | null>(null)
+  const clearError = () => setError(null)
+  const showError = (e: Error) => setError(e.message)
+
+  const summaryUpdatedAt =
+    queryClient.getQueryState(seriesKeys.detail(seriesId))?.dataUpdatedAt ?? 0
   const summaryBusy = isSeasonBindingBusy(binding)
   const query = useQuery({
     queryKey: seasonBindingKeys.detail(binding.id),
@@ -103,7 +118,98 @@ export function useSeasonBinding(
     wasRefetching.current = refetching
   }, [running, refetching, reloadSeries])
 
-  return { view, detail: query.data, error: query.error, refetch }
+  const follow = useMutation({
+    mutationFn: (on: boolean) => setFollow(binding.id, on),
+    onMutate: clearError,
+    onSuccess: (d, on) => {
+      toast.success(on ? '已打开追更，正在后台补建' : '已关闭追更')
+      return watch(d)
+    },
+    onError: showError,
+  })
+
+  const backfill = useMutation({
+    mutationFn: () => backfillSeasonBinding(binding.id),
+    onMutate: clearError,
+    onSuccess: (d) => {
+      toast.success(d.kind === 'collection' ? '已开始补建' : '已补建')
+      return watch(d)
+    },
+    onError: async (e) => {
+      if (isApiStatus(e, 409)) {
+        toast.error(e.message)
+        // 正在补建：取一次详情，立即进入轮询态
+        await refetch()
+        return
+      }
+      showError(e)
+    },
+  })
+
+  const batchRefetch = useMutation({
+    mutationFn: (opts: { scope: SeasonBindingRefetchScope; clear: boolean }) =>
+      refetchSeasonBinding(binding.id, opts),
+    onMutate: clearError,
+    onSuccess: async (res, opts) => {
+      if (res.queued === 0) {
+        toast.info(
+          opts.scope === 'dead'
+            ? '这个季绑定没有失效的远端绑定'
+            : '这个季绑定没有可重新拉取的远端绑定',
+        )
+        return
+      }
+      toast.success(
+        opts.clear
+          ? `已在后台开始清空并重新拉取 ${res.queued} 个远端绑定`
+          : `已在后台开始重新拉取 ${res.queued} 个远端绑定`,
+      )
+      if (res.running) {
+        await Promise.all([refetch(), reloadSeries()])
+      }
+    },
+    onError: async (e) => {
+      if (isApiStatus(e, 409)) {
+        toast.error(e.message)
+        // 正在批量重新拉取：取一次详情立即进入轮询态
+        await refetch()
+        return
+      }
+      showError(e)
+    },
+  })
+
+  const remove = useMutation({
+    mutationFn: () => deleteSeasonBinding(binding.id),
+    onMutate: clearError,
+    onSuccess: () => {
+      toast.success('已删除季绑定')
+      queryClient.removeQueries({ queryKey: seasonBindingKeys.detail(binding.id) })
+      return reloadSeries()
+    },
+    onError: (e) => {
+      showError(e)
+      // 已经不在了（例如在别处删掉了）：重新加载，卡片随之消失
+      if (isApiStatus(e, 404)) {
+        queryClient.removeQueries({ queryKey: seasonBindingKeys.detail(binding.id) })
+        return reloadSeries()
+      }
+    },
+  })
+
+  return {
+    view,
+    detail: query.data,
+    detailError: query.error,
+    running,
+    refetching,
+    error,
+    clearError,
+    follow,
+    backfill,
+    batchRefetch,
+    remove,
+  }
 }
 
 /**

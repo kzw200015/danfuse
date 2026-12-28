@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -9,17 +8,8 @@ import {
   SlidersHorizontalIcon,
   Trash2Icon,
 } from 'lucide-react'
-import { toast } from 'sonner'
 
-import { refetchSeasonBinding, type SeasonBindingRefetchScope } from '@/api/bindings'
-import { isApiStatus } from '@/api/request'
-import {
-  backfillSeasonBinding,
-  deleteSeasonBinding,
-  setFollow,
-  type SeasonBinding,
-  type SeasonBindingDetail,
-} from '@/api/season-bindings'
+import type { SeasonBinding, SeasonBindingDetail } from '@/api/season-bindings'
 import type { Season } from '@/api/series'
 import { ConfirmDialog } from '@/components/ConfirmButton'
 import { ErrorNote } from '@/components/ErrorNote'
@@ -30,13 +20,7 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
 import { useElapsed } from '@/hooks/use-elapsed'
-import {
-  isRefetching,
-  isRunning,
-  useSeasonBinding,
-  useWatchSeasonBinding,
-} from '@/hooks/use-season-bindings'
-import { useReloadSeries } from '@/hooks/use-series'
+import { useSeasonBindingRuntime } from '@/hooks/use-season-bindings'
 import { useSettings } from '@/hooks/use-settings'
 import { followRuleText } from '@/lib/follow'
 import { formatDateTime } from '@/lib/time'
@@ -70,7 +54,6 @@ const deadCollectionTip =
  */
 export default function SeasonBindingCard({
   binding,
-  summaryUpdatedAt,
   seriesId,
   seriesTitle = '',
   originalTitle,
@@ -78,8 +61,6 @@ export default function SeasonBindingCard({
 }: {
   /** 剧详情里的这个季绑定 */
   binding: SeasonBinding
-  /** 剧详情取到的时间，与轮询到的详情比较哪个新 */
-  summaryUpdatedAt: number
   seriesId: number
   seriesTitle?: string
   originalTitle?: string | null
@@ -91,95 +72,21 @@ export default function SeasonBindingCard({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [clearRefetchConfirmOpen, setClearRefetchConfirmOpen] = useState(false)
   const moreButtonRef = useRef<HTMLButtonElement>(null)
-  const [error, setError] = useState<string | null>(null)
-  const clearError = () => setError(null)
-  const showError = (e: Error) => setError(e.message)
-  // 显示剧详情与轮询到的详情里较新的那一份：补建与批量重拉进度随轮询实时更新
   const {
     view,
     detail,
-    error: detailError,
-    refetch,
-  } = useSeasonBinding(binding, summaryUpdatedAt, expanded)
-  const running = isRunning(view)
+    detailError,
+    running,
+    refetching,
+    error,
+    clearError,
+    follow,
+    backfill,
+    batchRefetch,
+    remove,
+  } = useSeasonBindingRuntime(seriesId, binding, expanded)
   const elapsed = useElapsed(running)
-  const refetching = isRefetching(view)
   const refetchElapsed = useElapsed(refetching)
-  const watch = useWatchSeasonBinding()
-  const reload = useReloadSeries()
-
-  const follow = useMutation({
-    mutationFn: (on: boolean) => setFollow(binding.id, on),
-    onMutate: clearError,
-    onSuccess: (d, on) => {
-      toast.success(on ? '已打开追更，正在后台补建' : '已关闭追更')
-      // 剧列表上的追更标记随之更新
-      return watch(d)
-    },
-    onError: showError,
-  })
-  const backfill = useMutation({
-    mutationFn: () => backfillSeasonBinding(binding.id),
-    onMutate: clearError,
-    onSuccess: (d) => {
-      toast.success(d.kind === 'collection' ? '已开始补建' : '已补建')
-      return watch(d)
-    },
-    onError: async (e) => {
-      if (isApiStatus(e, 409)) {
-        toast.error(e.message)
-        // 正在补建：取一次详情，显示它的进度
-        await refetch()
-        return
-      }
-      showError(e)
-    },
-  })
-  const batchRefetch = useMutation({
-    mutationFn: (opts: { scope: SeasonBindingRefetchScope; clear: boolean }) =>
-      refetchSeasonBinding(binding.id, opts),
-    onMutate: clearError,
-    onSuccess: async (res, opts) => {
-      if (res.queued === 0) {
-        toast.info(
-          opts.scope === 'dead'
-            ? '这个季绑定没有失效的远端绑定'
-            : '这个季绑定没有可重新拉取的远端绑定',
-        )
-        return
-      }
-      toast.success(
-        opts.clear
-          ? `已在后台开始清空并重新拉取 ${res.queued} 个远端绑定`
-          : `已在后台开始重新拉取 ${res.queued} 个远端绑定`,
-      )
-      if (res.running) {
-        await Promise.all([refetch(), reload()])
-      }
-    },
-    onError: async (e) => {
-      if (isApiStatus(e, 409)) {
-        toast.error(e.message)
-        // 正在批量重新拉取：取一次详情立即进入轮询态
-        await refetch()
-        return
-      }
-      showError(e)
-    },
-  })
-  const remove = useMutation({
-    mutationFn: () => deleteSeasonBinding(binding.id),
-    onMutate: clearError,
-    onSuccess: () => {
-      toast.success('已删除季绑定')
-      return reload()
-    },
-    onError: (e) => {
-      showError(e)
-      // 已经不在了（例如在别处删掉了）：重新加载，卡片随之消失
-      if (isApiStatus(e, 404)) return reload()
-    },
-  })
   const busy = remove.isPending
   const { data: settings } = useSettings()
 

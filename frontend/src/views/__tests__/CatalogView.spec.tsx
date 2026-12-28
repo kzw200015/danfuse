@@ -23,7 +23,6 @@ import {
   listBindingDanmaku,
   listBindingFiles,
   refetchBinding,
-  refetchSeasonBinding,
   reparseBinding,
   updateBinding,
   type Binding,
@@ -31,6 +30,7 @@ import {
   type RefetchResult,
 } from '@/api/bindings'
 import { ApiError } from '@/api/request'
+import { getSeasonBinding, refetchSeasonBinding } from '@/api/season-bindings'
 import {
   deleteEpisode,
   deleteSeason,
@@ -44,6 +44,7 @@ import { seriesKeys } from '@/hooks/use-series'
 import { initLayout } from '@/stores/layout'
 
 vi.mock('@/api/bindings')
+vi.mock('@/api/season-bindings')
 vi.mock('@/api/series')
 // 根布局会取最近一次同步和设置
 vi.mock('@/api/settings')
@@ -1891,6 +1892,11 @@ describe('手机端季页分段 Tab、多季滚动与路由语义统一', () => 
     season.seasonBindings = [seasonBinding(1), folderSeasonBinding(2)]
     season.episodes[0]!.bindings.push(binding(3, { seasonBindingId: 1 }))
     vi.mocked(refetchSeasonBinding).mockResolvedValue({ queued: 1, running: true })
+    vi.mocked(getSeasonBinding).mockResolvedValue({
+      ...seasonBinding(1, { refetching: true }),
+      items: [],
+      emptySlots: [],
+    })
     vi.mocked(deleteSeason).mockImplementation(async (id) => {
       all[0]!.seasons = all[0]!.seasons.filter((s) => s.id !== id)
       return null
