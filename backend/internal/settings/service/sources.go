@@ -6,22 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kzw200015/gokit/httpx/apierr"
-
 	"github.com/kzw200015/danfuse/backend/internal/settings"
 	"github.com/kzw200015/danfuse/backend/internal/settings/dao"
-)
-
-// 远端弹幕源参数校验的面向用户中文提示（绝不含敏感值），供 handler 与 service 共用。
-const (
-	ErrInvalidBilibiliSessdataMessage  = "SESSDATA 只能包含浏览器 Cookie 值允许的字符，不能含空格、逗号、分号、引号或反斜杠"
-	ErrInvalidRequestsPerSecondMessage = "平均请求速率必须为大于 0 的有限数值"
-	ErrInvalidBurstMessage             = "突发上限必须为不小于 1 的整数"
-	ErrInvalidFetchConcurrencyMessage  = "拉取并发数必须为不小于 1 的整数"
-	ErrInvalidRequestTimeoutMessage    = "请求超时必须大于 0（至少 1 毫秒）"
-	ErrInvalidProxyMessage             = "代理地址格式无效，仅支持 http、https、socks5 或 socks5h 协议"
-	ErrInvalidBaseURLMessage           = "服务端地址必须为合法的 http 或 https 地址，且不能包含查询参数或片段"
-	ErrInvalidRateLimitMessage         = "最小请求间隔必须大于 0（至少 1 毫秒）"
 )
 
 // UpdateSourceBilibiliParams 更新 B 站远端弹幕源设置的参数。
@@ -36,28 +22,29 @@ type UpdateSourceBilibiliParams struct {
 
 // UpdateSourceBilibili 校验并更新 B 站远端弹幕源配置。
 func (s *Service) UpdateSourceBilibili(ctx context.Context, p UpdateSourceBilibiliParams) error {
-	var sessdata *string
-	if p.Sessdata != nil {
-		trimmed := strings.TrimSpace(*p.Sessdata)
-		if err := settings.ValidateBilibiliSessdata(trimmed); err != nil {
-			return apierr.ErrBadRequest.WithMessage(ErrInvalidBilibiliSessdataMessage)
-		}
-		sessdata = &trimmed
+	candidate := settings.Bilibili{
+		Sessdata:          derefString(p.Sessdata),
+		RequestsPerSecond: p.RequestsPerSecond,
+		Burst:             p.Burst,
+		FetchConcurrency:  p.FetchConcurrency,
+		RequestTimeout:    p.RequestTimeout,
 	}
-	if err := validateSourceRateLimit("sources.bilibili", p.RequestsPerSecond, p.Burst, p.RequestTimeout); err != nil {
+	candidate.Normalize()
+	if err := validationAPIError(candidate.Validate()); err != nil {
 		return err
 	}
-	if err := settings.ValidatePositiveInt32("sources.bilibili.fetch_concurrency", p.FetchConcurrency); err != nil {
-		return apierr.ErrBadRequest.WithMessage(ErrInvalidFetchConcurrencyMessage)
+	var sessdata *string
+	if p.Sessdata != nil {
+		sessdata = &candidate.Sessdata
 	}
 
 	return s.updateLocked(func() (func(*Snapshot), error) {
 		row, err := s.q.UpdateSourceBilibiliSettings(ctx, dao.UpdateSourceBilibiliSettingsParams{
 			Sessdata:          sessdata,
-			RequestsPerSecond: p.RequestsPerSecond,
-			Burst:             int32(p.Burst),
-			FetchConcurrency:  int32(p.FetchConcurrency),
-			RequestTimeoutMs:  p.RequestTimeout.Milliseconds(),
+			RequestsPerSecond: candidate.RequestsPerSecond,
+			Burst:             int32(candidate.Burst),
+			FetchConcurrency:  int32(candidate.FetchConcurrency),
+			RequestTimeoutMs:  candidate.RequestTimeout.Milliseconds(),
 			UpdatedAt:         time.Now(),
 		})
 		if err != nil {
@@ -85,19 +72,26 @@ type UpdateSourceBahamutParams struct {
 
 // UpdateSourceBahamut 校验并更新动画疯远端弹幕源配置。
 func (s *Service) UpdateSourceBahamut(ctx context.Context, p UpdateSourceBahamutParams) error {
-	if err := validateSourceRateLimit("sources.bahamut", p.RequestsPerSecond, p.Burst, p.RequestTimeout); err != nil {
+	candidate := settings.Bahamut{
+		RequestsPerSecond: p.RequestsPerSecond,
+		Burst:             p.Burst,
+		RequestTimeout:    p.RequestTimeout,
+		Proxy:             derefString(p.Proxy),
+	}
+	candidate.Normalize()
+	if err := validationAPIError(candidate.Validate()); err != nil {
 		return err
 	}
-	proxy, err := normalizeOptionalProxy(p.Proxy)
-	if err != nil {
-		return err
+	var proxy *string
+	if p.Proxy != nil {
+		proxy = &candidate.Proxy
 	}
 
 	return s.updateLocked(func() (func(*Snapshot), error) {
 		row, err := s.q.UpdateSourceBahamutSettings(ctx, dao.UpdateSourceBahamutSettingsParams{
-			RequestsPerSecond: p.RequestsPerSecond,
-			Burst:             int32(p.Burst),
-			RequestTimeoutMs:  p.RequestTimeout.Milliseconds(),
+			RequestsPerSecond: candidate.RequestsPerSecond,
+			Burst:             int32(candidate.Burst),
+			RequestTimeoutMs:  candidate.RequestTimeout.Milliseconds(),
 			Proxy:             proxy,
 			UpdatedAt:         time.Now(),
 		})
@@ -124,15 +118,24 @@ type UpdateSourceAnimekoParams struct {
 
 // UpdateSourceAnimeko 校验并更新 Animeko 远端弹幕源配置。
 func (s *Service) UpdateSourceAnimeko(ctx context.Context, p UpdateSourceAnimekoParams) error {
-	baseURL, proxy, err := normalizeSourceEndpoint("sources.animeko", p.BaseURL, p.RateLimit, p.Proxy)
-	if err != nil {
+	candidate := settings.Animeko{
+		BaseURL:   p.BaseURL,
+		RateLimit: p.RateLimit,
+		Proxy:     derefString(p.Proxy),
+	}
+	candidate.Normalize()
+	if err := validationAPIError(candidate.Validate()); err != nil {
 		return err
+	}
+	var proxy *string
+	if p.Proxy != nil {
+		proxy = &candidate.Proxy
 	}
 
 	return s.updateLocked(func() (func(*Snapshot), error) {
 		row, err := s.q.UpdateSourceAnimekoSettings(ctx, dao.UpdateSourceAnimekoSettingsParams{
-			BaseUrl:     baseURL,
-			RateLimitMs: p.RateLimit.Milliseconds(),
+			BaseUrl:     candidate.BaseURL,
+			RateLimitMs: candidate.RateLimit.Milliseconds(),
 			Proxy:       proxy,
 			UpdatedAt:   time.Now(),
 		})
@@ -161,28 +164,36 @@ type UpdateSourceDandanplayParams struct {
 
 // UpdateSourceDandanplay 校验并更新弹弹play 远端弹幕源配置。
 func (s *Service) UpdateSourceDandanplay(ctx context.Context, p UpdateSourceDandanplayParams) error {
-	baseURL, proxy, err := normalizeSourceEndpoint("sources.dandanplay", p.BaseURL, p.RateLimit, p.Proxy)
-	if err != nil {
+	candidate := settings.DandanplaySource{
+		AppID:       derefString(p.AppID),
+		AppSecret:   derefString(p.AppSecret),
+		WithRelated: p.WithRelated,
+		BaseURL:     p.BaseURL,
+		RateLimit:   p.RateLimit,
+		Proxy:       derefString(p.Proxy),
+	}
+	candidate.Normalize()
+	if err := validationAPIError(candidate.Validate()); err != nil {
 		return err
 	}
-
-	var appID, appSecret *string
+	var appID, appSecret, proxy *string
 	if p.AppID != nil {
-		trimmed := strings.TrimSpace(*p.AppID)
-		appID = &trimmed
+		appID = &candidate.AppID
 	}
 	if p.AppSecret != nil {
-		trimmed := strings.TrimSpace(*p.AppSecret)
-		appSecret = &trimmed
+		appSecret = &candidate.AppSecret
+	}
+	if p.Proxy != nil {
+		proxy = &candidate.Proxy
 	}
 
 	return s.updateLocked(func() (func(*Snapshot), error) {
 		row, err := s.q.UpdateSourceDandanplaySettings(ctx, dao.UpdateSourceDandanplaySettingsParams{
 			AppID:       appID,
 			AppSecret:   appSecret,
-			WithRelated: p.WithRelated,
-			BaseUrl:     baseURL,
-			RateLimitMs: p.RateLimit.Milliseconds(),
+			WithRelated: candidate.WithRelated,
+			BaseUrl:     candidate.BaseURL,
+			RateLimitMs: candidate.RateLimit.Milliseconds(),
 			Proxy:       proxy,
 			UpdatedAt:   time.Now(),
 		})
@@ -201,43 +212,9 @@ func (s *Service) UpdateSourceDandanplay(ctx context.Context, p UpdateSourceDand
 	})
 }
 
-func validateSourceRateLimit(prefix string, rps float64, burst int, timeout time.Duration) error {
-	if err := settings.ValidateRequestsPerSecond(prefix+".requests_per_second", rps); err != nil {
-		return apierr.ErrBadRequest.WithMessage(ErrInvalidRequestsPerSecondMessage)
+func derefString(p *string) string {
+	if p == nil {
+		return ""
 	}
-	if err := settings.ValidatePositiveInt32(prefix+".burst", burst); err != nil {
-		return apierr.ErrBadRequest.WithMessage(ErrInvalidBurstMessage)
-	}
-	if err := settings.ValidatePositiveDuration(prefix+".request_timeout", timeout); err != nil {
-		return apierr.ErrBadRequest.WithMessage(ErrInvalidRequestTimeoutMessage)
-	}
-	return nil
-}
-
-func normalizeSourceEndpoint(prefix, rawBaseURL string, rateLimit time.Duration, rawProxy *string) (string, *string, error) {
-	baseURL := settings.NormalizeURL(rawBaseURL)
-	if err := settings.ValidateHTTPURL(prefix+".base_url", baseURL); err != nil {
-		return "", nil, apierr.ErrBadRequest.WithMessage(ErrInvalidBaseURLMessage)
-	}
-	if err := settings.ValidatePositiveDuration(prefix+".rate_limit", rateLimit); err != nil {
-		return "", nil, apierr.ErrBadRequest.WithMessage(ErrInvalidRateLimitMessage)
-	}
-	proxy, err := normalizeOptionalProxy(rawProxy)
-	if err != nil {
-		return "", nil, err
-	}
-	return baseURL, proxy, nil
-}
-
-// normalizeOptionalProxy 校验并规整三态代理字段：nil 保持原值、空串清空、非空串按 config 规则严格校验协议与主机。
-// 校验失败时仅返回不含原始代理串的中文提示，避免任何账密进入错误响应或日志。
-func normalizeOptionalProxy(raw *string) (*string, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	trimmed := strings.TrimSpace(*raw)
-	if err := settings.ValidateProxyURL("proxy", trimmed); err != nil {
-		return nil, apierr.ErrBadRequest.WithMessage(ErrInvalidProxyMessage)
-	}
-	return &trimmed, nil
+	return strings.TrimSpace(*p)
 }

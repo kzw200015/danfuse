@@ -8,7 +8,6 @@ import (
 
 	"github.com/kzw200015/danfuse/backend/internal/chconvert"
 	"github.com/kzw200015/danfuse/backend/internal/settings"
-	"github.com/kzw200015/danfuse/backend/internal/settings/service"
 )
 
 type updateDandanplayRequest struct {
@@ -56,16 +55,13 @@ func (r *updateSyncRequest) Validate() error {
 	if r.KeepRuns == nil {
 		return request.InvalidParam("请提供同步记录保留次数")
 	}
-	interval, ok := parseMillisDuration(*r.IntervalMs, true)
-	if !ok {
-		return request.InvalidParam(service.ErrInvalidSyncIntervalMessage)
-	}
-	if *r.KeepRuns < 1 || *r.KeepRuns > math.MaxInt32 {
-		return request.InvalidParam(service.ErrInvalidSyncKeepRunsMessage)
+	var keepRuns int32
+	if *r.KeepRuns >= 1 && *r.KeepRuns <= math.MaxInt32 {
+		keepRuns = int32(*r.KeepRuns)
 	}
 	r.cfg = settings.Sync{
-		Interval: interval,
-		KeepRuns: int32(*r.KeepRuns),
+		Interval: parseMillisDuration(*r.IntervalMs),
+		KeepRuns: keepRuns,
 	}
 	return nil
 }
@@ -91,17 +87,9 @@ func (r *updateFollowRequest) Validate() error {
 	if r.CheckIntervalMs == nil {
 		return request.InvalidParam("缺少 checkIntervalMs 参数")
 	}
-	scanInterval, ok := parseMillisDuration(*r.ScanIntervalMs, false)
-	if !ok {
-		return request.InvalidParam(service.ErrInvalidFollowScanIntervalMessage)
-	}
-	checkInterval, ok := parseMillisDuration(*r.CheckIntervalMs, false)
-	if !ok {
-		return request.InvalidParam(service.ErrInvalidFollowCheckIntervalMessage)
-	}
 	r.parsed = settings.Follow{
-		ScanInterval:  scanInterval,
-		CheckInterval: checkInterval,
+		ScanInterval:  parseMillisDuration(*r.ScanIntervalMs),
+		CheckInterval: parseMillisDuration(*r.CheckIntervalMs),
 	}
 	return nil
 }
@@ -127,17 +115,9 @@ func (r *updateScheduledFetchRequest) Validate() error {
 	if r.WindowMs == nil {
 		return request.InvalidParam("缺少 windowMs 参数")
 	}
-	interval, ok := parseMillisDuration(*r.IntervalMs, false)
-	if !ok {
-		return request.InvalidParam(service.ErrInvalidScheduledFetchIntervalMessage)
-	}
-	window, ok := parseMillisDuration(*r.WindowMs, true)
-	if !ok {
-		return request.InvalidParam(service.ErrInvalidScheduledFetchWindowMessage)
-	}
 	r.parsed = settings.ScheduledFetch{
-		Interval: interval,
-		Window:   window,
+		Interval: parseMillisDuration(*r.IntervalMs),
+		Window:   parseMillisDuration(*r.WindowMs),
 	}
 	return nil
 }
@@ -160,16 +140,20 @@ type updateDanmakuFileRequest struct {
 }
 
 func (r *updateDanmakuFileRequest) Validate() error {
-	if r.MaxFiles == nil || r.MaxFileMB == nil || r.MaxUploadMB == nil ||
-		r.SeasonMaxFiles == nil || r.SeasonMaxUploadMB == nil {
-		return request.InvalidParam(service.ErrInvalidDanmakuFileMessage)
+	if r.MaxFiles != nil {
+		r.cfg.MaxFiles = *r.MaxFiles
 	}
-	r.cfg = settings.DanmakuFile{
-		MaxFiles:          *r.MaxFiles,
-		MaxFileMB:         *r.MaxFileMB,
-		MaxUploadMB:       *r.MaxUploadMB,
-		SeasonMaxFiles:    *r.SeasonMaxFiles,
-		SeasonMaxUploadMB: *r.SeasonMaxUploadMB,
+	if r.MaxFileMB != nil {
+		r.cfg.MaxFileMB = *r.MaxFileMB
+	}
+	if r.MaxUploadMB != nil {
+		r.cfg.MaxUploadMB = *r.MaxUploadMB
+	}
+	if r.SeasonMaxFiles != nil {
+		r.cfg.SeasonMaxFiles = *r.SeasonMaxFiles
+	}
+	if r.SeasonMaxUploadMB != nil {
+		r.cfg.SeasonMaxUploadMB = *r.SeasonMaxUploadMB
 	}
 	return nil
 }

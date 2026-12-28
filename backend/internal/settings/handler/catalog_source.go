@@ -26,34 +26,18 @@ type updateCatalogSourceRequest struct {
 
 func (r *updateCatalogSourceRequest) Validate() error {
 	kind := strings.TrimSpace(r.Kind)
-	switch kind {
-	case "":
-		r.input = service.UpdateCatalogSourceInput{Kind: ""}
-		return nil
-	case settings.KindJellyfin:
-		listTimeout, ok := parseMillisDuration(r.ListTimeoutMs, false)
-		if !ok {
-			return request.InvalidParam(service.ErrInvalidCatalogListTimeoutMessage)
+	r.input = service.UpdateCatalogSourceInput{Kind: kind}
+	if kind == settings.KindJellyfin {
+		r.input.Jellyfin = &service.UpdateJellyfinInput{
+			URL:           r.URL,
+			PublicURL:     r.PublicURL,
+			APIKey:        r.APIKey,
+			Libraries:     r.Libraries,
+			ListTimeout:   parseMillisDuration(r.ListTimeoutMs),
+			PosterTimeout: parseMillisDuration(r.PosterTimeoutMs),
 		}
-		posterTimeout, ok := parseMillisDuration(r.PosterTimeoutMs, false)
-		if !ok {
-			return request.InvalidParam(service.ErrInvalidCatalogPosterTimeoutMessage)
-		}
-		r.input = service.UpdateCatalogSourceInput{
-			Kind: settings.KindJellyfin,
-			Jellyfin: &service.UpdateJellyfinInput{
-				URL:           r.URL,
-				PublicURL:     r.PublicURL,
-				APIKey:        r.APIKey,
-				Libraries:     r.Libraries,
-				ListTimeout:   listTimeout,
-				PosterTimeout: posterTimeout,
-			},
-		}
-		return nil
-	default:
-		return request.InvalidParam(service.ErrInvalidCatalogSourceKindMessage)
 	}
+	return nil
 }
 
 type testCatalogSourceRequest struct {
@@ -68,10 +52,7 @@ type testCatalogSourceRequest struct {
 func (r *testCatalogSourceRequest) Validate() error {
 	var listTimeout *time.Duration
 	if r.ListTimeoutMs != nil {
-		d, ok := parseMillisDuration(*r.ListTimeoutMs, false)
-		if !ok {
-			return request.InvalidParam(service.ErrInvalidCatalogListTimeoutMessage)
-		}
+		d := parseMillisDuration(*r.ListTimeoutMs)
 		listTimeout = &d
 	}
 	r.input = service.TestCatalogSourceInput{

@@ -308,14 +308,14 @@ func TestSettingsDandanplayAndChConvertAPI(t *testing.T) {
 	}
 
 	assertAPIErrors(t, srv, []apiError{
-		{http.MethodPut, "/api/settings/dandanplay", `{"token":"."}`, http.StatusBadRequest, settingssvc.ErrInvalidDandanplayTokenMessage},
-		{http.MethodPut, "/api/settings/dandanplay", `{"token":".."}`, http.StatusBadRequest, settingssvc.ErrInvalidDandanplayTokenMessage},
-		{http.MethodPut, "/api/settings/dandanplay", `{"token":"bad token"}`, http.StatusBadRequest, settingssvc.ErrInvalidDandanplayTokenMessage},
-		{http.MethodPut, "/api/settings/dandanplay", `{"token":"a/b"}`, http.StatusBadRequest, settingssvc.ErrInvalidDandanplayTokenMessage},
+		{http.MethodPut, "/api/settings/dandanplay", `{"token":"."}`, http.StatusBadRequest, "访问令牌只能包含字母、数字和 - . _ ~，且不能为 . 或 .."},
+		{http.MethodPut, "/api/settings/dandanplay", `{"token":".."}`, http.StatusBadRequest, "访问令牌只能包含字母、数字和 - . _ ~，且不能为 . 或 .."},
+		{http.MethodPut, "/api/settings/dandanplay", `{"token":"bad token"}`, http.StatusBadRequest, "访问令牌只能包含字母、数字和 - . _ ~，且不能为 . 或 .."},
+		{http.MethodPut, "/api/settings/dandanplay", `{"token":"a/b"}`, http.StatusBadRequest, "访问令牌只能包含字母、数字和 - . _ ~，且不能为 . 或 .."},
 		{http.MethodPut, "/api/settings/dandanplay", `{"token":123}`, http.StatusBadRequest, "请求参数错误"},
 		{http.MethodPut, "/api/settings/ch-convert", `{}`, http.StatusBadRequest, "缺少 mode 参数"},
-		{http.MethodPut, "/api/settings/ch-convert", `{"mode":""}`, http.StatusBadRequest, settingssvc.ErrInvalidChConvertModeMessage},
-		{http.MethodPut, "/api/settings/ch-convert", `{"mode":"invalid"}`, http.StatusBadRequest, settingssvc.ErrInvalidChConvertModeMessage},
+		{http.MethodPut, "/api/settings/ch-convert", `{"mode":""}`, http.StatusBadRequest, "简繁转换模式必须是 follow、none、simplified 或 traditional"},
+		{http.MethodPut, "/api/settings/ch-convert", `{"mode":"invalid"}`, http.StatusBadRequest, "简繁转换模式必须是 follow、none、simplified 或 traditional"},
 		{http.MethodPut, "/api/settings/ch-convert", `{"mode":1}`, http.StatusBadRequest, "请求参数错误"},
 		{http.MethodPut, "/api/settings/ch-convert", `{`, http.StatusBadRequest, "请求参数错误"},
 	})
@@ -872,22 +872,22 @@ func TestSettingsScheduledFetchAndFollowAPI(t *testing.T) {
 	assertAPIErrors(t, srv, []apiError{
 		{http.MethodPut, "/api/settings/scheduled-fetch", `{"windowMs":86400000}`, http.StatusBadRequest, "缺少 intervalMs 参数"},
 		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":3600000}`, http.StatusBadRequest, "缺少 windowMs 参数"},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":0,"windowMs":86400000}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":-1,"windowMs":86400000}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":2000000000000,"windowMs":86400000}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":9223372036855,"windowMs":86400000}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchIntervalMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":3600000,"windowMs":-1}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
-		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":3600000,"windowMs":9223372036855}`, http.StatusBadRequest, settingssvc.ErrInvalidScheduledFetchWindowMessage},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":0,"windowMs":86400000}`, http.StatusBadRequest, "定时拉取间隔必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":-1,"windowMs":86400000}`, http.StatusBadRequest, "定时拉取间隔必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":2000000000000,"windowMs":86400000}`, http.StatusBadRequest, "定时拉取间隔必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":9223372036855,"windowMs":86400000}`, http.StatusBadRequest, "定时拉取间隔必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":3600000,"windowMs":-1}`, http.StatusBadRequest, "定时拉取有效窗口不能为负数（设为 0 关闭，否则至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":3600000,"windowMs":9223372036855}`, http.StatusBadRequest, "定时拉取有效窗口不能为负数（设为 0 关闭，否则至少 1 毫秒）"},
 		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":1.5,"windowMs":0}`, http.StatusBadRequest, "请求参数错误"},
 		{http.MethodPut, "/api/settings/scheduled-fetch", `{"intervalMs":"bad","windowMs":0}`, http.StatusBadRequest, "请求参数错误"},
 		{http.MethodPut, "/api/settings/follow", `{"checkIntervalMs":3600000}`, http.StatusBadRequest, "缺少 scanIntervalMs 参数"},
 		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":60000}`, http.StatusBadRequest, "缺少 checkIntervalMs 参数"},
-		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":0,"checkIntervalMs":3600000}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":-5,"checkIntervalMs":3600000}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":9223372036855,"checkIntervalMs":3600000}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowScanIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":60000,"checkIntervalMs":0}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":60000,"checkIntervalMs":-1}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
-		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":60000,"checkIntervalMs":9223372036855}`, http.StatusBadRequest, settingssvc.ErrInvalidFollowCheckIntervalMessage},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":0,"checkIntervalMs":3600000}`, http.StatusBadRequest, "后台扫描间隔必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":-5,"checkIntervalMs":3600000}`, http.StatusBadRequest, "后台扫描间隔必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":9223372036855,"checkIntervalMs":3600000}`, http.StatusBadRequest, "后台扫描间隔必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":60000,"checkIntervalMs":0}`, http.StatusBadRequest, "合集检查周期必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":60000,"checkIntervalMs":-1}`, http.StatusBadRequest, "合集检查周期必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/follow", `{"scanIntervalMs":60000,"checkIntervalMs":9223372036855}`, http.StatusBadRequest, "合集检查周期必须大于 0（至少 1 毫秒）"},
 		{http.MethodPut, "/api/settings/follow", `{`, http.StatusBadRequest, "请求参数错误"},
 	})
 	if sfWakes.Load() != 2 || followWakes.Load() != 2 {
@@ -966,17 +966,17 @@ func TestSettingsSourceBilibiliAPI(t *testing.T) {
 	}
 
 	assertAPIErrors(t, srv, []apiError{
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"sessdata":"a b","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidBilibiliSessdataMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"sessdata":"a b","requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, "SESSDATA 只能包含浏览器 Cookie 值允许的字符，不能含空格、逗号、分号、引号或反斜杠"},
 		{http.MethodPut, "/api/settings/sources/bilibili", `{"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, "缺少 requestsPerSecond 参数"},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":0,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":-1,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":0,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, "平均请求速率必须为大于 0 的有限数值"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":-1,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, "平均请求速率必须为大于 0 的有限数值"},
 		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, "缺少 burst 参数"},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":0,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidBurstMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":0,"fetchConcurrency":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, "突发上限必须为不小于 1 的整数"},
 		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"requestTimeoutMs":10000}`, http.StatusBadRequest, "缺少 fetchConcurrency 参数"},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":0,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidFetchConcurrencyMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":0,"requestTimeoutMs":10000}`, http.StatusBadRequest, "拉取并发数必须为不小于 1 的整数"},
 		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10}`, http.StatusBadRequest, "缺少 requestTimeoutMs 参数"},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
-		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":-5}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":0}`, http.StatusBadRequest, "请求超时必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":-5}`, http.StatusBadRequest, "请求超时必须大于 0（至少 1 毫秒）"},
 		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":3,"burst":10,"fetchConcurrency":10,"requestTimeoutMs":1.5}`, http.StatusBadRequest, "请求参数错误"},
 		{http.MethodPut, "/api/settings/sources/bilibili", `{"requestsPerSecond":"fast"}`, http.StatusBadRequest, "请求参数错误"},
 	})
@@ -1079,13 +1079,13 @@ func TestSettingsSourceBahamutAPI(t *testing.T) {
 
 	assertAPIErrors(t, srv, []apiError{
 		{http.MethodPut, "/api/settings/sources/bahamut", `{"burst":5,"requestTimeoutMs":10000}`, http.StatusBadRequest, "缺少 requestsPerSecond 参数"},
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":0,"burst":5,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestsPerSecondMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":0,"burst":5,"requestTimeoutMs":10000}`, http.StatusBadRequest, "平均请求速率必须为大于 0 的有限数值"},
 		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"requestTimeoutMs":10000}`, http.StatusBadRequest, "缺少 burst 参数"},
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":0,"requestTimeoutMs":10000}`, http.StatusBadRequest, settingssvc.ErrInvalidBurstMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":0,"requestTimeoutMs":10000}`, http.StatusBadRequest, "突发上限必须为不小于 1 的整数"},
 		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5}`, http.StatusBadRequest, "缺少 requestTimeoutMs 参数"},
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRequestTimeoutMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":0}`, http.StatusBadRequest, "请求超时必须大于 0（至少 1 毫秒）"},
 		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":1.5}`, http.StatusBadRequest, "请求参数错误"},
-		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":10000,"proxy":"ftp://proxy.example.com:21"}`, http.StatusBadRequest, settingssvc.ErrInvalidProxyMessage},
+		{http.MethodPut, "/api/settings/sources/bahamut", `{"requestsPerSecond":2,"burst":5,"requestTimeoutMs":10000,"proxy":"ftp://proxy.example.com:21"}`, http.StatusBadRequest, "代理地址格式无效，仅支持 http、https、socks5 或 socks5h 协议"},
 	})
 }
 
@@ -1160,15 +1160,15 @@ func TestSettingsSourceAnimekoAPI(t *testing.T) {
 
 	assertAPIErrors(t, srv, []apiError{
 		{http.MethodPut, "/api/settings/sources/animeko", `{"rateLimitMs":200}`, http.StatusBadRequest, "缺少 baseUrl 参数"},
-		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
-		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"ftp://api.animeko.org","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
-		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org?a=1","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
-		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org#x","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"","rateLimitMs":200}`, http.StatusBadRequest, "服务端地址必须为合法的 http 或 https 地址，且不能包含查询参数或片段"},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"ftp://api.animeko.org","rateLimitMs":200}`, http.StatusBadRequest, "服务端地址必须为合法的 http 或 https 地址，且不能包含查询参数或片段"},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org?a=1","rateLimitMs":200}`, http.StatusBadRequest, "服务端地址必须为合法的 http 或 https 地址，且不能包含查询参数或片段"},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org#x","rateLimitMs":200}`, http.StatusBadRequest, "服务端地址必须为合法的 http 或 https 地址，且不能包含查询参数或片段"},
 		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org"}`, http.StatusBadRequest, "缺少 rateLimitMs 参数"},
-		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org","rateLimitMs":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRateLimitMessage},
-		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org","rateLimitMs":-10}`, http.StatusBadRequest, settingssvc.ErrInvalidRateLimitMessage},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org","rateLimitMs":0}`, http.StatusBadRequest, "最小请求间隔必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org","rateLimitMs":-10}`, http.StatusBadRequest, "最小请求间隔必须大于 0（至少 1 毫秒）"},
 		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org","rateLimitMs":1.5}`, http.StatusBadRequest, "请求参数错误"},
-		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org","rateLimitMs":200,"proxy":"not-a-url"}`, http.StatusBadRequest, settingssvc.ErrInvalidProxyMessage},
+		{http.MethodPut, "/api/settings/sources/animeko", `{"baseUrl":"https://api.animeko.org","rateLimitMs":200,"proxy":"not-a-url"}`, http.StatusBadRequest, "代理地址格式无效，仅支持 http、https、socks5 或 socks5h 协议"},
 	})
 }
 
@@ -1261,11 +1261,11 @@ func TestSettingsSourceDandanplayAPI(t *testing.T) {
 	assertAPIErrors(t, srv, []apiError{
 		{http.MethodPut, "/api/settings/sources/dandanplay", `{"baseUrl":"https://api.dandanplay.net","rateLimitMs":200}`, http.StatusBadRequest, "缺少 withRelated 参数"},
 		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"rateLimitMs":200}`, http.StatusBadRequest, "缺少 baseUrl 参数"},
-		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net?q=1","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
-		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net#f","rateLimitMs":200}`, http.StatusBadRequest, settingssvc.ErrInvalidBaseURLMessage},
+		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net?q=1","rateLimitMs":200}`, http.StatusBadRequest, "服务端地址必须为合法的 http 或 https 地址，且不能包含查询参数或片段"},
+		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net#f","rateLimitMs":200}`, http.StatusBadRequest, "服务端地址必须为合法的 http 或 https 地址，且不能包含查询参数或片段"},
 		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net"}`, http.StatusBadRequest, "缺少 rateLimitMs 参数"},
-		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":0}`, http.StatusBadRequest, settingssvc.ErrInvalidRateLimitMessage},
-		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":200,"proxy":"invalid"}`, http.StatusBadRequest, settingssvc.ErrInvalidProxyMessage},
+		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":0}`, http.StatusBadRequest, "最小请求间隔必须大于 0（至少 1 毫秒）"},
+		{http.MethodPut, "/api/settings/sources/dandanplay", `{"withRelated":true,"baseUrl":"https://api.dandanplay.net","rateLimitMs":200,"proxy":"invalid"}`, http.StatusBadRequest, "代理地址格式无效，仅支持 http、https、socks5 或 socks5h 协议"},
 	})
 }
 
@@ -1308,14 +1308,14 @@ func TestSettingsDanmakuFileAPI(t *testing.T) {
 
 	// 校验边界：缺字段、0、负数、小数、字符串、超大值、非法 JSON 均返回 400
 	assertAPIErrors(t, srv, []apiError{
-		{http.MethodPut, "/api/settings/danmaku-file", `{}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
-		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
-		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":0,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
-		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":0,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
-		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":0,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
-		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":0,"seasonMaxUploadMb":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
-		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":-5}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
-		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":2147483648,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, settingssvc.ErrInvalidDanmakuFileMessage},
+		{http.MethodPut, "/api/settings/danmaku-file", `{}`, http.StatusBadRequest, "弹幕文件上传上限各项数值必须为大于等于 1 的有效整数"},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1}`, http.StatusBadRequest, "弹幕文件上传上限各项数值必须为大于等于 1 的有效整数"},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":0,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, "弹幕文件上传上限各项数值必须为大于等于 1 的有效整数"},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":0,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, "弹幕文件上传上限各项数值必须为大于等于 1 的有效整数"},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":0,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, "弹幕文件上传上限各项数值必须为大于等于 1 的有效整数"},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":0,"seasonMaxUploadMb":1}`, http.StatusBadRequest, "弹幕文件上传上限各项数值必须为大于等于 1 的有效整数"},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":-5}`, http.StatusBadRequest, "弹幕文件上传上限各项数值必须为大于等于 1 的有效整数"},
+		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":2147483648,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, "弹幕文件上传上限各项数值必须为大于等于 1 的有效整数"},
 		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":1.5,"maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, "请求参数错误"},
 		{http.MethodPut, "/api/settings/danmaku-file", `{"maxFiles":"1","maxFileMb":1,"maxUploadMb":1,"seasonMaxFiles":1,"seasonMaxUploadMb":1}`, http.StatusBadRequest, "请求参数错误"},
 		{http.MethodPut, "/api/settings/danmaku-file", `{`, http.StatusBadRequest, "请求参数错误"},
