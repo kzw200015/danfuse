@@ -144,7 +144,7 @@ func (a *Adapter) Fetch(ctx context.Context, r source.Ref) (source.Fetched, erro
 		return source.Fetched{}, sourceError(source.NotFound, fmt.Errorf("dandanplay: episode %d not found in anime %d", v.EpisodeID, v.AnimeID))
 	}
 	ep := b.Episodes[idx]
-	items, nativeCount, fpCount, err := a.fetchDanmaku(ctx, v.EpisodeID)
+	items, err := a.fetchDanmaku(ctx, v.EpisodeID)
 	if err != nil {
 		return source.Fetched{}, err
 	}
@@ -156,8 +156,7 @@ func (a *Adapter) Fetch(ctx context.Context, r source.Ref) (source.Fetched, erro
 			slog.Int64("anime_id", v.AnimeID),
 			slog.Int64("episode_id", v.EpisodeID),
 			slog.Bool("with_related", a.withRelated),
-			slog.Int("native_id", nativeCount),
-			slog.Int("fingerprinted", fpCount),
+			slog.Int("fetched", len(items)),
 		},
 	}, nil
 }

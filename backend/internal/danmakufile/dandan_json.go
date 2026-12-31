@@ -28,6 +28,5 @@ func parseDandanJSON(data []byte) ([]danmaku.Danmaku, error) {
 		return nil, errors.New("missing comments array")
 	}
 
-	items, _, _ := dandanfmt.DecodeComments(*doc.Comments, danmaku.PlatformNone)
-	return items, nil
+	return dandanfmt.DecodeComments(*doc.Comments, danmaku.PlatformNone), nil
 }

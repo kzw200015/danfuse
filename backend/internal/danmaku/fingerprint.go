@@ -8,7 +8,7 @@ import (
 
 // Fingerprint 按 (timeMs, mode, color, text, seq) 使用显式定长/长度前缀二进制编码计算 SHA-256，
 // 生成带 "fp:" 前缀的确定性十六进制指纹，防止任意 text 内容造成跨字段碰撞；
-// 供无原生 ID 的平台与文件格式共用，与正整数原生 ID 隔离（禁止使用行号）。
+// 供无稳定原生 ID 的平台与文件格式共用，与正整数原生 ID 隔离（禁止使用行号）。
 func Fingerprint(timeMs int32, mode Mode, color uint32, text string, seq int) string {
 	h := sha256.New()
 	var fixed [9]byte
