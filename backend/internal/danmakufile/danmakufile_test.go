@@ -37,29 +37,24 @@ func TestDandanJSONFormat(t *testing.T) {
 		"count": 3,
 		"comments": [
 			{"cid": 1001, "p": "12.5,1,16777215,[BiliBili]u1", "m": "前排打卡"},
-			{"cid": 0, "p": "20.25,5,16711680,[Gamer]u2", "m": "高能预警"},
-			{"cid": 0, "p": "20.25,5,16711680,[Gamer]u3", "m": "高能预警"},
-			{"cid": 1002, "p": "-1,1,16777215,u4", "m": "负时间忽略"},
-			{"cid": 1003, "p": "5,1,16777215,u5", "m": "   "}
+			{"cid": "non-int-cid", "p": "20.25,5,16711680,[Gamer]u2", "m": "高能预警"},
+			{"cid": 1002, "p": "20.25,5,16711680,[Gamer]u3", "m": "高能预警"},
+			{"cid": 1003, "p": "-1,1,16777215,u4", "m": "负时间忽略"},
+			{"cid": 1004, "p": "5,1,16777215,u5", "m": "   "}
 		]
 	}`)
 	items, err := Parse("ep01.json", raw)
 	if err != nil {
 		t.Fatalf("Parse(ep01.json) err = %v", err)
 	}
-	if len(items) != 3 {
-		t.Fatalf("len(items) = %d, want 3: %+v", len(items), items)
+	var fp danmaku.Fingerprinter
+	want := []danmaku.Danmaku{
+		{Platform: danmaku.PlatformNone, SourceID: fp.Next(12500, danmaku.ModeScroll, 0xFFFFFF, "前排打卡"), TimeMs: 12500, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "前排打卡"},
+		{Platform: danmaku.PlatformNone, SourceID: fp.Next(20250, danmaku.ModeTop, 0xFF0000, "高能预警"), TimeMs: 20250, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "高能预警"},
+		{Platform: danmaku.PlatformNone, SourceID: fp.Next(20250, danmaku.ModeTop, 0xFF0000, "高能预警"), TimeMs: 20250, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "高能预警"},
 	}
-	for i, it := range items {
-		if it.Platform != danmaku.PlatformNone {
-			t.Errorf("items[%d].Platform = %q, want PlatformNone", i, it.Platform)
-		}
-	}
-	if items[0].SourceID != "1001" || items[0].TimeMs != 12500 || items[0].Mode != danmaku.ModeScroll || items[0].Color != 0xFFFFFF {
-		t.Errorf("items[0] = %+v", items[0])
-	}
-	if !strings.HasPrefix(items[1].SourceID, "fp:") || !strings.HasPrefix(items[2].SourceID, "fp:") || items[1].SourceID == items[2].SourceID {
-		t.Errorf("无 cid 同批同位弹幕应生成不同确定性指纹：%q vs %q", items[1].SourceID, items[2].SourceID)
+	if diff := cmp.Diff(want, items); diff != "" {
+		t.Errorf("Parse(ep01.json) (-want +got):\n%s", diff)
 	}
 	// 错扩展名与无扩展名回退探测仍可识别弹弹play JSON
 	for _, name := range []string{"ep01.xml", "renamed.txt", "noext"} {
@@ -183,7 +178,7 @@ func TestParseAll(t *testing.T) {
 			Name:    "b.json",
 			Data:    rawJSON,
 			Sum:     sha256.Sum256(rawJSON),
-			Danmaku: []danmaku.Danmaku{{Platform: danmaku.PlatformNone, SourceID: "88", TimeMs: 500, Mode: danmaku.ModeTop, Color: 0x00FF00, Text: "ok"}},
+			Danmaku: []danmaku.Danmaku{{Platform: danmaku.PlatformNone, SourceID: danmaku.Fingerprint(500, danmaku.ModeTop, 0x00FF00, "ok", 0), TimeMs: 500, Mode: danmaku.ModeTop, Color: 0x00FF00, Text: "ok"}},
 		},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {

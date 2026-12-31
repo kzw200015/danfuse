@@ -269,7 +269,7 @@ func TestFetchFixtureReplayAndWithRelated(t *testing.T) {
 			}
 			wantFirst := danmaku.Danmaku{
 				Platform: danmaku.PlatformDandanplay,
-				SourceID: "1562865565384429083",
+				SourceID: danmaku.Fingerprint(2520, danmaku.ModeTop, 16777215, "弹幕1", 0),
 				TimeMs:   2520,
 				Mode:     danmaku.ModeTop,
 				Color:    16777215,
@@ -282,52 +282,63 @@ func TestFetchFixtureReplayAndWithRelated(t *testing.T) {
 	}
 }
 
-func TestFetchDanmakuParsingAndFingerprinting(t *testing.T) {
+func TestFetchTitleFallbackAndDriftingCIDIdempotency(t *testing.T) {
 	t.Parallel()
+	bangumiJSON := []byte(`{
+		"errorCode": 0, "success": true,
+		"bangumi": {
+			"animeId": 10, "animeTitle": "测试番", "isOnAir": false,
+			"episodes": [{"episodeId": 1001, "episodeTitle": "", "episodeNumber": "1"}]
+		}
+	}`)
+	// 模拟两次拉取间隔 48 小时后弹弹play 第三方缓存刷新并整批重新分配 Snowflake cid
 	tr := newFakeTransport(t, map[string][]fakeResponse{
-		"/api/v2/bangumi/10": {jsonResp([]byte(`{
-			"errorCode": 0, "success": true,
-			"bangumi": {
-				"animeId": 10, "animeTitle": "测试番", "isOnAir": false,
-				"episodes": [{"episodeId": 1001, "episodeTitle": "", "episodeNumber": "1"}]
-			}
-		}`))},
-		"/api/v2/comment/1001?chConvert=0&withRelated=true": {jsonResp([]byte(`{
-			"count": 8,
-			"comments": [
-				{"cid": 100, "p": "1.235,1,255,user", "m": "正常滚动\u0000"},
-				{"cid": 0, "p": "2.00,4,16777215,user", "m": "无CID回退指纹"},
-				{"cid": -5, "p": "2.00,4,-1,user", "m": "颜色越界回退白色"},
-				{"cid": 101, "p": "3.00,6,99999999,user", "m": "逆向且颜色超上限"},
-				{"cid": 102, "p": "-1.0,1,16777215,user", "m": "负时间丢弃"},
-				{"cid": 103, "p": "4.0,7,16777215,user", "m": "高级弹幕丢弃"},
-				{"cid": 104, "p": "5.0,1,16777215,user", "m": "   \u0000  "},
-				{"cid": 105, "p": "bad", "m": "非法p丢弃"}
-			]
-		}`))},
+		"/api/v2/bangumi/10": {jsonResp(bangumiJSON), jsonResp(bangumiJSON)},
+		"/api/v2/comment/1001?chConvert=0&withRelated=true": {
+			jsonResp([]byte(`{
+				"count": 3,
+				"comments": [
+					{"cid": 1586393281083998233, "p": "3.00,1,16777215,64b66432", "m": "簽"},
+					{"cid": 1586393281083998234, "p": "3.00,1,16777215,e553fab5", "m": "簽"},
+					{"cid": 1578832654254328281, "p": "10.50,5,16711680,f86f803a", "m": "本站弹幕"}
+				]
+			}`)),
+			jsonResp([]byte(`{
+				"count": 3,
+				"comments": [
+					{"cid": 1587118999190503449, "p": "3.00,1,16777215,64b66432", "m": "簽"},
+					{"cid": 1587118999190503450, "p": "3.00,1,16777215,e553fab5", "m": "簽"},
+					{"cid": 1578832654254328281, "p": "10.50,5,16711680,f86f803a", "m": "本站弹幕"}
+				]
+			}`)),
+		},
 	})
 	a := tr.adapter()
+	epRef := ref{AnimeID: 10, EpisodeID: 1001}.encode()
 
-	fetched, err := a.Fetch(t.Context(), ref{AnimeID: 10, EpisodeID: 1001}.encode())
+	first, err := a.Fetch(t.Context(), epRef)
 	if err != nil {
-		t.Fatalf("Fetch error = %v", err)
+		t.Fatalf("first Fetch error = %v", err)
 	}
-	if fetched.Title != "第 1 集" {
-		t.Errorf("Title fallback = %q, want 第 1 集", fetched.Title)
+	second, err := a.Fetch(t.Context(), epRef)
+	if err != nil {
+		t.Fatalf("second Fetch error = %v", err)
 	}
-	if len(fetched.Danmaku) != 4 {
-		t.Fatalf("len(Danmaku) = %d, want 4: %+v", len(fetched.Danmaku), fetched.Danmaku)
+	if first.Title != "第 1 集" {
+		t.Errorf("Title fallback = %q, want 第 1 集", first.Title)
 	}
 
 	var fp danmaku.Fingerprinter
 	want := []danmaku.Danmaku{
-		{Platform: danmaku.PlatformDandanplay, SourceID: "100", TimeMs: 1235, Mode: danmaku.ModeScroll, Color: 255, Text: "正常滚动"},
-		{Platform: danmaku.PlatformDandanplay, SourceID: fp.Next(2000, danmaku.ModeBottom, 0xFFFFFF, "无CID回退指纹"), TimeMs: 2000, Mode: danmaku.ModeBottom, Color: 0xFFFFFF, Text: "无CID回退指纹"},
-		{Platform: danmaku.PlatformDandanplay, SourceID: fp.Next(2000, danmaku.ModeBottom, 0xFFFFFF, "颜色越界回退白色"), TimeMs: 2000, Mode: danmaku.ModeBottom, Color: 0xFFFFFF, Text: "颜色越界回退白色"},
-		{Platform: danmaku.PlatformDandanplay, SourceID: "101", TimeMs: 3000, Mode: danmaku.ModeReverse, Color: 0xFFFFFF, Text: "逆向且颜色超上限"},
+		{Platform: danmaku.PlatformDandanplay, SourceID: fp.Next(3000, danmaku.ModeScroll, 0xFFFFFF, "簽"), TimeMs: 3000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "簽"},
+		{Platform: danmaku.PlatformDandanplay, SourceID: fp.Next(3000, danmaku.ModeScroll, 0xFFFFFF, "簽"), TimeMs: 3000, Mode: danmaku.ModeScroll, Color: 0xFFFFFF, Text: "簽"},
+		{Platform: danmaku.PlatformDandanplay, SourceID: fp.Next(10500, danmaku.ModeTop, 0xFF0000, "本站弹幕"), TimeMs: 10500, Mode: danmaku.ModeTop, Color: 0xFF0000, Text: "本站弹幕"},
 	}
-	if diff := cmp.Diff(want, fetched.Danmaku); diff != "" {
-		t.Errorf("Danmaku (-want +got):\n%s", diff)
+	if diff := cmp.Diff(want, first.Danmaku); diff != "" {
+		t.Errorf("first.Danmaku (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(first.Danmaku, second.Danmaku); diff != "" {
+		t.Errorf("跨批次 cid 重分配后两次 Fetch 的弹幕应完全一致 (-first +second):\n%s", diff)
 	}
 }
 

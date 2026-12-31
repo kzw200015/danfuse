@@ -214,7 +214,14 @@ func sanitizeNotFoundFixture(raw []byte) ([]byte, error) {
 
 // sanitizeCommentFixture 保留前 20 条弹幕，抹去用户段并替换正文为占位文本。
 func sanitizeCommentFixture(raw []byte) ([]byte, error) {
-	var resp commentResponse
+	var resp struct {
+		Count    int `json:"count"`
+		Comments []struct {
+			CID int64  `json:"cid"`
+			P   string `json:"p"`
+			M   string `json:"m"`
+		} `json:"comments"`
+	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return nil, err
 	}
