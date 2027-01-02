@@ -20,29 +20,19 @@ func writeDanmaku(ctx context.Context, q *dao.Queries, bindingID int64, items []
 	if err != nil {
 		return dao.Binding{}, 0, err
 	}
-	b, err := recordDanmaku(ctx, q, bindingID, replace, added, latestTime(items))
+	b, err := recordDanmaku(ctx, q, bindingID, replace, added)
 	return b, added, err
 }
 
 // recordDanmaku 写入弹幕之后更新绑定的 danmaku_count、content_version 与 max_time_ms（规则见 RecordDanmaku），返回更新后的绑定。
-// latestMs 是这次写入的整批弹幕的 latestTime。
-func recordDanmaku(ctx context.Context, q *dao.Queries, bindingID int64, replace bool, added int64, latestMs int32) (dao.Binding, error) {
+func recordDanmaku(ctx context.Context, q *dao.Queries, bindingID int64, replace bool, added int64) (dao.Binding, error) {
 	b, err := q.RecordDanmaku(ctx, dao.RecordDanmakuParams{
-		ID: bindingID, Replace: replace, Added: int32(added), LatestMs: latestMs,
+		ID: bindingID, Replace: replace, Added: int32(added),
 	})
 	if err != nil {
 		return dao.Binding{}, fmt.Errorf("record danmaku of binding %d: %w", bindingID, err)
 	}
 	return b, nil
-}
-
-// latestTime 一批弹幕里最晚的时间，不早于 0（没有弹幕时为 0）。
-func latestTime(items []danmaku.Danmaku) int32 {
-	var latest int32
-	for _, d := range items {
-		latest = max(latest, d.TimeMs)
-	}
-	return latest
 }
 
 // insertDanmaku 一条语句写入一批弹幕，按主键 (binding_id, platform, source_id) 去重（已有的跳过），返回实际插入的条数。

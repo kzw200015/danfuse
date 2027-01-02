@@ -64,30 +64,22 @@ const recordDanmaku = `-- name: RecordDanmaku :one
 UPDATE bindings
 SET danmaku_count   = CASE WHEN $1::boolean THEN 0 ELSE danmaku_count END + $2::int,
     content_version = content_version + ($1::boolean OR $2::int > 0)::int,
-    max_time_ms     = GREATEST(CASE WHEN $1::boolean THEN 0 ELSE max_time_ms END, $3::int)
-WHERE id = $4
+    max_time_ms     = GREATEST(0, (SELECT max(d.time_ms) FROM danmaku d WHERE d.binding_id = $3))
+WHERE id = $3
 RETURNING id, episode_id, content_version, danmaku_count, title, created_at, season_binding_id, kind, max_time_ms, offset_ms
 `
 
 type RecordDanmakuParams struct {
-	Replace  bool
-	Added    int32
-	LatestMs int32
-	ID       int64
+	Replace bool
+	Added   int32
+	ID      int64
 }
 
 // 写入弹幕之后更新绑定的计数（拉取、追加文件、重新解析共用）：
-//
-//	只增不删时，新增条数计入 danmaku_count，插入了新弹幕时 content_version 加 1，max_time_ms 取与这批最晚时间中较大的；
-//	替换（清空后重新拉取、重新解析）时，danmaku_count 设为这次插入的条数，content_version 不论插入几条都加 1，
-//	max_time_ms 设为这批的最晚时间。latest_ms 是这次写入的整批弹幕（含已有、跳过的）的最晚时间，不早于 0。
+// 追加时仅有新增才增加版本，替换时重置计数且始终增加版本。
+// 同一来源 ID 的时间可能变化，跳过的重复弹幕不参与最晚时间计算；通过 (binding_id, time_ms) 取实际落库的最大值。
 func (q *Queries) RecordDanmaku(ctx context.Context, arg RecordDanmakuParams) (Binding, error) {
-	row := q.db.QueryRow(ctx, recordDanmaku,
-		arg.Replace,
-		arg.Added,
-		arg.LatestMs,
-		arg.ID,
-	)
+	row := q.db.QueryRow(ctx, recordDanmaku, arg.Replace, arg.Added, arg.ID)
 	var i Binding
 	err := row.Scan(
 		&i.ID,

@@ -10,15 +10,22 @@ import (
 	"time"
 )
 
-const deleteSeasonBinding = `-- name: DeleteSeasonBinding :exec
-DELETE FROM season_bindings
-WHERE id = $1
+const deleteSeasonBinding = `-- name: DeleteSeasonBinding :one
+DELETE FROM season_bindings sb
+WHERE sb.id = $1
+RETURNING ARRAY(
+    SELECT fe.file_set_id
+    FROM season_binding_folder_entries fe
+    WHERE fe.season_binding_id = sb.id
+)::bigint[] AS file_set_ids
 `
 
-// 删除季绑定：它建出的绑定、合集子表、合集条目表、文件夹条目随外键级联删除；孤儿 file_sets 由调用方在同事务内经 binding.Service 回收。
-func (q *Queries) DeleteSeasonBinding(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, deleteSeasonBinding, id)
-	return err
+// 用同一语句的快照取回级联删除前的文件夹条目文件集，合集返回空数组。
+func (q *Queries) DeleteSeasonBinding(ctx context.Context, id int64) ([]int64, error) {
+	row := q.db.QueryRow(ctx, deleteSeasonBinding, id)
+	var file_set_ids []int64
+	err := row.Scan(&file_set_ids)
+	return file_set_ids, err
 }
 
 const getSeasonBinding = `-- name: GetSeasonBinding :one

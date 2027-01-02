@@ -180,12 +180,13 @@ func (q *Queries) ListFileSetFiles(ctx context.Context, fileSetID int64) ([]List
 
 const reclaimOrphanFileSets = `-- name: ReclaimOrphanFileSets :exec
 DELETE FROM file_sets fs
-WHERE NOT EXISTS (SELECT 1 FROM binding_file_sources bfs WHERE bfs.file_set_id = fs.id)
+WHERE fs.id = ANY($1::bigint[])
+  AND NOT EXISTS (SELECT 1 FROM binding_file_sources bfs WHERE bfs.file_set_id = fs.id)
   AND NOT EXISTS (SELECT 1 FROM season_binding_folder_entries fe WHERE fe.file_set_id = fs.id)
 `
 
-// 回收已不再被任何文件绑定或文件夹季绑定条目引用的孤儿文件集（须在结构排他锁事务内调用）。
-func (q *Queries) ReclaimOrphanFileSets(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, reclaimOrphanFileSets)
+// 仅检查本次删除涉及的文件集。须在结构排他锁事务内、级联删除完成后调用。
+func (q *Queries) ReclaimOrphanFileSets(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, reclaimOrphanFileSets, ids)
 	return err
 }

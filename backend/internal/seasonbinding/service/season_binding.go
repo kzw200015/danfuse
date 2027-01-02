@@ -318,16 +318,13 @@ func (s *Service) UpdateOffset(ctx context.Context, id int64, p OffsetUpdate) (D
 func (s *Service) Delete(ctx context.Context, id int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		locked, err := lockSeasonBindingExclusive(ctx, tx, q, id)
-		if err != nil {
+		if _, err := lockSeasonBindingExclusive(ctx, tx, q, id); err != nil {
 			return err
 		}
-		if err := q.DeleteSeasonBinding(ctx, id); err != nil {
+		fileSetIDs, err := q.DeleteSeasonBinding(ctx, id)
+		if err != nil {
 			return fmt.Errorf("delete season binding %d: %w", id, err)
 		}
-		if locked.Kind == KindFolder {
-			return s.bindings.ReclaimOrphanFileSetsInTx(ctx, tx)
-		}
-		return nil
+		return s.bindings.ReclaimOrphanFileSetsInTx(ctx, tx, fileSetIDs)
 	})
 }

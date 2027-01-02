@@ -487,7 +487,7 @@ ALTER TABLE ONLY public.binding_remotes
     ADD CONSTRAINT binding_remotes_pkey PRIMARY KEY (binding_id);
 
 ALTER TABLE ONLY public.bindings
-    ADD CONSTRAINT bindings_id_episode_id_kind_key UNIQUE (id, episode_id, kind);
+    ADD CONSTRAINT bindings_episode_id_id_kind_key UNIQUE (episode_id, id, kind);
 
 ALTER TABLE ONLY public.bindings
     ADD CONSTRAINT bindings_id_kind_key UNIQUE (id, kind);
@@ -549,6 +549,9 @@ ALTER TABLE ONLY public.scheduled_fetch_settings
 ALTER TABLE ONLY public.season_binding_collection_items
     ADD CONSTRAINT season_binding_collection_items_pkey PRIMARY KEY (season_binding_id, ref);
 
+ALTER TABLE ONLY public.season_binding_collection_items
+    ADD CONSTRAINT season_binding_collection_items_position_key UNIQUE (season_binding_id, "position") DEFERRABLE;
+
 ALTER TABLE ONLY public.season_binding_collections
     ADD CONSTRAINT season_binding_collections_pkey PRIMARY KEY (season_binding_id);
 
@@ -557,6 +560,9 @@ ALTER TABLE ONLY public.season_binding_folder_entries
 
 ALTER TABLE ONLY public.season_binding_folder_entries
     ADD CONSTRAINT season_binding_folder_entries_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.season_binding_folder_entries
+    ADD CONSTRAINT season_binding_folder_entries_position_key UNIQUE (season_binding_id, "position") DEFERRABLE;
 
 ALTER TABLE ONLY public.season_binding_folder_entries
     ADD CONSTRAINT season_binding_folder_entries_season_binding_id_label_key UNIQUE (season_binding_id, label);
@@ -599,13 +605,13 @@ ALTER TABLE ONLY public.sync_settings
 
 CREATE INDEX binding_file_sources_file_set_id_idx ON public.binding_file_sources USING btree (file_set_id);
 
-CREATE INDEX bindings_episode_id_idx ON public.bindings USING btree (episode_id);
-
 CREATE INDEX bindings_remote_created_at_idx ON public.bindings USING btree (created_at) WHERE (kind = 'remote'::text);
 
 CREATE UNIQUE INDEX bindings_season_binding_id_episode_id_idx ON public.bindings USING btree (season_binding_id, episode_id) WHERE (season_binding_id IS NOT NULL);
 
 CREATE INDEX danmaku_binding_id_time_ms_idx ON public.danmaku USING btree (binding_id, time_ms);
+
+CREATE INDEX episodes_season_id_created_at_idx ON public.episodes USING btree (season_id, created_at);
 
 CREATE INDEX season_binding_collection_items_error_idx ON public.season_binding_collection_items USING btree (season_binding_id) WHERE (last_error IS NOT NULL);
 
@@ -634,7 +640,7 @@ ALTER TABLE ONLY public.binding_file_sources
     ADD CONSTRAINT binding_file_sources_file_set_id_fkey FOREIGN KEY (file_set_id) REFERENCES public.file_sets(id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY public.binding_remotes
-    ADD CONSTRAINT binding_remotes_binding_id_episode_id_kind_fkey FOREIGN KEY (binding_id, episode_id, kind) REFERENCES public.bindings(id, episode_id, kind) ON DELETE CASCADE;
+    ADD CONSTRAINT binding_remotes_episode_id_binding_id_kind_fkey FOREIGN KEY (episode_id, binding_id, kind) REFERENCES public.bindings(episode_id, id, kind) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.bindings
     ADD CONSTRAINT bindings_episode_id_fkey FOREIGN KEY (episode_id) REFERENCES public.episodes(id) ON DELETE CASCADE;

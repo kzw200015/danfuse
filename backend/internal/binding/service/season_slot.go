@@ -52,10 +52,12 @@ func (s *Service) CreateFileSetInTx(ctx context.Context, tx pgx.Tx, files []danm
 }
 
 // ReclaimOrphanFileSetsInTx 在调用方已持结构排他锁（locks.LockStructure Exclusive）的删除事务内，
-// 回收不再被任何文件绑定或文件夹季绑定条目引用的孤儿 file_set。
-// 结构排他锁排空了所有并发上传与写入事务，且调用时本事务尚未新建未挂接的 file_set，因此无误删风险。
-func (s *Service) ReclaimOrphanFileSetsInTx(ctx context.Context, tx pgx.Tx) error {
-	if err := s.q.WithTx(tx).ReclaimOrphanFileSets(ctx); err != nil {
+// 仅回收本次删除涉及且已无绑定、文件夹条目引用的文件集。
+func (s *Service) ReclaimOrphanFileSetsInTx(ctx context.Context, tx pgx.Tx, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := s.q.WithTx(tx).ReclaimOrphanFileSets(ctx, ids); err != nil {
 		return fmt.Errorf("reclaim orphan file sets: %w", err)
 	}
 	return nil

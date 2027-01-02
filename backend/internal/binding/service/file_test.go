@@ -169,6 +169,31 @@ func TestAppendFiles(t *testing.T) {
 	}
 }
 
+func TestMaxTimeIgnoresSkippedDanmaku(t *testing.T) {
+	t.Parallel()
+	svc, _ := newBindingService(t, &fakeAdapter{}, testutil.Logger(t))
+	first := testenv.XMLFile("first.xml", "10,1,25,0,0,0,x,42", "好看")
+	later := testenv.XMLFile("later.xml", "90,1,25,0,0,0,x,42", "好看")
+	b, err := svc.CreateFromFiles(t.Context(), 1, []danmakufile.File{first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.AppendFiles(t.Context(), b.ID, []danmakufile.File{later})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Added != 0 || got.Binding.MaxTimeMs != 10000 || got.Binding.ContentVersion != b.ContentVersion {
+		t.Errorf("追加同 ID 不同时间的弹幕后统计发生变化：%+v", got)
+	}
+	reparsed, err := svc.Reparse(t.Context(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reparsed.DanmakuCount != 1 || reparsed.MaxTimeMs != 10000 {
+		t.Errorf("重新解析后应只保留首份文件中 10 秒的弹幕：%+v", reparsed)
+	}
+}
+
 // TestFileBindingKind 只对一种绑定有效的操作，用在另一种上时返回 400；绑定不存在时 404。
 func TestFileBindingKind(t *testing.T) {
 	t.Parallel()
