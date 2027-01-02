@@ -222,46 +222,40 @@ func (s *Service) GetSeriesPoster(ctx context.Context, seriesID int64) (Poster, 
 }
 
 // deleteWithFileSets 目录级联删除共用骨架：事务内先拿结构排他锁排空在途子写入，
-// 删除目标行（0 行说明不存在，返回 404），再由 binding.Service 回收孤儿 file_sets。
+// 删除目标行并取回关联文件集，级联删除完成后交由 binding.Service 回收。
 func (s *Service) deleteWithFileSets(
 	ctx context.Context,
 	entity string,
 	id int64,
 	notFound error,
-	deleteRow func(*dao.Queries) (int64, error),
+	deleteRow func(*dao.Queries, context.Context, int64) ([]int64, error),
 ) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := database.AdvisoryLock(ctx, tx, database.LockExclusive, database.NewLockKey(locks.LockStructure)); err != nil {
 			return err
 		}
-		n, err := deleteRow(s.q.WithTx(tx))
+		fileSetIDs, err := deleteRow(s.q.WithTx(tx), ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return notFound
+		}
 		if err != nil {
 			return fmt.Errorf("delete %s %d: %w", entity, id, err)
 		}
-		if n == 0 {
-			return notFound
-		}
-		return s.bindings.ReclaimOrphanFileSetsInTx(ctx, tx)
+		return s.bindings.ReclaimOrphanFileSetsInTx(ctx, tx, fileSetIDs)
 	})
 }
 
 // DeleteSeries 删除一部剧，连同内联海报与关联文件集。剧不存在时返回 404。
 func (s *Service) DeleteSeries(ctx context.Context, id int64) error {
-	return s.deleteWithFileSets(ctx, "series", id, errSeriesNotFound,
-		func(q *dao.Queries) (int64, error) { return q.DeleteSeries(ctx, id) },
-	)
+	return s.deleteWithFileSets(ctx, "series", id, errSeriesNotFound, (*dao.Queries).DeleteSeries)
 }
 
 // DeleteSeason 删除一季（集、季绑定、绑定随外键级联删除）并回收本季全部关联文件集。季不存在时返回 404。
 func (s *Service) DeleteSeason(ctx context.Context, id int64) error {
-	return s.deleteWithFileSets(ctx, "season", id, errSeasonNotFound,
-		func(q *dao.Queries) (int64, error) { return q.DeleteSeason(ctx, id) },
-	)
+	return s.deleteWithFileSets(ctx, "season", id, errSeasonNotFound, (*dao.Queries).DeleteSeason)
 }
 
 // DeleteEpisode 删除一集，并回收因级联删绑定而成为孤儿的独立文件集（槽位引用的文件夹条目仍受引用不被回收）。集不存在时返回 404。
 func (s *Service) DeleteEpisode(ctx context.Context, id int64) error {
-	return s.deleteWithFileSets(ctx, "episode", id, errEpisodeNotFound,
-		func(q *dao.Queries) (int64, error) { return q.DeleteEpisode(ctx, id) },
-	)
+	return s.deleteWithFileSets(ctx, "episode", id, errEpisodeNotFound, (*dao.Queries).DeleteEpisode)
 }

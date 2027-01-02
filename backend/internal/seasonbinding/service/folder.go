@@ -527,10 +527,11 @@ func writeEntries(
 			}
 		}
 		if len(staleIDs) > 0 {
-			if err := q.DeleteSeasonBindingEntries(ctx, staleIDs); err != nil {
+			fileSetIDs, err := q.DeleteSeasonBindingEntries(ctx, staleIDs)
+			if err != nil {
 				return nil, fmt.Errorf("delete entries of season binding %d: %w", id, err)
 			}
-			if err := bindings.ReclaimOrphanFileSetsInTx(ctx, tx); err != nil {
+			if err := bindings.ReclaimOrphanFileSetsInTx(ctx, tx, fileSetIDs); err != nil {
 				return nil, err
 			}
 		}

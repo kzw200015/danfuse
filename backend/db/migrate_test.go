@@ -2,14 +2,18 @@ package db_test
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
+	"github.com/kzw200015/gokit/database"
 	"github.com/kzw200015/gokit/database/dbtest"
 
 	"github.com/kzw200015/danfuse/backend/db"
@@ -46,6 +50,72 @@ func newMigrationProvider(t *testing.T, pool *pgxpool.Pool) *goose.Provider {
 	}
 	t.Cleanup(func() { _ = provider.Close() })
 	return provider
+}
+
+func TestBindingMigration(t *testing.T) {
+	t.Parallel()
+	pool := testDB.Pool(t)
+	ctx := t.Context()
+	provider := newMigrationProvider(t, pool)
+	if _, err := provider.DownTo(ctx, 23); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO series (type, title) VALUES ('tv', '星海旅人');
+		INSERT INTO seasons (series_id, number) VALUES (1, 1);
+		INSERT INTO episodes (season_id, number) VALUES (1, 1), (1, 2);
+		INSERT INTO bindings (episode_id, kind, title, max_time_ms, danmaku_count) VALUES
+			(1, 'remote', '时间偏大', 90000, 1), (1, 'remote', '仅负时间', 8000, 1), (1, 'remote', '空', 0, 0);
+		INSERT INTO binding_remotes (binding_id, episode_id, adapter, ref, last_fetched_at, fetch_attempted_at)
+		SELECT id, episode_id, 'fake', jsonb_build_object('id', id), now(), now() FROM bindings;
+		INSERT INTO danmaku (binding_id, source_id, time_ms, mode, color, text) VALUES
+			(1, '42', 10000, 1, 0, '弹幕'), (2, '42', -500, 1, 0, '弹幕');
+		INSERT INTO season_bindings (season_id, kind, title, mapping_from, mapping_to, episode_patterns)
+			VALUES (1, 'collection', '合集', 1, 1, ARRAY['EP(\d+)']);
+		INSERT INTO season_binding_collections (season_binding_id, adapter, ref, numbered_by_rule)
+			VALUES (1, 'fake', '{"id":1}', false);
+		INSERT INTO season_binding_collection_items (season_binding_id, ref, "position", label) VALUES
+			(1, '{"id":1}', 1, 'A'), (1, '{"id":2}', 1, 'B');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	// 旧条目重号导致新约束失败时，先前的时间修正也必须随事务回滚。
+	if err := db.Migrate(ctx, pool, discard); !database.IsUniqueViolation(err) {
+		t.Fatalf("重复位置应导致迁移失败，实际 %v", err)
+	}
+	if got := dbtest.QueryInt(t, pool, `SELECT max_time_ms FROM bindings WHERE id = 1`); got != 90000 {
+		t.Fatalf("迁移失败后 max_time_ms = %d, want 90000", got)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE season_binding_collection_items SET "position" = 2 WHERE label = 'B'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(ctx, pool, discard); err != nil {
+		t.Fatal(err)
+	}
+	var times []int32
+	if err := pool.QueryRow(ctx, `SELECT array_agg(max_time_ms ORDER BY id) FROM bindings`).Scan(&times); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(times, []int32{10000, 0, 0}) {
+		t.Errorf("迁移后 max_time_ms = %v, want [10000 0 0]", times)
+	}
+	// 复合唯一键换序后，子表仍不能引用其他集，且随绑定删除。
+	_, err := pool.Exec(ctx, `UPDATE binding_remotes SET episode_id = 2 WHERE binding_id = 1`)
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "23503" {
+		t.Fatalf("跨集更新应违反外键约束，实际 %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM bindings WHERE id = 3`); err != nil {
+		t.Fatal(err)
+	}
+	if got := dbtest.QueryInt(t, pool, `SELECT count(*) FROM binding_remotes`); got != 2 {
+		t.Errorf("级联删除后剩余远端绑定 = %d, want 2", got)
+	}
+	if _, err := provider.DownTo(ctx, 23); err != nil {
+		t.Fatal(err)
+	}
+	if got := dbtest.QueryInt(t, pool, `SELECT max_time_ms FROM bindings WHERE id = 1`); got != 10000 {
+		t.Errorf("降级后应保留已修正的时间，max_time_ms = %d, want 10000", got)
+	}
 }
 
 // TestPgTrgmSearchMigration 验证 00019 + 00020 迁移能启用 pg_trgm、删除 search_vector、新增规范化搜索列并回填存量数据，且支持回滚再升级。

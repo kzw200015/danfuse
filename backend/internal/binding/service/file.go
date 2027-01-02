@@ -337,7 +337,6 @@ func reparseFileSetInTx(ctx context.Context, q *dao.Queries, bindingID int64, li
 	if err := q.DeleteDanmaku(ctx, bindingID); err != nil {
 		return 0, 0, fmt.Errorf("delete danmaku of binding %d: %w", bindingID, err)
 	}
-	var latest int32
 	for _, f := range list {
 		content, err := q.GetFileSetFileContent(ctx, f.ID)
 		if err != nil {
@@ -352,9 +351,8 @@ func reparseFileSetInTx(ctx context.Context, q *dao.Queries, bindingID int64, li
 			return 0, 0, err
 		}
 		added += n
-		latest = max(latest, latestTime(items))
 	}
-	if _, err := recordDanmaku(ctx, q, bindingID, true, added, latest); err != nil {
+	if _, err := recordDanmaku(ctx, q, bindingID, true, added); err != nil {
 		return 0, 0, err
 	}
 	return len(list), added, nil

@@ -232,6 +232,30 @@ func folderForm() seasonbindingsvc.FolderForm {
 	}
 }
 
+func TestListSeriesEmptyLevels(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	if _, err := env.Pool.Exec(t.Context(), `
+		INSERT INTO series (type, title) VALUES ('tv', '无季'), ('tv', '空季'), ('tv', '未绑定');
+		INSERT INTO seasons (series_id, number) VALUES (2, 1), (3, 1), (3, 2);
+		INSERT INTO episodes (season_id, number) VALUES (2, 1);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := env.Catalog.ListSeries(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []service.SeriesSummary{
+		{ID: 1, Type: "tv", Title: "无季"},
+		{ID: 2, Type: "tv", Title: "空季", SeasonCount: 1},
+		{ID: 3, Type: "tv", Title: "未绑定", SeasonCount: 2, EpisodeCount: 1},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("ListSeries() = %+v, want %+v", got, want)
+	}
+}
+
 // TestListSeriesStats ListSeries 正确统计失效源（单集失效绑定 + 合集失效季绑定）、
 // 季绑定补建/检查失败（条目补建失败 + 追更开启且未失效的合集检查失败）与 following：
 //   - 文件夹季绑定与文件绑定不影响这些统计；

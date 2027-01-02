@@ -27,8 +27,8 @@
 
 ## 剧列表统计与删除回收（ADR 0012）
 
-- `ListSeries`（`dao/series.sql`）：统计失效源总数（`dead_source_count`，含 `binding_remotes.status = 'dead'` 的远端失效绑定与 `season_binding_collections.status = 'dead'` 的失效合集季绑定）、季绑定补建/检查失败数（`season_binding_failure_count`，仅统计条目补建失败数与 `status = 'active' AND follow AND last_error IS NOT NULL` 的合集检查失败数；不含单集临时重拉失败、已关追更的历史检查失败和任何失效状态），以及是否有开着追更的合集季绑定（`following`）。
-- 删除剧、季、集（`service/series.go`）全部在显式事务内先获取全局结构排他咨询锁（`database.LockStructureExclusive`），排空并发的同步写入（持 `LockStructureShared`）、单集上传与按季上传，并在级联删除之后显式调用 `binding.Service.ReclaimOrphanFileSetsInTx` 按反连接回收不再被引用的孤儿 `file_sets`（不靠数据库触发器，外键 `ON DELETE RESTRICT` 兜底；`DeleteEpisode` 只会级联删掉该集绑定，槽位引用的文件夹条目仍被 `season_binding_folder_entries` 引用，天然不会被误回收）。
+- `ListSeries`（`dao/series.sql`）先把绑定数和失效远端绑定数按集汇总，再按季统计集数、已绑定集数及绑定数，最后按剧汇总。季绑定和失败条目另按剧统计，避免多绑定重复计数。列表包含失效源总数（`dead_source_count`，含 `binding_remotes.status = 'dead'` 的远端失效绑定与 `season_binding_collections.status = 'dead'` 的失效合集季绑定）、季绑定补建/检查失败数（`season_binding_failure_count`，仅统计条目补建失败数与 `status = 'active' AND follow AND last_error IS NOT NULL` 的合集检查失败数；不含单集临时重拉失败、已关追更的历史检查失败和任何失效状态），以及是否有开着追更的合集季绑定（`following`）。
+- 删剧、删季、删集时，`deleteWithFileSets` 先在事务中获取结构排他锁。`DELETE ... RETURNING` 的子查询基于同一语句的快照，取回级联删除前的独立文件绑定所持文件集 ID。删剧、删季还会取回范围内所有文件夹条目的文件集 ID，包括尚未建出槽位的条目。级联删除完成后，`binding.Service.ReclaimOrphanFileSetsInTx` 只检查这些 ID，删除已无绑定和文件夹条目引用的文件集。单独删集时保留文件夹条目，重新同步后仍可补建。
 
 ## 管理界面的同步状态
 

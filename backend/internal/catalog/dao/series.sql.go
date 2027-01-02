@@ -11,46 +11,76 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteEpisode = `-- name: DeleteEpisode :execrows
-DELETE FROM episodes
-WHERE id = $1
+const deleteEpisode = `-- name: DeleteEpisode :one
+DELETE FROM episodes e
+WHERE e.id = $1
+RETURNING ARRAY(
+    SELECT bfs.file_set_id
+    FROM bindings b
+    JOIN binding_file_sources bfs ON bfs.binding_id = b.id
+    WHERE b.episode_id = e.id AND b.season_binding_id IS NULL
+)::bigint[] AS file_set_ids
 `
 
-// 删除一集，绑定和弹幕随外键级联删除。
-func (q *Queries) DeleteEpisode(ctx context.Context, id int64) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteEpisode, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// 仅独立文件绑定随集释放文件集，文件夹条目留给重新同步后的补建。
+func (q *Queries) DeleteEpisode(ctx context.Context, id int64) ([]int64, error) {
+	row := q.db.QueryRow(ctx, deleteEpisode, id)
+	var file_set_ids []int64
+	err := row.Scan(&file_set_ids)
+	return file_set_ids, err
 }
 
-const deleteSeason = `-- name: DeleteSeason :execrows
-DELETE FROM seasons
-WHERE id = $1
+const deleteSeason = `-- name: DeleteSeason :one
+DELETE FROM seasons se
+WHERE se.id = $1
+RETURNING ARRAY(
+    SELECT bfs.file_set_id
+    FROM episodes e
+    JOIN bindings b ON b.episode_id = e.id
+    JOIN binding_file_sources bfs ON bfs.binding_id = b.id
+    WHERE e.season_id = se.id AND b.season_binding_id IS NULL
+    UNION ALL
+    SELECT fe.file_set_id
+    FROM season_bindings sb
+    JOIN season_binding_folder_entries fe ON fe.season_binding_id = sb.id
+    WHERE sb.season_id = se.id
+)::bigint[] AS file_set_ids
 `
 
-// 删除一季，集、季绑定、绑定和弹幕随外键级联删除。
-func (q *Queries) DeleteSeason(ctx context.Context, id int64) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteSeason, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// 删除一季，返回本季独立绑定和文件夹条目的文件集。
+func (q *Queries) DeleteSeason(ctx context.Context, id int64) ([]int64, error) {
+	row := q.db.QueryRow(ctx, deleteSeason, id)
+	var file_set_ids []int64
+	err := row.Scan(&file_set_ids)
+	return file_set_ids, err
 }
 
-const deleteSeries = `-- name: DeleteSeries :execrows
-DELETE FROM series
-WHERE id = $1
+const deleteSeries = `-- name: DeleteSeries :one
+DELETE FROM series s
+WHERE s.id = $1
+RETURNING ARRAY(
+    SELECT bfs.file_set_id
+    FROM seasons se
+    JOIN episodes e ON e.season_id = se.id
+    JOIN bindings b ON b.episode_id = e.id
+    JOIN binding_file_sources bfs ON bfs.binding_id = b.id
+    WHERE se.series_id = s.id AND b.season_binding_id IS NULL
+    UNION ALL
+    SELECT fe.file_set_id
+    FROM seasons se
+    JOIN season_bindings sb ON sb.season_id = se.id
+    JOIN season_binding_folder_entries fe ON fe.season_binding_id = sb.id
+    WHERE se.series_id = s.id
+)::bigint[] AS file_set_ids
 `
 
-// 删除一部剧，季、集、季绑定、绑定、弹幕和内联海报一起删除。
-func (q *Queries) DeleteSeries(ctx context.Context, id int64) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteSeries, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// RETURNING 子查询通过同一语句的快照读取级联删除前的归属。独立绑定和文件夹条目各自持有文件集，
+// 槽位绑定复用条目的文件集，未建出槽位的条目也要回收。
+func (q *Queries) DeleteSeries(ctx context.Context, id int64) ([]int64, error) {
+	row := q.db.QueryRow(ctx, deleteSeries, id)
+	var file_set_ids []int64
+	err := row.Scan(&file_set_ids)
+	return file_set_ids, err
 }
 
 const getSeries = `-- name: GetSeries :one
@@ -209,20 +239,36 @@ sbci_stats AS (
     JOIN seasons ese ON ese.id = sb.season_id
     WHERE sbci.last_error IS NOT NULL
     GROUP BY ese.series_id
+),
+binding_stats AS (
+    SELECT b.episode_id,
+           count(*)::int               AS binding_count,
+           count(br.binding_id)::int   AS dead_count
+    FROM bindings b
+    LEFT JOIN binding_remotes br ON br.binding_id = b.id AND br.status = 'dead'
+    GROUP BY b.episode_id
+),
+episode_stats AS (
+    SELECT e.season_id,
+           count(*)::int               AS episode_count,
+           count(bs.episode_id)::int   AS bound_episode_count,
+           sum(bs.binding_count)::int  AS binding_count,
+           sum(bs.dead_count)::int     AS dead_count
+    FROM episodes e
+    LEFT JOIN binding_stats bs ON bs.episode_id = e.id
+    GROUP BY e.season_id
 )
 SELECT s.id, s.type, s.title, s.original_title, s.year, s.premiere_date, s.tmdb_id, s.poster_sha256,
-       count(DISTINCT se.id)::int                                                                       AS season_count,
-       count(DISTINCT e.id)::int                                                                        AS episode_count,
-       count(DISTINCT b.episode_id)::int                                                                AS bound_episode_count,
-       count(b.id)::int                                                                                 AS binding_count,
-       (count(br.binding_id) FILTER (WHERE br.status = 'dead') + COALESCE(sbc.dead_collections, 0))::int AS dead_source_count,
-       (COALESCE(sbc.check_failures, 0) + COALESCE(sbci.item_failures, 0))::int                         AS season_binding_failure_count,
-       COALESCE(sbc.following, false)::bool                                                             AS following
+       count(se.id)::int                                                          AS season_count,
+       COALESCE(sum(es.episode_count), 0)::int                                    AS episode_count,
+       COALESCE(sum(es.bound_episode_count), 0)::int                              AS bound_episode_count,
+       COALESCE(sum(es.binding_count), 0)::int                                    AS binding_count,
+       (COALESCE(sum(es.dead_count), 0) + COALESCE(sbc.dead_collections, 0))::int AS dead_source_count,
+       (COALESCE(sbc.check_failures, 0) + COALESCE(sbci.item_failures, 0))::int   AS season_binding_failure_count,
+       COALESCE(sbc.following, false)::bool                                       AS following
 FROM series s
 LEFT JOIN seasons se ON se.series_id = s.id
-LEFT JOIN episodes e ON e.season_id = se.id
-LEFT JOIN bindings b ON b.episode_id = e.id
-LEFT JOIN binding_remotes br ON br.binding_id = b.id
+LEFT JOIN episode_stats es ON es.season_id = se.id
 LEFT JOIN sbc_stats sbc ON sbc.series_id = s.id
 LEFT JOIN sbci_stats sbci ON sbci.series_id = s.id
 GROUP BY s.id, sbc.dead_collections, sbc.check_failures, sbc.following, sbci.item_failures
@@ -248,7 +294,7 @@ type ListSeriesRow struct {
 }
 
 // 剧列表：全部剧连同季数、集数和绑定统计，一条 SQL 聚合。没有季、集、绑定的计为 0。
-// 一集有多个绑定时连接出多行，所以季数、集数、已绑定集数都按 DISTINCT 计。following 表示有开着追更的合集季绑定。
+// 绑定先按集、集再按季汇总，避免多绑定展开后对整份目录做多次 DISTINCT。following 表示有开着追更的合集季绑定。
 // dead_source_count 统计失效的远端绑定（binding_remotes.status = 'dead'）与失效的合集季绑定（season_binding_collections.status = 'dead'）。
 // season_binding_failure_count 统计条目补建失败数与追更开启且未失效的合集检查失败数；不含单集临时拉取失败、已关追更的历史检查失败和任何失效状态。
 // tmdb_id 用来在列表上标出没有 TMDB ID、按标题和年份对应的剧。

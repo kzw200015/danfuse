@@ -48,10 +48,11 @@ SET "position" = p."position"
 FROM (SELECT unnest(@ids::bigint[]) AS id, unnest(@positions::int[]) AS "position") AS p
 WHERE fe.id = p.id;
 
--- name: DeleteSeasonBindingEntries :exec
+-- name: DeleteSeasonBindingEntries :many
 -- 换文件夹时删掉没对上的条目；它们建出的绑定由调用方事先删掉（DeleteSlotsInTx），孤儿 file_set 由调用方在删条目后调用 ReclaimOrphanFileSetsInTx 回收。
 DELETE FROM season_binding_folder_entries
-WHERE id = ANY (@ids::bigint[]);
+WHERE id = ANY (@ids::bigint[])
+RETURNING file_set_id;
 
 -- name: ListSeasonBindingEntryFiles :many
 -- 一组文件集的弹幕文件连同内容，按文件集、加入的顺序，建出文件绑定时解析。

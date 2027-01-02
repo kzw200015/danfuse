@@ -15,6 +15,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/kzw200015/gokit/database"
 	"github.com/kzw200015/gokit/database/dbtest"
 	"github.com/kzw200015/gokit/testutil"
 
@@ -25,6 +26,31 @@ import (
 	"github.com/kzw200015/danfuse/backend/internal/source"
 	"github.com/kzw200015/danfuse/backend/internal/testenv"
 )
+
+func TestEntryPositions(t *testing.T) {
+	t.Parallel()
+	pool := testenv.DB.Pool(t)
+	ctx := t.Context()
+	testenv.SeedEpisodes(t, pool)
+	id := testenv.InsertCollectionSeasonBinding(t, pool, 1, "s", 1, 1)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO season_binding_collection_items (season_binding_id, ref, "position", label)
+		VALUES ($1, '{"id":1}', 1, 'A'), ($1, '{"id":2}', 2, 'B')`, id); err != nil {
+		t.Fatal(err)
+	}
+	testenv.InsertFolderSeasonBinding(t, pool, 1, "文件夹", 1, 1,
+		testenv.FolderEntry{Label: "A", Files: []danmakufile.File{testenv.Snapshot1("A.xml")}},
+		testenv.FolderEntry{Label: "B", Files: []danmakufile.File{testenv.Snapshot1("B.xml")}},
+	)
+	for _, table := range []string{"season_binding_collection_items", "season_binding_folder_entries"} {
+		if _, err := pool.Exec(ctx, `UPDATE `+table+` SET "position" = 3 - "position"`); err != nil {
+			t.Fatalf("%s 交换位置失败：%v", table, err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE `+table+` SET "position" = 1`); !database.IsUniqueViolation(err) {
+			t.Errorf("%s 重复位置应违反唯一约束，实际 %v", table, err)
+		}
+	}
+}
 
 // TestCollectionDetail 合集的季绑定的详情：季绑定的 JSON（合集的字段），各条目按上次列出的结果和现在的表单派生：
 // 在起点之前、已建绑定（保留）、集上已有同源绑定、对不上（平台没给出整数集号、集号重复）、目录里没有这一集。

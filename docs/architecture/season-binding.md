@@ -25,6 +25,7 @@
   - `season_bindings` 只保留两种共用的表单列：`season_id`、`kind`（`collection` / `folder`）、标题（`title`）、集号规则（`episode_patterns`）、集号对应（`mapping_from`/`mapping_to`）、默认偏移（`default_offset_ms`，整数毫秒，新建或替换槽位绑定时继承，亦可通过 `PATCH /api/season-bindings/{id}/offset` 批量设定或叠加）、`created_at`，并建立 `(id, kind)` 唯一约束供子表复合外键引用。
   - 没有按季、合集的唯一约束：同一个合集可以在一季绑定多次（ADR 0011），同一个文件夹也可以在一季上传多次。`season_id` 上是普通索引。
   - 合集子表 `season_binding_collections`（主键 `season_binding_id`，复合外键 `(season_binding_id, kind)` 指向 `season_bindings` 级联删除，`CHECK (kind = 'collection')`）：保存 `adapter`、`ref`、可空的 `link`（贴的链接原样保存只用来编辑时预填，空串规整为 `NULL` 以兼容未来无链接合集，合集以 `ref` 为准）、`numbered_by_rule`、`finished`（平台完结标志）、`follow`、`status`、`last_error`、`last_checked_at`、`retry_after`（补建遇限流时的 20 分钟短退避截止时间）。
+- 合集条目与文件夹条目各自按 `(season_binding_id, "position")` 唯一。约束采用 `DEFERRABLE INITIALLY IMMEDIATE`，允许一条批量更新语句内交换位置，语句结束时检查唯一性。
 - `season_binding_collection_items` 是合集上次列出的结果，不是表单。外键指向 `season_binding_collections (season_binding_id) ON DELETE CASCADE`，主键 `(season_binding_id, ref)`。`saveItems` 每次列出成功后按规范化的 ref 去重、增改，删掉不在了的。`number` 只存平台给的集号，按规则编号的合集为空，读取时再按季绑定现在的集号规则编号；`bangumi_episode_id`（可空正整数，`CHECK (bangumi_episode_id > 0)`）与目录表 `episodes.bangumi_episode_id` 对称存储，用于详情与编辑态本地离线预览还原精确匹配。`last_error`、`last_error_at` 是条目上次补建失败的原因，补建成功、撞上同源约束跳过，以及保存表单或补建派生后条目已转为无需新建/替换状态（如显式忽略、起始集之前、对不上、目录无对应集）时自动清掉。条目的状态读取时现算，不存储。
 - 条目覆盖子表 `season_binding_overrides`（ADR 0015）：归入季绑定表单，外键 `season_binding_id` 指向 `season_bindings (id) ON DELETE CASCADE`，主键 `(season_binding_id, entry_key)`，联合 `CHECK` 守住 `entry_key <> ''` 且 `action = 'pin'` 必带 `episode_number >= 0`、`action = 'ignore'` 必为 `episode_number IS NULL`，并建立部分唯一索引 `UNIQUE (season_binding_id, episode_number) WHERE action = 'pin'` 防止同一季绑定内两个手动指定指向同一本地集号。`entry_key` 为稳定条目身份（合集为规范化 `ref`，文件夹为不含文件夹前缀的条目名称），目标保存为本地集号而非内部集 ID。仅在创建或保存表单时自动清理已不在当前有效条目中的过期覆盖（先删后插避免交换目标集号时撞唯一索引）；后台补建与追更只读不删，防止上游临时抖动丢失手工配置。
 - 文件夹的表单是 `season_binding_folder_entries`（复合外键 `(season_binding_id, kind)` 指向 `season_bindings` 级联删除，`CHECK (kind = 'folder')`）与统一文件集 `file_sets` / `file_set_files`：
@@ -138,7 +139,7 @@
   4. 正常结束或因错误、限流结束时，`FinishSeasonBindingCheck` 把上次检查时间写为这一轮的开始时间：补建期间同步进来的集仍算上次检查之后才有的。被关闭服务或丢失租约打断时不写，下一次扫描接着做。结束时记一条 `backfill finished`，记下了错误时为 warn 级别。
 - 补建只建出绑定，不重新拉取已经建出的绑定：之后的重新拉取是定时拉取（[`scheduled-fetch.md`](scheduled-fetch.md)），与追更开关、季绑定的租约都无关。
 - 追更的扫描调度（`runFollow`）由 `Start` 注册到后台任务管理器（任务 ID `season-binding:follow`），启动时不立即扫描；循环内经注入的纯同步 `loadFollow`（`settings.Service.Follow`）无锁读取内存快照中的追更规则（`scan_interval` 默认 1 分钟、`check_interval` 默认 12 小时），直接等待 `scan_interval` 并监听 `WakeFollow()` 信号（通过订阅 `settings.GroupFollow`，本机保存或他机改库经 `settings:refresh` 刷新时即时唤醒重算，若检测到 `check_interval` 缩短则立即触发一次扫描）；触发 `scan` 时向后台任务管理器提交独立的异步子任务（`season-binding:follow-scan:<seq>`）一次补建一个，不等上一次扫描做完（同一个季绑定靠它的租约不会重复补建），且调度重算不打断已投递的补建执行体。
-  - 到期的判定见 `ListDueSeasonBindings`：联合 `season_binding_collections` 查询 `WHERE sbc.follow`（天然跳过文件夹的季绑定），满足从没检查过、满当前检查周期 `check_interval`、季里有晚于上次检查建出的集、或限流短退避已到期。不因旧集更新 `bangumi_episode_id` 触发追更；修改旧集 Bangumi ID 并同步后，可在季面板点击「立即补建」即时生效并替换对应槽位。
+  - 到期的判定见 `ListDueSeasonBindings`：联合 `season_binding_collections` 查询 `WHERE sbc.follow`（天然跳过文件夹的季绑定），满足从没检查过、满当前检查周期 `check_interval`、季里有晚于上次检查建出的集、或限流短退避已到期。新增集检测使用 `episodes (season_id, created_at)` 索引，不因旧集更新 `bangumi_episode_id` 触发追更；修改旧集 Bangumi ID 并同步后，可在季面板点击「立即补建」即时生效并替换对应槽位。
   - 补建只读取 `season_binding_overrides`，绝不删除覆盖行；被忽略（`ignored`）的条目直接跳过且不影响完结自动关追更。
   - 拿到租约之后用同一条查询按 ID 再确认一次（`scanOne`），列出之后才被检查过的跳过。
   - 文件夹的季绑定没有 `season_binding_collections` 行，扫描不会碰到它。
@@ -161,7 +162,7 @@
      1. 定出条目：换文件夹（和创建）时为这次上传的，由 `matchEntries` 按"名称 + 文件哈希的集合"对上保存的条目，对上的沿用条目 ID 与 `fileSetID`，没对上的用临时身份 `new:<名称>`，它不会与任何槽位相同；文件夹名不参与，改名后照样对得上。不换文件夹时为保存的条目。
      2. 派生。
      3. 先用 `DeleteSlotsInTx` 删掉要替换的槽位，以及（立即补建以外）没有条目的槽位。没对上的条目建出的绑定都在这两类里。
-     4. 换文件夹时由 `writeEntries` 写条目：先删掉没对上的条目并调用 `binding.Service.ReclaimOrphanFileSetsInTx` 回收孤儿 `file_set`，沿用的改位置，新的经 `binding.Service.CreateFileSetInTx(..., nil)` 创建 `file_set` 后连同 `file_set_id` 插入条目表。
+     4. 换文件夹时由 `writeEntries` 写条目：先删掉没对上的条目，将 `DELETE ... RETURNING` 返回的文件集 ID 交给 `binding.Service.ReclaimOrphanFileSetsInTx` 回收，沿用的改位置，新的经 `binding.Service.CreateFileSetInTx(..., nil)` 创建 `file_set` 后连同 `file_set_id` 插入条目表。
      5. 新建、替换：从 `file_set_files` 读出并经 `danmakufile.Parse` 解析（这次上传的直接复用已解析结果），用 `CreateFileSlotInTx` 写入；集已被删除时跳过。
   3. 记一条 info 日志（建出、替换、删除的槽位数），返回详情：创建是 201，其余是 200。
 - 对不上的条目也保存，以后改了集号规则或集号对应可能就对上了。
@@ -173,7 +174,7 @@
 
 ### 删除
 
-`Delete` 两种一样，不拿租约：一个事务里先拿结构排他锁与季绑定锁（`lockSeasonBindingExclusive`；进行中的补建写入事务先提交，之后补建再也查不到季绑定，随即结束这一轮），删掉季绑定（建出的绑定连同弹幕、合集子表、合集条目表、文件夹条目随外键级联删除），若为文件夹季绑定再由 `binding.Service.ReclaimOrphanFileSetsInTx` 显式回收孤儿 `file_sets`。
+`Delete` 两种一样，不拿租约：一个事务里先拿结构排他锁与季绑定锁（`lockSeasonBindingExclusive`；进行中的补建写入事务先提交，之后补建再也查不到季绑定，随即结束这一轮），删掉季绑定（建出的绑定连同弹幕、合集子表、合集条目表、文件夹条目随外键级联删除），删除语句返回原文件夹条目的文件集 ID（合集为空），`binding.Service.ReclaimOrphanFileSetsInTx` 只回收其中已无引用的文件集。
 
 ## 管理 API
 
